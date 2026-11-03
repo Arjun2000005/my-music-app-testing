@@ -100,6 +100,85 @@ export const getLineEndMs = (line: SynchronizedLyricLine): number => {
 export const lyricsHasWordCues = (lyrics: SynchronizedLyrics): boolean =>
     lyrics.some((line) => line.cueLines?.some((cueLine) => cueLine.words.length > 0));
 
+export const synthesizeWordCuesForSyncedLyrics = (
+    lyrics: SynchronizedLyrics,
+): SynchronizedLyrics => {
+    if (!Array.isArray(lyrics) || lyrics.length === 0) {
+        return lyrics;
+    }
+
+    if (lyricsHasWordCues(lyrics)) {
+        return lyrics;
+    }
+
+    return lyrics.map((line, index) => {
+        if (line.cueLines && line.cueLines.some((c) => c.words.length > 0)) {
+            return line;
+        }
+
+        const rawText = line.text?.trim() || '';
+        if (!rawText) {
+            return line;
+        }
+
+        const startMs = line.startMs;
+        const nextLine = lyrics[index + 1];
+        const nextStartMs = nextLine ? nextLine.startMs : null;
+
+        // Calculate a realistic vocal duration for the sentence
+        let lineDurationMs: number;
+        if (nextStartMs !== null && nextStartMs > startMs) {
+            const rawGap = nextStartMs - startMs;
+            const estimatedByLength = Math.max(1600, rawText.length * 140);
+            lineDurationMs = Math.min(rawGap * 0.88, Math.max(estimatedByLength, 2000), 7500);
+        } else {
+            lineDurationMs = Math.max(2000, Math.min(6000, rawText.length * 150));
+        }
+
+        // Split line text into words while keeping whitespace with the token
+        const wordTokens = line.text.match(/\S+\s*/g) || [line.text];
+        const totalWeight = wordTokens.reduce((sum, token) => {
+            const clean = token.trim();
+            return sum + Math.max(1, clean.length);
+        }, 0);
+
+        let currentOffset = 0;
+        const words: SyncedWordCue[] = wordTokens.map((token, wordIdx) => {
+            const clean = token.trim();
+            const weight = Math.max(1, clean.length);
+            const proportion = weight / totalWeight;
+            const wordDuration = Math.max(100, Math.round(proportion * lineDurationMs));
+
+            const wordStart = startMs + currentOffset;
+            const wordEnd =
+                wordIdx === wordTokens.length - 1
+                    ? startMs + lineDurationMs
+                    : wordStart + wordDuration;
+
+            currentOffset += wordDuration;
+
+            return {
+                endMs: wordEnd,
+                startMs: wordStart,
+                text: token,
+            };
+        });
+
+        const cueLine: SyncedCueLine = {
+            endMs: startMs + lineDurationMs,
+            index: 0,
+            startMs,
+            value: line.text,
+            words,
+        };
+
+        return {
+            ...line,
+            cueLines: [cueLine],
+        };
+    });
+};
+
 export const findOverlayLineMatchByTime = (
     overlayLyrics: null | SynchronizedLyrics | undefined,
     startMs: number,

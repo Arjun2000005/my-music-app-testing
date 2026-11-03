@@ -1,11 +1,12 @@
 import i18n from '/@/i18n/i18n';
+import { EchoController } from '/@/renderer/api/echo/echo-controller';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { JellyfinController } from '/@/renderer/api/jellyfin/jellyfin-controller';
 import { NavidromeController } from '/@/renderer/api/navidrome/navidrome-controller';
 import { SubsonicController } from '/@/renderer/api/subsonic/subsonic-controller';
 import { mergeMusicFolderId } from '/@/renderer/api/utils-music-folder';
 import { getServerById, useAuthStore, useSettingsStore } from '/@/renderer/store';
 import { logger } from '/@/renderer/utils/logger';
-import { toast } from '/@/shared/components/toast/toast';
 import {
     ControllerEndpoint,
     InternalControllerEndpoint,
@@ -119,18 +120,80 @@ const apiController = <K extends keyof ControllerEndpoint>(
     endpoint: K,
     type?: ServerType,
 ): NonNullable<InternalControllerEndpoint[K]> => {
-    const serverType = type || useAuthStore.getState().currentServer?.type;
+    const currentServer = useAuthStore.getState().currentServer;
+    const isEcho = !currentServer || currentServer?.id === SERVER_ID_ECHO;
+
+    if ((isEcho || currentServer?.id === SERVER_ID_ECHO) && (EchoController as any)[endpoint]) {
+        const controllerFn = (EchoController as any)[endpoint];
+
+        if (OMITTED_CONTROLLER_LOG_ENDPOINTS.has(endpoint)) {
+            return controllerFn;
+        }
+
+        return ((...args: unknown[]) => {
+            const started = performance.now();
+            const serverId = SERVER_ID_ECHO;
+
+            const logResult = (error?: unknown, value?: unknown) => {
+                logger.debug(`Controller ${String(endpoint)}${error != null ? ' failed' : ''}`, {
+                    args: sanitizeControllerArgs(String(endpoint), args),
+                    durationMs: Math.round(performance.now() - started),
+                    serverId,
+                    serverType: 'echo',
+                    ...(error != null
+                        ? { error: error instanceof Error ? error.message : String(error) }
+                        : { result: sanitizeValue(value) }),
+                });
+            };
+
+            try {
+                const result = controllerFn(...args);
+                if (result instanceof Promise) {
+                    return result.then(
+                        (value: unknown) => {
+                            logResult(undefined, value);
+                            return value;
+                        },
+                        (error: unknown) => {
+                            logResult(error);
+                            throw error;
+                        },
+                    );
+                }
+                logResult(undefined, result);
+                return result;
+            } catch (error) {
+                logResult(error);
+                throw error;
+            }
+        }) as NonNullable<InternalControllerEndpoint[K]>;
+    }
+
+    const serverType = type || currentServer?.type;
 
     if (!serverType) {
-        toast.error({
-            message: i18n.t('error.serverNotSelectedError') as string,
-            title: i18n.t('error.apiRouteError') as string,
-        });
-
-        logger.error('No server selected', {
-            serverType,
-        });
-        throw new Error(`No server selected`);
+        return (() => {
+            const endpointStr = String(endpoint);
+            if (endpointStr.endsWith('Count')) {
+                return Promise.resolve(0);
+            }
+            if (endpointStr === 'getDownloadUrl') {
+                return '';
+            }
+            if (endpointStr === 'getImageUrl' || endpointStr === 'getImageRequest') {
+                return null;
+            }
+            if (endpointStr === 'getStreamUrl') {
+                return Promise.resolve('');
+            }
+            if (endpointStr === 'search') {
+                return Promise.resolve({ albumArtists: [], albums: [], songs: [] });
+            }
+            if (endpointStr.includes('List')) {
+                return Promise.resolve({ items: [], totalRecordCount: 0 });
+            }
+            return Promise.resolve(null);
+        }) as unknown as NonNullable<InternalControllerEndpoint[K]>;
     }
 
     const controllerFn = endpoints?.[serverType]?.[endpoint];

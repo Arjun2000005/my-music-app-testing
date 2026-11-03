@@ -14,6 +14,7 @@ import macMin from './assets/min-mac.png';
 import styles from './window-bar.module.css';
 
 import { useRadioPlayer } from '/@/renderer/features/radio/hooks/use-radio-player';
+import { TopSearchBar } from '/@/renderer/features/search/components/top-search-bar';
 import {
     useAppStore,
     usePlayerData,
@@ -51,6 +52,9 @@ const WindowsControls = ({ controls, title }: WindowBarControlsProps) => {
                 <Text className={styles.playerStatusText} overflow="hidden" size="sm">
                     {title}
                 </Text>
+            </div>
+            <div className={styles.centerSearchContainer}>
+                <TopSearchBar />
             </div>
             <div className={styles.windowsButtonGroup}>
                 <div className={styles.windowsButton} onClick={handleMinimize} role="button">
@@ -129,6 +133,10 @@ const MacOsControls = ({ controls, title }: WindowBarControlsProps) => {
                     {title}
                 </Text>
             </div>
+            <div className={styles.centerSearchContainer}>
+                <TopSearchBar />
+            </div>
+            <div style={{ flexShrink: 0, width: 80 }} />
         </div>
     );
 };
@@ -213,8 +221,23 @@ export const WindowBar = () => {
         document.title = title;
     }, [title]);
 
-    if (windowBarStyle === Platform.WEB) {
-        return null;
+    if (windowBarStyle === Platform.WEB || windowBarStyle === Platform.LINUX) {
+        return (
+            <div className={styles.windowBar}>
+                <div className={styles.windowsContainer} style={{ padding: '0 1rem' }}>
+                    <div className={styles.playerStatusContainer}>
+                        <img alt="" height={16} src={appIcon} style={{ flexShrink: 0 }} width={16} />
+                        <Text className={styles.playerStatusText} overflow="hidden" size="sm">
+                            {title}
+                        </Text>
+                    </div>
+                    <div className={styles.centerSearchContainer}>
+                        <TopSearchBar />
+                    </div>
+                    <div style={{ flexShrink: 0, width: 130 }} />
+                </div>
+            </div>
+        );
     }
 
     return (

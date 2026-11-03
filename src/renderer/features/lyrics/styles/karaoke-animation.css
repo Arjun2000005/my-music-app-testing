@@ -13,19 +13,27 @@
 
 .synchronized-karaoke-lyrics :is(.karaoke-line, .lyric-line).lyrics-line-active {
     opacity: 1 !important;
+    filter: blur(0px) !important;
+    transform: scale(1.02);
 }
 
 .synchronized-karaoke-lyrics:has(.lyrics-line-active)
     :is(.karaoke-line, .lyric-line):not(.lyrics-line-active) {
-    opacity: var(--lyric-opacity, 0.3);
+    opacity: var(--lyric-opacity, 0.35);
+    filter: blur(1.5px);
+    transform: scale(0.96);
 }
 
 .synchronized-karaoke-lyrics :is(.karaoke-line, .lyric-line).lyrics-line-animating {
     opacity: 1 !important;
+    filter: blur(0px) !important;
+    transform: scale(1.02);
 }
 
 .synchronized-karaoke-lyrics :is(.karaoke-line, .lyric-line):hover {
-    opacity: 1 !important;
+    opacity: 0.85 !important;
+    filter: blur(0px) !important;
+    transform: scale(0.99);
 }
 
 /* Word highlight via stacked text twin + gradient swipe */
@@ -33,9 +41,10 @@
     position: relative;
     display: inline-block;
     max-width: 100%;
-    color: rgb(from var(--theme-colors-foreground) r g b / var(--lyric-opacity, 0.3));
+    color: rgb(from var(--theme-colors-foreground) r g b / var(--lyric-opacity, 0.35));
     overflow-wrap: break-word;
     white-space: pre-wrap;
+    transition: color 0.4s ease, filter 0.4s ease;
 }
 
 .karaoke-word:has(.karaoke-word-highlight) {
@@ -94,10 +103,12 @@
     pointer-events: none;
     background-image: linear-gradient(
         90deg,
-        var(--theme-colors-foreground) calc(100% * var(--lyric-transition-amount-start)),
-        #0000 calc(100% * var(--lyric-transition-amount-end) + 1px)
+        #ffffff calc(100% * var(--lyric-transition-amount-start)),
+        rgba(255, 255, 255, 0.9) calc(100% * var(--lyric-transition-amount-start) + 1px),
+        #0000 calc(100% * var(--lyric-transition-amount-end))
     );
     background-clip: text;
+    -webkit-background-clip: text;
     opacity: 0;
     transition:
         --lyric-transition-amount-start 1s linear 1000s,
@@ -148,8 +159,9 @@
 .karaoke-word.karaoke-rtl .karaoke-word-highlight {
     background-image: linear-gradient(
         270deg,
-        var(--theme-colors-foreground) calc(100% * var(--lyric-transition-amount-start)),
-        #0000 calc(100% * var(--lyric-transition-amount-end) + 1px)
+        #ffffff calc(100% * var(--lyric-transition-amount-start)),
+        rgba(255, 255, 255, 0.9) calc(100% * var(--lyric-transition-amount-start) + 1px),
+        #0000 calc(100% * var(--lyric-transition-amount-end))
     );
 }
 

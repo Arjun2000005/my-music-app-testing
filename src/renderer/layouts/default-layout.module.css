@@ -4,8 +4,8 @@
         'window-bar'
         'main-content'
         'player';
-    grid-template-rows: 0 calc(100vh - 90px) 90px;
-    grid-template-rows: 0 calc(100dvh - 90px) 90px;
+    grid-template-rows: 44px calc(100vh - 134px) 90px;
+    grid-template-rows: 44px calc(100dvh - 134px) 90px;
     grid-template-columns: 1fr;
     gap: 0;
     height: 100%;
@@ -13,11 +13,11 @@
 }
 
 .windows {
-    grid-template-rows: 30px calc(100vh - 120px) 90px;
-    grid-template-rows: 30px calc(100dvh - 120px) 90px;
+    grid-template-rows: 44px calc(100vh - 134px) 90px;
+    grid-template-rows: 44px calc(100dvh - 134px) 90px;
 }
 
 .macos {
-    grid-template-rows: 30px calc(100vh - 120px) 90px;
-    grid-template-rows: 30px calc(100dvh - 120px) 90px;
+    grid-template-rows: 44px calc(100vh - 134px) 90px;
+    grid-template-rows: 44px calc(100dvh - 134px) 90px;
 }

@@ -24,6 +24,7 @@ import {
 } from '/@/renderer/store';
 import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Stack } from '/@/shared/components/stack/stack';
+import { Text } from '/@/shared/components/text/text';
 import {
     AlbumListSort,
     LibraryItem,
@@ -44,12 +45,13 @@ const HomeRoute = () => {
     const containerQuery = useGridCarouselContainerQuery();
 
     const isJellyfin = server?.type === ServerType.JELLYFIN;
+    const isEcho = !server || server?.id === 'echo-music';
 
     const carousels = {
         [HomeItem.MOST_PLAYED]: {
             enableRefresh: true,
-            itemType: isJellyfin ? LibraryItem.SONG : LibraryItem.ALBUM,
-            sortBy: isJellyfin ? SongListSort.PLAY_COUNT : AlbumListSort.PLAY_COUNT,
+            itemType: isEcho || isJellyfin ? LibraryItem.SONG : LibraryItem.ALBUM,
+            sortBy: isEcho || isJellyfin ? SongListSort.PLAY_COUNT : AlbumListSort.PLAY_COUNT,
             sortOrder: SortOrder.DESC,
             title: t('page.home.mostPlayed'),
         },
@@ -95,6 +97,45 @@ const HomeRoute = () => {
             ...carousels[item.id],
             uniqueId: item.id,
         }));
+
+    if (!server) {
+        return (
+            <AnimatedPage>
+                <NativeScrollArea
+                    pageHeaderProps={{
+                        backgroundColor: 'var(--theme-colors-background)',
+                        children: (
+                            <LibraryHeaderBar>
+                                <LibraryHeaderBar.Title>
+                                    {t('page.home.title')}
+                                </LibraryHeaderBar.Title>
+                            </LibraryHeaderBar>
+                        ),
+                        offset: 200,
+                    }}
+                    ref={scrollAreaRef}
+                >
+                    <LibraryContainer>
+                        <Stack
+                            align="center"
+                            gap="md"
+                            justify="center"
+                            mb="5rem"
+                            pt={windowBarStyle === Platform.WEB ? '8rem' : '6rem'}
+                            px="2rem"
+                        >
+                            <Text fw={600} size="xl">
+                                {t('page.home.title')}
+                            </Text>
+                            <Text isMuted size="md">
+                                Ready for your custom player and music backend.
+                            </Text>
+                        </Stack>
+                    </LibraryContainer>
+                </NativeScrollArea>
+            </AnimatedPage>
+        );
+    }
 
     return (
         <AnimatedPage>

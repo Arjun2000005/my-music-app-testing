@@ -1,0 +1,23 @@
+import { Router } from 'express';
+import { MusicController } from '../controllers/music.controller';
+
+export const musicRouter = Router();
+
+// Search endpoints
+musicRouter.get('/search/suggestions', MusicController.searchSuggestions);
+musicRouter.get('/search/summary', MusicController.searchSummary);
+musicRouter.get('/search', MusicController.search);
+
+// Discovery / Browse feeds
+musicRouter.get('/home', MusicController.getHome);
+musicRouter.get('/explore', MusicController.getExplore);
+musicRouter.get('/charts', MusicController.getCharts);
+
+// Entity detail endpoints
+musicRouter.get('/song/:id', MusicController.getSong);
+musicRouter.get('/album/:id', MusicController.getAlbum);
+musicRouter.get('/artist/:id', MusicController.getArtist);
+musicRouter.get('/playlist/:id', MusicController.getPlaylist);
+
+// Radio / Queue / Next continuation
+musicRouter.get('/next', MusicController.getNext);

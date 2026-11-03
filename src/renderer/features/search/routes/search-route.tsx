@@ -1,21 +1,21 @@
 import { useId } from 'react';
-import { useLocation, useParams } from 'react-router';
+import { useLocation } from 'react-router';
 
-import { SearchContent } from '/@/renderer/features/search/components/search-content';
-import { SearchHeader } from '/@/renderer/features/search/components/search-header';
+import { EchoSearchView } from '/@/renderer/features/search/components/echo-search-view';
 import { AnimatedPage } from '/@/renderer/features/shared/components/animated-page';
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
+import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
 
 const SearchRoute = () => {
     const { state: locationState } = useLocation();
     const localNavigationId = useId();
     const navigationId = locationState?.navigationId || localNavigationId;
-    const { itemType } = useParams() as { itemType: string };
 
     return (
         <AnimatedPage key={`search-${navigationId}`}>
-            <SearchHeader navigationId={navigationId} />
-            <SearchContent key={`page-${itemType}`} />
+            <ScrollArea allowDragScroll scrollY style={{ height: '100%', width: '100%' }}>
+                <EchoSearchView />
+            </ScrollArea>
         </AnimatedPage>
     );
 };

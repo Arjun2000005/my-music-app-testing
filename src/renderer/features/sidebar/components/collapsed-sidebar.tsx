@@ -1,24 +1,19 @@
 import clsx from 'clsx';
 import { motion } from 'motion/react';
-import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, NavLink, useNavigate } from 'react-router';
+import { NavLink } from 'react-router';
 
 import styles from './collapsed-sidebar.module.css';
 
 import { useScanStatus } from '/@/renderer/features/shared/hooks/use-scan-status';
 import { CollapsedSidebarButton } from '/@/renderer/features/sidebar/components/collapsed-sidebar-button';
 import { CollapsedSidebarItem } from '/@/renderer/features/sidebar/components/collapsed-sidebar-item';
-import { getCollectionTo } from '/@/renderer/features/sidebar/components/sidebar-collection-list';
 import { SidebarIcon } from '/@/renderer/features/sidebar/components/sidebar-icon';
 import { CollapsedSidebarPlaylistList } from '/@/renderer/features/sidebar/components/sidebar-playlist-list';
 import { AppMenu } from '/@/renderer/features/titlebar/components/app-menu';
 import { AppRoute } from '/@/renderer/router/routes';
 import {
-    SidebarItemType,
-    useCollections,
-    useSidebarCollapsedNavigation,
-    useSidebarItems,
+    useAppStoreActions,
     useSidebarPlaylistList,
     useWindowSettings,
 } from '/@/renderer/store';
@@ -27,54 +22,14 @@ import { Flex } from '/@/shared/components/flex/flex';
 import { Group } from '/@/shared/components/group/group';
 import { Icon } from '/@/shared/components/icon/icon';
 import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
-import { Stack } from '/@/shared/components/stack/stack';
-import { LibraryItem } from '/@/shared/types/domain-types';
 import { Platform } from '/@/shared/types/types';
 
 export const CollapsedSidebar = () => {
     const { t } = useTranslation();
-    const navigate = useNavigate();
-    const collections = useCollections();
+    const { setSideBar } = useAppStoreActions();
     const { windowBarStyle } = useWindowSettings();
-    const sidebarCollapsedNavigation = useSidebarCollapsedNavigation();
-    const sidebarItems = useSidebarItems();
     const sidebarPlaylistList = useSidebarPlaylistList();
     const { isScanning } = useScanStatus();
-
-    const translatedSidebarItemMap = useMemo(
-        () => ({
-            Albums: t('page.sidebar.albums'),
-            Artists: t('page.sidebar.albumArtists').replace(' ', '\n'),
-            'Artists-all': t('page.sidebar.artists'),
-            Collections: t('page.sidebar.collections'),
-            Favorites: t('page.sidebar.favorites'),
-            Folders: t('page.sidebar.folders'),
-            Genres: t('page.sidebar.genres'),
-            Home: t('page.sidebar.home'),
-            'Now Playing': t('page.sidebar.nowPlaying'),
-            Playlists: t('page.sidebar.playlists'),
-            Radio: t('page.sidebar.radio'),
-            Search: t('page.sidebar.search'),
-            Settings: t('page.sidebar.settings'),
-            Tracks: t('page.sidebar.tracks'),
-        }),
-        [t],
-    );
-
-    const sidebarItemsWithRoute: SidebarItemType[] = useMemo(() => {
-        if (!sidebarItems) return [];
-
-        const items = sidebarItems
-            .filter((item) => !item.disabled)
-            .map((item) => ({
-                ...item,
-                label:
-                    translatedSidebarItemMap[item.id as keyof typeof translatedSidebarItemMap] ??
-                    item.label,
-            }));
-
-        return items;
-    }, [sidebarItems, translatedSidebarItemMap]);
 
     return (
         <motion.div
@@ -85,16 +40,16 @@ export const CollapsedSidebar = () => {
             })}
         >
             <ScrollArea>
-                {sidebarCollapsedNavigation && (
-                    <Group gap={0} grow>
-                        <CollapsedSidebarButton onClick={() => navigate(-1)}>
-                            <Icon icon="arrowLeftS" size="xl" />
-                        </CollapsedSidebarButton>
-                        <CollapsedSidebarButton onClick={() => navigate(1)}>
-                            <Icon icon="arrowRightS" size="xl" />
-                        </CollapsedSidebarButton>
-                    </Group>
-                )}
+                {/* Open/Expand sidebar button */}
+                <Group gap={0} justify="center" p="xs">
+                    <CollapsedSidebarButton
+                        icon="panelLeftOpen"
+                        iconProps={{ size: 'xl' }}
+                        onClick={() => setSideBar({ collapsed: false })}
+                        size="lg"
+                        tooltip={{ label: t('page.appMenu.expandSidebar', 'Expand sidebar') }}
+                    />
+                </Group>
                 <DropdownMenu position="right-start">
                     <DropdownMenu.Target>
                         <CollapsedSidebarItem
@@ -119,64 +74,28 @@ export const CollapsedSidebar = () => {
                         <AppMenu />
                     </DropdownMenu.Dropdown>
                 </DropdownMenu>
-                {sidebarItemsWithRoute.map((item) =>
-                    item.id === 'Collections' ? (
-                        collections && collections.length > 0 ? (
-                            <DropdownMenu key={item.id} offset={0} position="right-end">
-                                <DropdownMenu.Target>
-                                    <CollapsedSidebarItem
-                                        activeIcon={null}
-                                        component={Flex}
-                                        icon={<Icon color="muted" icon="collection" size="3xl" />}
-                                        label={item.label}
-                                        style={{
-                                            cursor: 'pointer',
-                                            padding: 'var(--theme-spacing-md) 0',
-                                        }}
-                                    />
-                                </DropdownMenu.Target>
-                                <DropdownMenu.Dropdown>
-                                    <ScrollArea style={{ maxHeight: '50vh' }}>
-                                        <Stack gap={0} p="xs">
-                                            {collections.map((collection) => {
-                                                const to = getCollectionTo(collection);
-                                                return (
-                                                    <DropdownMenu.Item
-                                                        component={Link}
-                                                        key={collection.id}
-                                                        leftSection={
-                                                            <SidebarIcon
-                                                                route={
-                                                                    collection.type ===
-                                                                    LibraryItem.ALBUM
-                                                                        ? AppRoute.LIBRARY_ALBUMS
-                                                                        : AppRoute.LIBRARY_SONGS
-                                                                }
-                                                            />
-                                                        }
-                                                        to={to}
-                                                    >
-                                                        {collection.name}
-                                                    </DropdownMenu.Item>
-                                                );
-                                            })}
-                                        </Stack>
-                                    </ScrollArea>
-                                </DropdownMenu.Dropdown>
-                            </DropdownMenu>
-                        ) : null
-                    ) : (
-                        <CollapsedSidebarItem
-                            activeIcon={<SidebarIcon active route={item.route} size="25" />}
-                            component={NavLink}
-                            icon={<SidebarIcon route={item.route} size="25" />}
-                            key={item.id}
-                            label={item.label}
-                            route={item.route}
-                            to={item.route}
-                        />
-                    ),
-                )}
+
+                {/* Home */}
+                <CollapsedSidebarItem
+                    activeIcon={<SidebarIcon active route={AppRoute.HOME} size="25" />}
+                    component={NavLink}
+                    icon={<SidebarIcon route={AppRoute.HOME} size="25" />}
+                    label={t('page.sidebar.home')}
+                    route={AppRoute.HOME}
+                    to={AppRoute.HOME}
+                />
+
+                {/* Favorites */}
+                <CollapsedSidebarItem
+                    activeIcon={<SidebarIcon active route={AppRoute.FAVORITES} size="25" />}
+                    component={NavLink}
+                    icon={<SidebarIcon route={AppRoute.FAVORITES} size="25" />}
+                    label={t('page.sidebar.favorites')}
+                    route={AppRoute.FAVORITES}
+                    to={AppRoute.FAVORITES}
+                />
+
+                {/* Playlists */}
                 {sidebarPlaylistList && <CollapsedSidebarPlaylistList />}
             </ScrollArea>
         </motion.div>

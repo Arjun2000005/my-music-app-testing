@@ -1,19 +1,17 @@
 import clsx from 'clsx';
-import { AnimatePresence, motion, Variants } from 'motion/react';
+import { motion, Variants } from 'motion/react';
 import {
-    CSSProperties,
     memo,
     ReactNode,
-    useEffect,
     useLayoutEffect,
     useRef,
-    useState,
 } from 'react';
 import { useLocation } from 'react-router';
 
 import styles from './full-screen-player.module.css';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
+import { AppleMusicBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { FullScreenPlayerImage } from '/@/renderer/features/player/components/full-screen-player-image';
 import {
     FullScreenPlayerControls,
@@ -28,211 +26,12 @@ import { useFastAverageColor } from '/@/renderer/hooks';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
-    usePlayerData,
     usePlayerSong,
 } from '/@/renderer/store';
 import { Group } from '/@/shared/components/group/group';
 import { LibraryItem } from '/@/shared/types/domain-types';
 
 const mainBackground = 'var(--theme-colors-background)';
-
-const backgroundImageVariants: Variants = {
-    closed: {
-        opacity: 0,
-        transition: {
-            duration: 0.8,
-            ease: 'linear',
-        },
-    },
-    initial: {
-        opacity: 0,
-    },
-    open: (custom) => {
-        const { isOpen } = custom;
-        return {
-            opacity: isOpen ? 1 : 0,
-            transition: {
-                duration: 0.4,
-                ease: 'linear',
-            },
-        };
-    },
-};
-
-interface BackgroundImageProps {
-    dynamicBackground: boolean | undefined;
-    dynamicIsImage: boolean | undefined;
-}
-
-const BackgroundImage = memo(({ dynamicBackground, dynamicIsImage }: BackgroundImageProps) => {
-    const currentSong = usePlayerSong();
-    const { nextSong } = usePlayerData();
-
-    const currentImageUrl = useItemImageUrl({
-        id: currentSong?.imageId || undefined,
-        itemType: LibraryItem.SONG,
-        type: 'itemCard',
-    });
-
-    const nextImageUrl = useItemImageUrl({
-        id: nextSong?.imageId || undefined,
-        itemType: LibraryItem.SONG,
-        type: 'itemCard',
-    });
-
-    const [imageState, setImageState] = useState({
-        bottomImage: nextImageUrl,
-        current: 0,
-        topImage: currentImageUrl,
-    });
-
-    const previousSongRef = useRef<string | undefined>(currentSong?._uniqueId);
-    const imageStateRef = useRef(imageState);
-
-    // Keep ref in sync
-    useEffect(() => {
-        imageStateRef.current = imageState;
-    }, [imageState]);
-
-    // Update images when song changes
-    useEffect(() => {
-        if (currentSong?._uniqueId === previousSongRef.current) {
-            return;
-        }
-
-        const isTop = imageStateRef.current.current === 0;
-
-        setImageState({
-            bottomImage: isTop ? currentImageUrl : nextImageUrl,
-            current: isTop ? 1 : 0,
-            topImage: isTop ? nextImageUrl : currentImageUrl,
-        });
-
-        previousSongRef.current = currentSong?._uniqueId;
-    }, [currentSong?._uniqueId, currentImageUrl, nextSong?._uniqueId, nextImageUrl]);
-
-    if (!dynamicBackground || !dynamicIsImage) {
-        return null;
-    }
-
-    const getBackgroundImageUrl = (
-        imageUrl: string | undefined,
-        songId: string | undefined,
-        albumId: string | undefined,
-    ) => {
-        if (!imageUrl || !songId || !albumId) {
-            return imageUrl;
-        }
-        return imageUrl.replace(songId, albumId);
-    };
-
-    // Determine which song IDs to use for keys and image URLs
-    const topSongId = imageState.current === 0 ? currentSong?._uniqueId : nextSong?._uniqueId;
-    const bottomSongId = imageState.current === 0 ? nextSong?._uniqueId : currentSong?._uniqueId;
-    const topSong = imageState.current === 0 ? currentSong : nextSong;
-    const bottomSong = imageState.current === 0 ? nextSong : currentSong;
-
-    return (
-        <AnimatePresence initial={false} mode="sync">
-            {imageState.current === 0 && imageState.topImage && (
-                <motion.div
-                    animate="open"
-                    className={styles.backgroundImage}
-                    custom={{ isOpen: imageState.current === 0 }}
-                    exit="closed"
-                    initial="closed"
-                    key={`top-${topSongId || 'none'}`}
-                    style={
-                        {
-                            backgroundImage: imageState.topImage
-                                ? `url("${getBackgroundImageUrl(
-                                      imageState.topImage,
-                                      topSong?.id,
-                                      topSong?.albumId,
-                                  )}"), url("${imageState.topImage}")`
-                                : undefined,
-                        } as CSSProperties
-                    }
-                    variants={backgroundImageVariants}
-                />
-            )}
-
-            {imageState.current === 1 && imageState.bottomImage && (
-                <motion.div
-                    animate="open"
-                    className={styles.backgroundImage}
-                    custom={{ isOpen: imageState.current === 1 }}
-                    exit="closed"
-                    initial="closed"
-                    key={`bottom-${bottomSongId || 'none'}`}
-                    style={
-                        {
-                            backgroundImage: imageState.bottomImage
-                                ? `url("${getBackgroundImageUrl(
-                                      imageState.bottomImage,
-                                      bottomSong?.id,
-                                      bottomSong?.albumId,
-                                  )}"), url("${imageState.bottomImage}")`
-                                : undefined,
-                        } as CSSProperties
-                    }
-                    variants={backgroundImageVariants}
-                />
-            )}
-        </AnimatePresence>
-    );
-});
-
-BackgroundImage.displayName = 'BackgroundImage';
-
-interface BackgroundImageOverlayProps {
-    dynamicBackground: boolean | undefined;
-    dynamicImageBlur: number | undefined;
-}
-
-const BackgroundImageOverlay = memo(
-    ({ dynamicBackground, dynamicImageBlur }: BackgroundImageOverlayProps) => {
-        if (!dynamicBackground) {
-            return null;
-        }
-
-        return (
-            <div
-                className={styles.backgroundImageOverlay}
-                style={
-                    {
-                        '--image-blur': `${dynamicImageBlur ?? 0}rem`,
-                    } as CSSProperties
-                }
-            />
-        );
-    },
-);
-
-BackgroundImageOverlay.displayName = 'BackgroundImageOverlay';
-
-interface BackgroundOverlayProps {
-    dynamicBackground: boolean | undefined;
-    opacity: number;
-}
-
-const BackgroundOverlay = memo(({ dynamicBackground, opacity }: BackgroundOverlayProps) => {
-    if (!dynamicBackground) {
-        return null;
-    }
-
-    // Opacity is divided by 120 instead of 100, to prevent a complete black background at maximum opacity
-    const alpha = Math.min(1, Math.max(0, opacity / 120));
-
-    return (
-        <div
-            className={styles.backgroundOverlay}
-            style={{ backgroundColor: `rgba(0, 0, 0, ${alpha})` }}
-        />
-    );
-});
-
-BackgroundOverlay.displayName = 'BackgroundOverlay';
 
 const containerVariants: Variants = {
     closed: {
@@ -245,7 +44,7 @@ const containerVariants: Variants = {
     open: (custom) => {
         const { background, dynamicBackground } = custom;
         return {
-            backgroundColor: dynamicBackground ? background : mainBackground,
+            backgroundColor: dynamicBackground ? 'transparent' : (background || mainBackground),
             transition: {
                 delay: 0.1,
                 duration: 0.5,
@@ -259,12 +58,11 @@ const containerVariants: Variants = {
 interface PlayerContainerProps {
     children: ReactNode;
     dynamicBackground: boolean | undefined;
-    dynamicIsImage: boolean | undefined;
     opacity: number;
 }
 
 const PlayerContainer = memo(
-    ({ children, dynamicBackground, dynamicIsImage, opacity }: PlayerContainerProps) => {
+    ({ children, dynamicBackground, opacity }: PlayerContainerProps) => {
         const currentSong = usePlayerSong();
         const isRadioActive = useIsRadioActive();
         const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
@@ -296,11 +94,10 @@ const PlayerContainer = memo(
                 transition={{ duration: 2 }}
                 variants={containerVariants}
             >
-                <BackgroundImage
+                <AppleMusicBackground
                     dynamicBackground={dynamicBackground}
-                    dynamicIsImage={dynamicIsImage}
+                    opacity={opacity}
                 />
-                <BackgroundOverlay dynamicBackground={dynamicBackground} opacity={opacity} />
                 {children}
             </motion.div>
         );
@@ -310,7 +107,7 @@ const PlayerContainer = memo(
 PlayerContainer.displayName = 'PlayerContainer';
 
 export const FullScreenPlayer = () => {
-    const { activeTab, dynamicBackground, dynamicImageBlur, dynamicIsImage, opacity } =
+    const { activeTab, dynamicBackground, opacity } =
         useFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
     const hasActiveModule =
@@ -339,7 +136,6 @@ export const FullScreenPlayer = () => {
     return (
         <PlayerContainer
             dynamicBackground={effectiveDynamicBackground}
-            dynamicIsImage={dynamicIsImage}
             opacity={opacity}
         >
             <Group
@@ -355,10 +151,6 @@ export const FullScreenPlayer = () => {
             >
                 <SharedFullscreenPlayerSettings />
             </Group>
-            <BackgroundImageOverlay
-                dynamicBackground={effectiveDynamicBackground}
-                dynamicImageBlur={dynamicImageBlur}
-            />
             <div className={styles.responsiveContainer}>
                 <div
                     className={clsx(styles.imageColumn, {

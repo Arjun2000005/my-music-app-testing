@@ -1,0 +1,44 @@
+import type { Server } from 'http';
+import { app } from './app';
+import { config } from './config/env';
+
+let serverInstance: Server | null = null;
+
+export const startBackendServer = (port = config.port): Promise<Server> => {
+  return new Promise((resolve) => {
+    if (serverInstance) {
+      resolve(serverInstance);
+      return;
+    }
+
+    const server = app.listen(port, '0.0.0.0', () => {
+      console.log(`[EchoBackend] Server running on http://0.0.0.0:${port}/api`);
+      serverInstance = server;
+      resolve(server);
+    });
+
+    server.on('error', (err: any) => {
+      if (err.code === 'EADDRINUSE') {
+        console.warn(`[EchoBackend] Port ${port} in use, existing server assumed active.`);
+        resolve(server);
+      } else {
+        console.error('[EchoBackend] Server error:', err);
+      }
+    });
+  });
+};
+
+export const stopBackendServer = (): Promise<void> => {
+  return new Promise((resolve) => {
+    if (!serverInstance) {
+      resolve();
+      return;
+    }
+
+    serverInstance.close(() => {
+      console.log('[EchoBackend] Server stopped.');
+      serverInstance = null;
+      resolve();
+    });
+  });
+};

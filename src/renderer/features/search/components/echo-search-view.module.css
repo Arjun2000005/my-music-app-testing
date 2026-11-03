@@ -1,0 +1,450 @@
+.container {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-height: 100%;
+    padding: var(--theme-spacing-lg) var(--theme-spacing-xl) 6rem var(--theme-spacing-xl);
+    gap: var(--theme-spacing-xl);
+    box-sizing: border-box;
+}
+
+/* Filter Chips Bar */
+.chipsContainer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    flex-shrink: 0;
+}
+
+.chipsContainer::-webkit-scrollbar {
+    display: none;
+}
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 16px;
+    border-radius: 9999px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    border: 1px solid var(--theme-colors-border, rgba(255, 255, 255, 0.1));
+    background: var(--theme-colors-surface, rgba(255, 255, 255, 0.05));
+    color: var(--theme-colors-text, #ffffff);
+    transition: all 0.15s ease;
+    user-select: none;
+}
+
+.chip:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+.chipActive {
+    background: var(--theme-colors-primary, #6366f1) !important;
+    border-color: var(--theme-colors-primary, #6366f1) !important;
+    color: #ffffff !important;
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.4);
+}
+
+/* Section Common */
+.section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+}
+
+.sectionHeader {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    width: 100%;
+}
+
+.sectionTitle {
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--theme-colors-text, #ffffff);
+    margin: 0;
+    letter-spacing: -0.02em;
+}
+
+/* Top Result Section */
+.topResultLayout {
+    display: grid;
+    grid-template-columns: minmax(280px, 360px) 1fr;
+    gap: 20px;
+    width: 100%;
+}
+
+@media (max-width: 900px) {
+    .topResultLayout {
+        grid-template-columns: 1fr;
+    }
+}
+
+.topResultCard {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 20px;
+    background: var(--theme-colors-surface, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--theme-colors-border, rgba(255, 255, 255, 0.08));
+    border-radius: var(--theme-card-default-radius, 12px);
+    transition: background 0.2s ease, border-color 0.2s ease;
+    cursor: pointer;
+    overflow: hidden;
+}
+
+.topResultCard:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.16);
+}
+
+.topResultArtwork {
+    width: 120px;
+    height: 120px;
+    border-radius: 8px;
+    object-fit: cover;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.topResultArtworkRound {
+    border-radius: 50% !important;
+}
+
+.topResultInfo {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 16px;
+}
+
+.topResultTitle {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--theme-colors-text, #ffffff);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin: 0;
+}
+
+.topResultMeta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.9rem;
+    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.65));
+}
+
+.badge {
+    display: inline-block;
+    padding: 2px 8px;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: var(--theme-colors-text, #ffffff);
+}
+
+.playFloatingButton {
+    position: absolute;
+    right: 20px;
+    bottom: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--theme-colors-primary, #6366f1);
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+    border: none;
+    cursor: pointer;
+    transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.playFloatingButton:hover {
+    transform: scale(1.06);
+    background: var(--theme-colors-primary-hover, #4f46e5);
+}
+
+/* Companion Songs Beside Top Result */
+.companionList {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+}
+
+/* Song Item Row */
+.songRow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    transition: background 0.15s ease;
+    cursor: pointer;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.songRow:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.songRowActive {
+    background: rgba(99, 102, 241, 0.15) !important;
+}
+
+.songThumbContainer {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    border-radius: 6px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.songThumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.songPlayOverlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.5);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    color: #ffffff;
+}
+
+.songRow:hover .songPlayOverlay {
+    opacity: 1;
+}
+
+.songDetails {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+}
+
+.songTitle {
+    font-size: 0.95rem;
+    font-weight: 500;
+    color: var(--theme-colors-text, #ffffff);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.songSubtitle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.825rem;
+    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.6));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.songDuration {
+    font-size: 0.85rem;
+    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.6));
+    flex-shrink: 0;
+    margin-right: 8px;
+}
+
+.favButton {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.5));
+    transition: color 0.15s ease, transform 0.1s ease;
+    flex-shrink: 0;
+}
+
+.favButton:hover {
+    color: var(--theme-colors-state-error, #f43f5e);
+    transform: scale(1.1);
+}
+
+.favButtonActive {
+    color: var(--theme-colors-state-error, #f43f5e) !important;
+}
+
+/* Card Grids for Artists, Albums, Playlists */
+.cardGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 18px;
+    width: 100%;
+}
+
+.itemCard {
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    background: var(--theme-colors-surface, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--theme-colors-border, rgba(255, 255, 255, 0.06));
+    border-radius: var(--theme-card-default-radius, 10px);
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.itemCard:hover {
+    background: rgba(255, 255, 255, 0.08);
+    transform: translateY(-2px);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+}
+
+.itemCardArtworkWrapper {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 6px;
+    overflow: hidden;
+    margin-bottom: 10px;
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.itemCardArtworkRound {
+    border-radius: 50% !important;
+}
+
+.itemCardArtwork {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.itemCardTitle {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--theme-colors-text, #ffffff);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin: 0 0 2px 0;
+}
+
+.itemCardSubtitle {
+    font-size: 0.8rem;
+    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.55));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Video Grid */
+.videoGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 16px;
+    width: 100%;
+}
+
+.videoCard {
+    display: flex;
+    flex-direction: column;
+    padding: 10px;
+    background: var(--theme-colors-surface, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--theme-colors-border, rgba(255, 255, 255, 0.06));
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.videoCard:hover {
+    background: rgba(255, 255, 255, 0.08);
+    transform: translateY(-2px);
+}
+
+.videoThumbnailWrapper {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 6px;
+    overflow: hidden;
+    margin-bottom: 8px;
+    background: #000;
+}
+
+.videoThumbnail {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.videoDurationBadge {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    padding: 2px 6px;
+    background: rgba(0, 0, 0, 0.8);
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.videoPlayOverlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.4);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    color: #ffffff;
+}
+
+.videoCard:hover .videoPlayOverlay {
+    opacity: 1;
+}
+
+/* Empty & Loading */
+.emptyState {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 300px;
+    gap: 16px;
+    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.5));
+    text-align: center;
+}
+
+.emptyStateTitle {
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: var(--theme-colors-text, #ffffff);
+}

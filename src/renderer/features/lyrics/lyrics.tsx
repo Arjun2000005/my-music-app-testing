@@ -21,6 +21,7 @@ import {
     getLyricsLayers,
     getOverlayLayerKey,
     lyricsHasWordCues,
+    synthesizeWordCuesForSyncedLyrics,
 } from '/@/renderer/features/lyrics/api/lyrics-utils';
 import { openLyricsExportModal } from '/@/renderer/features/lyrics/components/lyrics-export-form';
 import {
@@ -176,11 +177,23 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
 
     const displayLyrics = useMemo(() => {
         if (isLyricsDisabled || !lyrics) return null;
+        let activeLyrics = lyrics;
         if (enableFurigana && furiganaConvertedLyrics) {
-            return { ...lyrics, lyrics: furiganaConvertedLyrics };
+            activeLyrics = { ...lyrics, lyrics: furiganaConvertedLyrics };
         }
-        return lyrics;
-    }, [enableFurigana, isLyricsDisabled, lyrics, furiganaConvertedLyrics]);
+        if (
+            synced &&
+            activeLyrics &&
+            'lyrics' in activeLyrics &&
+            Array.isArray(activeLyrics.lyrics)
+        ) {
+            return {
+                ...activeLyrics,
+                lyrics: synthesizeWordCuesForSyncedLyrics(activeLyrics.lyrics),
+            };
+        }
+        return activeLyrics;
+    }, [enableFurigana, isLyricsDisabled, lyrics, furiganaConvertedLyrics, synced]);
 
     const currentOffsetMs = useMemo(() => {
         if (!data) return 0;

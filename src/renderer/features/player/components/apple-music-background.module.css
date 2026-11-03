@@ -1,0 +1,238 @@
+@keyframes appleSpinClockwise {
+    0% {
+        transform: rotate(0deg) scale(1);
+    }
+    50% {
+        transform: rotate(180deg) scale(1.18);
+    }
+    100% {
+        transform: rotate(360deg) scale(1);
+    }
+}
+
+@keyframes appleSpinCounter {
+    0% {
+        transform: rotate(360deg) scale(1.15);
+    }
+    50% {
+        transform: rotate(180deg) scale(0.95);
+    }
+    100% {
+        transform: rotate(0deg) scale(1.15);
+    }
+}
+
+@keyframes appleSpinCenter {
+    0% {
+        transform: translate(-50%, -50%) rotate(0deg) scale(1);
+    }
+    50% {
+        transform: translate(-50%, -50%) rotate(180deg) scale(1.22);
+    }
+    100% {
+        transform: translate(-50%, -50%) rotate(360deg) scale(1);
+    }
+}
+
+@keyframes appleSpinCenterCounter {
+    0% {
+        transform: translate(-50%, -50%) rotate(360deg) scale(1.2);
+    }
+    50% {
+        transform: translate(-50%, -50%) rotate(180deg) scale(1);
+    }
+    100% {
+        transform: translate(-50%, -50%) rotate(0deg) scale(1.2);
+    }
+}
+
+@keyframes appleMorphA {
+    0%,
+    100% {
+        border-radius: 42% 58% 62% 38% / 45% 40% 60% 55%;
+    }
+    33% {
+        border-radius: 65% 35% 45% 55% / 35% 55% 45% 65%;
+    }
+    66% {
+        border-radius: 38% 62% 55% 45% / 58% 42% 58% 42%;
+    }
+}
+
+@keyframes appleMorphB {
+    0%,
+    100% {
+        border-radius: 55% 45% 40% 60% / 50% 60% 40% 50%;
+    }
+    50% {
+        border-radius: 40% 60% 65% 35% / 60% 40% 60% 40%;
+    }
+}
+
+@keyframes appleMorphC {
+    0%,
+    100% {
+        border-radius: 60% 40% 55% 45% / 45% 55% 40% 60%;
+    }
+    50% {
+        border-radius: 45% 55% 40% 60% / 55% 45% 60% 40%;
+    }
+}
+
+.container {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background-color: var(--theme-colors-background, #080808);
+}
+
+.artworkLayer {
+    position: absolute;
+    inset: 0;
+    transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+    will-change: opacity;
+}
+
+.blobTopLeft {
+    position: absolute;
+    top: -25vw;
+    left: -25vw;
+    width: 90vw;
+    height: 90vw;
+    min-width: 750px;
+    min-height: 750px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: cover;
+    transform-origin: 65% 60%;
+    opacity: 0.9;
+    filter: blur(65px) saturate(220%) contrast(1.15) brightness(1.1);
+    animation:
+        appleSpinClockwise 18s linear infinite,
+        appleMorphA 12s ease-in-out infinite;
+    will-change: transform, border-radius;
+}
+
+.blobTopRight {
+    position: absolute;
+    top: -20vw;
+    right: -25vw;
+    width: 95vw;
+    height: 95vw;
+    min-width: 800px;
+    min-height: 800px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: cover;
+    transform-origin: 40% 65%;
+    opacity: 0.85;
+    filter: blur(75px) saturate(240%) contrast(1.2) brightness(1.15);
+    animation:
+        appleSpinCounter 24s linear infinite,
+        appleMorphB 14s ease-in-out infinite;
+    will-change: transform, border-radius;
+}
+
+.blobBottomLeft {
+    position: absolute;
+    bottom: -25vw;
+    left: -20vw;
+    width: 100vw;
+    height: 100vw;
+    min-width: 850px;
+    min-height: 850px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: cover;
+    transform-origin: 60% 40%;
+    opacity: 0.85;
+    filter: blur(75px) saturate(230%) brightness(1.1);
+    animation:
+        appleSpinCounter 22s linear infinite,
+        appleMorphC 16s ease-in-out infinite;
+    will-change: transform, border-radius;
+}
+
+.blobBottomRight {
+    position: absolute;
+    bottom: -20vw;
+    right: -20vw;
+    width: 90vw;
+    height: 90vw;
+    min-width: 750px;
+    min-height: 750px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: cover;
+    transform-origin: 45% 45%;
+    opacity: 0.85;
+    filter: blur(70px) saturate(250%) brightness(1.15);
+    animation:
+        appleSpinClockwise 20s linear infinite,
+        appleMorphA 15s ease-in-out infinite;
+    will-change: transform, border-radius;
+}
+
+.blobCenter {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 120vw;
+    height: 120vw;
+    min-width: 950px;
+    min-height: 950px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: cover;
+    transform-origin: 52% 48%;
+    border-radius: 48% 52% 56% 44% / 54% 46% 54% 46%;
+    opacity: 0.8;
+    mix-blend-mode: screen;
+    filter: blur(60px) saturate(210%) brightness(1.2);
+    animation:
+        appleSpinCenter 15s linear infinite,
+        appleMorphB 10s ease-in-out infinite;
+    will-change: transform, border-radius;
+}
+
+.blobCenterCounter {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 105vw;
+    height: 105vw;
+    min-width: 850px;
+    min-height: 850px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: cover;
+    transform-origin: 48% 52%;
+    border-radius: 56% 44% 42% 58% / 46% 54% 46% 54%;
+    opacity: 0.75;
+    mix-blend-mode: lighten;
+    filter: blur(70px) saturate(230%) brightness(1.1);
+    animation:
+        appleSpinCenterCounter 19s linear infinite,
+        appleMorphC 13s ease-in-out infinite;
+    will-change: transform, border-radius;
+}
+
+.vignetteOverlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(
+        circle at 50% 50%,
+        rgba(0, 0, 0, 0) 0%,
+        rgba(0, 0, 0, 0.2) 50%,
+        rgba(0, 0, 0, 0.65) 100%
+    );
+}
+
+.userDimOverlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}

@@ -445,8 +445,8 @@ const useSidebarPlaylistItems = (scope: 'owned' | 'shared') => {
     const sidebarPlaylistSorting = useSidebarPlaylistSorting();
     const filterRegex = useSidebarPlaylistListFilterRegex();
 
-    const playlistsQuery = useQuery(
-        playlistsQueries.list({
+    const playlistsQuery = useQuery({
+        ...playlistsQueries.list({
             query: {
                 sortBy: PlaylistListSort.NAME,
                 sortOrder: SortOrder.ASC,
@@ -454,11 +454,12 @@ const useSidebarPlaylistItems = (scope: 'owned' | 'shared') => {
             },
             serverId: server?.id,
         }),
-    );
+        enabled: Boolean(server?.id),
+    });
 
     const [playlistOrder, setPlaylistOrder] = useLocalStorage<string[]>({
         defaultValue: [],
-        key: getPlaylistOrderKey(server.id, scope),
+        key: getPlaylistOrderKey(server?.id, scope),
     });
 
     const items = useMemo(() => {
@@ -476,9 +477,15 @@ const useSidebarPlaylistItems = (scope: 'owned' | 'shared') => {
         }
 
         const scopedPlaylistItems: Array<Playlist> = [];
+        const isEcho = !server?.id || server?.id === 'echo-music';
 
         for (const playlist of playlistsQuery.data?.items ?? []) {
-            const isOwned = !playlist.owner || playlist.owner === server.username;
+            const isOwned =
+                isEcho ||
+                !playlist.owner ||
+                playlist.owner === server.username ||
+                playlist.owner === 'echo' ||
+                playlist.owner === 'Echo Music';
             if (isOwned === (scope === 'owned')) {
                 // Filter out playlists that match the regex
                 if (regex && regex.test(playlist.name)) {
@@ -504,8 +511,8 @@ const useSidebarPlaylistItems = (scope: 'owned' | 'shared') => {
     }, [
         playlistsQuery.data?.items,
         scope,
-        server.type,
-        server.username,
+        server?.type,
+        server?.username,
         sidebarPlaylistSorting,
         playlistOrder,
         filterRegex,
@@ -612,7 +619,9 @@ export const SidebarPlaylistList = () => {
                             />
                         )}
                         <Text className={styles.name} fw={500}>
-                            {inNavigation ? navigation.currentName : t('page.sidebar.playlists')}
+                            {inNavigation
+                                ? navigation.currentName
+                                : t('page.sidebar.myPlaylists', 'My Playlists')}
                         </Text>
                     </Group>
                     <Group gap="xs" wrap="nowrap">

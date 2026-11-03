@@ -171,12 +171,13 @@ export const AlbumArtistDetailHeader = forwardRef<HTMLDivElement, AlbumArtistDet
                 const albumIds = flatSortedAlbums.map((album) => album.id);
                 if (albumIds.length === 0) return;
 
+                const targetArtistId = albumArtistId || artistId;
                 const filter = (song: Song) => {
-                    if (song.albumArtists.some((artist) => artist.id === albumArtistId)) {
+                    if (song.albumArtists.some((artist) => artist.id === targetArtistId)) {
                         return true;
                     }
 
-                    return song.artists.some((artist) => artist.id === albumArtistId);
+                    return song.artists.some((artist) => artist.id === targetArtistId);
                 };
 
                 addToQueueByFetch(

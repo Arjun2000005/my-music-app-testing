@@ -1,15 +1,23 @@
 .synchronized-lyrics .lyric-line.lyrics-line-active {
     opacity: 1 !important;
+    filter: blur(0px) !important;
+    transform: scale(1.02);
 }
 
 .synchronized-lyrics:has(.lyrics-line-active) .lyric-line:not(.lyrics-line-active) {
-    opacity: var(--lyric-opacity, 0.3);
+    opacity: var(--lyric-opacity, 0.35);
+    filter: blur(1.5px);
+    transform: scale(0.96);
 }
 
 .synchronized-lyrics .lyric-line.lyrics-line-animating {
     opacity: 1 !important;
+    filter: blur(0px) !important;
+    transform: scale(1.02);
 }
 
 .synchronized-lyrics .lyric-line:hover {
-    opacity: 1 !important;
+    opacity: 0.85 !important;
+    filter: blur(0px) !important;
+    transform: scale(0.99);
 }

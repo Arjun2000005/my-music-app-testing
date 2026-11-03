@@ -4,12 +4,12 @@
     gap: var(--mantine-spacing-xs);
     width: 100%;
     height: 100%;
-    max-height: calc(100vh - 90px);
+    max-height: calc(100vh - 134px);
     background: var(--theme-colors-background-alternate);
 }
 
 .container.custom-bar {
-    max-height: calc(100vh - 120px);
+    max-height: calc(100vh - 134px);
 }
 
 .scroll-area {

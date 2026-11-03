@@ -27,6 +27,7 @@ import path, { join } from 'path';
 import semver from 'semver';
 
 import packageJson from '../../package.json';
+import { startBackendServer, stopBackendServer } from './backend/server';
 import { disableMediaKeys, enableMediaKeys } from './features/core/player/media-keys';
 import { shutdownServer } from './features/core/remote';
 import { store } from './features/core/settings';
@@ -373,6 +374,7 @@ let currentShuffleEnabled = false;
 
 app.on('before-quit', () => {
     forceQuit = true;
+    stopBackendServer().catch(() => {});
     log.info('App quitting', { reason: exitFromTray ? 'tray' : 'before-quit' });
 });
 let playbackMenuAccelerators: MenuPlaybackState['accelerators'] = {};
@@ -712,6 +714,7 @@ async function createWindow(first = true): Promise<void> {
 
     ipcMain.on('window-quit', () => {
         log.info('App quitting', { reason: 'window-quit' });
+        stopBackendServer().catch(() => {});
         shutdownServer();
         mainWindow?.close();
         app.exit();
@@ -1128,6 +1131,10 @@ if (!singleInstance) {
 
     app.whenReady()
         .then(() => {
+            startBackendServer().catch((error) => {
+                log.error('Failed to start Echo backend server', error);
+            });
+
             log.info('App ready', {
                 arch: process.arch,
                 electron: process.versions.electron,

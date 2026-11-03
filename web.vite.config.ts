@@ -8,6 +8,11 @@ import { createReactPlugin } from './vite.react-plugin';
 
 export default defineConfig({
     base: './',
+    server: {
+        cors: true,
+        host: '0.0.0.0',
+        port: 3000,
+    },
     build: {
         emptyOutDir: true,
         outDir: path.resolve(__dirname, './out/web'),

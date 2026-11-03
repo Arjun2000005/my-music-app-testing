@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { HashRouter, Route, Routes } from 'react-router';
+import { HashRouter, Navigate, Route, Routes } from 'react-router';
 
 import { ShuffleAllContextModal } from '/@/renderer/features/player/components/shuffle-all-modal';
 import { SettingsContextModal } from '/@/renderer/features/settings/components/settings-modal';
@@ -28,18 +28,8 @@ const PlaylistListRoute = lazy(
     () => import('/@/renderer/features/playlists/routes/playlist-list-route'),
 );
 
-const ActionRequiredRoute = lazy(
-    () => import('/@/renderer/features/action-required/routes/action-required-route'),
-);
-
 const InvalidRoute = lazy(
     () => import('/@/renderer/features/action-required/routes/invalid-route'),
-);
-
-const LoginRoute = lazy(() => import('/@/renderer/features/login/routes/login-route'));
-
-const NoNetworkRoute = lazy(
-    () => import('/@/renderer/features/action-required/routes/no-network-route'),
 );
 
 const HomeRoute = lazy(() => import('/@/renderer/features/home/routes/home-route'));
@@ -229,6 +219,7 @@ export const AppRouter = () => {
                                     <Route element={<ResponsiveLayout />}>
                                         <Route element={<HomeRoute />} index />
                                         <Route element={<HomeRoute />} path={AppRoute.HOME} />
+                                        <Route element={<SearchRoute />} path="/search" />
                                         <Route element={<SearchRoute />} path={AppRoute.SEARCH} />
                                         <Route
                                             element={<FavoritesRoute />}
@@ -342,18 +333,18 @@ export const AppRouter = () => {
                                 </Route>
                             </Route>
                         </Route>
-                        <Route element={<TitlebarOutlet />}>
-                            <Route element={<ResponsiveLayout shell />}>
-                                <Route
-                                    element={<ActionRequiredRoute />}
-                                    path={AppRoute.ACTION_REQUIRED}
-                                />
-                                <Route element={<LoginRoute />} path={AppRoute.LOGIN} />
-                            </Route>
-                            <Route element={<ResponsiveLayout />}>
-                                <Route element={<NoNetworkRoute />} path={AppRoute.NO_NETWORK} />
-                            </Route>
-                        </Route>
+                        <Route
+                            element={<Navigate replace to={AppRoute.HOME} />}
+                            path={AppRoute.ACTION_REQUIRED}
+                        />
+                        <Route
+                            element={<Navigate replace to={AppRoute.HOME} />}
+                            path={AppRoute.LOGIN}
+                        />
+                        <Route
+                            element={<Navigate replace to={AppRoute.HOME} />}
+                            path={AppRoute.NO_NETWORK}
+                        />
                     </Routes>
                 </RouterErrorBoundary>
             </ModalsProvider>

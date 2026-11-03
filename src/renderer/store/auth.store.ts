@@ -5,7 +5,31 @@ import { immer } from 'zustand/middleware/immer';
 import { shallow } from 'zustand/shallow';
 import { createWithEqualityFn } from 'zustand/traditional';
 
-import { ServerListItem, ServerListItemWithCredential } from '/@/shared/types/domain-types';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
+import { ServerListItem, ServerListItemWithCredential, ServerType } from '/@/shared/types/domain-types';
+import { ServerFeature } from '/@/shared/types/features-types';
+
+export const DEFAULT_ECHO_SERVER: ServerListItemWithCredential = {
+    credential: 'local',
+    enableAudiobooks: false,
+    features: {
+        [ServerFeature.LYRICS_SINGLE_STRUCTURED]: [1],
+        [ServerFeature.LYRICS_MULTIPLE_STRUCTURED]: [1],
+    },
+    id: SERVER_ID_ECHO,
+    isAdmin: true,
+    musicFolderId: ['1'],
+    name: 'Echo Music',
+    savePassword: true,
+    type: ServerType.SUBSONIC,
+    url:
+        typeof window !== 'undefined' && window.location?.hostname
+            ? `http://${window.location.hostname}:5000`
+            : 'http://127.0.0.1:5000',
+    userId: 'echo-user',
+    username: 'echo',
+    version: '1.0.0',
+};
 
 export interface AuthSlice extends AuthState {
     actions: {
@@ -45,9 +69,12 @@ export const useAuthStore = createWithEqualityFn<AuthSlice>()(
                         });
                     },
                     getServer: (id) => {
+                        if (!id || id === SERVER_ID_ECHO) {
+                            return get().serverList[SERVER_ID_ECHO] || DEFAULT_ECHO_SERVER;
+                        }
                         const server = get().serverList[id];
                         if (server) return server;
-                        return null;
+                        return get().currentServer || DEFAULT_ECHO_SERVER;
                     },
                     logout: () => {
                         set((state) => {
@@ -104,14 +131,24 @@ export const useAuthStore = createWithEqualityFn<AuthSlice>()(
                         });
                     },
                 },
-                currentServer: null,
+                currentServer: DEFAULT_ECHO_SERVER,
                 deviceId: nanoid(),
-                serverList: {},
+                serverList: {
+                    [SERVER_ID_ECHO]: DEFAULT_ECHO_SERVER,
+                },
             })),
             { name: 'store_authentication' },
         ),
         {
-            merge: (persistedState, currentState) => merge(currentState, persistedState),
+            merge: (persistedState: any, currentState) => {
+                const merged = merge(currentState, persistedState);
+                merged.currentServer = DEFAULT_ECHO_SERVER;
+                merged.serverList = {
+                    ...(merged.serverList || {}),
+                    [SERVER_ID_ECHO]: DEFAULT_ECHO_SERVER,
+                };
+                return merged;
+            },
             name: 'store_authentication',
             version: 2,
         },
@@ -170,11 +207,15 @@ export const useServerList = () => useAuthStore((state) => state.serverList);
 export const useAuthStoreActions = () => useAuthStore((state) => state.actions);
 
 export const getServerById = (id?: string) => {
-    if (!id) {
-        return null;
+    if (!id || id === SERVER_ID_ECHO) {
+        return useAuthStore.getState().actions.getServer(SERVER_ID_ECHO) || DEFAULT_ECHO_SERVER;
     }
 
-    return useAuthStore.getState().actions.getServer(id);
+    return (
+        useAuthStore.getState().actions.getServer(id) ||
+        useAuthStore.getState().currentServer ||
+        DEFAULT_ECHO_SERVER
+    );
 };
 
 export const usePermissions = () => {

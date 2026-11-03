@@ -1,6 +1,6 @@
 .window-bar {
     grid-area: window-bar;
-    height: 30px;
+    height: 44px;
 }
 
 .windows-container {
@@ -12,6 +12,16 @@
     background: var(--theme-colors-background);
     border-bottom: 1px solid alpha(var(--theme-colors-border), 0.5);
     -webkit-app-region: drag;
+}
+
+.center-search-container {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 1 480px;
+    height: 100%;
+    margin: 0 auto;
+    -webkit-app-region: no-drag;
 }
 
 .windows-button-group {
@@ -29,7 +39,7 @@
     justify-content: center;
     -webkit-app-region: no-drag;
     width: 50px;
-    height: 30px;
+    height: 44px;
 
     img {
         width: 35%;
@@ -92,23 +102,21 @@
     position: relative;
     display: flex;
     align-items: center;
-    justify-content: center;
     width: 100%;
     height: 100%;
     background: var(--theme-colors-background);
     border-bottom: 1px solid alpha(var(--theme-colors-border), 0.5);
     -webkit-app-region: drag;
+    padding-left: 80px;
 }
 
 .macos-container .player-status-container {
     display: flex;
-    gap: 0;
+    flex: 1;
+    gap: 0.5rem;
     align-items: center;
-    justify-content: center;
     min-width: 0;
-    max-width: calc(100% - 140px);
     padding: 0 0.5rem;
-    margin: 0 auto;
     overflow: hidden;
 }
 

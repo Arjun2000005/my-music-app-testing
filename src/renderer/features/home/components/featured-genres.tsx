@@ -75,7 +75,7 @@ export const FeaturedGenres = () => {
             },
             serverId: server?.id,
         }),
-        queryKey: [server.id, 'home', 'featured-genres'],
+        queryKey: [server?.id, 'home', 'featured-genres'],
     });
 
     const randomGenres = useMemo(() => {
@@ -113,6 +113,10 @@ export const FeaturedGenres = () => {
             };
         });
     }, [visibleGenres]);
+
+    if (!visibleGenres || visibleGenres.length === 0) {
+        return null;
+    }
 
     return (
         <div className={styles.container} ref={ref}>
