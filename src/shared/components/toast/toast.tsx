@@ -24,7 +24,23 @@ const getTitle = (type: NotificationProps['type']) => {
     return 'Info';
 };
 
-const showToast = ({ message, onClose, type, ...props }: NotificationProps) => {
+const showToast = (rawProps: any) => {
+    const { message, onClose, title, type, ...props } = rawProps || {};
+
+    let safeMessage: any = message;
+    if (safeMessage instanceof Error) {
+        safeMessage = safeMessage.message || String(safeMessage);
+    } else if (typeof safeMessage === 'object' && safeMessage !== null && !('$$typeof' in safeMessage)) {
+        safeMessage = (safeMessage as any).message || JSON.stringify(safeMessage);
+    }
+
+    let safeTitle: any = title || getTitle(type);
+    if (safeTitle instanceof Error) {
+        safeTitle = safeTitle.message || String(safeTitle);
+    } else if (typeof safeTitle === 'object' && safeTitle !== null && !('$$typeof' in safeTitle)) {
+        safeTitle = (safeTitle as any).message || String(safeTitle);
+    }
+
     return notifications.show({
         ...props,
         classNames: {
@@ -40,9 +56,9 @@ const showToast = ({ message, onClose, type, ...props }: NotificationProps) => {
             }),
             title: styles.title,
         },
-        message: message ?? '',
+        message: safeMessage ?? '',
         onClose,
-        title: getTitle(type),
+        title: safeTitle,
         withBorder: true,
         withCloseButton: true,
     });

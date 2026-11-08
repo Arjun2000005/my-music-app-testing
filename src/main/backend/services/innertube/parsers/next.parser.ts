@@ -1,4 +1,4 @@
-import type { NextResult, SongItem } from '../../../types/music.types';
+import type { Album, NextResult, SongItem } from '../../../types/music.types';
 import {
   cleanText,
   extractAlbum,
@@ -19,7 +19,38 @@ export const parsePlaylistPanelVideo = (renderer: any): SongItem | null => {
   const longBylineRuns = renderer.longBylineText?.runs || [];
   const secondaryGroups = splitRunsBySeparator(longBylineRuns);
   const artists = extractArtists(secondaryGroups[0]);
-  const album = extractAlbum(secondaryGroups[1]?.[0]);
+
+  let album: Album | null = null;
+  for (let i = 1; i < secondaryGroups.length; i++) {
+    for (const run of secondaryGroups[i] || []) {
+      const extracted = extractAlbum(run);
+      if (extracted) {
+        album = extracted;
+        break;
+      }
+    }
+    if (album) break;
+  }
+
+  // Also check menu for ALBUM icon if not found in runs
+  if (!album) {
+    const menuItems = renderer.menu?.menuRenderer?.items;
+    const albumMenuItem = menuItems?.find(
+      (m: any) => m.menuNavigationItemRenderer?.icon?.iconType === 'ALBUM'
+    );
+    const albumBrowseId =
+      albumMenuItem?.menuNavigationItemRenderer?.navigationEndpoint?.browseEndpoint?.browseId;
+    if (albumBrowseId) {
+      const albumText = runsToText(albumMenuItem?.menuNavigationItemRenderer?.text?.runs);
+      album = {
+        id: albumBrowseId,
+        name:
+          albumText && albumText.toLowerCase() !== 'go to album'
+            ? cleanText(albumText)
+            : cleanText(title)
+      };
+    }
+  }
 
   const durationText = runsToText(renderer.lengthText?.runs);
   const duration = parseDurationSeconds(durationText);

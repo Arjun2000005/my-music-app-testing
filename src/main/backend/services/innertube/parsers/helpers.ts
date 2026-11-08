@@ -13,42 +13,81 @@ export const runsToText = (runs: any[] | undefined): string => {
 export const upgradeThumbnailUrl = (url: string | null | undefined): string => {
   if (!url || typeof url !== 'string') return '';
   let upgraded = url.trim();
+  if (!upgraded) return '';
+
   if (upgraded.startsWith('//')) {
     upgraded = `https:${upgraded}`;
   }
 
-  // Google User Content & GGPHT (YouTube Music artwork CDN)
-  if (upgraded.includes('googleusercontent.com') || upgraded.includes('ggpht.com')) {
-    // Replace width/height or size constraints with 1200x1200 high quality
-    if (/=w\d+(-h\d+)?(-[a-z0-9-]+)*/i.test(upgraded)) {
-      upgraded = upgraded.replace(/=w\d+(-h\d+)?(-[a-z0-9-]+)*/i, '=w1200-h1200-l90-rj');
-    } else if (/=s\d+(-[a-z0-9-]+)*/i.test(upgraded)) {
-      upgraded = upgraded.replace(/=s\d+(-[a-z0-9-]+)*/i, '=s1200-l90-rj');
-    } else if (!upgraded.includes('=')) {
-      upgraded = `${upgraded}=w1200-h1200-l90-rj`;
+  // Preserve any URL query parameters (e.g. ?sqp=... or &rs=...)
+  const queryIndex = upgraded.indexOf('?');
+  const queryParams = queryIndex !== -1 ? upgraded.slice(queryIndex) : '';
+  const pathWithoutQuery = queryIndex !== -1 ? upgraded.slice(0, queryIndex) : upgraded;
+
+  // Google User Content CDN (YouTube Music album artwork & track covers)
+  if (pathWithoutQuery.includes('googleusercontent.com')) {
+    // If the URL already has signed HMAC parameters (sqp/rs), changing dimensions invalidates
+    // the cryptographic signature and returns 403 Forbidden. Keep signed URLs intact!
+    if (queryParams.includes('sqp=') || queryParams.includes('rs=')) {
+      return upgraded;
     }
-  } else if (upgraded.includes('ytimg.com')) {
-    // If it's a low-res YouTube thumbnail (mqdefault or default), upgrade to hqdefault
-    if (upgraded.includes('/mqdefault.jpg') || upgraded.includes('/default.jpg')) {
-      upgraded = upgraded.replace(/\/(mqdefault|default)\.jpg/, '/hqdefault.jpg');
+
+    const isAvatarOrChannel =
+      pathWithoutQuery.includes('/a/') ||
+      pathWithoutQuery.includes('/a-/') ||
+      pathWithoutQuery.includes('/ytc/');
+    const baseUrl = pathWithoutQuery.split('=')[0];
+
+    const sizeParam = isAvatarOrChannel ? '=s544-c-k-no' : '=w544-h544-l90-rj';
+    return `${baseUrl}${sizeParam}${queryParams}`;
+  }
+
+  // GGPHT (YouTube avatars, artist pictures & playlist covers)
+  if (pathWithoutQuery.includes('ggpht.com')) {
+    if (queryParams.includes('sqp=') || queryParams.includes('rs=')) {
+      return upgraded;
     }
+    const baseUrl = pathWithoutQuery.split('=')[0];
+    return `${baseUrl}=s544-c-k-no${queryParams}`;
+  }
+
+  // YouTube video thumbnails (ytimg.com)
+  if (pathWithoutQuery.includes('ytimg.com')) {
+    // Map any variant (default, mqdefault, sddefault, maxresdefault) in .jpg or .webp to hqdefault.jpg
+    // because hqdefault.jpg is guaranteed to exist for 100% of YouTube videos without 404s
+    const cleaned = pathWithoutQuery.replace(
+      /\/(default|mqdefault|sddefault|maxresdefault|hqdefault)\.(jpg|webp)/i,
+      '/hqdefault.jpg'
+    );
+    return `${cleaned}${queryParams}`;
   }
 
   return upgraded;
 };
 
 export const extractThumbnail = (item: any): string => {
+  if (typeof item === 'string') {
+    return upgradeThumbnailUrl(item);
+  }
+
   const thumbnails =
     item?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
     item?.thumbnail?.thumbnails ||
     item?.thumbnails ||
-    item?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails;
+    item?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails ||
+    item?.musicAnimatedThumbnailRenderer?.backupRenderer?.thumbnail?.thumbnails ||
+    item?.musicResponsiveListItemRenderer?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails;
 
   if (Array.isArray(thumbnails) && thumbnails.length > 0) {
     // Pick the largest/last thumbnail
     const thumb = thumbnails[thumbnails.length - 1];
     return upgradeThumbnailUrl(thumb?.url || '');
   }
+
+  if (typeof item?.url === 'string') {
+    return upgradeThumbnailUrl(item.url);
+  }
+
   return '';
 };
 
@@ -100,6 +139,8 @@ export const extractArtists = (runs: any[] | undefined): Artist[] => {
   for (const run of runs) {
     const text = cleanText(run?.text);
     if (!text || text === '&' || text === ',' || text === '/') continue;
+    if (parseDurationSeconds(text) !== null) continue;
+    if (/^\d+(\.\d+)?[kmb]?\s*(views|plays)$/i.test(text)) continue;
 
     const browseId = run?.navigationEndpoint?.browseEndpoint?.browseId;
     artists.push({
@@ -114,8 +155,21 @@ export const extractArtists = (runs: any[] | undefined): Artist[] => {
 export const extractAlbum = (run: any): Album | null => {
   if (!run) return null;
   const name = cleanText(run?.text);
-  const id = run?.navigationEndpoint?.browseEndpoint?.browseId;
+  const browseEndpoint = run?.navigationEndpoint?.browseEndpoint;
+  const id = browseEndpoint?.browseId;
   if (!name || !id) return null;
+
+  const pageType =
+    browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType;
+  const isAlbum =
+    id.startsWith('MPREb_') ||
+    id.startsWith('OLAK5uy_') ||
+    pageType === 'MUSIC_PAGE_TYPE_ALBUM' ||
+    pageType === 'MUSIC_PAGE_TYPE_AUDIOBOOK';
+
+  if (!isAlbum && id.startsWith('UC')) {
+    return null;
+  }
 
   return { name, id };
 };

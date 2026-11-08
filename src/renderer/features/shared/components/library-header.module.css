@@ -51,16 +51,16 @@
     }
 
     @container (min-width: $mantine-breakpoint-lg) {
-        grid-template-columns: 250px minmax(0, 1fr);
+        grid-template-columns: 270px minmax(0, 1fr);
 
         .image {
-            width: 250px !important;
-            height: 250px;
+            width: 270px !important;
+            height: 270px;
         }
 
         :global(.item-image-placeholder) {
-            width: 250px !important;
-            height: 250px;
+            width: 270px !important;
+            height: 270px;
         }
     }
 
@@ -118,7 +118,7 @@
     grid-area: image;
     align-items: center;
     justify-content: center;
-    filter: drop-shadow(0 0 8px rgb(0 0 0 / 50%));
+    filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.45));
 
     @container (min-width: $mantine-breakpoint-sm) {
         align-items: flex-end;
@@ -205,5 +205,77 @@
         display: flex;
         flex-direction: row;
         justify-content: space-between;
+    }
+}
+
+.theme-action-btn {
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px !important;
+    min-height: 38px !important;
+    max-width: 38px !important;
+    max-height: 38px !important;
+    border-radius: 50% !important;
+    background-color: var(--theme-colors-surface) !important;
+    color: var(--theme-colors-foreground) !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease !important;
+    cursor: pointer !important;
+
+    svg {
+        width: 18px !important;
+        height: 18px !important;
+        color: var(--theme-colors-foreground) !important;
+    }
+
+    &:hover {
+        background-color: rgba(255, 255, 255, 0.1) !important;
+        transform: scale(1.05);
+    }
+
+    &:active {
+        transform: scale(0.95);
+    }
+}
+
+.theme-action-btn.favorited {
+    svg {
+        color: var(--theme-colors-primary, #fc3c44) !important;
+        fill: var(--theme-colors-primary, #fc3c44) !important;
+    }
+}
+
+.theme-play-btn {
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 38px !important;
+    border-radius: var(--theme-radius-xl, 19px) !important;
+    background-color: var(--theme-colors-surface) !important;
+    color: var(--theme-colors-foreground) !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    padding: 0 1.25rem !important;
+    font-weight: 600 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease !important;
+    cursor: pointer !important;
+
+    svg {
+        width: 18px !important;
+        height: 18px !important;
+        color: var(--theme-colors-foreground) !important;
+    }
+
+    &:hover {
+        background-color: rgba(255, 255, 255, 0.1) !important;
+        transform: scale(1.03);
+    }
+
+    &:active {
+        transform: scale(0.97);
     }
 }

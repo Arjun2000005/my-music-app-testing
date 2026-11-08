@@ -52,6 +52,7 @@ export const ImageColumn = ({
                 id={song.imageId}
                 itemType={LibraryItem.SONG}
                 serverId={song._serverId}
+                src={song.imageUrl}
                 thumbHash={song.thumbHash}
                 type="table"
             />

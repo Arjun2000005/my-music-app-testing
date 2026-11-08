@@ -298,3 +298,103 @@ export const formatStructuredLyricLabel = (lyric: StructuredLyric): string => {
     const kind = getStructuredKind(lyric);
     return kind === 'main' ? lyric.lang : `${lyric.lang} (${kind})`;
 };
+
+const lrcTimeExp = /\[(\d{2,}):(\d{2})(?:\.(\d{2,3}))?]([^\n]+)(\n|$)/g;
+const lrcWordExp = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>([^<]*)/g;
+const lrcAlternateTimeExp = /\[(\d*),(\d*)]([^\n]+)(\n|$)/g;
+
+export const parseLrcToSynchronizedLyrics = (lyrics: string): SynchronizedLyrics | string => {
+    const synchronizedLines = lyrics.matchAll(lrcTimeExp);
+    const formattedLyrics: SynchronizedLyrics = [];
+
+    for (const line of synchronizedLines) {
+        const [, minute, sec, ms, text] = line;
+        const minutes = parseInt(minute, 10);
+        const seconds = parseInt(sec, 10);
+        let milis = 0;
+        if (ms) {
+            milis =
+                ms.length === 3
+                    ? parseInt(ms, 10)
+                    : parseInt(ms, 10) * 10;
+        }
+
+        const timeInMilis = (minutes * 60 + seconds) * 1000 + milis;
+        let lineText = text.trim();
+        let cueLines: SyncedCueLine[] | undefined;
+
+        if (/<(\d{1,3}):(\d{1,2})/.test(lineText)) {
+            const pieces: { text: string; timeMs: number }[] = [];
+            const leading = lineText.split('<')[0];
+            if (leading?.trim()) {
+                pieces.push({ text: leading, timeMs: timeInMilis });
+            }
+
+            lrcWordExp.lastIndex = 0;
+            let wm: RegExpExecArray | null;
+            while ((wm = lrcWordExp.exec(lineText)) !== null) {
+                const wMin = parseInt(wm[1], 10);
+                const wSec = parseInt(wm[2], 10);
+                let wMs = 0;
+                if (wm[3]) {
+                    wMs =
+                        wm[3].length === 1
+                            ? parseInt(wm[3], 10) * 100
+                            : wm[3].length === 2
+                              ? parseInt(wm[3], 10) * 10
+                              : parseInt(wm[3].slice(0, 3), 10);
+                }
+                pieces.push({
+                    text: wm[4] || '',
+                    timeMs: wMin * 60000 + wSec * 1000 + wMs,
+                });
+            }
+
+            const words: SyncedWordCue[] = [];
+            if (pieces.length > 0) {
+                pieces.forEach((piece, idx) => {
+                    if (!piece.text.trim()) return;
+                    const next = pieces[idx + 1];
+                    words.push({
+                        endMs: next ? next.timeMs : piece.timeMs + 400,
+                        startMs: piece.timeMs,
+                        text: piece.text,
+                    });
+                });
+            }
+
+            if (words.length > 0) {
+                lineText = words.map((w) => w.text).join('').trim();
+                cueLines = [
+                    {
+                        endMs: words[words.length - 1].endMs,
+                        index: formattedLyrics.length,
+                        startMs: timeInMilis,
+                        value: lineText,
+                        words,
+                    },
+                ];
+            } else {
+                lineText = lineText.replace(/<[^>]+>/g, '').trim();
+            }
+        }
+
+        formattedLyrics.push({ cueLines, startMs: timeInMilis, text: lineText });
+    }
+
+    if (formattedLyrics.length > 0) return formattedLyrics;
+
+    const alternateSynchronizedLines = lyrics.matchAll(lrcAlternateTimeExp);
+    for (const line of alternateSynchronizedLines) {
+        const [, timeInMilis, , text] = line;
+        const cleanText = text
+            .replaceAll(/\(\d+,\d+\)/g, '')
+            .replaceAll(/\s,/g, ',')
+            .replaceAll(/\s\./g, '.');
+        formattedLyrics.push({ startMs: Number(timeInMilis), text: cleanText });
+    }
+
+    if (formattedLyrics.length > 0) return formattedLyrics;
+
+    return lyrics;
+};

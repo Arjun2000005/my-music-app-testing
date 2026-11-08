@@ -45,7 +45,10 @@ export const useRemote = () => {
             )
             .catch((error) => {
                 logger.error('Failed to enable remote', { error });
-                toast.warn({ message: error, title: 'Failed to enable remote' });
+                toast.warn({
+                    message: (error as Error)?.message || String(error),
+                    title: 'Failed to enable remote',
+                });
             });
         // We only want to fire this once
         // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -49,6 +49,9 @@ const createConfig = (isDevelopment: boolean): UserConfig => ({
         },
     },
     renderer: {
+        server: {
+            port: 5174,
+        },
         build: {
             cssMinify: 'esbuild',
             minify: 'esbuild',

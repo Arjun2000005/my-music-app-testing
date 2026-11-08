@@ -1,3 +1,4 @@
+
 import path from 'path';
 import { defineConfig, normalizePath } from 'vite';
 import { ViteEjsPlugin } from 'vite-plugin-ejs';
@@ -8,11 +9,21 @@ import { createReactPlugin } from './vite.react-plugin';
 
 export default defineConfig({
     base: './',
+
     server: {
         cors: true,
         host: '0.0.0.0',
-        port: 3000,
+        port: 5174,
     },
+
+    preview: {
+        host: '0.0.0.0',
+        port: 4173,
+        allowedHosts: [
+            '1793-103-183-240-250.ngrok-free.app',
+        ],
+    },
+
     build: {
         emptyOutDir: true,
         outDir: path.resolve(__dirname, './out/web'),
@@ -54,12 +65,14 @@ export default defineConfig({
         },
         sourcemap: true,
     },
+
     css: {
         modules: {
             generateScopedName: 'fs-[name]-[local]',
             localsConvention: 'camelCase',
         },
     },
+
     optimizeDeps: {
         exclude: [
             '@atlaskit/pragmatic-drag-and-drop',
@@ -69,6 +82,7 @@ export default defineConfig({
             'idb-keyval',
         ],
     },
+
     plugins: [
         createReactPlugin(),
         kuromojiDictionaryPlugin(),
@@ -142,11 +156,12 @@ export default defineConfig({
                 cleanupOutdatedCaches: true,
                 clientsClaim: true,
                 globIgnores: ['**/kuromoji/**'],
-                maximumFileSizeToCacheInBytes: 1000000 * 10, // 10 MB
+                maximumFileSizeToCacheInBytes: 1000000 * 10,
                 skipWaiting: true,
             },
         }),
     ],
+
     resolve: {
         alias: {
             '/@/i18n': path.resolve(__dirname, './src/i18n'),
@@ -160,5 +175,6 @@ export default defineConfig({
             path: path.resolve(__dirname, './src/renderer/shims/path.ts'),
         },
     },
+
     root: path.resolve(__dirname, './src/renderer'),
 });

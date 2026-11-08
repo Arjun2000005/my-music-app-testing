@@ -27,6 +27,8 @@ interface WebPlayerEngineProps {
     onEndedPlayer1: () => void;
     onEndedPlayer2: () => void;
     onErrorPause: () => void;
+    onDurationPlayer1?: (duration: number) => void;
+    onDurationPlayer2?: (duration: number) => void;
     onProgressPlayer1: (e: PlayerOnProgressProps) => void;
     onProgressPlayer2: (e: PlayerOnProgressProps) => void;
     onStartedPlayer1: (player: ReactPlayer) => void;
@@ -67,6 +69,8 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
         onEndedPlayer1,
         onEndedPlayer2,
         onErrorPause,
+        onDurationPlayer1,
+        onDurationPlayer2,
         onProgressPlayer1,
         onProgressPlayer2,
         onStartedPlayer1,
@@ -333,6 +337,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 id="web-player-1"
                 loop={loopPlayer1}
                 muted={isMuted}
+                onDuration={onDurationPlayer1}
                 onEnded={src1 && !loopPlayer1 ? () => onEndedPlayer1() : undefined}
                 onError={handleOnError(
                     player1Ref,
@@ -344,7 +349,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 onReady={handleOnReadyPlayer1}
                 playbackRate={speed || 1}
                 playing={playerNum === 1 && playerStatus === PlayerStatus.PLAYING}
-                progressInterval={isTransitioning ? 10 : 250}
+                progressInterval={isTransitioning ? 10 : 100}
                 ref={player1Ref}
                 url={src1 || EMPTY_SOURCE}
                 volume={volume1}
@@ -359,6 +364,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 id="web-player-2"
                 loop={loopPlayer2}
                 muted={isMuted}
+                onDuration={onDurationPlayer2}
                 onEnded={src2 && !loopPlayer2 ? () => onEndedPlayer2() : undefined}
                 onError={handleOnError(
                     player2Ref,
@@ -370,7 +376,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 onReady={handleOnReadyPlayer2}
                 playbackRate={speed || 1}
                 playing={playerNum === 2 && playerStatus === PlayerStatus.PLAYING}
-                progressInterval={isTransitioning ? 10 : 250}
+                progressInterval={isTransitioning ? 10 : 100}
                 ref={player2Ref}
                 url={src2 || EMPTY_SOURCE}
                 volume={volume2}

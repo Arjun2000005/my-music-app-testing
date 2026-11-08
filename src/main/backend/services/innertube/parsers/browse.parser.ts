@@ -2,6 +2,7 @@ import type {
   AlbumItem,
   AlbumPageResult,
   ArtistItem,
+  ArtistItemsPageResult,
   ArtistPageResult,
   ChartsPageResult,
   ChartSection,
@@ -62,7 +63,7 @@ export const parseMusicTwoRowItem = (renderer: any): YTItem | null => {
       title: cleanText(title),
       artists,
       album,
-      thumbnail,
+      thumbnail: thumbnail || `https://i.ytimg.com/vi/${watchEndpoint.videoId}/hqdefault.jpg`,
       explicit,
       shareLink: `https://music.youtube.com/watch?v=${watchEndpoint.videoId}`
     };
@@ -72,21 +73,40 @@ export const parseMusicTwoRowItem = (renderer: any): YTItem | null => {
   // If Album
   if (
     browseEndpoint?.browseId &&
-    (browseEndpoint.browseId.startsWith('MPREb_') || pageType === 'MUSIC_PAGE_TYPE_ALBUM')
+    (browseEndpoint.browseId.startsWith('MPREb_') ||
+      browseEndpoint.browseId.startsWith('OLAK5uy_') ||
+      pageType === 'MUSIC_PAGE_TYPE_ALBUM' ||
+      (!browseEndpoint.browseId.startsWith('UC') &&
+        !browseEndpoint.browseId.startsWith('VL') &&
+        !watchEndpoint?.videoId))
   ) {
     const browseId = browseEndpoint.browseId;
-    const artists = extractArtists(secondaryGroups[0]);
-    const yearText = secondaryGroups[1]?.[0]?.text;
-    const year = yearText ? parseInt(yearText, 10) || null : null;
+    let groupOffset = 0;
+    const firstGroupText = secondaryGroups[0]?.[0]?.text?.toLowerCase()?.trim();
+    if (firstGroupText === 'album' || firstGroupText === 'single' || firstGroupText === 'ep') {
+      groupOffset = 1;
+    }
+
+    const artists = extractArtists(secondaryGroups[groupOffset]);
+    let year: number | null = null;
+    for (let i = subtitleRuns.length - 1; i >= 0; i--) {
+      const t = subtitleRuns[i]?.text?.trim();
+      if (t && /^\d{4}$/.test(t)) {
+        year = parseInt(t, 10);
+        break;
+      }
+    }
+
+    const playlistId =
+      renderer.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content
+        ?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchPlaylistEndpoint
+        ?.playlistId || browseId;
 
     const album: AlbumItem = {
       type: 'album',
       id: browseId,
       browseId,
-      playlistId:
-        renderer.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content
-          ?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchPlaylistEndpoint
-          ?.playlistId || '',
+      playlistId,
       title: cleanText(title),
       artists,
       year,
@@ -277,9 +297,93 @@ export const parseChartsPage = (data: any): ChartsPageResult => {
   return { sections };
 };
 
+export const parseAlbumSongsFromPlaylist = (data: any, albumItem: AlbumItem): SongItem[] => {
+  const contents =
+    data?.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer?.contents?.[0]?.musicPlaylistShelfRenderer?.contents ||
+    data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicPlaylistShelfRenderer?.contents ||
+    data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicPlaylistShelfRenderer?.contents ||
+    data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicShelfRenderer?.contents ||
+    [];
+
+  const songs: SongItem[] = [];
+  for (const item of contents) {
+    const renderer = item.musicResponsiveListItemRenderer;
+    if (!renderer) continue;
+    const parsed = parseMusicResponsiveListItem(renderer) as SongItem | null;
+    if (parsed && 'id' in parsed && parsed.id) {
+      if (!parsed.artists || parsed.artists.length === 0) {
+        parsed.artists = albumItem.artists || [];
+      }
+      if (!parsed.album) {
+        parsed.album = { id: albumItem.id, name: albumItem.title };
+      }
+      if (albumItem.thumbnail) {
+        parsed.thumbnail = albumItem.thumbnail;
+      } else if (!parsed.thumbnail && parsed.id) {
+        parsed.thumbnail = `https://i.ytimg.com/vi/${parsed.id}/hqdefault.jpg`;
+      }
+      parsed.isVideoSong = false;
+      songs.push(parsed);
+    }
+  }
+  return songs;
+};
+
+export const parseCarouselAlbumItem = (renderer: any): AlbumItem | null => {
+  if (!renderer) return null;
+  const browseEndpoint =
+    renderer.navigationEndpoint?.browseEndpoint ||
+    renderer.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint;
+  const browseId = browseEndpoint?.browseId;
+  const title = runsToText(renderer.title?.runs);
+  if (!title || !browseId) return null;
+
+  const thumbnail =
+    extractThumbnail(renderer.thumbnailRenderer) ||
+    extractThumbnail(renderer.thumbnail);
+
+  const playlistId =
+    renderer.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content
+      ?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchPlaylistEndpoint
+      ?.playlistId ||
+    renderer.navigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
+    browseId;
+
+  const subtitleRuns = renderer.subtitle?.runs || [];
+  const secondaryGroups = splitRunsBySeparator(subtitleRuns);
+  let artists = extractArtists(secondaryGroups[secondaryGroups.length > 1 ? 1 : 0]);
+  if (!artists || artists.length === 0) {
+    artists = extractArtists(subtitleRuns);
+  }
+
+  let year: number | null = null;
+  for (let i = subtitleRuns.length - 1; i >= 0; i--) {
+    const t = subtitleRuns[i]?.text?.trim();
+    if (t && /^\d{4}$/.test(t)) {
+      year = parseInt(t, 10);
+      break;
+    }
+  }
+
+  return {
+    type: 'album',
+    id: browseId,
+    browseId,
+    playlistId,
+    title: cleanText(title),
+    artists,
+    year,
+    thumbnail: thumbnail || null,
+    explicit: isExplicit(renderer.subtitleBadges),
+    shareLink: `https://music.youtube.com/browse/${browseId}`
+  };
+};
+
 export const parseAlbumPage = (data: any): AlbumPageResult => {
   const header =
     data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer
+      ?.content?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer ||
+    data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer
       ?.content?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer ||
     data?.header?.musicDetailHeaderRenderer ||
     data?.header?.musicResponsiveHeaderRenderer;
@@ -289,38 +393,71 @@ export const parseAlbumPage = (data: any): AlbumPageResult => {
     extractThumbnail(header?.thumbnail) ||
     extractThumbnail(header?.thumbnailRenderer);
 
-  const subtitleRuns = header?.subtitle?.runs || header?.straplineTextOne?.runs || [];
-  const secondaryGroups = splitRunsBySeparator(subtitleRuns);
-  const artists = extractArtists(secondaryGroups[0]);
+  // Extract artist: prioritize straplineTextOne runs which contain the real artist
+  let artists = extractArtists(header?.straplineTextOne?.runs);
+  const subtitleRuns = header?.subtitle?.runs || [];
 
-  const yearText = subtitleRuns[subtitleRuns.length - 1]?.text;
-  const year = yearText ? parseInt(yearText, 10) || null : null;
+  if (!artists || artists.length === 0) {
+    const secondaryGroups = splitRunsBySeparator(subtitleRuns);
+    for (const group of secondaryGroups) {
+      const firstText = group[0]?.text?.toLowerCase()?.trim();
+      if (firstText === 'album' || firstText === 'single' || firstText === 'ep' || /^\d{4}$/.test(firstText)) {
+        continue;
+      }
+      const extracted = extractArtists(group);
+      if (extracted.length > 0) {
+        artists = extracted;
+        break;
+      }
+    }
+  }
+
+  // Extract year: find run that matches 4 digits
+  let year: number | null = null;
+  for (let i = subtitleRuns.length - 1; i >= 0; i--) {
+    const t = subtitleRuns[i]?.text?.trim();
+    if (t && /^\d{4}$/.test(t)) {
+      year = parseInt(t, 10);
+      break;
+    }
+  }
 
   const browseId =
     data?.microformat?.microformatDataRenderer?.urlCanonical?.substring(
       data?.microformat?.microformatDataRenderer?.urlCanonical?.lastIndexOf('=') + 1
     ) || '';
 
+  const canonicalPlaylistId =
+    data?.microformat?.microformatDataRenderer?.urlCanonical?.substring(
+      data?.microformat?.microformatDataRenderer?.urlCanonical?.lastIndexOf('=') + 1
+    ) ||
+    header?.buttons?.find((b: any) => b.musicPlayButtonRenderer)?.musicPlayButtonRenderer
+      ?.playNavigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
+    header?.menu?.menuRenderer?.topLevelButtons?.find((b: any) => b.buttonRenderer?.navigationEndpoint?.watchPlaylistEndpoint)
+      ?.buttonRenderer?.navigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
+    browseId;
+
   const albumItem: AlbumItem = {
     type: 'album',
-    id: browseId,
-    browseId,
-    playlistId: browseId,
+    id: browseId || canonicalPlaylistId,
+    browseId: browseId || canonicalPlaylistId,
+    playlistId: canonicalPlaylistId,
     title: cleanText(title) || 'Album',
     artists,
     year,
     thumbnail,
     explicit: false,
-    shareLink: `https://music.youtube.com/browse/${browseId}`
+    shareLink: `https://music.youtube.com/browse/${browseId || canonicalPlaylistId}`
   };
 
-  const secondaryContents =
-    data?.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer?.contents || [];
+  // Support both primary tabs AND secondaryContents (Echo Music AlbumPage.kt pattern)
   const singleContents =
     data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
   const tabContents =
     data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
-  const allContents = [...secondaryContents, ...singleContents, ...tabContents];
+  const secondaryContents =
+    data?.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer?.contents || [];
+  const allContents = [...singleContents, ...tabContents, ...secondaryContents];
 
   const songs: SongItem[] = [];
   for (const c of allContents) {
@@ -340,20 +477,144 @@ export const parseAlbumPage = (data: any): AlbumPageResult => {
           if (albumItem.thumbnail) {
             parsed.thumbnail = albumItem.thumbnail;
           }
+          parsed.isVideoSong = false;
           songs.push(parsed);
         }
       }
     }
   }
 
-  const description = runsToText(header?.description?.runs);
+  // Extract otherVersions and releasesForYou (Echo Music YouTube.kt pattern)
+  let otherVersions: AlbumItem[] = [];
+  let releasesForYou: AlbumItem[] = [];
+
+  // Helper to recursively collect all musicCarouselShelfRenderer
+  const allCarousels: any[] = [];
+  const collectCarousels = (node: any) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.musicCarouselShelfRenderer) {
+      allCarousels.push(node.musicCarouselShelfRenderer);
+    }
+    for (const key of Object.keys(node)) {
+      if (key !== 'musicCarouselShelfRenderer' && typeof node[key] === 'object') {
+        collectCarousels(node[key]);
+      }
+    }
+  };
+  collectCarousels(data?.contents);
+
+  for (const carousel of allCarousels) {
+    const headerRuns =
+      carousel.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs || [];
+    const headerTitle = runsToText(headerRuns)?.toLowerCase() || '';
+
+    const isVersions = headerTitle.includes('version');
+    const isReleases =
+      headerTitle.includes('release') ||
+      headerTitle.includes('more from') ||
+      headerTitle.includes('for you') ||
+      headerTitle.includes('similar') ||
+      headerTitle.includes('albums') ||
+      headerTitle.includes('you might like');
+
+    if (!isVersions && !isReleases) continue;
+
+    const parsedItems: AlbumItem[] = [];
+    for (const item of carousel.contents || []) {
+      const twoRow = item.musicTwoRowItemRenderer;
+      if (twoRow) {
+        const parsedAlbum = parseCarouselAlbumItem(twoRow);
+        if (parsedAlbum) {
+          if (!parsedAlbum.artists || parsedAlbum.artists.length === 0) {
+            parsedAlbum.artists = albumItem.artists || [];
+          }
+          parsedItems.push(parsedAlbum);
+          continue;
+        }
+      }
+      const responsive = item.musicResponsiveListItemRenderer;
+      if (responsive) {
+        const parsedResp = parseMusicResponsiveListItem(responsive) as any;
+        if (parsedResp && parsedResp.id) {
+          parsedItems.push({
+            type: 'album',
+            id: parsedResp.id,
+            browseId: parsedResp.browseId || parsedResp.id,
+            playlistId: parsedResp.playlistId || '',
+            title: parsedResp.title || 'Album',
+            artists:
+              parsedResp.artists && parsedResp.artists.length > 0
+                ? parsedResp.artists
+                : albumItem.artists || [],
+            year: parsedResp.year ?? null,
+            thumbnail: parsedResp.thumbnail || albumItem.thumbnail,
+            explicit: parsedResp.explicit || false,
+            shareLink: parsedResp.shareLink || `https://music.youtube.com/browse/${parsedResp.id}`
+          });
+        }
+      }
+    }
+
+    if (parsedItems.length > 0) {
+      if (isVersions && otherVersions.length === 0) {
+        otherVersions = parsedItems.filter(
+          (item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx
+        );
+      } else if (isReleases && releasesForYou.length === 0) {
+        releasesForYou = parsedItems.filter(
+          (item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx
+        );
+      }
+    }
+  }
+
+  let description = runsToText(header?.description?.runs);
+  if (!description) {
+    for (const c of allContents) {
+      if (c.musicDescriptionShelfRenderer?.description?.runs) {
+        description = runsToText(c.musicDescriptionShelfRenderer.description.runs);
+        break;
+      }
+    }
+  }
 
   return {
     album: albumItem,
     songs,
+    otherVersions,
+    releasesForYou,
     description: description || null
   };
 };
+
+export function classifyArtistSection(title: string): 'top_songs' | 'albums' | 'singles' | 'videos' | 'live' | 'featured' | 'playlists' | 'similar' | 'other' {
+  const t = title.toLowerCase().trim();
+  if (t.includes('song') || t.includes('track') || t === 'songs') {
+    return 'top_songs';
+  }
+  if (t === 'albums' || t.startsWith('album')) {
+    return 'albums';
+  }
+  if (t.includes('single') || t.includes('ep')) {
+    return 'singles';
+  }
+  if (t.includes('video')) {
+    return 'videos';
+  }
+  if (t.includes('live') || t.includes('performance') || t.includes('concert')) {
+    return 'live';
+  }
+  if (t.includes('featured') || t.includes('appears on') || t.includes('collaborat')) {
+    return 'featured';
+  }
+  if (t.includes('playlist') || t.startsWith('by ') || t.startsWith('from ') || t.includes('playlist by')) {
+    return 'playlists';
+  }
+  if (t.includes('fan') || t.includes('similar') || t.includes('like') || t.includes('related')) {
+    return 'similar';
+  }
+  return 'other';
+}
 
 export const parseArtistPage = (data: any, fallbackId: string = ''): ArtistPageResult => {
   const header =
@@ -369,6 +630,11 @@ export const parseArtistPage = (data: any, fallbackId: string = ''): ArtistPageR
   const subscriberCountText =
     header?.subscriptionButton?.subscribeButtonRenderer?.subscriberCountText?.runs?.[0]?.text ||
     runsToText(header?.subscriptionButton?.subscribeButtonRenderer?.subscriberCountText?.runs) ||
+    null;
+
+  const monthlyListenerCount =
+    runsToText(header?.straplineTextOne?.runs) ||
+    header?.straplineTextOne?.runs?.[0]?.text ||
     null;
 
   const browseId =
@@ -399,24 +665,65 @@ export const parseArtistPage = (data: any, fallbackId: string = ''): ArtistPageR
   for (const c of sectionContents) {
     if (c.musicShelfRenderer) {
       const shelfTitle = runsToText(c.musicShelfRenderer.title?.runs) || 'Songs';
+      const sectionType = classifyArtistSection(shelfTitle);
+      const moreEndpoint =
+        c.musicShelfRenderer.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint ||
+        c.musicShelfRenderer.bottomEndpoint?.browseEndpoint;
+
       const items: YTItem[] = [];
       for (const item of c.musicShelfRenderer.contents || []) {
         const parsed = parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
-        if (parsed) items.push(parsed);
+        if (parsed) {
+          if ('id' in parsed && parsed.id && !parsed.thumbnail) {
+            parsed.thumbnail = `https://i.ytimg.com/vi/${parsed.id}/hqdefault.jpg`;
+          }
+          items.push(parsed);
+        }
       }
-      if (items.length > 0) sections.push({ title: shelfTitle, items });
+      if (items.length > 0) {
+        sections.push({
+          title: shelfTitle,
+          type: sectionType,
+          items,
+          moreBrowseId: moreEndpoint?.browseId || null,
+          moreParams: moreEndpoint?.params || null
+        });
+      }
     } else if (c.musicCarouselShelfRenderer) {
-      const shelfTitle =
-        runsToText(c.musicCarouselShelfRenderer.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs) ||
-        'Albums & Releases';
+      const headerRenderer = c.musicCarouselShelfRenderer.header?.musicCarouselShelfBasicHeaderRenderer;
+      const shelfTitle = runsToText(headerRenderer?.title?.runs) || 'Albums & Releases';
+      const sectionType = classifyArtistSection(shelfTitle);
+      const moreBtn = headerRenderer?.moreContentButton;
+      const moreEndpoint =
+        moreBtn?.buttonRenderer?.navigationEndpoint?.browseEndpoint ||
+        headerRenderer?.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint;
+
       const items: YTItem[] = [];
       for (const item of c.musicCarouselShelfRenderer.contents || []) {
         const parsed =
           parseMusicTwoRowItem(item.musicTwoRowItemRenderer) ||
           parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
-        if (parsed) items.push(parsed);
+        if (parsed) {
+          if (sectionType === 'singles' && parsed.type === 'album') {
+            (parsed as AlbumItem).releaseType = 'single';
+          } else if (sectionType === 'albums' && parsed.type === 'album') {
+            (parsed as AlbumItem).releaseType = 'album';
+          }
+          if ('id' in parsed && parsed.id && !parsed.thumbnail) {
+            parsed.thumbnail = `https://i.ytimg.com/vi/${parsed.id}/hqdefault.jpg`;
+          }
+          items.push(parsed);
+        }
       }
-      if (items.length > 0) sections.push({ title: shelfTitle, items });
+      if (items.length > 0) {
+        sections.push({
+          title: shelfTitle,
+          type: sectionType,
+          items,
+          moreBrowseId: moreEndpoint?.browseId || null,
+          moreParams: moreEndpoint?.params || null
+        });
+      }
     }
   }
 
@@ -426,7 +733,8 @@ export const parseArtistPage = (data: any, fallbackId: string = ''): ArtistPageR
     artist: artistItem,
     sections,
     description: description || null,
-    subscriberCountText
+    subscriberCountText,
+    monthlyListenerCount
   };
 };
 
@@ -496,3 +804,119 @@ export const parsePlaylistPage = (data: any): PlaylistPageResult => {
     continuation
   };
 };
+
+export const parseArtistItemsPage = (data: any): ArtistItemsPageResult => {
+  const sectionContent =
+    data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer
+      ?.content?.sectionListRenderer?.contents?.[0];
+
+  const header =
+    data?.header?.musicHeaderRenderer ||
+    sectionContent?.musicCarouselShelfRenderer?.header?.musicCarouselShelfBasicHeaderRenderer ||
+    sectionContent?.musicShelfRenderer?.title;
+
+  const title =
+    runsToText(header?.title?.runs) ||
+    data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.title ||
+    '';
+
+  const items: YTItem[] = [];
+  let continuation: string | null = null;
+
+  // 1. Grid renderer (albums, singles, playlists, videos, etc.)
+  const gridRenderer = sectionContent?.gridRenderer;
+  if (gridRenderer && Array.isArray(gridRenderer.items)) {
+    for (const item of gridRenderer.items) {
+      const parsed =
+        parseMusicTwoRowItem(item.musicTwoRowItemRenderer) ||
+        parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
+      if (parsed) {
+        if ('id' in parsed && parsed.id && !parsed.thumbnail) {
+          parsed.thumbnail = `https://i.ytimg.com/vi/${parsed.id}/hqdefault.jpg`;
+        }
+        items.push(parsed);
+      }
+    }
+    continuation =
+      gridRenderer.continuations?.[0]?.nextContinuationData?.continuation || null;
+  }
+
+  // 2. Music shelf renderer (songs)
+  const musicShelf = sectionContent?.musicShelfRenderer;
+  if (musicShelf && Array.isArray(musicShelf.contents)) {
+    for (const item of musicShelf.contents) {
+      const parsed = parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
+      if (parsed) {
+        if ('id' in parsed && parsed.id && !parsed.thumbnail) {
+          parsed.thumbnail = `https://i.ytimg.com/vi/${parsed.id}/hqdefault.jpg`;
+        }
+        items.push(parsed);
+      }
+    }
+    continuation =
+      musicShelf.continuations?.[0]?.nextContinuationData?.continuation || null;
+  }
+
+  // 3. Music playlist shelf renderer
+  const playlistShelf = sectionContent?.musicPlaylistShelfRenderer;
+  if (playlistShelf && Array.isArray(playlistShelf.contents)) {
+    for (const item of playlistShelf.contents) {
+      const parsed = parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
+      if (parsed) {
+        if ('id' in parsed && parsed.id && !parsed.thumbnail) {
+          parsed.thumbnail = `https://i.ytimg.com/vi/${parsed.id}/hqdefault.jpg`;
+        }
+        items.push(parsed);
+      }
+    }
+    continuation =
+      playlistShelf.continuations?.[0]?.nextContinuationData?.continuation || null;
+  }
+
+  // 4. Carousel renderer
+  const carousel = sectionContent?.musicCarouselShelfRenderer;
+  if (carousel && Array.isArray(carousel.contents)) {
+    for (const item of carousel.contents) {
+      const parsed =
+        parseMusicTwoRowItem(item.musicTwoRowItemRenderer) ||
+        parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
+      if (parsed) {
+        if ('id' in parsed && parsed.id && !parsed.thumbnail) {
+          parsed.thumbnail = `https://i.ytimg.com/vi/${parsed.id}/hqdefault.jpg`;
+        }
+        items.push(parsed);
+      }
+    }
+  }
+
+  // 5. Continuation responses (from onResponseReceivedActions)
+  const appendActions = data?.onResponseReceivedActions;
+  if (Array.isArray(appendActions)) {
+    for (const action of appendActions) {
+      const continuationItems =
+        action?.appendContinuationItemsAction?.continuationItems || [];
+      for (const item of continuationItems) {
+        const parsed =
+          parseMusicTwoRowItem(item.musicTwoRowItemRenderer) ||
+          parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
+        if (parsed) {
+          if ('id' in parsed && parsed.id && !parsed.thumbnail) {
+            parsed.thumbnail = `https://i.ytimg.com/vi/${parsed.id}/hqdefault.jpg`;
+          }
+          items.push(parsed);
+        }
+        if (item.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token) {
+          continuation =
+            item.continuationItemRenderer.continuationEndpoint.continuationCommand.token;
+        }
+      }
+    }
+  }
+
+  return {
+    title,
+    items,
+    continuation
+  };
+};
+

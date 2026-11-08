@@ -75,20 +75,23 @@ interface LibraryBackgroundProps {
 export const LibraryBackgroundImage = ({ blur, headerRef, imageUrl }: LibraryBackgroundProps) => {
     const url = imageUrl ? `url(${imageUrl})` : undefined;
     const height = useHeaderHeight(headerRef);
+    const effectiveHeight = height ? height + 450 : 750;
     return (
         <div className={styles.backgroundImageStack}>
             <div
                 className={styles.backgroundImage}
                 style={{
-                    background: url,
+                    backgroundImage: url,
+                    backgroundPosition: 'center',
+                    backgroundSize: 'cover',
                     filter: `blur(${blur ?? 0}rem)`,
-                    height: height ? `${height - 64}px` : undefined,
+                    height: `${effectiveHeight}px`,
                 }}
             />
             <div
                 className={styles.backgroundImageOverlay}
                 style={{
-                    height: height ? `${height + 64}px` : undefined,
+                    height: `${effectiveHeight + 50}px`,
                 }}
             />
         </div>

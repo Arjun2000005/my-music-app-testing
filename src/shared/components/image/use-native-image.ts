@@ -16,6 +16,29 @@ interface UseNativeImageArgs {
     request?: ImageRequest | null;
 }
 
+// Global LRU cache for blob object URLs to prevent revoking active images during virtual scroll
+const MAX_BLOB_CACHE_SIZE = 500;
+const globalBlobUrlCache = new Map<string, string>();
+
+function cacheBlobUrl(signature: string, objectUrl: string) {
+    if (globalBlobUrlCache.has(signature)) {
+        globalBlobUrlCache.delete(signature);
+    } else if (globalBlobUrlCache.size >= MAX_BLOB_CACHE_SIZE) {
+        // Evict oldest entry
+        const oldestKey = globalBlobUrlCache.keys().next().value;
+        if (oldestKey) {
+            const oldUrl = globalBlobUrlCache.get(oldestKey);
+            globalBlobUrlCache.delete(oldestKey);
+            if (oldUrl) {
+                try {
+                    URL.revokeObjectURL(oldUrl);
+                } catch {}
+            }
+        }
+    }
+    globalBlobUrlCache.set(signature, objectUrl);
+}
+
 export function useNativeImage({
     enabled,
     fetchPriority,
@@ -23,10 +46,12 @@ export function useNativeImage({
     request,
 }: UseNativeImageArgs) {
     const abortControllerRef = useRef<AbortController | null>(null);
-    const loadedRequestSignatureRef = useRef<null | string>(null);
-    const objectUrlRef = useRef<null | string>(null);
     const onFetchErrorRef = useRef(onFetchError);
-    const [state, setState] = useState<NativeImageState>({ status: 'idle' });
+
+    const hasCustomAuth = Boolean(
+        request?.headers && Object.keys(request.headers).length > 0 ||
+        request?.credentials && request.credentials !== 'same-origin',
+    );
 
     const requestSignature = useMemo(() => {
         if (!request) {
@@ -41,33 +66,44 @@ export function useNativeImage({
         });
     }, [request]);
 
+    // For standard URLs with no special auth headers, direct URL display is 100% reliable,
+    // avoids CORS issues, uses browser native image decoding & disk cache, and avoids blob revocation.
+    const isDirect = !hasCustomAuth && Boolean(request?.url);
+
+    const [state, setState] = useState<NativeImageState>(() => {
+        if (isDirect && request?.url) {
+            return { displaySrc: request.url, status: 'loaded' };
+        }
+        if (requestSignature && globalBlobUrlCache.has(requestSignature)) {
+            return { displaySrc: globalBlobUrlCache.get(requestSignature), status: 'loaded' };
+        }
+        return { status: 'idle' };
+    });
+
     onFetchErrorRef.current = onFetchError;
 
     useEffect(() => {
-        const abortCurrentRequest = () => {
+        if (!request || !requestSignature) {
             abortControllerRef.current?.abort();
             abortControllerRef.current = null;
-        };
-
-        const revokeObjectUrl = () => {
-            if (!objectUrlRef.current) {
-                return;
-            }
-
-            URL.revokeObjectURL(objectUrlRef.current);
-            objectUrlRef.current = null;
-            loadedRequestSignatureRef.current = null;
-        };
-
-        if (!request || !requestSignature) {
-            abortCurrentRequest();
-            revokeObjectUrl();
             setState({ status: 'idle' });
             return;
         }
 
+        // Direct URL: instant loaded state
+        if (isDirect) {
+            setState({ displaySrc: request.url, status: 'loaded' });
+            return;
+        }
+
+        // Check global blob cache
+        const cachedBlobUrl = globalBlobUrlCache.get(requestSignature);
+        if (cachedBlobUrl) {
+            setState({ displaySrc: cachedBlobUrl, status: 'loaded' });
+            return;
+        }
+
         if (!enabled) {
-            abortCurrentRequest();
             setState((currentState) =>
                 currentState.displaySrc
                     ? { ...currentState, status: 'loaded' }
@@ -76,13 +112,7 @@ export function useNativeImage({
             return;
         }
 
-        if (loadedRequestSignatureRef.current === requestSignature && objectUrlRef.current) {
-            setState({ displaySrc: objectUrlRef.current, status: 'loaded' });
-            return;
-        }
-
-        abortCurrentRequest();
-        revokeObjectUrl();
+        abortControllerRef.current?.abort();
         setState({ status: 'loading' });
 
         const abortController = new AbortController();
@@ -113,15 +143,13 @@ export function useNativeImage({
                 }
 
                 const objectUrl = URL.createObjectURL(blob);
-                objectUrlRef.current = objectUrl;
-                loadedRequestSignatureRef.current = requestSignature;
+                cacheBlobUrl(requestSignature, objectUrl);
                 setState({ displaySrc: objectUrl, status: 'loaded' });
             } catch {
                 if (abortController.signal.aborted) {
                     return;
                 }
 
-                revokeObjectUrl();
                 setState({ status: 'error' });
                 onFetchErrorRef.current?.();
             } finally {
@@ -133,22 +161,11 @@ export function useNativeImage({
 
         return () => {
             abortController.abort();
-
             if (abortControllerRef.current === abortController) {
                 abortControllerRef.current = null;
             }
         };
-    }, [enabled, fetchPriority, request, requestSignature]);
-
-    useEffect(() => {
-        return () => {
-            abortControllerRef.current?.abort();
-
-            if (objectUrlRef.current) {
-                URL.revokeObjectURL(objectUrlRef.current);
-            }
-        };
-    }, []);
+    }, [enabled, fetchPriority, isDirect, request, requestSignature]);
 
     return {
         displaySrc: state.displaySrc,

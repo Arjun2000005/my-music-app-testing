@@ -54,37 +54,59 @@ export const TopSearchBar = () => {
     };
 
     return (
-        <form className={styles.container} onSubmit={handleSubmit} role="search">
-            <div className={styles.searchWrapper}>
-                <span className={styles.iconWrapper}>
-                    <Icon icon="search" size="sm" />
-                </span>
-                <input
-                    className={styles.input}
-                    onChange={handleChange}
-                    onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                            handleSubmit(e);
-                        }
-                    }}
-                    placeholder={t('common.searchPlaceholder', 'Search songs, albums, artists...')}
-                    ref={inputRef}
-                    spellCheck={false}
-                    type="text"
-                    value={query}
-                />
-                {query.length > 0 && (
-                    <button
-                        className={styles.clearButton}
-                        onClick={handleClear}
-                        tabIndex={-1}
-                        title={t('common.clear', 'Clear')}
-                        type="button"
-                    >
-                        <Icon icon="x" size="xs" />
-                    </button>
-                )}
+        <div className={styles.barWrapper}>
+            <div className={styles.navButtonGroup}>
+                <button
+                    aria-label={t('common.back', 'Back')}
+                    className={styles.navButton}
+                    onClick={() => navigate(-1)}
+                    title={t('common.back', 'Back')}
+                    type="button"
+                >
+                    <Icon icon="arrowLeft" size="sm" />
+                </button>
+                <button
+                    aria-label={t('common.forward', 'Forward')}
+                    className={styles.navButton}
+                    onClick={() => navigate(1)}
+                    title={t('common.forward', 'Forward')}
+                    type="button"
+                >
+                    <Icon icon="arrowRight" size="sm" />
+                </button>
             </div>
-        </form>
+            <form className={styles.container} onSubmit={handleSubmit} role="search">
+                <div className={styles.searchWrapper}>
+                    <span className={styles.iconWrapper}>
+                        <Icon icon="search" size="sm" />
+                    </span>
+                    <input
+                        className={styles.input}
+                        onChange={handleChange}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                handleSubmit(e);
+                            }
+                        }}
+                        placeholder={t('common.searchPlaceholder', 'Search songs, albums, artists...')}
+                        ref={inputRef}
+                        spellCheck={false}
+                        type="text"
+                        value={query}
+                    />
+                    {query.length > 0 && (
+                        <button
+                            className={styles.clearButton}
+                            onClick={handleClear}
+                            tabIndex={-1}
+                            title={t('common.clear', 'Clear')}
+                            type="button"
+                        >
+                            <Icon icon="x" size="xs" />
+                        </button>
+                    )}
+                </div>
+            </form>
+        </div>
     );
 };

@@ -218,7 +218,13 @@ export const LeftControls = () => {
                                         isLink
                                         onContextMenu={handleToggleContextMenu}
                                         overflow="hidden"
-                                        to={AppRoute.NOW_PLAYING}
+                                        to={
+                                            currentSong?.albumId
+                                                ? generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, {
+                                                      albumId: currentSong.albumId,
+                                                  })
+                                                : AppRoute.NOW_PLAYING
+                                        }
                                     >
                                         {title || '—'}
                                         {currentSong?.trackSubtitle && (

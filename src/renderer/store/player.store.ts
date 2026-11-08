@@ -2440,6 +2440,18 @@ export const updateQueueSong = (songId: string, updatedSong: Song) => {
                 };
             }
         });
+        if (state.player.player1?.id === songId) {
+            state.player.player1 = {
+                ...state.player.player1,
+                ...updatedSong,
+            };
+        }
+        if (state.player.player2?.id === songId) {
+            state.player.player2 = {
+                ...state.player.player2,
+                ...updatedSong,
+            };
+        }
     });
 };
 
@@ -2492,7 +2504,8 @@ export const usePlayerSong = () => {
             return (
                 prev?._uniqueId === next?._uniqueId &&
                 prev?.userFavorite === next?.userFavorite &&
-                prev?.userRating === next?.userRating
+                prev?.userRating === next?.userRating &&
+                prev?.duration === next?.duration
             );
         },
     );

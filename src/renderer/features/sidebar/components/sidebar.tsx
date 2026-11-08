@@ -90,13 +90,61 @@ export const Sidebar = () => {
                     <SidebarItem to={AppRoute.HOME}>
                         <Group gap="md">
                             <SidebarIcon route={AppRoute.HOME} />
-                            {t('page.sidebar.home')}
+                            {t('page.sidebar.home', 'Home')}
+                        </Group>
+                    </SidebarItem>
+                    <SidebarItem to={AppRoute.EXPLORE}>
+                        <Group gap="md">
+                            <SidebarIcon route={AppRoute.EXPLORE} />
+                            {t('page.sidebar.new', 'New')}
+                        </Group>
+                    </SidebarItem>
+                    <SidebarItem to={AppRoute.RADIO}>
+                        <Group gap="md">
+                            <SidebarIcon route={AppRoute.RADIO} />
+                            {t('page.sidebar.radio', 'Radio')}
+                        </Group>
+                    </SidebarItem>
+
+                    <div className={styles.sectionHeader}>{t('page.sidebar.library', 'Library')}</div>
+
+                    <SidebarItem to={AppRoute.HOME}>
+                        <Group gap="md">
+                            <SidebarIcon route={AppRoute.HOME} />
+                            {t('page.sidebar.recentlyAdded', 'Recently Added')}
+                        </Group>
+                    </SidebarItem>
+                    <SidebarItem to={AppRoute.LIBRARY_ALBUM_ARTISTS}>
+                        <Group gap="md">
+                            <SidebarIcon route={AppRoute.LIBRARY_ALBUM_ARTISTS} />
+                            {t('page.sidebar.artists', 'Artists')}
+                        </Group>
+                    </SidebarItem>
+                    <SidebarItem to={AppRoute.LIBRARY_ALBUMS}>
+                        <Group gap="md">
+                            <SidebarIcon route={AppRoute.LIBRARY_ALBUMS} />
+                            {t('page.sidebar.albums', 'Albums')}
+                        </Group>
+                    </SidebarItem>
+                    <SidebarItem to={AppRoute.LIBRARY_SONGS}>
+                        <Group gap="md">
+                            <SidebarIcon route={AppRoute.LIBRARY_SONGS} />
+                            {t('page.sidebar.songs', 'Songs')}
+                        </Group>
+                    </SidebarItem>
+
+                    <div className={styles.sectionHeader}>{t('page.sidebar.playlists', 'Playlists')}</div>
+
+                    <SidebarItem to={AppRoute.PLAYLISTS}>
+                        <Group gap="md">
+                            <SidebarIcon route={AppRoute.PLAYLISTS} />
+                            {t('page.sidebar.allPlaylists', 'All Playlists')}
                         </Group>
                     </SidebarItem>
                     <SidebarItem to={AppRoute.FAVORITES}>
                         <Group gap="md">
                             <SidebarIcon route={AppRoute.FAVORITES} />
-                            {t('page.sidebar.favorites')}
+                            {t('page.sidebar.favorites', 'Favourite Songs')}
                         </Group>
                     </SidebarItem>
                 </div>
@@ -115,6 +163,11 @@ export const Sidebar = () => {
                     </Accordion>
                 )}
             </ScrollArea>
+
+            <div className={styles.userBadge}>
+                <div className={styles.userAvatar}>VK</div>
+                <div className={styles.userName}>Vishnu Karthick</div>
+            </div>
             <AnimatePresence initial={false} mode="popLayout">
                 {showImage && <SidebarImage />}
             </AnimatePresence>
@@ -132,6 +185,7 @@ const SidebarImage = () => {
 
     const imageUrl = useItemImageUrl({
         id: currentSong?.imageId || undefined,
+        imageUrl: currentSong?.imageUrl,
         itemType: LibraryItem.SONG,
         serverId: currentSong?._serverId,
         type: 'sidebar',
@@ -211,6 +265,14 @@ const SidebarImage = () => {
                                 blurExplicitImages,
                         })}
                         loading="eager"
+                        onError={(e) => {
+                            const cur = e.currentTarget.src;
+                            if (currentSong?.imageUrl && cur !== currentSong.imageUrl) {
+                                e.currentTarget.src = currentSong.imageUrl;
+                            } else if (currentSong?.id && !cur.includes('hqdefault.jpg')) {
+                                e.currentTarget.src = `https://i.ytimg.com/vi/${currentSong.id}/hqdefault.jpg`;
+                            }
+                        }}
                         src={imageUrl}
                         style={
                             songHashUrl

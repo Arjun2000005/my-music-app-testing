@@ -56,7 +56,13 @@ const ImageWithPlaceholder = ({
     placeholderIcon?: 'itemAlbum' | 'radio';
     useImageAspectRatio?: boolean;
 }) => {
-    if (!props.src) {
+    const [hasError, setHasError] = useState(false);
+
+    useEffect(() => {
+        setHasError(false);
+    }, [props.src]);
+
+    if (!props.src || hasError) {
         return (
             <Center
                 style={{
@@ -78,6 +84,15 @@ const ImageWithPlaceholder = ({
     return (
         <MotionImage
             className={clsx(styles.albumImage, className)}
+            onError={(e) => {
+                const target = e.currentTarget;
+                if (target.src.includes('maxresdefault.jpg') || target.src.includes('sddefault.jpg')) {
+                    target.src = target.src.replace(/maxresdefault\.jpg|sddefault\.jpg/, 'hqdefault.jpg');
+                } else {
+                    setHasError(true);
+                }
+                props.onError?.(e);
+            }}
             style={{
                 objectFit: useImageAspectRatio ? 'contain' : 'cover',
             }}
@@ -99,6 +114,7 @@ export const MobileFullscreenPlayerAlbumArt = () => {
 
     const currentImageUrl = useItemImageUrl({
         id: currentSong?.imageId || undefined,
+        imageUrl: currentSong?.imageUrl,
         itemType: LibraryItem.SONG,
         size: mainImageDimensions.idealSize,
         type: 'fullScreenPlayer',
@@ -106,6 +122,7 @@ export const MobileFullscreenPlayerAlbumArt = () => {
 
     const nextImageUrl = useItemImageUrl({
         id: nextSong?.imageId || undefined,
+        imageUrl: nextSong?.imageUrl,
         itemType: LibraryItem.SONG,
         size: mainImageDimensions.idealSize,
         type: 'fullScreenPlayer',
@@ -113,6 +130,7 @@ export const MobileFullscreenPlayerAlbumArt = () => {
 
     const radioImage = useItemImageUrl({
         id: currentRadioStationArt?.imageId || undefined,
+        imageUrl: currentRadioStationArt?.imageUrl,
         itemType: LibraryItem.RADIO_STATION,
         serverId: currentRadioStationArt?.serverId,
         type: 'fullScreenPlayer',

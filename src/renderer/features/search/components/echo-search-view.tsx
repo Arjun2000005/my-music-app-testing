@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
 
@@ -16,6 +16,7 @@ import {
 } from '/@/renderer/api/echo/echo-data-adapter';
 import { usePlayerActions, usePlayerData } from '/@/renderer/store';
 import { Icon } from '/@/shared/components/icon/icon';
+import { Image } from '/@/shared/components/image/image';
 import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Play } from '/@/shared/types/types';
 
@@ -67,9 +68,13 @@ export const EchoSearchView = () => {
     const activeFilter = (searchParams.get('filter') as FilterKey) || 'all';
 
     const [loading, setLoading] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [continuation, setContinuation] = useState<string | null>(null);
     const [summaryData, setSummaryData] = useState<SearchSummaryResponse | null>(null);
     const [filteredItems, setFilteredItems] = useState<any[]>([]);
     const [favoritesState, setFavoritesState] = useState<Record<string, boolean>>({});
+
+    const sentinelRef = useRef<HTMLDivElement | null>(null);
 
     const handleSelectFilter = (filterKey: FilterKey) => {
         const newParams = new URLSearchParams(searchParams);
@@ -115,17 +120,21 @@ export const EchoSearchView = () => {
         [addToQueueByType],
     );
 
-    // Fetch search results when query or activeFilter changes
+    // Initial search fetch when query or activeFilter changes
     useEffect(() => {
         if (!query.trim()) {
             setSummaryData(null);
             setFilteredItems([]);
+            setContinuation(null);
             setLoading(false);
+            setLoadingMore(false);
             return;
         }
 
         let isCancelled = false;
         setLoading(true);
+        setContinuation(null);
+        setLoadingMore(false);
 
         const fetchData = async () => {
             try {
@@ -136,6 +145,7 @@ export const EchoSearchView = () => {
                     if (!isCancelled) {
                         setSummaryData(res.data);
                         setFilteredItems([]);
+                        setContinuation(null);
                     }
                 } else {
                     const res = await axios.get(`${ECHO_API_BASE}/search`, {
@@ -146,6 +156,7 @@ export const EchoSearchView = () => {
                     });
                     if (!isCancelled) {
                         setFilteredItems(res.data?.items || []);
+                        setContinuation(res.data?.continuation || null);
                         setSummaryData(null);
                     }
                 }
@@ -154,6 +165,7 @@ export const EchoSearchView = () => {
                 if (!isCancelled) {
                     setSummaryData(null);
                     setFilteredItems([]);
+                    setContinuation(null);
                 }
             } finally {
                 if (!isCancelled) {
@@ -168,6 +180,55 @@ export const EchoSearchView = () => {
             isCancelled = true;
         };
     }, [query, activeFilter]);
+
+    // Infinite scroll loadMore handler for paginated results (e.g. next 10, next 20 songs)
+    const loadMore = useCallback(async () => {
+        if (!continuation || loadingMore || loading || activeFilter === 'all') return;
+        setLoadingMore(true);
+        try {
+            const res = await axios.get(`${ECHO_API_BASE}/search`, {
+                params: {
+                    continuation,
+                    filter: activeFilter,
+                    q: query.trim(),
+                },
+            });
+            const newItems: any[] = res.data?.items || [];
+            if (newItems.length > 0) {
+                setFilteredItems((prev) => {
+                    const seenIds = new Set(prev.map((i) => i.id));
+                    const uniqueNew = newItems.filter((i) => !seenIds.has(i.id));
+                    return [...prev, ...uniqueNew];
+                });
+            }
+            setContinuation(res.data?.continuation || null);
+        } catch (err) {
+            console.error('Failed to load more search results', err);
+        } finally {
+            setLoadingMore(false);
+        }
+    }, [continuation, loadingMore, loading, activeFilter, query]);
+
+    // IntersectionObserver observing bottom sentinel to dynamically trigger loadMore
+    useEffect(() => {
+        if (!continuation || loadingMore || loading || activeFilter === 'all') return;
+        const currentSentinel = sentinelRef.current;
+        if (!currentSentinel) return;
+
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries[0]?.isIntersecting) {
+                    loadMore();
+                }
+            },
+            { rootMargin: '400px' },
+        );
+
+        observer.observe(currentSentinel);
+        return () => {
+            observer.disconnect();
+        };
+    }, [continuation, loadingMore, loading, activeFilter, loadMore]);
 
     if (!query.trim()) {
         return (
@@ -227,6 +288,7 @@ export const EchoSearchView = () => {
                     favoritesState={favoritesState}
                     navigate={navigate}
                     onPlaySong={playSongItem}
+                    onSelectFilter={handleSelectFilter}
                     onToggleFavorite={toggleFavorite}
                     summaryData={summaryData}
                 />
@@ -242,6 +304,23 @@ export const EchoSearchView = () => {
                     onPlaySong={playSongItem}
                     onToggleFavorite={toggleFavorite}
                 />
+            )}
+
+            {/* Bottom Sentinel and Loader for Infinite Scroll */}
+            {!loading && activeFilter !== 'all' && continuation && (
+                <div
+                    ref={sentinelRef}
+                    style={{
+                        alignItems: 'center',
+                        display: 'flex',
+                        justifyContent: 'center',
+                        minHeight: '48px',
+                        padding: '24px 0',
+                        width: '100%',
+                    }}
+                >
+                    {loadingMore && <Spinner container />}
+                </div>
             )}
 
             {!loading &&
@@ -274,6 +353,7 @@ interface AllResultsViewProps {
     favoritesState: Record<string, boolean>;
     navigate: (path: string) => void;
     onPlaySong: (song: EchoSongItem, allSongs?: EchoSongItem[]) => void;
+    onSelectFilter: (filterKey: FilterKey) => void;
     onToggleFavorite: (e: React.MouseEvent, song: EchoSongItem) => void;
     summaryData: SearchSummaryResponse;
 }
@@ -283,27 +363,16 @@ const AllResultsView = ({
     favoritesState,
     navigate,
     onPlaySong,
+    onSelectFilter,
     onToggleFavorite,
     summaryData,
 }: AllResultsViewProps) => {
     const { summaries, topResult } = summaryData;
 
-    // Ordered strictly as requested:
-    // 1. Top result
-    // 2. Songs
-    // 3. Videos
-    // 4. Artists
-    // 5. Playlists
-    // (and Albums)
+    // Check top result shelf for companion songs
     const topShelf = summaries.find((s) => s.title.toLowerCase().includes('top'));
-    const songsShelf = summaries.find((s) => s.title.toLowerCase() === 'songs');
-    const videosShelf = summaries.find((s) => s.title.toLowerCase() === 'videos');
-    const artistsShelf = summaries.find((s) => s.title.toLowerCase() === 'artists');
-    const playlistsShelf = summaries.find((s) => s.title.toLowerCase() === 'playlists');
-    const albumsShelf = summaries.find((s) => s.title.toLowerCase() === 'albums');
-
     const companionSongs = (topShelf?.items || []).filter(
-        (item) => item.id !== topResult?.id && item.type === 'song',
+        (item) => item.id !== topResult?.id && item.type === 'song' && !item.isVideoSong,
     );
 
     const handleItemClick = (item: any) => {
@@ -320,7 +389,7 @@ const AllResultsView = ({
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 32, width: '100%' }}>
-            {/* 1. TOP RESULT */}
+            {/* 1. TOP RESULT (Matching YouTube Music & Echo Music SearchSummaryPage.kt) */}
             {topResult && (
                 <div className={styles.section}>
                     <div className={styles.sectionHeader}>
@@ -332,15 +401,19 @@ const AllResultsView = ({
                             onClick={() => handleItemClick(topResult)}
                             role="button"
                         >
-                            <img
+                            <Image
                                 alt={topResult.title}
                                 className={`${styles.topResultArtwork} ${
+                                    topResult.type === 'artist' ? styles.topResultArtworkRound : ''
+                                }`}
+                                containerClassName={`${styles.topResultArtwork} ${
                                     topResult.type === 'artist' ? styles.topResultArtworkRound : ''
                                 }`}
                                 src={
                                     upgradeThumbnailUrl(topResult.thumbnail) ||
                                     (topResult.id ? `https://i.ytimg.com/vi/${topResult.id}/hqdefault.jpg` : '')
                                 }
+                                unloaderIcon={topResult.type === 'artist' ? 'emptyArtistImage' : 'emptySongImage'}
                             />
                             <div className={styles.topResultInfo}>
                                 <h3 className={styles.topResultTitle}>{topResult.title}</h3>
@@ -386,171 +459,222 @@ const AllResultsView = ({
                 </div>
             )}
 
-            {/* 2. SONGS */}
-            {songsShelf && songsShelf.items.length > 0 && (
-                <div className={styles.section}>
-                    <div className={styles.sectionHeader}>
-                        <h2 className={styles.sectionTitle}>Songs</h2>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        {songsShelf.items.slice(0, 6).map((song) => (
-                            <SongRow
-                                isCurrent={currentSongId === song.id}
-                                isFav={favoritesState[song.id] ?? isSongFavorite(song.id)}
-                                key={song.id}
-                                onPlay={() => onPlaySong(song, songsShelf.items)}
-                                onToggleFav={(e) => onToggleFavorite(e, song)}
-                                song={song}
-                            />
-                        ))}
-                    </div>
-                </div>
-            )}
+            {/* 2. DYNAMIC SHELVES - Render all shelves returned by InnerTube for the search query */}
+            {summaries.map((shelf) => {
+                if (shelf.title.toLowerCase().includes('top')) return null;
+                if (!shelf.items || shelf.items.length === 0) return null;
 
-            {/* 3. VIDEOS */}
-            {videosShelf && videosShelf.items.length > 0 && (
-                <div className={styles.section}>
-                    <div className={styles.sectionHeader}>
-                        <h2 className={styles.sectionTitle}>Videos</h2>
-                    </div>
-                    <div className={styles.videoGrid}>
-                        {videosShelf.items.slice(0, 4).map((video) => (
-                            <div
-                                className={styles.videoCard}
-                                key={video.id}
-                                onClick={() => onPlaySong(video)}
-                                role="button"
-                            >
-                                <div className={styles.videoThumbnailWrapper}>
-                                    <img
-                                        alt={video.title}
-                                        className={styles.videoThumbnail}
-                                        src={
-                                            upgradeThumbnailUrl(video.thumbnail) ||
-                                            `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`
-                                        }
-                                    />
-                                    {video.durationText && (
-                                        <span className={styles.videoDurationBadge}>
-                                            {video.durationText}
+                const lowerTitle = shelf.title.toLowerCase();
+
+                const isVideoShelf =
+                    lowerTitle.includes('video') ||
+                    shelf.items.every((it: any) => it.isVideoSong);
+
+                const isArtistShelf =
+                    lowerTitle.includes('artist') ||
+                    shelf.items.every((it: any) => it.type === 'artist');
+
+                const isAlbumShelf =
+                    lowerTitle.includes('album') ||
+                    lowerTitle.includes('single') ||
+                    lowerTitle.includes('ep') ||
+                    shelf.items.every((it: any) => it.type === 'album');
+
+                const isPlaylistShelf =
+                    lowerTitle.includes('playlist') ||
+                    shelf.items.every((it: any) => it.type === 'playlist');
+
+                const isSongShelf =
+                    lowerTitle.includes('song') ||
+                    lowerTitle.includes('track') ||
+                    shelf.items.every((it: any) => it.type === 'song' && !it.isVideoSong);
+
+                let matchingFilter: FilterKey | null = null;
+                if (isSongShelf) matchingFilter = 'songs';
+                else if (isVideoShelf) matchingFilter = 'videos';
+                else if (isAlbumShelf) matchingFilter = 'albums';
+                else if (isArtistShelf) matchingFilter = 'artists';
+                else if (isPlaylistShelf) {
+                    if (lowerTitle.includes('community')) matchingFilter = 'community_playlists';
+                    else if (lowerTitle.includes('featured')) matchingFilter = 'featured_playlists';
+                    else matchingFilter = 'community_playlists';
+                }
+
+                return (
+                    <div className={styles.section} key={shelf.title}>
+                        <div className={styles.sectionHeader}>
+                            <h2 className={styles.sectionTitle}>{shelf.title}</h2>
+                            {matchingFilter && (
+                                <button
+                                    className={styles.chip}
+                                    onClick={() => onSelectFilter(matchingFilter!)}
+                                    style={{
+                                        cursor: 'pointer',
+                                        fontSize: '0.8rem',
+                                        padding: '4px 12px',
+                                    }}
+                                    type="button"
+                                >
+                                    More
+                                </button>
+                            )}
+                        </div>
+
+                        {/* Videos Shelf */}
+                        {isVideoShelf && (
+                            <div className={styles.videoGrid}>
+                                {shelf.items.map((video) => (
+                                    <div
+                                        className={styles.videoCard}
+                                        key={video.id}
+                                        onClick={() => onPlaySong(video, shelf.items)}
+                                        role="button"
+                                    >
+                                        <div className={styles.videoThumbnailWrapper}>
+                                            <Image
+                                                alt={video.title}
+                                                className={styles.videoThumbnail}
+                                                containerClassName={styles.videoThumbnail}
+                                                src={
+                                                    upgradeThumbnailUrl(video.thumbnail) ||
+                                                    `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`
+                                                }
+                                                unloaderIcon="emptyImage"
+                                            />
+                                            {video.durationText && (
+                                                <span className={styles.videoDurationBadge}>
+                                                    {video.durationText}
+                                                </span>
+                                            )}
+                                            <div className={styles.videoPlayOverlay}>
+                                                <Icon icon="mediaPlay" size="xl" />
+                                            </div>
+                                        </div>
+                                        <h4 className={styles.itemCardTitle}>{video.title}</h4>
+                                        <span className={styles.itemCardSubtitle}>
+                                            {video.artists?.map((a: any) => a.name).join(', ') || 'Video'}
                                         </span>
-                                    )}
-                                    <div className={styles.videoPlayOverlay}>
-                                        <Icon icon="mediaPlay" size="xl" />
                                     </div>
-                                </div>
-                                <h4 className={styles.itemCardTitle}>{video.title}</h4>
-                                <span className={styles.itemCardSubtitle}>
-                                    {video.artists?.map((a: any) => a.name).join(', ') || 'Video'}
-                                </span>
+                                ))}
                             </div>
-                        ))}
-                    </div>
-                </div>
-            )}
+                        )}
 
-            {/* 4. ARTISTS */}
-            {artistsShelf && artistsShelf.items.length > 0 && (
-                <div className={styles.section}>
-                    <div className={styles.sectionHeader}>
-                        <h2 className={styles.sectionTitle}>Artists</h2>
-                    </div>
-                    <div className={styles.cardGrid}>
-                        {artistsShelf.items.slice(0, 6).map((artist: EchoArtistItem) => (
-                            <div
-                                className={styles.itemCard}
-                                key={artist.id}
-                                onClick={() => navigate(`/library/artists/${artist.id}`)}
-                                role="button"
-                            >
-                                <div
-                                    className={`${styles.itemCardArtworkWrapper} ${styles.itemCardArtworkRound}`}
-                                >
-                                    <img
-                                        alt={artist.title}
-                                        className={styles.itemCardArtwork}
-                                        src={
-                                            upgradeThumbnailUrl(artist.thumbnail) ||
-                                            'https://music.youtube.com/img/on_platform_logo.svg'
-                                        }
-                                    />
-                                </div>
-                                <h4 className={styles.itemCardTitle} style={{ textAlign: 'center' }}>
-                                    {artist.title}
-                                </h4>
-                                <span
-                                    className={styles.itemCardSubtitle}
-                                    style={{ textAlign: 'center' }}
-                                >
-                                    Artist
-                                </span>
+                        {/* Songs Shelf - Only songs, no videos */}
+                        {!isVideoShelf && isSongShelf && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                {shelf.items
+                                    .filter((s) => !s.isVideoSong)
+                                    .map((song) => (
+                                        <SongRow
+                                            isCurrent={currentSongId === song.id}
+                                            isFav={favoritesState[song.id] ?? isSongFavorite(song.id)}
+                                            key={song.id}
+                                            onPlay={() =>
+                                                onPlaySong(
+                                                    song,
+                                                    shelf.items.filter((it: any) => !it.isVideoSong),
+                                                )
+                                            }
+                                            onToggleFav={(e) => onToggleFavorite(e, song)}
+                                            song={song}
+                                        />
+                                    ))}
                             </div>
-                        ))}
-                    </div>
-                </div>
-            )}
+                        )}
 
-            {/* 5. PLAYLISTS */}
-            {playlistsShelf && playlistsShelf.items.length > 0 && (
-                <div className={styles.section}>
-                    <div className={styles.sectionHeader}>
-                        <h2 className={styles.sectionTitle}>Playlists</h2>
-                    </div>
-                    <div className={styles.cardGrid}>
-                        {playlistsShelf.items.slice(0, 6).map((pl: EchoPlaylistItem) => (
-                            <div
-                                className={styles.itemCard}
-                                key={pl.id}
-                                onClick={() => navigate(`/playlists/${pl.id}/songs`)}
-                                role="button"
-                            >
-                                <div className={styles.itemCardArtworkWrapper}>
-                                    <img
-                                        alt={pl.title}
-                                        className={styles.itemCardArtwork}
-                                        src={upgradeThumbnailUrl(pl.thumbnail) || ''}
-                                    />
-                                </div>
-                                <h4 className={styles.itemCardTitle}>{pl.title}</h4>
-                                <span className={styles.itemCardSubtitle}>
-                                    {pl.author?.name || 'Playlist'}
-                                </span>
+                        {/* Artists Shelf */}
+                        {!isVideoShelf && !isSongShelf && isArtistShelf && (
+                            <div className={styles.cardGrid}>
+                                {shelf.items.map((artist: EchoArtistItem) => (
+                                    <div
+                                        className={styles.itemCard}
+                                        key={artist.id}
+                                        onClick={() => navigate(`/library/artists/${artist.id}`)}
+                                        role="button"
+                                    >
+                                        <div
+                                            className={`${styles.itemCardArtworkWrapper} ${styles.itemCardArtworkRound}`}
+                                        >
+                                            <Image
+                                                alt={artist.title}
+                                                className={styles.itemCardArtwork}
+                                                containerClassName={styles.itemCardArtwork}
+                                                src={upgradeThumbnailUrl(artist.thumbnail) || ''}
+                                                unloaderIcon="emptyArtistImage"
+                                            />
+                                        </div>
+                                        <h4 className={styles.itemCardTitle} style={{ textAlign: 'center' }}>
+                                            {artist.title}
+                                        </h4>
+                                        <span
+                                            className={styles.itemCardSubtitle}
+                                            style={{ textAlign: 'center' }}
+                                        >
+                                            Artist
+                                        </span>
+                                    </div>
+                                ))}
                             </div>
-                        ))}
-                    </div>
-                </div>
-            )}
+                        )}
 
-            {/* 6. ALBUMS */}
-            {albumsShelf && albumsShelf.items.length > 0 && (
-                <div className={styles.section}>
-                    <div className={styles.sectionHeader}>
-                        <h2 className={styles.sectionTitle}>Albums</h2>
-                    </div>
-                    <div className={styles.cardGrid}>
-                        {albumsShelf.items.slice(0, 6).map((al: EchoAlbumItem) => (
-                            <div
-                                className={styles.itemCard}
-                                key={al.id}
-                                onClick={() => navigate(`/library/albums/${al.id || al.browseId}`)}
-                                role="button"
-                            >
-                                <div className={styles.itemCardArtworkWrapper}>
-                                    <img
-                                        alt={al.title}
-                                        className={styles.itemCardArtwork}
-                                        src={upgradeThumbnailUrl(al.thumbnail) || ''}
-                                    />
-                                </div>
-                                <h4 className={styles.itemCardTitle}>{al.title}</h4>
-                                <span className={styles.itemCardSubtitle}>
-                                    {al.artists?.map((a) => a.name).join(', ') || 'Album'}
-                                </span>
+                        {/* Albums Shelf */}
+                        {!isVideoShelf && !isSongShelf && !isArtistShelf && isAlbumShelf && (
+                            <div className={styles.cardGrid}>
+                                {shelf.items.map((al: EchoAlbumItem) => (
+                                    <div
+                                        className={styles.itemCard}
+                                        key={al.id}
+                                        onClick={() => navigate(`/library/albums/${al.id || al.browseId}`)}
+                                        role="button"
+                                    >
+                                        <div className={styles.itemCardArtworkWrapper}>
+                                            <Image
+                                                alt={al.title}
+                                                className={styles.itemCardArtwork}
+                                                containerClassName={styles.itemCardArtwork}
+                                                src={upgradeThumbnailUrl(al.thumbnail) || al.thumbnail || ''}
+                                                unloaderIcon="emptyAlbumImage"
+                                            />
+                                        </div>
+                                        <h4 className={styles.itemCardTitle}>{al.title}</h4>
+                                        <span className={styles.itemCardSubtitle}>
+                                            {al.artists?.map((a) => a.name).join(', ') || 'Album'}
+                                        </span>
+                                    </div>
+                                ))}
                             </div>
-                        ))}
+                        )}
+
+                        {/* Playlists Shelf */}
+                        {!isVideoShelf && !isSongShelf && !isArtistShelf && !isAlbumShelf && (
+                            <div className={styles.cardGrid}>
+                                {shelf.items.map((pl: EchoPlaylistItem) => (
+                                    <div
+                                        className={styles.itemCard}
+                                        key={pl.id}
+                                        onClick={() => navigate(`/playlists/${pl.id}/songs`)}
+                                        role="button"
+                                    >
+                                        <div className={styles.itemCardArtworkWrapper}>
+                                            <Image
+                                                alt={pl.title}
+                                                className={styles.itemCardArtwork}
+                                                containerClassName={styles.itemCardArtwork}
+                                                src={upgradeThumbnailUrl(pl.thumbnail) || pl.thumbnail || ''}
+                                                unloaderIcon="emptyPlaylistImage"
+                                            />
+                                        </div>
+                                        <h4 className={styles.itemCardTitle}>{pl.title}</h4>
+                                        <span className={styles.itemCardSubtitle}>
+                                            {pl.author?.name || 'Playlist'}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
-                </div>
-            )}
+                );
+            })}
         </div>
     );
 };
@@ -574,15 +698,20 @@ const FilteredResultsView = ({
     onPlaySong,
     onToggleFavorite,
 }: FilteredResultsViewProps) => {
+    // 1. SONGS: Filter strictly to audio songs, excluding all video songs & UGC
     if (activeFilter === 'songs') {
+        const displaySongs = items.filter(
+            (song: EchoSongItem) => song.type === 'song' && !song.isVideoSong,
+        );
+
         return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: '100%' }}>
-                {items.map((song) => (
+                {displaySongs.map((song) => (
                     <SongRow
                         isCurrent={currentSongId === song.id}
                         isFav={favoritesState[song.id] ?? isSongFavorite(song.id)}
                         key={song.id}
-                        onPlay={() => onPlaySong(song, items)}
+                        onPlay={() => onPlaySong(song, displaySongs)}
                         onToggleFav={(e) => onToggleFavorite(e, song)}
                         song={song}
                     />
@@ -591,24 +720,31 @@ const FilteredResultsView = ({
         );
     }
 
+    // 2. VIDEOS: Video songs & music videos
     if (activeFilter === 'videos') {
+        const displayVideos = items.filter(
+            (item: any) => item.isVideoSong || item.type === 'video' || item.durationText,
+        );
+
         return (
             <div className={styles.videoGrid}>
-                {items.map((video) => (
+                {displayVideos.map((video) => (
                     <div
                         className={styles.videoCard}
                         key={video.id}
-                        onClick={() => onPlaySong(video, items)}
+                        onClick={() => onPlaySong(video, displayVideos)}
                         role="button"
                     >
                         <div className={styles.videoThumbnailWrapper}>
-                            <img
+                            <Image
                                 alt={video.title}
                                 className={styles.videoThumbnail}
+                                containerClassName={styles.videoThumbnail}
                                 src={
                                     upgradeThumbnailUrl(video.thumbnail) ||
                                     `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`
                                 }
+                                unloaderIcon="emptyImage"
                             />
                             {video.durationText && (
                                 <span className={styles.videoDurationBadge}>
@@ -629,10 +765,15 @@ const FilteredResultsView = ({
         );
     }
 
+    // 3. ARTISTS: Channel & Artist items only
     if (activeFilter === 'artists') {
+        const displayArtists = items.filter(
+            (item: any) => item.type === 'artist' || item.id?.startsWith('UC'),
+        );
+
         return (
             <div className={styles.cardGrid}>
-                {items.map((artist: EchoArtistItem) => (
+                {displayArtists.map((artist: EchoArtistItem) => (
                     <div
                         className={styles.itemCard}
                         key={artist.id}
@@ -642,13 +783,12 @@ const FilteredResultsView = ({
                         <div
                             className={`${styles.itemCardArtworkWrapper} ${styles.itemCardArtworkRound}`}
                         >
-                            <img
+                            <Image
                                 alt={artist.title}
                                 className={styles.itemCardArtwork}
-                                src={
-                                    upgradeThumbnailUrl(artist.thumbnail) ||
-                                    'https://music.youtube.com/img/on_platform_logo.svg'
-                                }
+                                containerClassName={styles.itemCardArtwork}
+                                src={upgradeThumbnailUrl(artist.thumbnail) || ''}
+                                unloaderIcon="emptyArtistImage"
                             />
                         </div>
                         <h4 className={styles.itemCardTitle} style={{ textAlign: 'center' }}>
@@ -663,10 +803,18 @@ const FilteredResultsView = ({
         );
     }
 
+    // 4. ALBUMS: Strictly albums only
     if (activeFilter === 'albums') {
+        const displayAlbums = items.filter(
+            (item: any) =>
+                item.type === 'album' ||
+                (!item.type &&
+                    (item.browseId?.startsWith('MPREb_') || item.browseId?.startsWith('OLAK5uy_'))),
+        );
+
         return (
             <div className={styles.cardGrid}>
-                {items.map((album: EchoAlbumItem) => (
+                {displayAlbums.map((album: EchoAlbumItem) => (
                     <div
                         className={styles.itemCard}
                         key={album.id}
@@ -674,10 +822,12 @@ const FilteredResultsView = ({
                         role="button"
                     >
                         <div className={styles.itemCardArtworkWrapper}>
-                            <img
+                            <Image
                                 alt={album.title}
                                 className={styles.itemCardArtwork}
-                                src={upgradeThumbnailUrl(album.thumbnail) || ''}
+                                containerClassName={styles.itemCardArtwork}
+                                src={upgradeThumbnailUrl(album.thumbnail) || album.thumbnail || ''}
+                                unloaderIcon="emptyAlbumImage"
                             />
                         </div>
                         <h4 className={styles.itemCardTitle}>{album.title}</h4>
@@ -690,10 +840,14 @@ const FilteredResultsView = ({
         );
     }
 
-    // community_playlists or featured_playlists
+    // 5. PLAYLISTS: Community or featured playlists
+    const displayPlaylists = items.filter(
+        (item: any) => item.type === 'playlist' || item.id?.startsWith('VL'),
+    );
+
     return (
         <div className={styles.cardGrid}>
-            {items.map((pl: EchoPlaylistItem) => (
+            {displayPlaylists.map((pl: EchoPlaylistItem) => (
                 <div
                     className={styles.itemCard}
                     key={pl.id}
@@ -701,10 +855,12 @@ const FilteredResultsView = ({
                     role="button"
                 >
                     <div className={styles.itemCardArtworkWrapper}>
-                        <img
+                        <Image
                             alt={pl.title}
                             className={styles.itemCardArtwork}
-                            src={upgradeThumbnailUrl(pl.thumbnail) || ''}
+                            containerClassName={styles.itemCardArtwork}
+                            src={upgradeThumbnailUrl(pl.thumbnail) || pl.thumbnail || ''}
+                            unloaderIcon="emptyPlaylistImage"
                         />
                     </div>
                     <h4 className={styles.itemCardTitle}>{pl.title}</h4>
@@ -733,13 +889,15 @@ const SongRow = ({ isCurrent, isFav, onPlay, onToggleFav, song }: SongRowProps) 
             role="button"
         >
             <div className={styles.songThumbContainer}>
-                <img
+                <Image
                     alt={song.title}
                     className={styles.songThumb}
+                    containerClassName={styles.songThumb}
                     src={
                         upgradeThumbnailUrl(song.thumbnail) ||
-                        `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg`
+                        (song.id ? `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg` : '')
                     }
+                    unloaderIcon="emptySongImage"
                 />
                 <div className={styles.songPlayOverlay}>
                     <Icon icon="mediaPlay" size="md" />

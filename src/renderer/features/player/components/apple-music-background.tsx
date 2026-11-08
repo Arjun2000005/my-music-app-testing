@@ -25,12 +25,9 @@ const AnimatedArtworkBlobs = memo(({ imageUrl }: AnimatedArtworkBlobsProps) => {
 
     return (
         <div className={styles.artworkLayer}>
-            <div className={styles.blobTopLeft} style={bgStyle} />
-            <div className={styles.blobTopRight} style={bgStyle} />
-            <div className={styles.blobBottomLeft} style={bgStyle} />
-            <div className={styles.blobBottomRight} style={bgStyle} />
+            <div className={styles.blob1} style={bgStyle} />
+            <div className={styles.blob2} style={bgStyle} />
             <div className={styles.blobCenter} style={bgStyle} />
-            <div className={styles.blobCenterCounter} style={bgStyle} />
         </div>
     );
 });

@@ -35,6 +35,7 @@ export interface AlbumItem {
   songCount?: number | null;
   description?: string | null;
   shareLink?: string;
+  releaseType?: string | null;
 }
 
 export interface PlaylistItem {
@@ -132,12 +133,16 @@ export interface AlbumPageResult {
   album: AlbumItem;
   songs: SongItem[];
   otherVersions?: AlbumItem[];
+  releasesForYou?: AlbumItem[];
   description?: string | null;
 }
 
 export interface ArtistSection {
   title: string;
+  type?: 'top_songs' | 'albums' | 'singles' | 'videos' | 'live' | 'featured' | 'playlists' | 'similar' | 'other';
   items: YTItem[];
+  moreBrowseId?: string | null;
+  moreParams?: string | null;
 }
 
 export interface ArtistPageResult {
@@ -146,6 +151,12 @@ export interface ArtistPageResult {
   description?: string | null;
   subscriberCountText?: string | null;
   monthlyListenerCount?: string | null;
+}
+
+export interface ArtistItemsPageResult {
+  title: string;
+  items: YTItem[];
+  continuation?: string | null;
 }
 
 export interface PlaylistPageResult {
@@ -198,18 +209,26 @@ export interface StreamInfoResult {
   streamUrl: string;
 }
 
+export interface LyricsWord {
+  timeMs: number;
+  endMs?: number;
+  word: string;
+}
+
 export interface LyricsLine {
   timeMs: number;
   timestamp: string; // [mm:ss.xx]
   text: string;
+  words?: LyricsWord[];
 }
 
 export interface LyricsResult {
-  source: 'lrclib' | 'youtube_transcript' | 'none';
+  source: string;
   synced: boolean;
   plainLyrics?: string | null;
   syncedLyrics?: LyricsLine[] | null;
   rawLrc?: string | null;
+  wordSynced?: boolean;
 }
 
 export interface HealthResponse {

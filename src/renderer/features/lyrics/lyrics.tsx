@@ -21,7 +21,6 @@ import {
     getLyricsLayers,
     getOverlayLayerKey,
     lyricsHasWordCues,
-    synthesizeWordCuesForSyncedLyrics,
 } from '/@/renderer/features/lyrics/api/lyrics-utils';
 import { openLyricsExportModal } from '/@/renderer/features/lyrics/components/lyrics-export-form';
 import {
@@ -181,19 +180,9 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
         if (enableFurigana && furiganaConvertedLyrics) {
             activeLyrics = { ...lyrics, lyrics: furiganaConvertedLyrics };
         }
-        if (
-            synced &&
-            activeLyrics &&
-            'lyrics' in activeLyrics &&
-            Array.isArray(activeLyrics.lyrics)
-        ) {
-            return {
-                ...activeLyrics,
-                lyrics: synthesizeWordCuesForSyncedLyrics(activeLyrics.lyrics),
-            };
-        }
+        // Do not synthesize artificial word cues; display sentence-by-sentence along the timeline
         return activeLyrics;
-    }, [enableFurigana, isLyricsDisabled, lyrics, furiganaConvertedLyrics, synced]);
+    }, [enableFurigana, isLyricsDisabled, lyrics, furiganaConvertedLyrics]);
 
     const currentOffsetMs = useMemo(() => {
         if (!data) return 0;
@@ -283,13 +272,10 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
         shouldGenerateSyncedRomaji,
     );
 
+    // Syllable / word karaoke when word cues are available from TTML / enhanced LRC
     const isKaraoke = useMemo(() => {
-        if (!synced || !displayLyrics || !('lyrics' in displayLyrics)) {
-            return false;
-        }
-
-        return Array.isArray(displayLyrics.lyrics) && lyricsHasWordCues(displayLyrics.lyrics);
-    }, [displayLyrics, synced]);
+        return Boolean(rawSyncedLyrics && lyricsHasWordCues(rawSyncedLyrics));
+    }, [rawSyncedLyrics]);
 
     const syncedLyricsProps = useMemo(() => {
         if (!displayLyrics) {

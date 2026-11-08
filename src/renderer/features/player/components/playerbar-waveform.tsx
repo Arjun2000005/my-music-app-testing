@@ -41,7 +41,11 @@ export const PlayerbarWaveform = () => {
     const lastSeekValueRef = useRef<null | number>(null);
     const containerPositionRef = useRef<DOMRect | null>(null);
 
-    const songDuration = currentSong?.duration ? currentSong.duration / 1000 : 0;
+    const songDuration = currentSong?.duration
+        ? currentSong.duration > 1000
+            ? currentSong.duration / 1000
+            : currentSong.duration
+        : 0;
 
     const { transcode } = usePlaybackSettings();
     const streamUrl = useSongUrl(currentSong, true, {

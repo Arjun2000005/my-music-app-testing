@@ -6,8 +6,10 @@ import {
     type ImgHTMLAttributes,
     memo,
     ReactNode,
+    useCallback,
     useEffect,
     useMemo,
+    useRef,
     useState,
 } from 'react';
 
@@ -56,6 +58,103 @@ interface ImageUnloaderProps {
 export const FALLBACK_SVG =
     'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMDAiIGhlaWdodD0iMzAwIj48ZmlsdGVyIGlkPSJhIiB4PSIwIiB5PSIwIj48ZmVUdXJidWxlbmNlIHR5cGU9ImZyYWN0YWxOb2lzZSIgYmFzZUZyZXF1ZW5jeT0iLjc1IiBzdGl0Y2hUaWxlcz0ic3RpdGNoIi8+PGZlQ29sb3JNYXRyaXggdHlwZT0ic2F0dXJhdGUiIHZhbHVlcz0iMCIvPjwvZmlsdGVyPjxwYXRoIGZpbHRlcj0idXJsKCNhKSIgb3BhY2l0eT0iLjA1IiBkPSJNMCAwaDMwMHYzMDBIMHoiLz48L3N2Zz4=';
 
+const getNextFallbackCandidate = (
+    currentUrl: string,
+    originalSrc: string | undefined,
+    triedUrls: Set<string>,
+): string | null => {
+    if (!currentUrl) return null;
+
+    const tryCandidate = (cand: string | null | undefined): string | null => {
+        if (!cand) return null;
+        const trimmed = cand.trim();
+        if (!trimmed || triedUrls.has(trimmed)) return null;
+        return trimmed;
+    };
+
+    // 1. YouTube Video Thumbnails (ytimg.com)
+    if (currentUrl.includes('ytimg.com')) {
+        if (
+            currentUrl.includes('maxresdefault') ||
+            currentUrl.includes('sddefault') ||
+            currentUrl.includes('mqdefault') ||
+            currentUrl.includes('default.jpg') ||
+            currentUrl.includes('.webp')
+        ) {
+            const hqCandidate = currentUrl.replace(
+                /\/(default|mqdefault|sddefault|maxresdefault|hqdefault)\.(jpg|webp)/i,
+                '/hqdefault.jpg',
+            );
+            const res = tryCandidate(hqCandidate);
+            if (res) return res;
+        }
+
+        const videoIdMatch = currentUrl.match(/\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\//);
+        if (videoIdMatch?.[1]) {
+            const idCandidate = `https://i.ytimg.com/vi/${videoIdMatch[1]}/hqdefault.jpg`;
+            const res = tryCandidate(idCandidate);
+            if (res) return res;
+        }
+    }
+
+    // 2. Google User Content CDN
+    if (currentUrl.includes('googleusercontent.com')) {
+        const queryIndex = currentUrl.indexOf('?');
+        const queryParams = queryIndex !== -1 ? currentUrl.slice(queryIndex) : '';
+        const pathWithoutQuery = queryIndex !== -1 ? currentUrl.slice(0, queryIndex) : currentUrl;
+        const baseUrl = pathWithoutQuery.split('=')[0];
+
+        let candidate = tryCandidate(`${baseUrl}=w544-h544-l90-rj${queryParams}`);
+        if (candidate) return candidate;
+
+        candidate = tryCandidate(`${baseUrl}=s800${queryParams}`);
+        if (candidate) return candidate;
+
+        candidate = tryCandidate(`${baseUrl}=s576-c-k-no${queryParams}`);
+        if (candidate) return candidate;
+
+        candidate = tryCandidate(`${baseUrl}${queryParams}`);
+        if (candidate) return candidate;
+
+        // If signed query params (sqp/rs) failed, try clean baseUrl without signature parameters
+        if (queryParams) {
+            candidate = tryCandidate(`${baseUrl}=w544-h544-l90-rj`);
+            if (candidate) return candidate;
+
+            candidate = tryCandidate(`${baseUrl}=s800`);
+            if (candidate) return candidate;
+
+            candidate = tryCandidate(baseUrl);
+            if (candidate) return candidate;
+        }
+    }
+
+    // 3. GGPHT CDN
+    if (currentUrl.includes('ggpht.com')) {
+        const queryIndex = currentUrl.indexOf('?');
+        const queryParams = queryIndex !== -1 ? currentUrl.slice(queryIndex) : '';
+        const pathWithoutQuery = queryIndex !== -1 ? currentUrl.slice(0, queryIndex) : currentUrl;
+        const baseUrl = pathWithoutQuery.split('=')[0];
+
+        let candidate = tryCandidate(`${baseUrl}=s800${queryParams}`);
+        if (candidate) return candidate;
+
+        candidate = tryCandidate(`${baseUrl}=s576-c-k-no${queryParams}`);
+        if (candidate) return candidate;
+
+        candidate = tryCandidate(`${baseUrl}${queryParams}`);
+        if (candidate) return candidate;
+    }
+
+    // 4. Original untransformed source if different and not yet tried
+    if (originalSrc && originalSrc !== currentUrl) {
+        const candidate = tryCandidate(originalSrc);
+        if (candidate) return candidate;
+    }
+
+    return null;
+};
+
 export function BaseImage({
     className,
     containerClassName,
@@ -93,10 +192,18 @@ export function BaseImage({
         isInSessionCache || !enableDebounce ? rawImageRequest : debouncedImageRequest;
 
     const [hasLoadedInInstance, setHasLoadedInInstance] = useState(false);
+    const [hasFailed, setHasFailed] = useState(false);
+    const [fallbackSrc, setFallbackSrc] = useState<string | null>(null);
 
+    const failedUrlsRef = useRef<Set<string>>(new Set());
+
+    // Reset state only when cacheKey or src actually changes
     useEffect(() => {
+        failedUrlsRef.current.clear();
         setHasLoadedInInstance(false);
-    }, [effectiveImageRequest?.cacheKey]);
+        setHasFailed(false);
+        setFallbackSrc(null);
+    }, [effectiveImageRequest?.cacheKey, src]);
 
     const shouldLoadImage = Boolean(
         effectiveImageRequest &&
@@ -123,6 +230,41 @@ export function BaseImage({
         setHasLoadedInInstance(true);
     }, [effectiveImageRequest?.cacheKey, nativeImage.isLoaded]);
 
+    const activeDisplaySrc = !hasFailed
+        ? fallbackSrc || nativeImage.displaySrc || src || undefined
+        : undefined;
+
+    const handleImgError = useCallback((e: React.SyntheticEvent<HTMLImageElement, Event>) => {
+        const currentSrc = (e.target as HTMLImageElement)?.src || activeDisplaySrc || '';
+        if (currentSrc) {
+            failedUrlsRef.current.add(currentSrc);
+        }
+
+        const nextFallback = getNextFallbackCandidate(currentSrc, src, failedUrlsRef.current);
+
+        if (nextFallback && !failedUrlsRef.current.has(nextFallback)) {
+            setFallbackSrc(nextFallback);
+        } else {
+            setFallbackSrc(null);
+            setHasFailed(true);
+            onError?.(e);
+        }
+    }, [activeDisplaySrc, onError, src]);
+
+    const handleImgLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement, Event>) => {
+        setHasLoadedInInstance(true);
+        if (effectiveImageRequest?.cacheKey) {
+            loadedImageCacheKeys.add(effectiveImageRequest.cacheKey);
+        }
+        if (src) {
+            loadedImageCacheKeys.add(src);
+        }
+        if (activeDisplaySrc) {
+            loadedImageCacheKeys.add(activeDisplaySrc);
+        }
+        onLoad?.(e);
+    }, [activeDisplaySrc, effectiveImageRequest?.cacheKey, onLoad, src]);
+
     return (
         <ImageContainer
             className={clsx(containerClassName, containerPropsClassName)}
@@ -131,26 +273,25 @@ export function BaseImage({
             isExplicit={isExplicit}
             ref={ref}
         >
-            {nativeImage.displaySrc ? (
+            {activeDisplaySrc ? (
                 <img
                     className={clsx(styles.image, className, {
                         [styles.animated]: enableAnimation || Boolean(hashUrl),
                     })}
                     decoding="async"
                     fetchPriority={fetchPriority}
-                    onError={onError}
-                    onLoad={onLoad}
-                    src={nativeImage.displaySrc}
+                    onError={handleImgError}
+                    onLoad={handleImgLoad}
+                    referrerPolicy="no-referrer"
+                    src={activeDisplaySrc}
                     {...props}
                 />
-            ) : !src ? (
-                <ImageUnloader className={className} icon={unloaderIcon} />
-            ) : nativeImage.isError ? (
-                includeUnloader ? (
-                    <ImageUnloader className={className} icon={unloaderIcon} />
-                ) : null
+            ) : hasFailed || (!src && !activeDisplaySrc) ? (
+                includeUnloader ? <ImageUnloader className={className} icon={unloaderIcon} /> : null
             ) : hashUrl ? null : includeLoader ? (
                 <ImageLoader className={className} />
+            ) : includeUnloader ? (
+                <ImageUnloader className={className} icon={unloaderIcon} />
             ) : null}
         </ImageContainer>
     );

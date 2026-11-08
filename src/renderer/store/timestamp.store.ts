@@ -3,8 +3,6 @@ import { useEffect, useState } from 'react';
 import { persist, subscribeWithSelector } from 'zustand/middleware';
 import { createWithEqualityFn } from 'zustand/traditional';
 
-const PLAYER_TIMESTAMP_POLL_INTERVAL_MS = 500;
-
 interface TimestampState {
     setTimestamp: (timestamp: number) => void;
     timestamp: number;
@@ -68,17 +66,18 @@ export const usePlayerTimestamp = () => {
     );
 
     useEffect(() => {
-        const syncTimestamp = () => {
-            const nextTimestamp = useTimestampStoreBase.getState().timestamp;
-            setLocalTimestamp((prevTimestamp) =>
-                prevTimestamp !== nextTimestamp ? nextTimestamp : prevTimestamp,
-            );
-        };
+        // Immediate sync on mount
+        setLocalTimestamp(useTimestampStoreBase.getState().timestamp);
 
-        syncTimestamp();
-        const interval = setInterval(syncTimestamp, PLAYER_TIMESTAMP_POLL_INTERVAL_MS);
+        // Subscribe directly to Zustand state updates for instantaneous real-time updates
+        const unsubscribe = useTimestampStoreBase.subscribe(
+            (state) => state.timestamp,
+            (nextTimestamp) => {
+                setLocalTimestamp(nextTimestamp);
+            },
+        );
 
-        return () => clearInterval(interval);
+        return () => unsubscribe();
     }, []);
 
     return timestamp;

@@ -1,6 +1,9 @@
 import { useMemo } from 'react';
 
-import { GridCarousel } from '/@/renderer/components/grid-carousel/grid-carousel-v2';
+import {
+    GridCarousel,
+    useGridCarouselContainerQuery,
+} from '/@/renderer/components/grid-carousel/grid-carousel-v2';
 import { MemoizedItemCard } from '/@/renderer/components/item-card/item-card';
 import { useDefaultItemListControls } from '/@/renderer/components/item-list/helpers/item-list-controls';
 import { useGridRows } from '/@/renderer/components/item-list/helpers/use-grid-rows';
@@ -8,6 +11,7 @@ import { Album, LibraryItem } from '/@/shared/types/domain-types';
 import { ItemListKey } from '/@/shared/types/types';
 
 interface AlbumGridCarouselProps {
+    containerQuery?: ReturnType<typeof useGridCarouselContainerQuery>;
     data: Album[];
     excludeIds?: string[];
     rowCount?: number;
@@ -15,7 +19,7 @@ interface AlbumGridCarouselProps {
 }
 
 export function AlbumGridCarousel(props: AlbumGridCarouselProps) {
-    const { data, excludeIds, rowCount = 1, title } = props;
+    const { containerQuery, data, excludeIds, rowCount = 1, title } = props;
     const rows = useGridRows(LibraryItem.ALBUM, ItemListKey.ALBUM);
     const controls = useDefaultItemListControls();
 
@@ -52,6 +56,7 @@ export function AlbumGridCarousel(props: AlbumGridCarouselProps) {
     return (
         <GridCarousel
             cards={cards}
+            containerQuery={containerQuery}
             onNextPage={handleNextPage}
             onPrevPage={handlePrevPage}
             rowCount={rowCount}

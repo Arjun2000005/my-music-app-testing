@@ -11,8 +11,6 @@ import styles from './library-header.module.css';
 import { getItemImageUrl, ItemImage } from '/@/renderer/components/item-image/item-image';
 import { useIsPlayerFetching } from '/@/renderer/features/player/context/player-context';
 import {
-    PlayLastTextButton,
-    PlayNextTextButton,
     PlayTextButton,
 } from '/@/renderer/features/shared/components/play-button';
 import { LONG_PRESS_PLAY_BEHAVIOR } from '/@/renderer/features/shared/components/play-button-group';
@@ -184,7 +182,7 @@ export const LibraryHeader = forwardRef(
                             fetchPriority="high"
                             id={item.imageId}
                             itemType={item.type as LibraryItem}
-                            src={imageUrl || ''}
+                            src={imageUrl || item.imageUrl || ''}
                             thumbHash={item.thumbHash}
                             type="header"
                         />
@@ -212,7 +210,7 @@ export const LibraryHeader = forwardRef(
                             fetchPriority="high"
                             id={item.imageId}
                             itemType={item.type as LibraryItem}
-                            src={imageUrl || ''}
+                            src={imageUrl || item.imageUrl || ''}
                             thumbHash={item.thumbHash}
                             type="header"
                         />
@@ -356,6 +354,7 @@ export const LibraryHeaderMenu = ({
     onMore,
     onPlay,
     onRating,
+    onShuffle,
     rating,
 }: LibraryHeaderMenuProps) => {
     const { t } = useTranslation();
@@ -374,44 +373,54 @@ export const LibraryHeaderMenu = ({
         },
     });
 
-    const handlePlayNext = usePlayButtonClick({
-        onClick: () => {
-            onPlay?.(Play.NEXT);
-        },
-        onLongPress: () => {
-            onPlay?.(LONG_PRESS_PLAY_BEHAVIOR[Play.NEXT]);
-        },
-    });
-
-    const handlePlayLast = usePlayButtonClick({
-        onClick: () => {
-            onPlay?.(Play.LAST);
-        },
-        onLongPress: () => {
-            onPlay?.(LONG_PRESS_PLAY_BEHAVIOR[Play.LAST]);
-        },
-    });
-
     return (
         <div className={styles.libraryHeaderMenu}>
-            <Group wrap="nowrap">
-                {onPlay && <PlayTextButton {...handlePlayNow.handlers} {...handlePlayNow.props} />}
-                {onPlay && (
-                    <PlayNextTextButton {...handlePlayNext.handlers} {...handlePlayNext.props} />
+            <Group align="center" gap="sm" wrap="nowrap">
+                {onFavorite && (
+                    <ActionIcon
+                        className={clsx(styles.themeActionBtn, favorite && styles.favorited)}
+                        disabled={isMutatingFavorite}
+                        icon="favorite"
+                        iconProps={{
+                            fill: favorite ? 'favorite' : undefined,
+                        }}
+                        onClick={onFavorite}
+                        radius="xl"
+                        size="lg"
+                        tooltip={{ label: favorite ? t('action.unfavorite') : t('action.favorite') }}
+                        variant="default"
+                    />
                 )}
                 {onPlay && (
-                    <PlayLastTextButton {...handlePlayLast.handlers} {...handlePlayLast.props} />
+                    <PlayTextButton
+                        className={styles.themePlayBtn}
+                        {...handlePlayNow.handlers}
+                        {...handlePlayNow.props}
+                    />
+                )}
+                {onShuffle && (
+                    <ActionIcon
+                        className={styles.themeActionBtn}
+                        icon="mediaShuffle"
+                        onClick={onShuffle}
+                        radius="xl"
+                        size="lg"
+                        tooltip={{ label: t('player.shuffle') }}
+                        variant="default"
+                    />
                 )}
                 {onAlbumRadio && (
                     <ActionIcon
+                        className={styles.themeActionBtn}
                         disabled={isPlayerFetching}
                         onClick={onAlbumRadio}
+                        radius="xl"
                         size="lg"
                         tooltip={{ label: t('player.albumRadio') }}
-                        variant="transparent"
+                        variant="default"
                     >
                         {isPlayerFetching ? (
-                            <Spinner color="white" size="lg" />
+                            <Spinner color="var(--theme-colors-foreground)" size="sm" />
                         ) : (
                             <Icon icon="radio" size="lg" />
                         )}
@@ -419,52 +428,42 @@ export const LibraryHeaderMenu = ({
                 )}
                 {onArtistRadio && (
                     <Button
+                        className={styles.themePlayBtn}
                         disabled={isPlayerFetching}
                         leftSection={
                             isPlayerFetching ? (
-                                <Spinner color="white" />
+                                <Spinner color="var(--theme-colors-foreground)" />
                             ) : (
                                 <Icon icon="radio" size="lg" />
                             )
                         }
                         onClick={onArtistRadio}
-                        size="md"
-                        variant="transparent"
+                        variant="default"
                     >
                         {t('player.artistRadio')}
                     </Button>
                 )}
+                {onMore && (
+                    <ActionIcon
+                        className={styles.themeActionBtn}
+                        icon="ellipsisHorizontal"
+                        onClick={onMore}
+                        radius="xl"
+                        size="lg"
+                        variant="default"
+                    />
+                )}
             </Group>
-            <Group gap="sm" wrap="nowrap">
-                {onRating && (
+            {onRating && (
+                <Group gap="sm" wrap="nowrap">
                     <Rating
                         onChange={onRating}
                         readOnly={isMutatingRating}
                         size="lg"
                         value={rating || 0}
                     />
-                )}
-                {onFavorite && (
-                    <ActionIcon
-                        disabled={isMutatingFavorite}
-                        icon="favorite"
-                        iconProps={{
-                            fill: favorite ? 'primary' : undefined,
-                        }}
-                        onClick={onFavorite}
-                        size="lg"
-                        variant="transparent"
-                    />
-                )}
-                {onMore && (
-                    <ActionIcon
-                        icon="ellipsisHorizontal"
-                        onClick={onMore}
-                        size="lg"
-                        variant="transparent"
-                    />
-                )}
-            </Group>
+                </Group>
+            )}
         </div>
     );
 };

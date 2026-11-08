@@ -12,20 +12,13 @@ import { getLyricsBySongId as getGenius, getSearchResults as searchGenius } from
 import { getLyricsBySongId as getLrcLib, getSearchResults as searchLrcLib } from './lrclib';
 import { getLyricsBySongId as getNetease, getSearchResults as searchNetease } from './netease';
 import { orderSearchResults } from './shared';
-import {
-    getLyricsBySongId as getSimpMusic,
-    getSearchResults as searchSimpMusic,
-} from './simpmusic';
+import { getLyricsBySongId as getSimpMusic, getSearchResults as searchSimpMusic } from './simpmusic';
+import { lyricsService } from '../../../backend/services/lyrics/lyrics.service';
 
 import log from '/@/main/logger';
-import { Song } from '/@/shared/types/domain-types';
+import { LyricSource, Song } from '/@/shared/types/domain-types';
 
-export enum LyricSource {
-    GENIUS = 'Genius',
-    LRCLIB = 'lrclib.net',
-    NETEASE = 'NetEase',
-    SIMPMUSIC = 'SimpMusic',
-}
+export { LyricSource };
 
 export type FullLyricsMetadata = Omit<InternetProviderLyricResponse, 'id' | 'lyrics' | 'source'> & {
     lyrics: LyricsResponse;
@@ -69,24 +62,156 @@ export type LyricsResponse = string | SynchronizedLyricsArray;
 
 export type SynchronizedLyricsArray = Array<[number, string]>;
 
-type CachedLyrics = Record<LyricSource, InternetProviderLyricResponse>;
+type CachedLyrics = Partial<Record<LyricSource, InternetProviderLyricResponse>>;
 type GetFetcher = (id: string) => Promise<null | string>;
 type SearchFetcher = (
     params: LyricSearchQuery,
 ) => Promise<InternetProviderLyricSearchResponse[] | null>;
 
 const SEARCH_FETCHERS: Record<LyricSource, SearchFetcher> = {
-    [LyricSource.GENIUS]: searchGenius,
-    [LyricSource.LRCLIB]: searchLrcLib,
-    [LyricSource.NETEASE]: searchNetease,
+    [LyricSource.YOULYPLUS]: async (params) => {
+        if (!params.name) return null;
+        const res = await lyricsService.queryYouLyPlus(params.name, params.artist || '', params.duration);
+        if (!res) return null;
+        return [
+            {
+                artist: params.artist || '',
+                id: JSON.stringify({ artist: params.artist || '', duration: params.duration, title: params.name }),
+                isSync: res.synced,
+                name: params.name,
+                source: LyricSource.YOULYPLUS,
+            },
+        ];
+    },
+    [LyricSource.PAXSENIX]: async (params) => {
+        if (!params.name) return null;
+        try {
+            const url = new URL('https://lyrics.paxsenix.org/apple-music/search');
+            url.searchParams.set('q', `${params.name} ${params.artist || ''}`.trim());
+            const res = await fetch(url.toString(), { headers: { 'User-Agent': 'echomusic/1.0' } });
+            if (!res.ok) return null;
+            const items: any[] = await res.json();
+            if (!Array.isArray(items)) return null;
+            return items.slice(0, 5).map((item) => ({
+                artist: item.artistName || params.artist || '',
+                id: item.id,
+                isSync: true,
+                name: item.displayName || item.title || params.name!,
+                source: LyricSource.PAXSENIX,
+            }));
+        } catch {
+            return null;
+        }
+    },
+    [LyricSource.UNISON]: async (params) => {
+        if (!params.name) return null;
+        const res = await lyricsService.queryUnison(params.name, params.artist || '', params.duration);
+        if (!res) return null;
+        return [
+            {
+                artist: params.artist || '',
+                id: JSON.stringify({ artist: params.artist || '', duration: params.duration, title: params.name }),
+                isSync: res.synced,
+                name: params.name,
+                source: LyricSource.UNISON,
+            },
+        ];
+    },
+    [LyricSource.BETTER_LYRICS]: async (params) => {
+        if (!params.name) return null;
+        const res = await lyricsService.queryBetterLyrics(params.name, params.artist || '', params.duration);
+        if (!res) return null;
+        return [
+            {
+                artist: params.artist || '',
+                id: JSON.stringify({ artist: params.artist || '', duration: params.duration, title: params.name }),
+                isSync: res.synced,
+                name: params.name,
+                source: LyricSource.BETTER_LYRICS,
+            },
+        ];
+    },
     [LyricSource.SIMPMUSIC]: searchSimpMusic,
+    [LyricSource.LRCLIB]: searchLrcLib,
+    [LyricSource.KUGOU]: async (params) => {
+        if (!params.name) return null;
+        try {
+            const cleanTitle = params.name.replace(/[(（].*?[)）]/g, '').trim() || params.name;
+            const searchUrl = new URL('https://mobileservice.kugou.com/api/v3/search/song');
+            searchUrl.searchParams.set('version', '9108');
+            searchUrl.searchParams.set('plat', '0');
+            searchUrl.searchParams.set('pagesize', '8');
+            searchUrl.searchParams.set('showtype', '0');
+            searchUrl.searchParams.set('keyword', `${params.artist || ''} ${cleanTitle}`.trim());
+
+            const res = await fetch(searchUrl.toString());
+            if (!res.ok) return null;
+            const json: any = await res.json();
+            const songs: any[] = json?.data?.info || [];
+            return songs.map((s) => ({
+                artist: s.singername || params.artist || '',
+                id: s.hash,
+                isSync: true,
+                name: s.songname || params.name!,
+                source: LyricSource.KUGOU,
+            }));
+        } catch {
+            return null;
+        }
+    },
+    [LyricSource.YOUTUBE_SUBTITLE]: async () => null,
+    [LyricSource.YOUTUBE_MUSIC]: async () => null,
+    [LyricSource.GENIUS]: searchGenius,
+    [LyricSource.NETEASE]: searchNetease,
 };
 
 const GET_FETCHERS: Record<LyricSource, GetFetcher> = {
-    [LyricSource.GENIUS]: getGenius,
-    [LyricSource.LRCLIB]: getLrcLib,
-    [LyricSource.NETEASE]: getNetease,
+    [LyricSource.YOULYPLUS]: async (id) => {
+        try {
+            const parsed = JSON.parse(id);
+            const res = await lyricsService.queryYouLyPlus(parsed.title, parsed.artist, parsed.duration);
+            return res?.rawLrc || null;
+        } catch {
+            return null;
+        }
+    },
+    [LyricSource.PAXSENIX]: async (id) => {
+        const res = await lyricsService.queryPaxsenixById(id);
+        return res?.rawLrc || null;
+    },
+    [LyricSource.UNISON]: async (id) => {
+        try {
+            const parsed = JSON.parse(id);
+            const res = await lyricsService.queryUnison(parsed.title, parsed.artist, parsed.duration);
+            return res?.rawLrc || null;
+        } catch {
+            return null;
+        }
+    },
+    [LyricSource.BETTER_LYRICS]: async (id) => {
+        try {
+            const parsed = JSON.parse(id);
+            const res = await lyricsService.queryBetterLyrics(parsed.title, parsed.artist, parsed.duration);
+            return res?.rawLrc || null;
+        } catch {
+            return null;
+        }
+    },
     [LyricSource.SIMPMUSIC]: getSimpMusic,
+    [LyricSource.LRCLIB]: getLrcLib,
+    [LyricSource.KUGOU]: async (hash) => {
+        return lyricsService.queryKuGouByHash(hash);
+    },
+    [LyricSource.YOUTUBE_SUBTITLE]: async (videoId) => {
+        const res = await lyricsService.queryYouTubeTranscript(videoId);
+        return res?.rawLrc || null;
+    },
+    [LyricSource.YOUTUBE_MUSIC]: async (videoId) => {
+        const res = await lyricsService.queryYouTubeOfficial(videoId);
+        return res?.rawLrc || null;
+    },
+    [LyricSource.GENIUS]: getGenius,
+    [LyricSource.NETEASE]: getNetease,
 };
 
 const MAX_CACHED_ITEMS = 10;
@@ -98,9 +223,11 @@ const searchAllSources = async (
 ): Promise<InternetProviderLyricSearchResponse[]> => {
     const sources = store.get('lyrics', []) as LyricSource[];
 
-    const searchPromises = sources.map((source) =>
-        SEARCH_FETCHERS[source](params).then((searchResults) => ({ searchResults, source })),
-    );
+    const searchPromises = sources
+        .filter((source) => typeof SEARCH_FETCHERS[source] === 'function')
+        .map((source) =>
+            SEARCH_FETCHERS[source](params).then((searchResults) => ({ searchResults, source })),
+        );
 
     const settled = await Promise.allSettled(searchPromises);
 
@@ -118,7 +245,37 @@ const searchAllSources = async (
 };
 
 const getRemoteLyrics = async (song: Song) => {
+    const artistName = song.artists?.[0]?.name || (song as any).artist || '';
+    const durationSec = song.duration ? song.duration / 1000.0 : undefined;
+    const songId = song.id?.toString();
     const sources = store.get('lyrics', []) as LyricSource[];
+
+    try {
+        const echoResult = await lyricsService.getLyrics(
+            song.name,
+            artistName,
+            durationSec,
+            songId,
+            sources?.length ? (sources as string[]) : undefined
+        );
+        if (echoResult && (echoResult.syncedLyrics?.length || echoResult.plainLyrics || echoResult.rawLrc)) {
+            const rawLrc =
+                echoResult.rawLrc ||
+                (echoResult.syncedLyrics
+                    ? echoResult.syncedLyrics.map((l) => `[${l.timestamp}] ${l.text}`).join('\n')
+                    : echoResult.plainLyrics || '');
+
+            return {
+                artist: artistName,
+                id: songId || 'echo',
+                lyrics: rawLrc,
+                name: song.name,
+                source: (echoResult.source as any) || LyricSource.SIMPMUSIC,
+            };
+        }
+    } catch (error) {
+        log.error('Error fetching lyrics from lyricsService in getRemoteLyrics:', error);
+    }
 
     const cached = lyricCache.get(song.id.toString());
 
@@ -202,14 +359,15 @@ const getRemoteLyrics = async (song: Song) => {
 const searchRemoteLyrics = async (params: LyricSearchQuery) => {
     const allSearchResults = await searchAllSources(params);
 
-    const results: Record<LyricSource, InternetProviderLyricSearchResponse[]> = {
-        [LyricSource.GENIUS]: [],
-        [LyricSource.LRCLIB]: [],
-        [LyricSource.NETEASE]: [],
-        [LyricSource.SIMPMUSIC]: [],
-    };
+    const results = Object.values(LyricSource).reduce((acc, src) => {
+        acc[src] = [];
+        return acc;
+    }, {} as Record<LyricSource, InternetProviderLyricSearchResponse[]>);
+
     for (const item of allSearchResults) {
-        results[item.source].push(item);
+        if (results[item.source]) {
+            results[item.source].push(item);
+        }
     }
     return results;
 };

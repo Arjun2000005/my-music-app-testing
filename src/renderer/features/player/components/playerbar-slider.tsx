@@ -27,11 +27,16 @@ export const PlayerbarSlider = () => {
     const currentSong = usePlayerSong();
     const playerbarSlider = usePlayerbarSlider();
 
-    const songDuration = currentSong?.duration ? currentSong.duration / 1000 : 0;
+    const songDuration = currentSong?.duration
+        ? currentSong.duration > 1000
+            ? currentSong.duration / 1000
+            : currentSong.duration
+        : 0;
     const currentTime = usePlayerTimestamp();
 
     const formattedDuration = formatDuration(songDuration * 1000 || 0);
-    const formattedTimeRemaining = formatDuration((currentTime - songDuration) * 1000 || 0);
+    const remainingSec = Math.max(0, songDuration - currentTime);
+    const formattedTimeRemaining = `-${formatDuration(remainingSec * 1000 || 0)}`;
 
     const showTimeRemaining = useAppStore((state) => state.showTimeRemaining);
     const { setShowTimeRemaining } = useAppStoreActions();

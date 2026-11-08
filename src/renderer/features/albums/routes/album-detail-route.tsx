@@ -24,7 +24,7 @@ const ALBUM_DETAIL_BG_FALLBACK = 'var(--theme-colors-foreground-muted)';
 const AlbumDetailRoute = () => {
     const scrollAreaRef = useRef<HTMLDivElement>(null);
     const headerRef = useRef<HTMLDivElement>(null);
-    const { albumBackground, albumBackgroundBlur } = useAlbumBackground();
+    const { albumBackgroundBlur } = useAlbumBackground();
 
     const { albumId } = useParams() as { albumId: string };
     const serverId = useCurrentServerId();
@@ -33,22 +33,24 @@ const AlbumDetailRoute = () => {
         ...albumQueries.detail({ query: { id: albumId }, serverId }),
     });
 
-    const imageUrl =
+    const effectiveImageUrl =
+        detailQuery?.data?.imageUrl ||
         useItemImageUrl({
             id: detailQuery?.data?.imageId || undefined,
             itemType: LibraryItem.ALBUM,
             type: 'itemCard',
-        }) || '';
+        }) ||
+        '';
 
     const { background: backgroundColor } = useFastAverageColor({
         id: albumId,
-        src: imageUrl,
+        src: effectiveImageUrl,
         srcLoaded: true,
     });
 
     const background = backgroundColor ?? ALBUM_DETAIL_BG_FALLBACK;
 
-    const showBlurredImage = albumBackground;
+    const showBlurredImage = Boolean(effectiveImageUrl);
 
     return (
         <AnimatedPage key={`album-detail-${albumId}`}>
@@ -72,9 +74,9 @@ const AlbumDetailRoute = () => {
             >
                 {showBlurredImage ? (
                     <LibraryBackgroundImage
-                        blur={albumBackgroundBlur}
+                        blur={albumBackgroundBlur || 2.5}
                         headerRef={headerRef}
-                        imageUrl={imageUrl}
+                        imageUrl={effectiveImageUrl}
                     />
                 ) : (
                     <LibraryBackgroundOverlay backgroundColor={background} headerRef={headerRef} />

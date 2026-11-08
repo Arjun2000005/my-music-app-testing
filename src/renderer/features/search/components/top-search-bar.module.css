@@ -1,3 +1,49 @@
+.barWrapper {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 540px;
+    height: 100%;
+    -webkit-app-region: no-drag;
+}
+
+.navButtonGroup {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    -webkit-app-region: no-drag;
+}
+
+.navButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    background: var(--theme-colors-surface, rgba(255, 255, 255, 0.08));
+    border: 1px solid var(--theme-colors-border, rgba(255, 255, 255, 0.1));
+    border-radius: 50%;
+    color: var(--theme-colors-text, #ffffff);
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.1s ease, border-color 0.15s ease;
+    -webkit-app-region: no-drag;
+}
+
+.navButton:hover {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.25);
+    transform: scale(1.04);
+}
+
+.navButton:active {
+    transform: scale(0.96);
+    background: rgba(255, 255, 255, 0.22);
+}
+
 .container {
     display: flex;
     align-items: center;
@@ -29,8 +75,8 @@
 
 .searchWrapper:focus-within {
     background: rgba(255, 255, 255, 0.15);
-    border-color: var(--theme-colors-primary, #6366f1);
-    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.3);
+    border-color: #fc3c44;
+    box-shadow: 0 0 0 2px rgba(252, 60, 68, 0.25);
 }
 
 .iconWrapper {
@@ -39,7 +85,7 @@
     justify-content: center;
     padding-left: 12px;
     padding-right: 8px;
-    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.6));
+    color: #fc3c44;
     pointer-events: none;
     flex-shrink: 0;
 }

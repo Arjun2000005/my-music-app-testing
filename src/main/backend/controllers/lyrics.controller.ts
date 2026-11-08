@@ -17,10 +17,15 @@ export class LyricsController {
       }
 
       const duration = durationParam ? parseInt(durationParam, 10) : undefined;
-      const cacheKey = `lyrics:${title}:${artist}:${duration || 0}:${videoId || ''}`;
+      const sourcesParam = req.query.sources as string | undefined;
+      const enabledSources = sourcesParam
+        ? sourcesParam.split(',').map((s) => s.trim()).filter(Boolean)
+        : undefined;
+
+      const cacheKey = `lyrics:${title}:${artist}:${duration || 0}:${videoId || ''}:${sourcesParam || 'default'}`;
 
       const result = await cache.getOrFetch(cacheKey, 86400, async () => {
-        return lyricsService.getLyrics(title, artist, duration, videoId);
+        return lyricsService.getLyrics(title, artist, duration, videoId, enabledSources);
       });
 
       res.status(200).json(result);

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { CustomPlayerbarSlider } from './playerbar-slider';
 
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
-import { usePlayerTimestamp } from '/@/renderer/store';
+import { usePlayerSong, usePlayerTimestamp } from '/@/renderer/store';
+import { setTimestamp } from '/@/renderer/store/timestamp.store';
 
 interface PlayerbarSeekSliderProps {
     max: number;
@@ -18,15 +19,20 @@ export const PlayerbarSeekSlider = ({ max, min }: PlayerbarSeekSliderProps) => {
     const [seekValue, setSeekValue] = useState(0);
     const currentTime = usePlayerTimestamp();
     const { mediaSeekToTimestamp } = usePlayer();
+    const currentSong = usePlayerSong();
     const releasedAtRef = useRef<null | number>(null);
+
+    // Reset seeking state cleanly when changing tracks
+    useEffect(() => {
+        setIsSeeking(false);
+        releasedAtRef.current = null;
+        setSeekValue(0);
+    }, [currentSong?.id]);
 
     // Resolve isSeeking once currentTime catches up to the seek target, or after
     // a timeout - but only once the slider has actually been released
     // (onChangeEnd), so holding it still mid-drag (without releasing) never gets
-    // interrupted/snapped back to the live position. Both checks ride on the
-    // currentTime poll itself (which fires every ~500ms) rather than a
-    // separately armed setTimeout, so the resolve can't be silently cancelled
-    // and left stuck once it is eligible to run.
+    // interrupted/snapped back to the live position.
     useEffect(() => {
         if (!isSeeking || releasedAtRef.current === null) {
             return;
@@ -53,6 +59,7 @@ export const PlayerbarSeekSlider = ({ max, min }: PlayerbarSeekSliderProps) => {
             }}
             onChangeEnd={(e) => {
                 setSeekValue(e);
+                setTimestamp(e);
                 mediaSeekToTimestamp(e);
 
                 if (Math.abs(currentTime - e) < 0.5) {
@@ -66,7 +73,7 @@ export const PlayerbarSeekSlider = ({ max, min }: PlayerbarSeekSliderProps) => {
                 e?.stopPropagation();
             }}
             size={6}
-            value={isSeeking ? seekValue : currentTime}
+            value={isSeeking ? seekValue : Math.min(currentTime, max > 0 ? max : currentTime)}
             w="100%"
         />
     );

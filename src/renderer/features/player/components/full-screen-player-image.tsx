@@ -64,8 +64,13 @@ const ImageWithPlaceholder = ({
 }) => {
     const nativeAspectRatio = useNativeAspectRatio();
     const useImageAspectRatio = useFullScreenPlayerStore((state) => state.useImageAspectRatio);
+    const [hasError, setHasError] = useState(false);
 
-    if (!props.src) {
+    useEffect(() => {
+        setHasError(false);
+    }, [props.src]);
+
+    if (!props.src || hasError) {
         return (
             <Center
                 style={{
@@ -85,6 +90,15 @@ const ImageWithPlaceholder = ({
             className={clsx(styles.image, className, {
                 [styles.censored]: explicit,
             })}
+            onError={(e) => {
+                const target = e.currentTarget;
+                if (target.src.includes('maxresdefault.jpg') || target.src.includes('sddefault.jpg')) {
+                    target.src = target.src.replace(/maxresdefault\.jpg|sddefault\.jpg/, 'hqdefault.jpg');
+                } else {
+                    setHasError(true);
+                }
+                props.onError?.(e);
+            }}
             style={{
                 objectFit: nativeAspectRatio || useImageAspectRatio ? 'contain' : 'cover',
                 width: nativeAspectRatio || useImageAspectRatio ? 'auto' : '100%',
@@ -109,6 +123,7 @@ export const FullScreenPlayerImage = () => {
 
     const currentImageUrl = useItemImageUrl({
         id: currentSong?.imageId || undefined,
+        imageUrl: currentSong?.imageUrl,
         itemType: LibraryItem.SONG,
         serverId: currentSong?._serverId,
         type: 'fullScreenPlayer',
@@ -116,6 +131,7 @@ export const FullScreenPlayerImage = () => {
 
     const nextImageUrl = useItemImageUrl({
         id: nextSong?.imageId || undefined,
+        imageUrl: nextSong?.imageUrl,
         itemType: LibraryItem.SONG,
         serverId: nextSong?._serverId,
         type: 'fullScreenPlayer',
@@ -123,6 +139,7 @@ export const FullScreenPlayerImage = () => {
 
     const radioImage = useItemImageUrl({
         id: currentRadioStationArt?.imageId || undefined,
+        imageUrl: currentRadioStationArt?.imageUrl,
         itemType: LibraryItem.RADIO_STATION,
         serverId: currentRadioStationArt?.serverId,
         type: 'fullScreenPlayer',

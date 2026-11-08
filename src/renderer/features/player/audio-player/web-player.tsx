@@ -17,6 +17,7 @@ import { PlayerOnProgressProps } from '/@/renderer/features/player/audio-player/
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
 import {
+    updateQueueSong,
     useMpvSettings,
     usePlaybackSettings,
     usePlayerActions,
@@ -303,6 +304,7 @@ export function WebPlayer() {
         {
             onCurrentSongChange: () => {
                 setIsTransitioning(false);
+                setTimestamp(0);
             },
             onPlayerQueueChange: () => {
                 if (usePlayerStoreBase.getState().player.status !== PlayerStatus.PLAYING) {
@@ -313,6 +315,7 @@ export function WebPlayer() {
                 setIsTransitioning(false);
 
                 const timestamp = properties.timestamp;
+                setTimestamp(timestamp);
 
                 // Reset transition state if seeking during a crossfade transition
                 if (isTransitioning && transitionType === PlayerStyle.CROSSFADE) {
@@ -544,9 +547,41 @@ export function WebPlayer() {
         [num, status, volume],
     );
 
+    const handleDurationPlayer1 = useCallback(
+        (duration: number) => {
+            if (!duration || !Number.isFinite(duration) || duration <= 0) return;
+            const currentSong = player1;
+            if (currentSong && (!currentSong.duration || Math.abs(currentSong.duration / 1000 - duration) > 1)) {
+                updateQueueSong(currentSong.id, {
+                    ...currentSong,
+                    duration: Math.round(duration * 1000),
+                });
+            }
+        },
+        [player1],
+    );
+
+    const handleDurationPlayer2 = useCallback(
+        (duration: number) => {
+            if (!duration || !Number.isFinite(duration) || duration <= 0) return;
+            const currentSong = player2;
+            if (currentSong && (!currentSong.duration || Math.abs(currentSong.duration / 1000 - duration) > 1)) {
+                updateQueueSong(currentSong.id, {
+                    ...currentSong,
+                    duration: Math.round(duration * 1000),
+                });
+            }
+        },
+        [player2],
+    );
+
     const handlePlayer1Start = useCallback(
         async (reactPlayer: ReactPlayer) => {
             applyPendingSeekIfNeeded(reactPlayer, 1);
+            const internal = reactPlayer.getInternalPlayer() as HTMLMediaElement | undefined;
+            if (internal?.duration && Number.isFinite(internal.duration) && internal.duration > 0) {
+                handleDurationPlayer1(internal.duration);
+            }
             if (!webAudio || player1Source) return;
             if (player1Url) {
                 // This should fire once, only if the source is real (meaning we
@@ -556,7 +591,6 @@ export function WebPlayer() {
                 }
             }
 
-            const internal = reactPlayer.getInternalPlayer() as HTMLMediaElement | undefined;
             if (internal) {
                 const { context, gains } = webAudio;
                 const source = context.createMediaElementSource(internal);
@@ -564,12 +598,16 @@ export function WebPlayer() {
                 setPlayer1Source(source);
             }
         },
-        [applyPendingSeekIfNeeded, player1Source, player1Url, webAudio],
+        [applyPendingSeekIfNeeded, handleDurationPlayer1, player1Source, player1Url, webAudio],
     );
 
     const handlePlayer2Start = useCallback(
         async (reactPlayer: ReactPlayer) => {
             applyPendingSeekIfNeeded(reactPlayer, 2);
+            const internal = reactPlayer.getInternalPlayer() as HTMLMediaElement | undefined;
+            if (internal?.duration && Number.isFinite(internal.duration) && internal.duration > 0) {
+                handleDurationPlayer2(internal.duration);
+            }
             if (!webAudio || player2Source) return;
             if (player2Url) {
                 if (webAudio.context.state !== 'running') {
@@ -577,7 +615,6 @@ export function WebPlayer() {
                 }
             }
 
-            const internal = reactPlayer.getInternalPlayer() as HTMLMediaElement | undefined;
             if (internal) {
                 const { context, gains } = webAudio;
                 const source = context.createMediaElementSource(internal);
@@ -585,7 +622,7 @@ export function WebPlayer() {
                 setPlayer2Source(source);
             }
         },
-        [applyPendingSeekIfNeeded, player2Source, player2Url, webAudio],
+        [applyPendingSeekIfNeeded, handleDurationPlayer2, player2Source, player2Url, webAudio],
     );
 
     const handleOnErrorPause = useCallback(() => {
@@ -604,6 +641,8 @@ export function WebPlayer() {
             isTransitioning={Boolean(isTransitioning)}
             loopPlayer1={loopPlayer1}
             loopPlayer2={loopPlayer2}
+            onDurationPlayer1={handleDurationPlayer1}
+            onDurationPlayer2={handleDurationPlayer2}
             onEndedPlayer1={handleOnEndedPlayer1}
             onEndedPlayer2={handleOnEndedPlayer2}
             onErrorPause={handleOnErrorPause}

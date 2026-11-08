@@ -2,6 +2,7 @@ import { useSuspenseQueries } from '@tanstack/react-query';
 import { Suspense, useRef } from 'react';
 import { useParams } from 'react-router';
 
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { NativeScrollArea } from '/@/renderer/components/native-scroll-area/native-scroll-area';
 import { useNativeScrollPersist } from '/@/renderer/components/native-scroll-area/use-native-scroll-persist';
@@ -9,6 +10,7 @@ import { albumQueries } from '/@/renderer/features/albums/api/album-api';
 import { artistsQueries } from '/@/renderer/features/artists/api/artists-api';
 import { AlbumArtistDetailContent } from '/@/renderer/features/artists/components/album-artist-detail-content';
 import { AlbumArtistDetailHeader } from '/@/renderer/features/artists/components/album-artist-detail-header';
+import { EchoArtistPageView } from '/@/renderer/features/artists/components/echo-artist-page-view';
 import { AnimatedPage } from '/@/renderer/features/shared/components/animated-page';
 import {
     LibraryBackgroundImage,
@@ -116,11 +118,24 @@ const AlbumArtistDetailRouteContent = () => {
                     <LibraryBackgroundOverlay backgroundColor={background} headerRef={headerRef} />
                 )}
                 <LibraryContainer>
-                    <AlbumArtistDetailHeader
-                        albumsQuery={albumsQuery}
-                        ref={headerRef as React.Ref<HTMLDivElement>}
-                    />
-                    <AlbumArtistDetailContent albumsQuery={albumsQuery} detailQuery={detailQuery} />
+                    {!server || server.id === SERVER_ID_ECHO || detailQuery.data?._serverId === SERVER_ID_ECHO ? (
+                        <EchoArtistPageView
+                            artistId={routeId}
+                            headerRef={headerRef as React.Ref<HTMLDivElement>}
+                            initialArtist={detailQuery.data}
+                        />
+                    ) : (
+                        <>
+                            <AlbumArtistDetailHeader
+                                albumsQuery={albumsQuery}
+                                ref={headerRef as React.Ref<HTMLDivElement>}
+                            />
+                            <AlbumArtistDetailContent
+                                albumsQuery={albumsQuery}
+                                detailQuery={detailQuery}
+                            />
+                        </>
+                    )}
                 </LibraryContainer>
             </NativeScrollArea>
         </AnimatedPage>

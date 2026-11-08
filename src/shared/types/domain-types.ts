@@ -212,6 +212,8 @@ export type Album = {
     releaseType: null | string;
     releaseTypes: string[];
     releaseYear: null | number;
+    otherVersions?: Album[];
+    releasesForYou?: Album[];
     size: null | number;
     songCount: null | number;
     songs?: Song[];
@@ -1566,10 +1568,17 @@ export const instanceOfCancellationError = (error: any) => {
 };
 
 export enum LyricSource {
-    GENIUS = 'Genius',
-    LRCLIB = 'lrclib.net',
-    NETEASE = 'NetEase',
+    YOULYPLUS = 'YouLyPlus',
+    PAXSENIX = 'Paxsenix',
+    UNISON = 'Unison',
+    BETTER_LYRICS = 'BetterLyrics',
     SIMPMUSIC = 'SimpMusic',
+    LRCLIB = 'lrclib.net',
+    KUGOU = 'KuGou',
+    YOUTUBE_SUBTITLE = 'YouTubeSubtitle',
+    YOUTUBE_MUSIC = 'YouTubeMusic',
+    GENIUS = 'Genius',
+    NETEASE = 'NetEase',
 }
 
 export type AlbumRadioArgs = BaseEndpointArgs & {

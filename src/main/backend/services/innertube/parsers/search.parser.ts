@@ -1,4 +1,5 @@
 import type {
+  Album,
   AlbumItem,
   ArtistItem,
   PlaylistItem,
@@ -54,23 +55,123 @@ export const parseMusicResponsiveListItem = (renderer: any): YTItem | null => {
 
   // If item is a Song or Video
   if (videoId) {
-    const artistRuns = secondaryGroups[0] || [];
-    const artists = extractArtists(artistRuns);
+    let groupOffset = 0;
+    const firstGroupText = secondaryGroups[0]?.[0]?.text?.toLowerCase()?.trim();
+    if (firstGroupText === 'song' || firstGroupText === 'video' || firstGroupText === 'episode') {
+      groupOffset = 1;
+    }
 
-    const albumRun = secondaryGroups[1]?.[0];
-    const album = extractAlbum(albumRun);
+    const artistRuns = secondaryGroups[groupOffset] || [];
+    let artists = extractArtists(artistRuns);
+
+    // Fallback: check menu for ARTIST icon if artists is empty
+    if (!artists || artists.length === 0) {
+      const menuItems = renderer.menu?.menuRenderer?.items;
+      const artistMenuItem = menuItems?.find(
+        (m: any) => m.menuNavigationItemRenderer?.icon?.iconType === 'ARTIST'
+      );
+      const artistBrowseId =
+        artistMenuItem?.menuNavigationItemRenderer?.navigationEndpoint?.browseEndpoint?.browseId;
+      if (artistBrowseId) {
+        const artistText = runsToText(artistMenuItem?.menuNavigationItemRenderer?.text?.runs);
+        const name =
+          artistText && artistText.toLowerCase() !== 'go to artist'
+            ? cleanText(artistText)
+            : '';
+        if (name) {
+          artists = [{ id: artistBrowseId, name }];
+        }
+      }
+    }
+
+    let album: Album | null = null;
+    const albumGroup = secondaryGroups[groupOffset + 1];
+    if (albumGroup) {
+      for (const run of albumGroup) {
+        const extracted = extractAlbum(run);
+        if (extracted) {
+          album = extracted;
+          break;
+        }
+      }
+    }
+
+    // Also check menu for ALBUM icon if not found in runs
+    if (!album) {
+      const menuItems = renderer.menu?.menuRenderer?.items;
+      const albumMenuItem = menuItems?.find(
+        (m: any) => m.menuNavigationItemRenderer?.icon?.iconType === 'ALBUM'
+      );
+      const albumBrowseId =
+        albumMenuItem?.menuNavigationItemRenderer?.navigationEndpoint?.browseEndpoint?.browseId;
+      if (albumBrowseId) {
+        const albumText = runsToText(albumMenuItem?.menuNavigationItemRenderer?.text?.runs);
+        album = {
+          id: albumBrowseId,
+          name:
+            albumText && albumText.toLowerCase() !== 'go to album'
+              ? cleanText(albumText)
+              : cleanText(title)
+        };
+      }
+    }
 
     const fixedColumns = renderer.fixedColumns || [];
-    const fixedCol = fixedColumns[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs;
-    const fixedDurationText = runsToText(fixedCol);
+    let fixedDurationText: string | null = null;
+    let fixedDuration: number | null = null;
+    for (const fc of fixedColumns) {
+      const colRuns = fc?.musicResponsiveListItemFixedColumnRenderer?.text?.runs;
+      const text = runsToText(colRuns);
+      const parsed = parseDurationSeconds(text);
+      if (parsed !== null) {
+        fixedDuration = parsed;
+        fixedDurationText = text;
+        break;
+      }
+    }
 
-    const lastGroup = secondaryGroups[secondaryGroups.length - 1];
-    const durationText = runsToText(lastGroup) || fixedDurationText || null;
-    const duration = parseDurationSeconds(durationText);
+    const lengthText = runsToText(renderer.lengthText?.runs);
+    const lengthDuration = parseDurationSeconds(lengthText);
+
+    let secondaryDurationText: string | null = null;
+    let secondaryDuration: number | null = null;
+    for (let i = secondaryGroups.length - 1; i >= 0; i--) {
+      const groupText = runsToText(secondaryGroups[i]);
+      const parsed = parseDurationSeconds(groupText);
+      if (parsed !== null) {
+        secondaryDuration = parsed;
+        secondaryDurationText = groupText;
+        break;
+      }
+    }
+
+    let flexDurationText: string | null = null;
+    let flexDuration: number | null = null;
+    if (flexColumns.length > 2) {
+      for (let i = flexColumns.length - 1; i >= 2; i--) {
+        const colRuns = flexColumns[i]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs;
+        const text = runsToText(colRuns);
+        const parsed = parseDurationSeconds(text);
+        if (parsed !== null) {
+          flexDuration = parsed;
+          flexDurationText = text;
+          break;
+        }
+      }
+    }
+
+    const duration = fixedDuration ?? lengthDuration ?? secondaryDuration ?? flexDuration ?? null;
+    const durationText = fixedDurationText || lengthText || secondaryDurationText || flexDurationText || null;
+
+    const musicVideoType =
+      renderer.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ||
+      renderer.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ||
+      renderer.navigationEndpoint?.watchPlaylistEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ||
+      renderer.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchPlaylistEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
 
     const isVideoSong =
-      renderer.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs
-        ?.watchEndpointMusicConfig?.musicVideoType === 'MUSIC_VIDEO_TYPE_UGC';
+      (musicVideoType != null && musicVideoType !== 'MUSIC_VIDEO_TYPE_ATV') ||
+      firstGroupText === 'video';
 
     const song: SongItem = {
       type: 'song',
@@ -80,7 +181,7 @@ export const parseMusicResponsiveListItem = (renderer: any): YTItem | null => {
       album,
       duration,
       durationText: durationText || null,
-      thumbnail,
+      thumbnail: thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       explicit,
       isVideoSong,
       shareLink: `https://music.youtube.com/watch?v=${videoId}`
@@ -152,14 +253,27 @@ export const parseMusicResponsiveListItem = (renderer: any): YTItem | null => {
 };
 
 export const parseSearchResult = (data: any): SearchResult => {
-  const tabs = data?.contents?.tabbedSearchResultsRenderer?.tabs;
-  const sectionContents =
-    tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents ||
-    data?.continuationContents?.musicShelfContinuation?.contents ||
-    [];
-
   const items: YTItem[] = [];
   let continuation: string | null = null;
+
+  // Case 1: Continuation response from musicShelfContinuation
+  const continuationShelf = data?.continuationContents?.musicShelfContinuation;
+  if (continuationShelf) {
+    if (Array.isArray(continuationShelf.contents)) {
+      for (const item of continuationShelf.contents) {
+        const parsed = parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
+        if (parsed) items.push(parsed);
+      }
+    }
+    continuation =
+      continuationShelf.continuations?.[0]?.nextContinuationData?.continuation || null;
+    return { items, continuation };
+  }
+
+  // Case 2: Initial search response with tabbedSearchResultsRenderer
+  const tabs = data?.contents?.tabbedSearchResultsRenderer?.tabs;
+  const sectionContents =
+    tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
 
   for (const section of sectionContents) {
     const shelf = section.musicShelfRenderer || section.musicCardShelfRenderer;
@@ -169,18 +283,28 @@ export const parseSearchResult = (data: any): SearchResult => {
           shelf.continuations?.[0]?.nextContinuationData?.continuation || null;
       }
 
+      const shelfArtistName =
+        runsToText(shelf.header?.musicCardShelfHeaderBasicRenderer?.title?.runs) ||
+        runsToText(shelf.title?.runs);
+      const shelfArtistId =
+        shelf.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId || null;
+
       const contents = shelf.contents || [];
       for (const item of contents) {
         const parsed = parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
-        if (parsed) items.push(parsed);
+        if (parsed) {
+          if (
+            'type' in parsed &&
+            parsed.type === 'song' &&
+            (!parsed.artists || parsed.artists.length === 0) &&
+            shelfArtistName
+          ) {
+            parsed.artists = [{ id: shelfArtistId, name: cleanText(shelfArtistName) }];
+          }
+          items.push(parsed);
+        }
       }
     }
-  }
-
-  if (!continuation && data?.continuationContents?.musicShelfContinuation?.continuations) {
-    continuation =
-      data.continuationContents.musicShelfContinuation.continuations[0]
-        ?.nextContinuationData?.continuation || null;
   }
 
   return { items, continuation };
@@ -228,24 +352,58 @@ export const parseMusicCardShelf = (card: any): YTItem | null => {
 
   // If it has watchEndpoint, it is a Song or Video
   if (watchVideoId) {
-    const artistRuns = subtitleGroups[1] || subtitleGroups[0] || [];
+    let groupOffset = 0;
+    const firstGroupText = subtitleGroups[0]?.[0]?.text?.toLowerCase()?.trim();
+    if (firstGroupText === 'song' || firstGroupText === 'video' || firstGroupText === 'episode') {
+      groupOffset = 1;
+    }
+
+    const artistRuns = subtitleGroups[groupOffset] || [];
     const artists = extractArtists(artistRuns);
 
-    const albumRun = subtitleGroups[2]?.find((r: any) => r.navigationEndpoint?.browseEndpoint);
-    const album = albumRun
-      ? {
-          name: albumRun.text,
-          id: albumRun.navigationEndpoint.browseEndpoint.browseId
+    let album: Album | null = null;
+    const albumGroup = subtitleGroups[groupOffset + 1];
+    if (albumGroup) {
+      for (const run of albumGroup) {
+        const extracted = extractAlbum(run);
+        if (extracted) {
+          album = extracted;
+          break;
         }
-      : null;
+      }
+    }
 
-    const lastGroup = subtitleGroups[subtitleGroups.length - 1];
-    const durationText = runsToText(lastGroup) || null;
-    const duration = parseDurationSeconds(durationText);
+    // Also check card buttons/menu for ALBUM icon if not found in runs
+    if (!album) {
+      const buttons = card.buttons || [];
+      const albumBtn = buttons.find(
+        (b: any) =>
+          b.buttonRenderer?.icon?.iconType === 'ALBUM' ||
+          b.menuNavigationItemRenderer?.icon?.iconType === 'ALBUM'
+      );
+      const albumBrowseId =
+        albumBtn?.buttonRenderer?.command?.browseEndpoint?.browseId ||
+        albumBtn?.menuNavigationItemRenderer?.navigationEndpoint?.browseEndpoint?.browseId;
+      if (albumBrowseId) {
+        album = { id: albumBrowseId, name: cleanText(title) };
+      }
+    }
+
+    let duration: number | null = null;
+    let durationText: string | null = null;
+    for (let i = subtitleGroups.length - 1; i >= 0; i--) {
+      const groupText = runsToText(subtitleGroups[i]);
+      const parsed = parseDurationSeconds(groupText);
+      if (parsed !== null) {
+        duration = parsed;
+        durationText = groupText;
+        break;
+      }
+    }
 
     const isVideoSong =
-      onTap.musicVideoType === 'MUSIC_VIDEO_TYPE_UGC' ||
-      subtitleGroups[0]?.[0]?.text?.toLowerCase() === 'video';
+      (onTap.musicVideoType != null && onTap.musicVideoType !== 'MUSIC_VIDEO_TYPE_ATV') ||
+      firstGroupText === 'video';
 
     return {
       type: 'song',
@@ -255,7 +413,7 @@ export const parseMusicCardShelf = (card: any): YTItem | null => {
       album,
       duration,
       durationText,
-      thumbnail,
+      thumbnail: thumbnail || `https://i.ytimg.com/vi/${watchVideoId}/hqdefault.jpg`,
       explicit,
       isVideoSong,
       shareLink: `https://music.youtube.com/watch?v=${watchVideoId}`
@@ -383,16 +541,13 @@ export const parseSearchSummary = (data: any): SearchSummaryResult => {
     }
   }
 
-  // Strict section ordering for "All":
+  // Dynamic shelf construction matching Echo Music SearchSummaryPage.kt:
   // 1. Top result
-  // 2. Songs
-  // 3. Videos
-  // 4. Artists
-  // 5. Playlists
-  // (and Albums)
+  // 2. YouTube returned shelves (e.g. Songs, Videos, Albums, Artists, Live performances, etc.)
+  // 3. Grouped shelves from flat items (itemSectionRenderer)
   const summaries: SearchSummary[] = [];
 
-  // Top result
+  // Top result shelf
   const topShelf = rawShelves.find((s) => s.title.toLowerCase().includes('top'));
   if (topShelf && topShelf.items.length > 0) {
     summaries.push({ title: 'Top result', items: topShelf.items });
@@ -400,58 +555,47 @@ export const parseSearchSummary = (data: any): SearchSummaryResult => {
     summaries.push({ title: 'Top result', items: [topResult] });
   }
 
-  const allCollectedItems: YTItem[] = [];
-  const seenIds = new Set<string>();
-  if (topResult) seenIds.add(topResult.id);
-
+  // Add the natural shelves returned by InnerTube
   for (const s of rawShelves) {
     if (s.title.toLowerCase().includes('top')) continue;
-    for (const item of s.items) {
-      if (!seenIds.has(item.id)) {
-        seenIds.add(item.id);
-        allCollectedItems.push(item);
-      }
-    }
-  }
-  for (const item of flatItems) {
-    if (!seenIds.has(item.id)) {
-      seenIds.add(item.id);
-      allCollectedItems.push(item);
+    if (s.items.length > 0) {
+      summaries.push(s);
     }
   }
 
-  // Songs
-  const songs = allCollectedItems.filter(
+  // Group flat items by category (Echo Music pattern)
+  const flatSongs = flatItems.filter(
     (i) => i.type === 'song' && !('isVideoSong' in i && (i as SongItem).isVideoSong)
   );
-  if (songs.length > 0) {
-    summaries.push({ title: 'Songs', items: songs });
-  }
-
-  // Videos
-  const videos = allCollectedItems.filter(
+  const flatVideos = flatItems.filter(
     (i) => i.type === 'song' && 'isVideoSong' in i && (i as SongItem).isVideoSong
   );
-  if (videos.length > 0) {
-    summaries.push({ title: 'Videos', items: videos });
-  }
+  const flatAlbums = flatItems.filter((i) => i.type === 'album');
+  const flatArtists = flatItems.filter((i) => i.type === 'artist');
+  const flatPlaylists = flatItems.filter((i) => i.type === 'playlist');
 
-  // Artists
-  const artists = allCollectedItems.filter((i) => i.type === 'artist');
-  if (artists.length > 0) {
-    summaries.push({ title: 'Artists', items: artists });
-  }
+  const grouped = [
+    { title: 'Songs', items: flatSongs },
+    { title: 'Videos', items: flatVideos },
+    { title: 'Albums', items: flatAlbums },
+    { title: 'Artists', items: flatArtists },
+    { title: 'Playlists', items: flatPlaylists }
+  ];
 
-  // Playlists
-  const playlists = allCollectedItems.filter((i) => i.type === 'playlist');
-  if (playlists.length > 0) {
-    summaries.push({ title: 'Playlists', items: playlists });
-  }
-
-  // Albums
-  const albums = allCollectedItems.filter((i) => i.type === 'album');
-  if (albums.length > 0) {
-    summaries.push({ title: 'Albums', items: albums });
+  for (const g of grouped) {
+    if (g.items.length === 0) continue;
+    const existing = summaries.find((s) => s.title.toLowerCase() === g.title.toLowerCase());
+    if (existing) {
+      const seenIds = new Set(existing.items.map((i) => i.id));
+      for (const it of g.items) {
+        if (!seenIds.has(it.id)) {
+          seenIds.add(it.id);
+          existing.items.push(it);
+        }
+      }
+    } else {
+      summaries.push(g);
+    }
   }
 
   return { topResult, summaries };

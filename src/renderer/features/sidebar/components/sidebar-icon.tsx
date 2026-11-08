@@ -1,6 +1,8 @@
 import {
     RiAlbumFill,
     RiAlbumLine,
+    RiCompass3Fill,
+    RiCompass3Line,
     RiFlag2Fill,
     RiFlag2Line,
     RiFolder3Fill,
@@ -45,6 +47,9 @@ export const SidebarIcon = ({ active, route, size }: SidebarIconProps) => {
             case AppRoute.HOME:
                 if (isActive) return <RiHome6Fill size={size} />;
                 return <RiHome6Line size={size} />;
+            case AppRoute.EXPLORE:
+                if (isActive) return <RiCompass3Fill size={size} />;
+                return <RiCompass3Line size={size} />;
             case AppRoute.LIBRARY_ALBUM_ARTISTS:
                 if (isActive) return <RiUserVoiceFill size={size} />;
                 return <RiUserVoiceLine size={size} />;

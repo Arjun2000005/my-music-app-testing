@@ -26,8 +26,13 @@ export const MobileFullscreenPlayerProgress = memo(
     ({ currentSong }: MobileFullscreenPlayerProgressProps) => {
         const currentTime = usePlayerTimestamp();
         const playerbarSlider = usePlayerbarSlider();
-        const songDuration = currentSong?.duration ? currentSong.duration / 1000 : 0;
-        const formattedDuration = formatDuration(songDuration * 1000 || 0);
+        const songDuration = currentSong?.duration
+            ? currentSong.duration > 1000
+                ? currentSong.duration / 1000
+                : currentSong.duration
+            : 0;
+        const remainingSeconds = Math.max(0, songDuration - currentTime);
+        const formattedRemaining = `-${formatDuration(remainingSeconds * 1000 || 0)}`;
         const formattedTime = formatDuration(currentTime * 1000 || 0);
 
         const isRadioActive = useIsRadioActive();
@@ -63,7 +68,7 @@ export const MobileFullscreenPlayerProgress = memo(
                         size="xs"
                         style={{ textAlign: 'left' }}
                     >
-                        {formattedDuration}
+                        {formattedRemaining}
                     </Text>
                 </div>
             </div>

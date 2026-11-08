@@ -136,11 +136,19 @@ export const MobilePlayerbar = () => {
                                             component={Link}
                                             fw={500}
                                             isLink
-                                            onClick={handleToggleFullScreenPlayer}
                                             onContextMenu={handleToggleContextMenu}
                                             overflow="hidden"
                                             size="sm"
-                                            to={AppRoute.NOW_PLAYING}
+                                            to={
+                                                currentSong?.albumId
+                                                    ? generatePath(
+                                                          AppRoute.LIBRARY_ALBUMS_DETAIL,
+                                                          {
+                                                              albumId: currentSong.albumId,
+                                                          },
+                                                      )
+                                                    : AppRoute.NOW_PLAYING
+                                            }
                                             truncate
                                         >
                                             {title || '—'}
@@ -206,7 +214,6 @@ export const MobilePlayerbar = () => {
                                         component={Link}
                                         fw={500}
                                         isLink
-                                        onClick={handleToggleFullScreenPlayer}
                                         overflow="hidden"
                                         size="xs"
                                         to={

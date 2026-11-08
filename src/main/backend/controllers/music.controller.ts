@@ -5,6 +5,8 @@ import { CLIENTS } from '../services/innertube/clients';
 import { innertubeService } from '../services/innertube/innertube.service';
 import {
   parseAlbumPage,
+  parseAlbumSongsFromPlaylist,
+  parseArtistItemsPage,
   parseArtistPage,
   parseChartsPage,
   parseExplorePage,
@@ -20,24 +22,24 @@ import {
 } from '../services/innertube/parsers/search.parser';
 
 const SEARCH_FILTERS: Record<string, string> = {
-  songs: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D',
-  song: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D',
-  videos: 'EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D',
-  video: 'EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D',
-  albums: 'EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D',
-  album: 'EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D',
-  artists: 'EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D',
-  artist: 'EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D',
+  songs: 'EgWKAQIIAWoKEAkQBRAKEAMQBA==',
+  song: 'EgWKAQIIAWoKEAkQBRAKEAMQBA==',
+  videos: 'EgWKAQIQAWoKEAkQChAFEAMQBA==',
+  video: 'EgWKAQIQAWoKEAkQChAFEAMQBA==',
+  albums: 'EgWKAQIYAWoKEAkQChAFEAMQBA==',
+  album: 'EgWKAQIYAWoKEAkQChAFEAMQBA==',
+  artists: 'EgWKAQIgAWoKEAkQChAFEAMQBA==',
+  artist: 'EgWKAQIgAWoKEAkQChAFEAMQBA==',
   playlists: 'EgeKAQQoAEABagoQAxAEEAoQCRAF',
   playlist: 'EgeKAQQoAEABagoQAxAEEAoQCRAF',
   community_playlists: 'EgeKAQQoAEABagoQAxAEEAoQCRAF',
   community_playlist: 'EgeKAQQoAEABagoQAxAEEAoQCRAF',
   'community playlists': 'EgeKAQQoAEABagoQAxAEEAoQCRAF',
   'community playlist': 'EgeKAQQoAEABagoQAxAEEAoQCRAF',
-  featured_playlists: 'EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D',
-  featured_playlist: 'EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D',
-  'featured playlists': 'EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D',
-  'featured playlist': 'EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D'
+  featured_playlists: 'EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ=',
+  featured_playlist: 'EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ=',
+  'featured playlists': 'EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ=',
+  'featured playlist': 'EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ='
 };
 
 export class MusicController {
@@ -192,6 +194,23 @@ export class MusicController {
           throw new Error(`Failed to retrieve song details for ${id}`);
         }
 
+        // Attach album and enriched artist details from watch next if available
+        if (!parsed.album) {
+          try {
+            const nextRaw = await innertubeService.next(id);
+            const nextParsed = parseNextResult(nextRaw);
+            const track = nextParsed.items?.[0];
+            if (track?.album) {
+              parsed.album = track.album;
+            }
+            if (track?.artists && track.artists.length > 0) {
+              parsed.artists = track.artists;
+            }
+          } catch {
+            // Keep parsed details
+          }
+        }
+
         parsed.streamUrl = `/api/stream/${id}`;
         return parsed;
       });
@@ -200,6 +219,65 @@ export class MusicController {
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to retrieve song', message: err.message });
     }
+  }
+
+  // Resolve an album ID for a song or video (Echo Music AlbumPage / YouTube.kt pattern)
+  private static async resolveAlbumIdForSong(videoId: string): Promise<string> {
+    try {
+      const nextRaw = await innertubeService.next(videoId);
+      const str = JSON.stringify(nextRaw);
+      const mpreMatch = str.match(/MPREb_[a-zA-Z0-9_-]+/);
+      if (mpreMatch?.[0]) {
+        return mpreMatch[0];
+      }
+      const panel =
+        nextRaw?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
+          ?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.content
+          ?.musicQueueRenderer?.content?.playlistPanelRenderer;
+      const currentItem = panel?.contents?.[0]?.playlistPanelVideoRenderer;
+      const menuItems = currentItem?.menu?.menuRenderer?.items;
+      const albumMenuItem = menuItems?.find(
+        (m: any) => m.menuNavigationItemRenderer?.icon?.iconType === 'ALBUM'
+      );
+      const albumBrowseId =
+        albumMenuItem?.menuNavigationItemRenderer?.navigationEndpoint?.browseEndpoint?.browseId;
+      if (albumBrowseId && (albumBrowseId.startsWith('MPREb_') || albumBrowseId.startsWith('OLAK5uy_'))) {
+        return albumBrowseId;
+      }
+    } catch {
+      // Continue to search fallback
+    }
+
+    try {
+      const playerRaw = await innertubeService.player(videoId, CLIENTS.VISIONOS);
+      const playerDetails = parsePlayerResponse(playerRaw, videoId);
+      const title = playerDetails?.title || '';
+      const author = playerDetails?.artists?.[0]?.name || '';
+
+      if (title) {
+        const query = `${title} ${author}`.trim();
+        const searchRaw = await innertubeService.search(query);
+        const str = JSON.stringify(searchRaw);
+        const mpreMatch = str.match(/MPREb_[a-zA-Z0-9_-]+/);
+        if (mpreMatch?.[0]) {
+          return mpreMatch[0];
+        }
+        const searchParsed = parseSearchResult(searchRaw);
+        const match = searchParsed.items?.find(
+          (item: any) =>
+            item.type === 'album' &&
+            item.id &&
+            (item.id.startsWith('MPREb_') || item.id.startsWith('OLAK5uy_'))
+        );
+        if (match?.id) {
+          return match.id;
+        }
+      }
+    } catch {
+      // Fallback
+    }
+
+    return `MPREb_${videoId}`;
   }
 
   // GET /api/album/:id
@@ -211,13 +289,49 @@ export class MusicController {
         return;
       }
 
-      const browseId = id.startsWith('MPREb_') ? id : `MPREb_${id}`;
+      let browseId = id;
+      const isSongFallbackId =
+        id.startsWith('album_') ||
+        (!id.startsWith('MPREb_') && !id.startsWith('OLAK5uy_') && !id.startsWith('VL') && id.length === 11);
+
+      if (isSongFallbackId) {
+        const videoId = id.replace(/^album_/, '');
+        browseId = await MusicController.resolveAlbumIdForSong(videoId);
+      } else if (!browseId.startsWith('MPREb_') && !browseId.startsWith('OLAK5uy_') && !browseId.startsWith('VL')) {
+        browseId = `MPREb_${id}`;
+      }
+
       const cacheKey = `album:${browseId}`;
 
       const result = await cache.getOrFetch(cacheKey, 3600, async () => {
         const raw = await innertubeService.browse(browseId);
-        return parseAlbumPage(raw);
+        const albumData = parseAlbumPage(raw);
+
+        // Fetch official streaming songs using VL$playlistId (Echo Music pattern)
+        const playlistId =
+          albumData.album.playlistId ||
+          raw.microformat?.microformatDataRenderer?.urlCanonical?.split('=').pop() ||
+          '';
+
+        if (playlistId) {
+          try {
+            const vlBrowseId = playlistId.startsWith('VL') ? playlistId : `VL${playlistId}`;
+            const vlRaw = await innertubeService.browse(vlBrowseId);
+            const vlSongs = parseAlbumSongsFromPlaylist(vlRaw, albumData.album);
+            if (vlSongs.length > 0) {
+              albumData.songs = vlSongs;
+            }
+          } catch (vlErr) {
+            console.error('Failed to fetch VL album songs, using fallback songs', vlErr);
+          }
+        }
+
+        return albumData;
       });
+
+      if (isSongFallbackId && id !== browseId) {
+        cache.set(`album:${id}`, result, 3600);
+      }
 
       res.status(200).json(result);
     } catch (err: any) {
@@ -278,6 +392,33 @@ export class MusicController {
       res.status(200).json(result);
     } catch (err: any) {
       res.status(500).json({ error: 'Failed to retrieve artist', message: err.message });
+    }
+  }
+
+  // GET /api/artist/items (or /api/artist-items)
+  static async getArtistItems(req: Request, res: Response): Promise<void> {
+    try {
+      const browseId = typeof req.query.browseId === 'string' ? req.query.browseId : '';
+      const params = typeof req.query.params === 'string' ? req.query.params : undefined;
+      const continuation = typeof req.query.continuation === 'string' ? req.query.continuation : undefined;
+
+      if (!browseId && !continuation) {
+        res.status(400).json({ error: 'browseId or continuation is required' });
+        return;
+      }
+
+      const cacheKey = continuation
+        ? `artistItems:cont:${continuation.slice(0, 40)}`
+        : `artistItems:${browseId}:${params || ''}`;
+
+      const result = await cache.getOrFetch(cacheKey, 1800, async () => {
+        const raw = await innertubeService.browse(browseId || undefined, params, continuation);
+        return parseArtistItemsPage(raw);
+      });
+
+      res.status(200).json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: 'Failed to retrieve artist items', message: err.message });
     }
   }
 
