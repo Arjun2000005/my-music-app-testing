@@ -1,35 +1,10 @@
-/* Hardware-accelerated, zero-lag Apple Music ambient dynamic background */
-
-@keyframes ambientRotateA {
+@keyframes slow-rotate {
     0% {
-        transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+        transform: translate3d(-50%, -50%, 0) rotate(0deg);
     }
-    50% {
-        transform: translate3d(5%, 3%, 0) rotate(180deg) scale(1.12);
-    }
-    100% {
-        transform: translate3d(0, 0, 0) rotate(360deg) scale(1);
-    }
-}
 
-@keyframes ambientRotateB {
-    0% {
-        transform: translate3d(0, 0, 0) rotate(360deg) scale(1.1);
-    }
-    50% {
-        transform: translate3d(-5%, -4%, 0) rotate(180deg) scale(0.95);
-    }
     100% {
-        transform: translate3d(0, 0, 0) rotate(0deg) scale(1.1);
-    }
-}
-
-@keyframes ambientCenterPulse {
-    0%, 100% {
-        transform: translate3d(-50%, -50%, 0) scale(1);
-    }
-    50% {
-        transform: translate3d(-50%, -50%, 0) scale(1.15);
+        transform: translate3d(-50%, -50%, 0) rotate(360deg);
     }
 }
 
@@ -39,84 +14,72 @@
     z-index: 0;
     overflow: hidden;
     pointer-events: none;
-    background-color: var(--theme-colors-background, #080808);
+    background-color: #000;
+    isolation: isolate;
 }
 
-/* Single blurred layer with hardware-accelerated transform: translate3d */
-.artworkLayer {
+/* Exact ArtworkBackdrop root from Lokal (ArtworkBackdrop.jsx:239) */
+.backdrop-wrapper {
     position: absolute;
-    inset: -20%;
-    width: 140%;
-    height: 140%;
-    filter: blur(48px) saturate(200%) brightness(1.05);
-    transform: translate3d(0, 0, 0);
-    will-change: transform, opacity;
-    backface-visibility: hidden;
-    contain: strict;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background-color: #121212;
 }
 
-.blob1 {
-    position: absolute;
-    top: -10%;
-    left: -10%;
-    width: 80%;
-    height: 80%;
-    border-radius: 50%;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-size: cover;
-    opacity: 0.85;
-    transform: translate3d(0, 0, 0);
-    will-change: transform;
-    animation: ambientRotateA 28s ease-in-out infinite;
-}
-
-.blob2 {
-    position: absolute;
-    bottom: -10%;
-    right: -10%;
-    width: 85%;
-    height: 85%;
-    border-radius: 50%;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-size: cover;
-    opacity: 0.8;
-    transform: translate3d(0, 0, 0);
-    will-change: transform;
-    animation: ambientRotateB 34s ease-in-out infinite;
-}
-
-.blobCenter {
+/* Rotating stage covering all angles with slow ambient rotation */
+.area {
     position: absolute;
     top: 50%;
     left: 50%;
-    width: 70%;
-    height: 70%;
-    border-radius: 50%;
-    background-repeat: no-repeat;
-    background-position: center;
-    background-size: cover;
-    opacity: 0.7;
+    width: 160vmax;
+    height: 160vmax;
+    pointer-events: none;
     transform: translate3d(-50%, -50%, 0);
+    transform-origin: center center;
+    animation: slow-rotate 80s linear infinite;
     will-change: transform;
-    animation: ambientCenterPulse 18s ease-in-out infinite;
 }
 
-.vignetteOverlay {
+/* Exact Layer crossfade transition from Lokal (ArtworkBackdrop.jsx:174) */
+.layer {
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background: radial-gradient(
-        circle at 50% 50%,
-        rgba(0, 0, 0, 0.15) 0%,
-        rgba(0, 0, 0, 0.45) 60%,
-        rgba(0, 0, 0, 0.82) 100%
-    );
+    transition: opacity 900ms cubic-bezier(0.4, 0, 0.2, 1);
+    will-change: opacity;
 }
 
-.userDimOverlay {
+/* Exact canvas styling from Lokal (ArtworkBackdrop.jsx:175) */
+.canvas {
     position: absolute;
     inset: 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
+    image-rendering: auto;
+}
+
+/* Exact internal ArtworkBackdrop gradient overlay from Lokal (ArtworkBackdrop.jsx:247) */
+.backdrop-gradient-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(to bottom, rgb(0 0 0 / 6%), rgb(0 0 0 / 30%));
+}
+
+/* Exact FullscreenPlayer gradient overlay from Lokal (FullscreenPlayer.jsx:878) */
+.fullscreen-gradient-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    background:
+        linear-gradient(
+            to top,
+            rgb(0 0 0 / 80%) 0%,
+            rgb(0 0 0 / 30%) 50%,
+            rgb(0 0 0 / 30%) 100%
+        );
 }

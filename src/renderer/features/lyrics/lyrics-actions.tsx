@@ -10,14 +10,14 @@ import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Button } from '/@/shared/components/button/button';
 import { DropdownMenu } from '/@/shared/components/dropdown-menu/dropdown-menu';
 import { Group } from '/@/shared/components/group/group';
-import { AppIcon } from '/@/shared/components/icon/icon';
+import { AppIcon, Icon } from '/@/shared/components/icon/icon';
 import { NumberInput } from '/@/shared/components/number-input/number-input';
 import { Popover } from '/@/shared/components/popover/popover';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Switch } from '/@/shared/components/switch/switch';
 import { Text } from '/@/shared/components/text/text';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
-import { LyricsKind, LyricsOverride } from '/@/shared/types/domain-types';
+import { LyricsKind, LyricSource, LyricsOverride } from '/@/shared/types/domain-types';
 
 export type OverlayLayerToggle = {
     key: string;
@@ -25,12 +25,30 @@ export type OverlayLayerToggle = {
     label: string;
 };
 
+const SOURCE_PICKER_ITEMS: { id: LyricSource; label: string }[] = [
+    { id: LyricSource.LOCAL, label: 'Local file' },
+    { id: LyricSource.BINILYRICS, label: 'BiniLyrics' },
+    { id: LyricSource.SPICYLYRICS, label: 'Spicy Lyrics' },
+    { id: LyricSource.BETTER_LYRICS, label: 'BetterLyrics' },
+    { id: LyricSource.BETTER_LYRICS_QQ, label: 'BetterLyrics Portato' },
+    { id: LyricSource.YOULYPLUS, label: 'LyricsPlus' },
+    { id: LyricSource.UNISON, label: 'Unison' },
+    { id: LyricSource.LRCLIB, label: 'LRCLIB' },
+    { id: LyricSource.KUGOU, label: 'KuGou' },
+    { id: LyricSource.LYRICS_OVH, label: 'lyrics.ovh' },
+];
+
 interface LyricsActionsProps {
+    attempts?: Record<string, string>;
+    currentSource?: string;
     hasLyrics: boolean;
     index: number;
+    isKaraoke?: boolean;
     languages: { label: string; value: string }[];
     offsetMs: number;
     onExportLyrics: () => void;
+    onPickSource?: (source: string) => void;
+    onRefreshSources?: () => void;
     onRemoveLyric: () => void;
     onSearchOverride: (params: LyricsOverride) => void;
     onToggleOverlayLayer?: (key: string) => void;
@@ -67,11 +85,16 @@ const getOverlayTooltip = (
 };
 
 export const LyricsActions = ({
+    attempts,
+    currentSource,
     hasLyrics,
     index,
+    isKaraoke,
     languages,
     offsetMs,
     onExportLyrics,
+    onPickSource,
+    onRefreshSources,
     onRemoveLyric,
     onSearchOverride,
     onToggleOverlayLayer,
@@ -79,6 +102,7 @@ export const LyricsActions = ({
     onUpdateOffset,
     overlayLayers = [],
     setIndex,
+    synced,
     visibleOverlayKeys = new Set(),
 }: LyricsActionsProps) => {
     const { t } = useTranslation();
@@ -229,6 +253,124 @@ export const LyricsActions = ({
             </Popover>
         ) : null;
 
+    const currentSourceLabel = useMemo(() => {
+        if (!currentSource) return t('common.source', { defaultValue: 'Source' });
+        const matched = SOURCE_PICKER_ITEMS.find(
+            (s) =>
+                s.id.toLowerCase() === currentSource.toLowerCase() ||
+                s.label.toLowerCase() === currentSource.toLowerCase(),
+        );
+        return matched ? matched.label : currentSource;
+    }, [currentSource, t]);
+
+    const sourcePickerDropdown = (
+        <DropdownMenu position="top">
+            <DropdownMenu.Target>
+                <Button
+                    className={styles.sourcePickerButton}
+                    disabled={isActionsDisabled}
+                    rightSection={<Icon icon="arrowDownS" size="sm" />}
+                    size="compact-sm"
+                    variant="subtle"
+                >
+                    {currentSourceLabel}
+                </Button>
+            </DropdownMenu.Target>
+            <DropdownMenu.Dropdown maw={280} miw={230}>
+                <DropdownMenu.Label>
+                    {t('Try another source', { defaultValue: 'TRY ANOTHER SOURCE' })}
+                </DropdownMenu.Label>
+                {SOURCE_PICKER_ITEMS.map((source) => {
+                    const cleanCurrent = currentSource
+                        ? currentSource.toLowerCase().replace(/[^a-z0-9]/g, '')
+                        : '';
+                    const cleanKey = source.id.toLowerCase().replace(/[^a-z0-9]/g, '');
+                    const cleanLabel = source.label.toLowerCase().replace(/[^a-z0-9]/g, '');
+                    const isSelected =
+                        cleanCurrent &&
+                        (cleanKey === cleanCurrent ||
+                            cleanLabel === cleanCurrent ||
+                            source.id.toLowerCase() === currentSource!.toLowerCase() ||
+                            source.label.toLowerCase() === currentSource!.toLowerCase());
+                    const rawStatus =
+                        attempts?.[source.id] ||
+                        attempts?.[source.label] ||
+                        attempts?.[source.id.toLowerCase()] ||
+                        attempts?.[source.label.toLowerCase()] ||
+                        attempts?.[cleanKey] ||
+                        attempts?.[cleanLabel];
+                    let statusText =
+                        rawStatus === 'syllable'
+                            ? 'Syllable'
+                            : rawStatus === 'line'
+                              ? 'Line'
+                              : rawStatus === 'none'
+                                ? 'Plain'
+                                : rawStatus === 'miss'
+                                  ? 'Not found'
+                                  : '';
+
+                    if (isSelected) {
+                        if (isKaraoke) {
+                            statusText = 'Syllable';
+                        } else if (synced) {
+                            statusText = 'Line';
+                        }
+                    }
+
+                    return (
+                        <DropdownMenu.Item
+                            isSelected={Boolean(isSelected)}
+                            key={source.id}
+                            leftSection={
+                                isSelected ? (
+                                    <Icon color="primary" icon="check" size="sm" />
+                                ) : (
+                                    <div style={{ width: 14 }} />
+                                )
+                            }
+                            onClick={() => onPickSource?.(source.id)}
+                            rightSection={
+                                statusText ? (
+                                    <span
+                                        className={
+                                            rawStatus === 'miss'
+                                                ? styles.sourceStatusMiss
+                                                : styles.sourceStatus
+                                        }
+                                    >
+                                        {statusText}
+                                    </span>
+                                ) : null
+                            }
+                        >
+                            {source.label}
+                        </DropdownMenu.Item>
+                    );
+                })}
+                <DropdownMenu.Divider />
+                <DropdownMenu.Item
+                    leftSection={<Icon icon="refresh" size="sm" />}
+                    onClick={onRefreshSources}
+                >
+                    {t('Search all sources again', { defaultValue: 'Search all sources again' })}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                    leftSection={<Icon icon="search" size="sm" />}
+                    onClick={() =>
+                        openLyricSearchModal({
+                            artist: currentSong?.artistName,
+                            name: currentSong?.name,
+                            onSearchOverride,
+                        })
+                    }
+                >
+                    {t('Search manually...', { defaultValue: 'Search manually...' })}
+                </DropdownMenu.Item>
+            </DropdownMenu.Dropdown>
+        </DropdownMenu>
+    );
+
     return (
         <div className={styles.root}>
             {showTopRow ? (
@@ -249,22 +391,7 @@ export const LyricsActions = ({
                 </Group>
             ) : null}
             <Group className={styles.controlsRow} gap="xs" justify="center">
-                {isDesktop && sources.length ? (
-                    <Button
-                        disabled={isActionsDisabled}
-                        onClick={() =>
-                            openLyricSearchModal({
-                                artist: currentSong?.artistName,
-                                name: currentSong?.name,
-                                onSearchOverride,
-                            })
-                        }
-                        uppercase
-                        variant="subtle"
-                    >
-                        {t('common.search')}
-                    </Button>
-                ) : null}
+                {isDesktop && sources.length ? sourcePickerDropdown : null}
                 <ActionIcon
                     aria-label="Decrease lyric offset"
                     disabled={isActionsDisabled}

@@ -1,6 +1,6 @@
 .actions-container {
     position: absolute;
-    bottom: 0;
+    bottom: 5.5rem;
     left: 0;
     z-index: 50;
     display: flex;
@@ -8,31 +8,18 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    pointer-events: none;
-    opacity: 0;
+    pointer-events: auto;
+    opacity: 0.9;
     transition: opacity 0.2s ease-in-out;
 
-    &:hover {
-        opacity: 1 !important;
-    }
-
+    &:hover,
     &:focus-within {
         opacity: 1 !important;
     }
+}
 
-    :global(> *),
-    :global(> * > *),
-    :global(div) {
-        pointer-events: none;
-    }
-
-    :global(button),
-    :global(input),
-    :global([role='button']),
-    :global([role='combobox']),
-    :global([role='textbox']) {
-        pointer-events: auto;
-    }
+.actions-container-sidebar {
+    bottom: 0.75rem;
 }
 
 .lyrics-container {

@@ -1,7 +1,6 @@
 import { closeAllModals, openModal } from '@mantine/modals';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import orderBy from 'lodash/orderBy';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -57,6 +56,13 @@ const SearchResult = ({ data, isSelected, onClick }: SearchResultProps) => {
     const cleanId =
         source === LyricSource.GENIUS ? id.replace(/^((http[s]?|ftp):\/)?\/?([^:/\s]+)/g, '') : id;
 
+    const durationLabel = useMemo(() => {
+        if (!data.duration) return null;
+        const mins = Math.floor(data.duration / 60);
+        const secs = Math.floor(data.duration % 60);
+        return `${mins}:${secs.toString().padStart(2, '0')}`;
+    }, [data.duration]);
+
     const syncStatus = useMemo(() => {
         if (isSync === true) {
             return t('page.fullscreenPlayer.config.synchronized');
@@ -83,7 +89,9 @@ const SearchResult = ({ data, isSelected, onClick }: SearchResultProps) => {
                     <Text isMuted>{artist}</Text>
                     <Group gap="sm" wrap="nowrap">
                         <Text isMuted size="sm">
-                            {[source, cleanId, syncStatus].join(' — ')}
+                            {[source, durationLabel, cleanId, syncStatus]
+                                .filter(Boolean)
+                                .join(' - ')}
                         </Text>
                     </Group>
                 </Stack>
@@ -116,9 +124,19 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
     const [debouncedArtist] = useDebouncedValue(form.values.artist, 500);
     const [debouncedName] = useDebouncedValue(form.values.name, 500);
 
+    const songDurationSec = currentSong?.duration
+        ? Math.round(
+              currentSong.duration > 10000 ? currentSong.duration / 1000 : currentSong.duration,
+          )
+        : undefined;
+
     const { data, isLoading } = useQuery(
         lyricsQueries.search({
-            query: { artist: debouncedArtist, name: debouncedName },
+            query: {
+                artist: debouncedArtist,
+                duration: songDurationSec,
+                name: debouncedName,
+            },
         }),
     );
 
@@ -144,10 +162,25 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
             (data[key as keyof typeof data] || []).forEach((result) => results.push(result));
         });
 
-        const scoredResults = orderBy(results, ['score'], ['asc']);
+        const scoredResults = [...results].sort((a, b) => {
+            const aIsSync = a.isSync === true ? 1 : 0;
+            const bIsSync = b.isSync === true ? 1 : 0;
+            if (aIsSync !== bIsSync) return bIsSync - aIsSync;
+
+            if (songDurationSec) {
+                const aDiff = a.duration ? Math.abs(a.duration - songDurationSec) : 999;
+                const bDiff = b.duration ? Math.abs(b.duration - songDurationSec) : 999;
+                const aNear = aDiff <= 6;
+                const bNear = bDiff <= 6;
+                if (aNear !== bNear) return aNear ? -1 : 1;
+                if (aDiff !== bDiff && (aDiff <= 15 || bDiff <= 15)) return aDiff - bDiff;
+            }
+
+            return (a.score ?? 1) - (b.score ?? 1);
+        });
 
         return scoredResults;
-    }, [data]);
+    }, [data, songDurationSec]);
 
     const handleApply = () => {
         if (selectedResult && onSearchOverride) {

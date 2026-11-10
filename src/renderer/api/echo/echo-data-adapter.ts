@@ -114,6 +114,7 @@ export interface EchoLyricsLine {
 }
 
 export interface EchoLyricsResult {
+    attempts?: Record<string, string>;
     plainLyrics?: null | string;
     rawLrc?: null | string;
     source: string;
@@ -427,6 +428,7 @@ export const mapEchoLyricsToStructuredLyrics = (
         return [
             {
                 artist: artistName,
+                attempts: result.attempts,
                 kind: 'main',
                 lang: 'en',
                 lyrics: result.syncedLyrics.map((line, index) => {
@@ -472,6 +474,7 @@ export const mapEchoLyricsToStructuredLyrics = (
             return [
                 {
                     artist: artistName,
+                    attempts: result.attempts,
                     kind: 'main',
                     lang: 'en',
                     lyrics: formatted,
@@ -492,6 +495,7 @@ export const mapEchoLyricsToStructuredLyrics = (
         return [
             {
                 artist: artistName,
+                attempts: result.attempts,
                 lang: 'en',
                 lyrics: text,
                 name: songTitle,

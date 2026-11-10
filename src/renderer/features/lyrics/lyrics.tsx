@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -21,6 +22,7 @@ import {
     getLyricsLayers,
     getOverlayLayerKey,
     lyricsHasWordCues,
+    synthesizeWordCuesForSyncedLyrics,
 } from '/@/renderer/features/lyrics/api/lyrics-utils';
 import { openLyricsExportModal } from '/@/renderer/features/lyrics/components/lyrics-export-form';
 import {
@@ -166,23 +168,34 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
         !!enableRomaji,
     );
 
-    const rawSyncedLyrics = useMemo(() => {
-        if (!synced || !lyrics || !('lyrics' in lyrics) || !Array.isArray(lyrics.lyrics)) {
-            return null;
-        }
-
-        return lyrics.lyrics;
-    }, [lyrics, synced]);
-
     const displayLyrics = useMemo(() => {
         if (isLyricsDisabled || !lyrics) return null;
         let activeLyrics = lyrics;
         if (enableFurigana && furiganaConvertedLyrics) {
             activeLyrics = { ...lyrics, lyrics: furiganaConvertedLyrics };
         }
-        // Do not synthesize artificial word cues; display sentence-by-sentence along the timeline
+        // Echo-Music architecture: Every synced lyric line is word-by-word syncable
+        if (synced && 'lyrics' in activeLyrics && Array.isArray(activeLyrics.lyrics)) {
+            activeLyrics = {
+                ...activeLyrics,
+                lyrics: synthesizeWordCuesForSyncedLyrics(activeLyrics.lyrics),
+            };
+        }
         return activeLyrics;
-    }, [enableFurigana, isLyricsDisabled, lyrics, furiganaConvertedLyrics]);
+    }, [enableFurigana, isLyricsDisabled, lyrics, furiganaConvertedLyrics, synced]);
+
+    const rawSyncedLyrics = useMemo(() => {
+        if (
+            !synced ||
+            !displayLyrics ||
+            !('lyrics' in displayLyrics) ||
+            !Array.isArray(displayLyrics.lyrics)
+        ) {
+            return null;
+        }
+
+        return displayLyrics.lyrics;
+    }, [displayLyrics, synced]);
 
     const currentOffsetMs = useMemo(() => {
         if (!data) return 0;
@@ -324,6 +337,44 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
         },
         [lyricsKey],
     );
+
+    const currentSource = useMemo(() => {
+        if (!displayLyrics) return undefined;
+        if ('source' in displayLyrics && displayLyrics.source) {
+            return displayLyrics.source;
+        }
+        return undefined;
+    }, [displayLyrics]);
+
+    const attempts = useMemo(() => {
+        if (!displayLyrics) return undefined;
+        if ('attempts' in displayLyrics && (displayLyrics as any).attempts) {
+            return (displayLyrics as any).attempts as Record<string, string>;
+        }
+        return undefined;
+    }, [displayLyrics]);
+
+    const handlePickSource = useCallback(
+        (sourceId: string) => {
+            if (!currentSong) return;
+            handleOnSearchOverride({
+                artist: currentSong.artistName || '',
+                id: currentSong.id,
+                name: currentSong.name || '',
+                remote: true,
+                source: sourceId as LyricSource,
+            });
+        },
+        [currentSong, handleOnSearchOverride],
+    );
+
+    const handleRefreshSources = useCallback(() => {
+        if (!lyricsKey) return;
+        queryClient.setQueryData<LyricsQueryResult>(lyricsKey, (prev) =>
+            prev ? { ...prev, overrideSelection: null } : prev,
+        );
+        queryClient.invalidateQueries({ queryKey: lyricsKey });
+    }, [lyricsKey]);
 
     const handleUpdateOffset = useCallback(
         (offsetMs: number) => {
@@ -570,13 +621,22 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                         )}
                     </AnimatePresence>
                 )}
-                <div className={styles.actionsContainer}>
+                <div
+                    className={clsx(styles.actionsContainer, {
+                        [styles.actionsContainerSidebar]: settingsKey === 'sidebar',
+                    })}
+                >
                     <LyricsActions
+                        attempts={attempts}
+                        currentSource={currentSource}
                         hasLyrics={!!displayLyrics}
                         index={indexToUse}
+                        isKaraoke={isKaraoke}
                         languages={languages}
                         offsetMs={displayOffsetMs}
                         onExportLyrics={handleExportLyrics}
+                        onPickSource={handlePickSource}
+                        onRefreshSources={handleRefreshSources}
                         onRemoveLyric={handleOnRemoveLyric}
                         onSearchOverride={handleOnSearchOverride}
                         onToggleOverlayLayer={handleToggleOverlayLayer}
@@ -589,6 +649,7 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                         overlayLayers={overlayLayerToggles}
                         setIndex={setIndex}
                         settingsKey={settingsKey}
+                        synced={synced}
                         visibleOverlayKeys={visibleOverlayKeys}
                     />
                 </div>

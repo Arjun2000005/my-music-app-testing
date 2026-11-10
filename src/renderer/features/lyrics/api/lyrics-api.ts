@@ -60,6 +60,9 @@ export function computeSelectedFromResult(
     if (overrideSelection && overrideData) {
         const overrideLyrics: FullLyricsMetadata = {
             artist: overrideSelection.artist,
+            attempts: Array.isArray(local)
+                ? (local[0] as any)?.attempts
+                : ((local as any)?.attempts ?? (remoteAuto as any)?.attempts),
             lyrics: overrideData,
             name: overrideSelection.name,
             offsetMs: selectedOffsetMs,
@@ -161,6 +164,7 @@ export async function fetchRemoteLyricsAuto(song: QueueSong): Promise<FullLyrics
     if (remoteLyricsResult) {
         return {
             ...remoteLyricsResult,
+            attempts: (remoteLyricsResult as any).attempts,
             lyrics: formatLyrics(remoteLyricsResult.lyrics),
             remote: true,
         };
@@ -173,7 +177,28 @@ export async function fetchRemoteLyricsById(params: {
     remoteSource: LyricSource;
     song?: QueueSong | Song;
 }): Promise<LyricsResponse | null> {
-    const result = await lyricsIpc?.getRemoteLyricsByRemoteId(params as LyricGetQuery);
+    const artistName = params.song?.artists?.[0]?.name || (params.song as any)?.artistName || '';
+    const songName = params.song?.name || '';
+    const duration = params.song?.duration
+        ? Math.round(
+              params.song.duration > 10000 ? params.song.duration / 1000 : params.song.duration,
+          )
+        : undefined;
+
+    const idToSend =
+        params.remoteSongId && !params.remoteSongId.startsWith('{')
+            ? JSON.stringify({
+                  artist: artistName,
+                  duration,
+                  id: params.remoteSongId,
+                  title: songName,
+              })
+            : params.remoteSongId;
+
+    const result = await lyricsIpc?.getRemoteLyricsByRemoteId({
+        ...params,
+        remoteSongId: idToSend,
+    } as any);
     if (result) return formatLyrics(result);
     return null;
 }

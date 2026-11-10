@@ -2059,13 +2059,18 @@ const initialState: SettingsState = {
         showMatch: false,
         showProvider: false,
         sources: [
-            LyricSource.YOULYPLUS,
-            LyricSource.PAXSENIX,
-            LyricSource.UNISON,
+            LyricSource.LOCAL,
+            LyricSource.BINILYRICS,
+            LyricSource.SPICYLYRICS,
             LyricSource.BETTER_LYRICS,
-            LyricSource.SIMPMUSIC,
+            LyricSource.BETTER_LYRICS_QQ,
+            LyricSource.YOULYPLUS,
+            LyricSource.UNISON,
             LyricSource.LRCLIB,
             LyricSource.KUGOU,
+            LyricSource.LYRICS_OVH,
+            LyricSource.PAXSENIX,
+            LyricSource.SIMPMUSIC,
             LyricSource.YOUTUBE_SUBTITLE,
             LyricSource.YOUTUBE_MUSIC,
             LyricSource.GENIUS,
@@ -2945,10 +2950,34 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     });
                 }
 
+                if (version < 36) {
+                    const prioritySources = [
+                        LyricSource.LOCAL,
+                        LyricSource.BINILYRICS,
+                        LyricSource.SPICYLYRICS,
+                        LyricSource.BETTER_LYRICS,
+                        LyricSource.BETTER_LYRICS_QQ,
+                        LyricSource.YOULYPLUS,
+                        LyricSource.UNISON,
+                        LyricSource.LRCLIB,
+                        LyricSource.KUGOU,
+                        LyricSource.LYRICS_OVH,
+                        LyricSource.PAXSENIX,
+                        LyricSource.SIMPMUSIC,
+                        LyricSource.YOUTUBE_SUBTITLE,
+                        LyricSource.YOUTUBE_MUSIC,
+                        LyricSource.GENIUS,
+                        LyricSource.NETEASE,
+                    ];
+                    if (state.lyrics) {
+                        state.lyrics.sources = prioritySources;
+                    }
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 34,
+            version: 36,
         },
     ),
 );

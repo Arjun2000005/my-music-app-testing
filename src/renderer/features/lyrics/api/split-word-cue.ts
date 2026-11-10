@@ -17,25 +17,50 @@ const shouldSplit = (text: string): boolean => {
         return false;
     }
 
+    // Only scripts lacking whitespace word boundaries (CJK, Thai, Lao, Khmer, Myanmar)
+    // require segmenting long unbroken runs. Space-separated and complex Indic scripts
+    // (such as Tamil, Telugu, Hindi) must never have their word cues fractured into characters.
+    if (!GRAPHEME_WRAP_RE.test(core)) {
+        return false;
+    }
+
     return !BREAK_CHAR_RE.test(core);
+};
+
+const createSegmenter = (granularity: 'grapheme' | 'word'): Intl.Segmenter | null => {
+    try {
+        return new Intl.Segmenter(undefined, { granularity });
+    } catch {
+        try {
+            return new Intl.Segmenter('en', { granularity });
+        } catch {
+            return null;
+        }
+    }
 };
 
 const segment = (text: string): string[] => {
     try {
-        const wordSeg = new Intl.Segmenter(undefined, { granularity: 'word' });
-        const words = Array.from(wordSeg.segment(text), (entry) => entry.segment);
-        if (words.length > 1) {
-            return words;
+        const wordSeg = createSegmenter('word');
+        if (wordSeg) {
+            const words = Array.from(wordSeg.segment(text), (entry) => entry.segment);
+            if (words.length > 1) {
+                return words;
+            }
         }
 
         if (!GRAPHEME_WRAP_RE.test(text)) {
             return [text];
         }
 
-        const graphSeg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-        return Array.from(graphSeg.segment(text), (entry) => entry.segment);
+        const graphSeg = createSegmenter('grapheme');
+        if (graphSeg) {
+            return Array.from(graphSeg.segment(text), (entry) => entry.segment);
+        }
+
+        return [text];
     } catch {
-        return Array.from(text);
+        return [text];
     }
 };
 

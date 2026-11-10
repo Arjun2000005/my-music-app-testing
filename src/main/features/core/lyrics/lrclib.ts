@@ -82,6 +82,7 @@ export async function getSearchResults(
     const songResults: InternetProviderLyricSearchResponse[] = result.data.map((song) => {
         return {
             artist: song.artistName,
+            duration: song.duration,
             id: String(song.id),
             isSync: song.syncedLyrics ? true : false,
             name: song.name,

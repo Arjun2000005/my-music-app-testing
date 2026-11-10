@@ -78,12 +78,27 @@ export const orderSearchResults = (args: {
         });
     }
 
+    const targetDuration = params.duration && params.duration > 0 ? params.duration : undefined;
+
     const sortedResults = searchResults.sort((a, b) => {
         const aIsSync = a.item.isSync === true ? 1 : 0;
         const bIsSync = b.item.isSync === true ? 1 : 0;
 
         if (aIsSync !== bIsSync) {
             return bIsSync - aIsSync;
+        }
+
+        if (targetDuration) {
+            const aDiff = a.item.duration ? Math.abs(a.item.duration - targetDuration) : 999;
+            const bDiff = b.item.duration ? Math.abs(b.item.duration - targetDuration) : 999;
+            const aNear = aDiff <= 6;
+            const bNear = bDiff <= 6;
+            if (aNear !== bNear) {
+                return aNear ? -1 : 1;
+            }
+            if (aDiff !== bDiff && (aDiff <= 15 || bDiff <= 15)) {
+                return aDiff - bDiff;
+            }
         }
 
         return (a.score || 0) - (b.score || 0);

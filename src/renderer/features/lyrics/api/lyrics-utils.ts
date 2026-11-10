@@ -97,6 +97,19 @@ export const getLineEndMs = (line: SynchronizedLyricLine): number => {
     return endMs;
 };
 
+// eslint-disable-next-line no-control-regex
+const UNPRINTABLE_CHAR_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
+const REPLACEMENT_CHAR_REGEX = /\uFFFD/g;
+const PUA_CHAR_REGEX = /[\uE000-\uF8FF]/g;
+
+export const cleanLyricsString = (text: string): string => {
+    if (!text) return '';
+    return text
+        .replace(UNPRINTABLE_CHAR_REGEX, '')
+        .replace(REPLACEMENT_CHAR_REGEX, '')
+        .replace(PUA_CHAR_REGEX, '');
+};
+
 export const lyricsHasWordCues = (lyrics: SynchronizedLyrics): boolean =>
     lyrics.some((line) => line.cueLines?.some((cueLine) => cueLine.words.length > 0));
 
@@ -116,7 +129,7 @@ export const synthesizeWordCuesForSyncedLyrics = (
             return line;
         }
 
-        const rawText = line.text?.trim() || '';
+        const rawText = cleanLyricsString(line.text?.trim() || '');
         if (!rawText) {
             return line;
         }
@@ -136,7 +149,7 @@ export const synthesizeWordCuesForSyncedLyrics = (
         }
 
         // Split line text into words while keeping whitespace with the token
-        const wordTokens = line.text.match(/\S+\s*/g) || [line.text];
+        const wordTokens = rawText.match(/\S+\s*/g) || [rawText];
         const totalWeight = wordTokens.reduce((sum, token) => {
             const clean = token.trim();
             return sum + Math.max(1, clean.length);
@@ -168,13 +181,14 @@ export const synthesizeWordCuesForSyncedLyrics = (
             endMs: startMs + lineDurationMs,
             index: 0,
             startMs,
-            value: line.text,
+            value: rawText,
             words,
         };
 
         return {
             ...line,
             cueLines: [cueLine],
+            text: rawText,
         };
     });
 };
@@ -303,20 +317,67 @@ const lrcTimeExp = /\[(\d{2,}):(\d{2})(?:\.(\d{2,3}))?]([^\n]+)(\n|$)/g;
 const lrcWordExp = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>([^<]*)/g;
 const lrcAlternateTimeExp = /\[(\d*),(\d*)]([^\n]+)(\n|$)/g;
 
-export const parseLrcToSynchronizedLyrics = (lyrics: string): SynchronizedLyrics | string => {
-    const synchronizedLines = lyrics.matchAll(lrcTimeExp);
+export const parseLrcToSynchronizedLyrics = (lyrics: string): string | SynchronizedLyrics => {
+    const rawLines = cleanLyricsString(lyrics).replace(/\r/g, '').split('\n');
     const formattedLyrics: SynchronizedLyrics = [];
 
-    for (const line of synchronizedLines) {
-        const [, minute, sec, ms, text] = line;
+    for (let i = 0; i < rawLines.length; i += 1) {
+        const rawLine = rawLines[i]?.trim();
+        if (!rawLine) continue;
+
+        // Check if this line is an Echo-Music standalone word-cue line for the previous line: <w:start:end|w2:start:end>
+        if (
+            rawLine.startsWith('<') &&
+            rawLine.endsWith('>') &&
+            rawLine.includes(':') &&
+            formattedLyrics.length > 0
+        ) {
+            const inner = rawLine.slice(1, -1);
+            const tokens = inner.split('|');
+            const words: SyncedWordCue[] = [];
+            for (const tok of tokens) {
+                const parts = tok.split(':');
+                if (parts.length >= 3) {
+                    const wText = parts[0] || '';
+                    const sSec = parseFloat(parts[1] || '0');
+                    const eSec = parseFloat(parts[2] || '0');
+                    if (!Number.isNaN(sSec)) {
+                        words.push({
+                            endMs:
+                                !Number.isNaN(eSec) && eSec > sSec
+                                    ? Math.round(eSec * 1000)
+                                    : Math.round((sSec + 0.3) * 1000),
+                            startMs: Math.round(sSec * 1000),
+                            text: wText,
+                        });
+                    }
+                }
+            }
+            if (words.length > 0) {
+                const prevLine = formattedLyrics[formattedLyrics.length - 1];
+                prevLine.cueLines = [
+                    {
+                        endMs: words[words.length - 1].endMs,
+                        index: formattedLyrics.length - 1,
+                        startMs: prevLine.startMs,
+                        value: prevLine.text,
+                        words,
+                    },
+                ];
+                continue;
+            }
+        }
+
+        const match = lrcTimeExp.exec(rawLine);
+        lrcTimeExp.lastIndex = 0;
+        if (!match) continue;
+
+        const [, minute, sec, ms, text] = match;
         const minutes = parseInt(minute, 10);
         const seconds = parseInt(sec, 10);
         let milis = 0;
         if (ms) {
-            milis =
-                ms.length === 3
-                    ? parseInt(ms, 10)
-                    : parseInt(ms, 10) * 10;
+            milis = ms.length === 3 ? parseInt(ms, 10) : parseInt(ms, 10) * 10;
         }
 
         const timeInMilis = (minutes * 60 + seconds) * 1000 + milis;
@@ -331,7 +392,7 @@ export const parseLrcToSynchronizedLyrics = (lyrics: string): SynchronizedLyrics
             }
 
             lrcWordExp.lastIndex = 0;
-            let wm: RegExpExecArray | null;
+            let wm: null | RegExpExecArray;
             while ((wm = lrcWordExp.exec(lineText)) !== null) {
                 const wMin = parseInt(wm[1], 10);
                 const wSec = parseInt(wm[2], 10);
@@ -364,7 +425,10 @@ export const parseLrcToSynchronizedLyrics = (lyrics: string): SynchronizedLyrics
             }
 
             if (words.length > 0) {
-                lineText = words.map((w) => w.text).join('').trim();
+                lineText = words
+                    .map((w) => w.text)
+                    .join('')
+                    .trim();
                 cueLines = [
                     {
                         endMs: words[words.length - 1].endMs,

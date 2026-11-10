@@ -51,6 +51,9 @@ export const THEME_DATA = [
     { label: 'Zenburn', type: 'dark', value: AppTheme.ZENBURN },
 ];
 
+const DEFAULT_FALLBACK_FONTS =
+    '"Noto Sans JP", "Noto Sans Hebrew", "Noto Sans Tamil", "Noto Sans Devanagari", "Noto Sans Arabic", "Noto Sans", Symbola, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
+
 export const useAppTheme = (overrideTheme?: AppTheme) => {
     const accent = useAccent();
     const nativeImageAspect = useNativeAspectRatio();
@@ -114,7 +117,7 @@ export const useAppTheme = (overrideTheme?: AppTheme) => {
             const root = document.documentElement;
             root.style.setProperty(
                 '--theme-content-font-family',
-                'dynamic-font, "Noto Sans JP", "Noto Sans Hebrew", sans-serif',
+                `dynamic-font, ${DEFAULT_FALLBACK_FONTS}`,
             );
 
             if (!textStyleRef.current) {
@@ -131,7 +134,7 @@ export const useAppTheme = (overrideTheme?: AppTheme) => {
             const root = document.documentElement;
             root.style.setProperty(
                 '--theme-content-font-family',
-                'dynamic-font, "Noto Sans JP", "Noto Sans Hebrew", sans-serif',
+                `dynamic-font, ${DEFAULT_FALLBACK_FONTS}`,
             );
 
             if (!textStyleRef.current) {
@@ -153,7 +156,7 @@ export const useAppTheme = (overrideTheme?: AppTheme) => {
             const root = document.documentElement;
             root.style.setProperty(
                 '--theme-content-font-family',
-                `${builtIn}, "Noto Sans JP", "Noto Sans Hebrew", sans-serif`,
+                `${builtIn}, ${DEFAULT_FALLBACK_FONTS}`,
             );
         }
     }, [builtIn, custom, system, type]);

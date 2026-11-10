@@ -37,3 +37,31 @@
     min-width: 0;
     text-align: left;
 }
+
+.source-picker-button {
+    text-transform: none !important;
+    font-size: var(--theme-font-size-xs) !important;
+    font-weight: 500 !important;
+    max-width: 170px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+}
+
+.source-item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: var(--theme-spacing-md);
+}
+
+.source-status {
+    font-size: 11px;
+    opacity: 0.6;
+}
+
+.source-status-miss {
+    font-size: 11px;
+    opacity: 0.35;
+}

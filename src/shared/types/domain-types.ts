@@ -203,17 +203,17 @@ export type Album = {
     name: string;
     originalDate: null | PartialIsoDateString;
     originalYear: null | number;
+    otherVersions?: Album[];
     participants: null | Record<string, RelatedArtist[]>;
     peak: GainInfo | null;
     playCount: null | number;
     ratedAt: null | string;
     recordLabels: string[];
     releaseDate: null | PartialIsoDateString;
+    releasesForYou?: Album[];
     releaseType: null | string;
     releaseTypes: string[];
     releaseYear: null | number;
-    otherVersions?: Album[];
-    releasesForYou?: Album[];
     size: null | number;
     songCount: null | number;
     songs?: Song[];
@@ -1390,6 +1390,7 @@ export type FavoriteSongListQuery = {
 export type FavoriteSongListResponse = BasePaginatedResponse<Song[]>;
 
 export type FullLyricsMetadata = Omit<InternetProviderLyricResponse, 'id' | 'lyrics' | 'source'> & {
+    attempts?: Record<string, string>;
     lyrics: LyricsResponse;
     offsetMs?: null | number;
     remote: boolean;
@@ -1410,6 +1411,7 @@ export type InternetProviderLyricResponse = {
 
 export type InternetProviderLyricSearchResponse = {
     artist: string;
+    duration?: number;
     id: string;
     isSync: boolean | null;
     name: string;
@@ -1568,17 +1570,22 @@ export const instanceOfCancellationError = (error: any) => {
 };
 
 export enum LyricSource {
-    YOULYPLUS = 'YouLyPlus',
-    PAXSENIX = 'Paxsenix',
-    UNISON = 'Unison',
     BETTER_LYRICS = 'BetterLyrics',
-    SIMPMUSIC = 'SimpMusic',
-    LRCLIB = 'lrclib.net',
-    KUGOU = 'KuGou',
-    YOUTUBE_SUBTITLE = 'YouTubeSubtitle',
-    YOUTUBE_MUSIC = 'YouTubeMusic',
+    BETTER_LYRICS_QQ = 'BetterLyricsQQ',
+    BINILYRICS = 'BiniLyrics',
     GENIUS = 'Genius',
+    KUGOU = 'KuGou',
+    LOCAL = 'LocalFile',
+    LRCLIB = 'lrclib.net',
+    LYRICS_OVH = 'LyricsOvh',
     NETEASE = 'NetEase',
+    PAXSENIX = 'Paxsenix',
+    SIMPMUSIC = 'SimpMusic',
+    SPICYLYRICS = 'SpicyLyrics',
+    UNISON = 'Unison',
+    YOULYPLUS = 'YouLyPlus',
+    YOUTUBE_MUSIC = 'YouTubeMusic',
+    YOUTUBE_SUBTITLE = 'YouTubeSubtitle',
 }
 
 export type AlbumRadioArgs = BaseEndpointArgs & {

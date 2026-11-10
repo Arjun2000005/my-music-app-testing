@@ -995,14 +995,21 @@ export const EchoController: InternalControllerEndpoint = {
                     song = mapEchoSongToFeishinSong(songRes.data);
                     cachedSongs.set(query.songId, song);
                 }
-            } catch {}
+            } catch {
+                // Ignore failure
+            }
         }
         try {
-            const configuredSources = useSettingsStore.getState().lyrics?.sources;
+            const configuredSources = (query as any)?.sources
+                ? [(query as any).sources]
+                : undefined;
+            const durationSec = song?.duration
+                ? Math.round(song.duration > 10000 ? song.duration / 1000 : song.duration)
+                : undefined;
             const res = await axios.get(`${ECHO_API_BASE}/lyrics`, {
                 params: {
                     artist: song?.artistName || '',
-                    duration: song?.duration ? Math.round(song.duration) : undefined,
+                    duration: durationSec,
                     sources: configuredSources?.length ? configuredSources.join(',') : undefined,
                     title: song?.name || '',
                     videoId: query.songId,
@@ -1458,14 +1465,21 @@ export const EchoController: InternalControllerEndpoint = {
                     song = mapEchoSongToFeishinSong(songRes.data);
                     cachedSongs.set(query.songId, song);
                 }
-            } catch {}
+            } catch {
+                // Ignore failure
+            }
         }
         try {
-            const configuredSources = useSettingsStore.getState().lyrics?.sources;
+            const configuredSources = (query as any)?.sources
+                ? [(query as any).sources]
+                : undefined;
+            const durationSec = song?.duration
+                ? Math.round(song.duration > 10000 ? song.duration / 1000 : song.duration)
+                : undefined;
             const res = await axios.get(`${ECHO_API_BASE}/lyrics`, {
                 params: {
                     artist: song?.artistName || '',
-                    duration: song?.duration ? Math.round(song.duration) : undefined,
+                    duration: durationSec,
                     sources: configuredSources?.length ? configuredSources.join(',') : undefined,
                     title: song?.name || '',
                     videoId: query.songId,

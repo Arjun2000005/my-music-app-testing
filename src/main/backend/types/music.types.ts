@@ -223,11 +223,12 @@ export interface LyricsLine {
 }
 
 export interface LyricsResult {
+  attempts?: Record<string, string>;
+  plainLyrics?: null | string;
+  rawLrc?: null | string;
   source: string;
   synced: boolean;
-  plainLyrics?: string | null;
   syncedLyrics?: LyricsLine[] | null;
-  rawLrc?: string | null;
   wordSynced?: boolean;
 }
 
