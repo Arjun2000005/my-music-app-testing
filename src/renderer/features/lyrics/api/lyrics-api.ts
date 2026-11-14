@@ -202,7 +202,7 @@ export async function fetchLyricsFromSource(
 }
 
 export async function fetchRemoteLyricsAuto(song: QueueSong): Promise<FullLyricsMetadata | null> {
-    const { fetch, engine } = useSettingsStore.getState().lyrics;
+    const { engine, fetch } = useSettingsStore.getState().lyrics;
     if (!fetch) return null;
 
     if (engine === 'new') {
@@ -210,21 +210,28 @@ export async function fetchRemoteLyricsAuto(song: QueueSong): Promise<FullLyrics
         if (!lyricsIpcV2) return null;
 
         const query = {
-            id: song.id?.toString(),
-            title: song.name,
-            artist: song.artistName || song.artists?.map((a) => a.name).join(', ') || '',
             album: typeof song.album === 'string' ? song.album : (song as any).album?.name,
-            durationSec: song.duration ? (song.duration > 10000 ? song.duration / 1000 : song.duration) : undefined,
-            videoId: (song as any).videoId,
+            artist: song.artistName || song.artists?.map((a) => a.name).join(', ') || '',
+            durationSec: song.duration
+                ? song.duration > 10000
+                    ? song.duration / 1000
+                    : song.duration
+                : undefined,
+            id: song.id?.toString(),
             isrc: (song as any).isrc,
+            title: song.name,
+            videoId: (song as any).videoId,
         };
 
         const remoteLyricsResult: any = await lyricsIpcV2?.getLyricsV2(query);
 
         if (remoteLyricsResult && (remoteLyricsResult.lyrics || remoteLyricsResult.syncedLyrics)) {
-            const lyricsText = remoteLyricsResult.rawLrc ||
+            const lyricsText =
+                remoteLyricsResult.rawLrc ||
                 (remoteLyricsResult.syncedLyrics
-                    ? remoteLyricsResult.syncedLyrics.map((l: any) => `${l.timestamp || formatTimeMs(l.timeMs)}${l.text}`).join('\n')
+                    ? remoteLyricsResult.syncedLyrics
+                          .map((l: any) => `${l.timestamp || formatTimeMs(l.timeMs)}${l.text}`)
+                          .join('\n')
                     : remoteLyricsResult.lyrics || '');
             return {
                 artist: query.artist,
@@ -269,21 +276,31 @@ export async function fetchRemoteLyricsById(params: {
         if (!lyricsIpcV2) return null;
 
         const query = {
-            id: params.remoteSongId,
-            title: params.song?.name,
-            artist: params.song?.artistName || params.song?.artists?.map((a) => a.name).join(', ') || '',
             album: params.song?.album || (params.song as any)?.albumName,
-            durationSec: params.song?.duration ? (params.song.duration > 10000 ? params.song.duration / 1000 : params.song.duration) : undefined,
-            videoId: (params.song as any)?.videoId,
+            artist:
+                params.song?.artistName ||
+                params.song?.artists?.map((a) => a.name).join(', ') ||
+                '',
+            durationSec: params.song?.duration
+                ? params.song.duration > 10000
+                    ? params.song.duration / 1000
+                    : params.song.duration
+                : undefined,
+            id: params.remoteSongId,
             isrc: (params.song as any)?.isrc,
+            title: params.song?.name,
+            videoId: (params.song as any)?.videoId,
         };
 
         const remoteLyricsResult: any = await window.api.lyrics?.getLyricsV2(query);
 
         if (remoteLyricsResult && (remoteLyricsResult.lyrics || remoteLyricsResult.syncedLyrics)) {
-            const lyricsText = remoteLyricsResult.rawLrc ||
+            const lyricsText =
+                remoteLyricsResult.rawLrc ||
                 (remoteLyricsResult.syncedLyrics
-                    ? remoteLyricsResult.syncedLyrics.map((l: any) => `${l.timestamp || formatTimeMs(l.timeMs)}${l.text}`).join('\n')
+                    ? remoteLyricsResult.syncedLyrics
+                          .map((l: any) => `${l.timestamp || formatTimeMs(l.timeMs)}${l.text}`)
+                          .join('\n')
                     : remoteLyricsResult.lyrics || '');
             return {
                 artist: params.song?.artistName || '',
