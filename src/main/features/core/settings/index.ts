@@ -111,7 +111,6 @@ export const store = new Store<any>({
         global_media_hotkeys: true,
         lyrics: [
             'BetterLyrics',
-            'Unison',
             'YouLyPlus',
             'BiniLyrics',
             'SpicyLyrics',
@@ -143,6 +142,18 @@ export const store = new Store<any>({
         },
         '>=1.0.0': (store) => {
             store.clear();
+        },
+        '>=2.0.0': (store) => {
+            const lyrics = store.get('lyrics', []) as string[];
+            if (Array.isArray(lyrics)) {
+                const seen = new Set<string>();
+                const deduped = lyrics.filter((provider) => {
+                    if (seen.has(provider)) return false;
+                    seen.add(provider);
+                    return true;
+                });
+                store.set('lyrics', deduped);
+            }
         },
     },
 });

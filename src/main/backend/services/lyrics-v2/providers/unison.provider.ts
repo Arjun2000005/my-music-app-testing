@@ -61,7 +61,7 @@ export const UnisonProvider = {
   name: 'Unison',
 
   isEnabled(): boolean {
-    return true;
+    return false;
   },
 
   async getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<string | null> {

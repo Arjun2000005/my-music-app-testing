@@ -12,7 +12,6 @@ import { getServerById, useSettingsStore } from '/@/renderer/store';
 import { hasFeature } from '/@/shared/api/utils';
 import {
     FullLyricsMetadata,
-    InternetProviderLyricResponse,
     InternetProviderLyricSearchResponse,
     LyricGetQuery,
     LyricSearchQuery,
@@ -202,63 +201,47 @@ export async function fetchLyricsFromSource(
 }
 
 export async function fetchRemoteLyricsAuto(song: QueueSong): Promise<FullLyricsMetadata | null> {
-    const { engine, fetch } = useSettingsStore.getState().lyrics;
+    const { fetch } = useSettingsStore.getState().lyrics;
     if (!fetch) return null;
 
-    if (engine === 'new') {
-        const lyricsIpcV2 = isElectron() ? window.api.lyrics : null;
-        if (!lyricsIpcV2) return null;
+    const lyricsIpcV2 = isElectron() ? window.api.lyrics : null;
+    if (!lyricsIpcV2) return null;
 
-        const query = {
-            album: typeof song.album === 'string' ? song.album : (song as any).album?.name,
-            artist: song.artistName || song.artists?.map((a) => a.name).join(', ') || '',
-            durationSec: song.duration
-                ? song.duration > 10000
-                    ? song.duration / 1000
-                    : song.duration
-                : undefined,
-            id: song.id?.toString(),
-            isrc: (song as any).isrc,
-            title: song.name,
-            videoId: (song as any).videoId,
-        };
+    const query = {
+        album: typeof song.album === 'string' ? song.album : (song as any).album?.name,
+        artist: song.artistName || song.artists?.map((a) => a.name).join(', ') || '',
+        durationSec: song.duration
+            ? song.duration > 10000
+                ? song.duration / 1000
+                : song.duration
+            : undefined,
+        id: song.id?.toString(),
+        isrc: (song as any).isrc,
+        title: song.name,
+        videoId: (song as any).videoId,
+    };
 
-        const remoteLyricsResult: any = await lyricsIpcV2?.getLyricsV2(query);
+    const remoteLyricsResult: any = await lyricsIpcV2?.getLyricsV2(query);
 
-        if (remoteLyricsResult && (remoteLyricsResult.lyrics || remoteLyricsResult.syncedLyrics)) {
-            const lyricsText =
-                remoteLyricsResult.rawLrc ||
-                (remoteLyricsResult.syncedLyrics
-                    ? remoteLyricsResult.syncedLyrics
-                          .map((l: any) => `${l.timestamp || formatTimeMs(l.timeMs)}${l.text}`)
-                          .join('\n')
-                    : remoteLyricsResult.lyrics || '');
-            return {
-                artist: query.artist,
-                attempts: remoteLyricsResult.attempts ?? {},
-                id: song.id?.toString() || 'v2',
-                lyrics: lyricsText,
-                name: song.name,
-                remote: true,
-                source: remoteLyricsResult.provider,
-                synced: remoteLyricsResult.synced,
-                syncedLyrics: remoteLyricsResult.syncedLyrics,
-                wordSynced: remoteLyricsResult.wordSynced,
-            };
-        }
-        return null;
-    }
-
-    // Classic engine
-    const remoteLyricsResult: InternetProviderLyricResponse | null =
-        await lyricsIpc?.getRemoteLyricsBySong(song);
-
-    if (remoteLyricsResult) {
+    if (remoteLyricsResult && (remoteLyricsResult.lyrics || remoteLyricsResult.syncedLyrics)) {
+        const lyricsText =
+            remoteLyricsResult.rawLrc ||
+            (remoteLyricsResult.syncedLyrics
+                ? remoteLyricsResult.syncedLyrics
+                      .map((l: any) => `${l.timestamp || formatTimeMs(l.timeMs)}${l.text}`)
+                      .join('\n')
+                : remoteLyricsResult.lyrics || '');
         return {
-            ...remoteLyricsResult,
-            attempts: (remoteLyricsResult as any).attempts,
-            lyrics: formatLyrics(remoteLyricsResult.lyrics),
+            artist: query.artist,
+            attempts: remoteLyricsResult.attempts ?? {},
+            id: song.id?.toString() || 'v2',
+            lyrics: lyricsText,
+            name: song.name,
             remote: true,
+            source: remoteLyricsResult.provider,
+            synced: remoteLyricsResult.synced,
+            syncedLyrics: remoteLyricsResult.syncedLyrics,
+            wordSynced: remoteLyricsResult.wordSynced,
         };
     }
     return null;
