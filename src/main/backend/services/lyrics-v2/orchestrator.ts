@@ -8,15 +8,10 @@
  * - Shared AbortController so one caller canceling doesn't kill others
  */
 
-import type { LyricsEntry, LyricsResult, ProviderChoice, TrackQuery } from './types';
+import type { LyricsResult, TrackQuery } from './types';
 import { ProviderOutcome } from './types';
 import { ProviderRegistry } from './registry';
-import { hasSyncedLyrics } from './parsers/lrc.parser';
-import { parseAnyLrc } from './parsers/lrc.parser';
-
-const MAX_CACHE_SIZE = 20;
-const PROVIDER_TIMEOUT_MS = 5000;
-const GRACE_PERIOD_MS = 1000;
+import { hasSyncedLyrics, parseAnyLrc } from './parsers/lrc.parser';
 
 const LYRICS_DEBUG = process.env.LYRICS_DEBUG === '1';
 
@@ -26,38 +21,30 @@ function logDebug(message: string, data?: Record<string, unknown>) {
   }
 }
 
-/**
- * In-flight request tracking for dedup
- */
-interface InFlightRequest {
-  promise: Promise<LyricsResult>;
-  abortController: AbortController;
-  callers: Set<string>;
-}
-
-/**
- * Cache entry
- */
 interface CacheEntry {
   result: LyricsResult;
   timestamp: number;
 }
 
-/**
- * Lyrics Orchestrator - fetches lyrics concurrently
- */
+interface InFlightRequest {
+  abortController: AbortController;
+  callers: Set<string>;
+  promise: Promise<LyricsResult>;
+}
+
+const MAX_CACHE_SIZE = 20;
+const PROVIDER_TIMEOUT_MS = 5000;
+const GRACE_PERIOD_MS = 1000;
+
 export class LyricsOrchestrator {
-  private registry: ProviderRegistry;
   private inFlightRequests: Map<string, InFlightRequest> = new Map();
   private lruCache: Map<string, CacheEntry> = new Map();
+  private registry: ProviderRegistry;
 
   constructor(registry: ProviderRegistry) {
     this.registry = registry;
   }
 
-  /**
-   * Get lyrics for a track, using cached results or concurrent provider fetch
-   */
   async getLyrics(
     query: TrackQuery,
     callId: string = 'default'
@@ -65,25 +52,22 @@ export class LyricsOrchestrator {
     const cacheKey = this.cacheKey(query);
     const start = Date.now();
 
-    // Check LRU cache
     const cached = this.lruCache.get(cacheKey);
     if (cached) {
       logDebug('Cache hit', { query: query.title, provider: cached.result.provider });
       return cached.result;
     }
 
-    // Check in-flight and attach caller
     const existing = this.inFlightRequests.get(cacheKey);
     if (existing) {
       existing.callers.add(callId);
       logDebug('Attaching to in-flight request', { query: query.title, callers: existing.callers.size });
     }
 
-    let abortController = new AbortController();
+    const abortController = new AbortController();
 
     const requestPromise = this.fetchFirstSynced(query, abortController)
-      .then(result => {
-        // Add to cache
+      .then((result) => {
         if (this.lruCache.size >= MAX_CACHE_SIZE) {
           const firstKey = this.lruCache.keys().next().value;
           if (firstKey) this.lruCache.delete(firstKey);
@@ -104,23 +88,19 @@ export class LyricsOrchestrator {
       });
 
     this.inFlightRequests.set(cacheKey, {
-      promise: requestPromise,
       abortController,
       callers: new Set([callId]),
+      promise: requestPromise,
     });
 
     return requestPromise;
   }
 
-  /**
-   * Get lyrics from all enabled providers concurrently
-   * Returns results as they arrive
-   */
   async getAllLyrics(
     query: TrackQuery,
     callback: (result: LyricsResult, providerName: string) => void
   ): Promise<void> {
-    const savedOrder = ''; // Should be loaded from settings
+    const savedOrder = '';
     const enabledProviders = this.registry.getOrderedProviders(savedOrder);
 
     const controller = new AbortController();
@@ -132,7 +112,7 @@ export class LyricsOrchestrator {
         const start = Date.now();
         const lyrics = await Promise.race([
           provider.getLyrics(query, controller.signal),
-          new Promise<string | null>(resolve => setTimeout(() => resolve(null), PROVIDER_TIMEOUT_MS)),
+          new Promise<string | null>((resolve) => setTimeout(() => resolve(null), PROVIDER_TIMEOUT_MS)),
         ]);
 
         if (controller.signal.aborted) return;
@@ -140,8 +120,8 @@ export class LyricsOrchestrator {
         if (lyrics) {
           const parsed = parseAnyLrc(lyrics);
           const result: LyricsResult = {
+            lyrics: parsed.lines.map((l) => l.text).join('\n'),
             provider: name,
-            lyrics: parsed.lines.map(l => l.text).join('\n'),
             synced: parsed.isEnhanced || hasSyncedLyrics(parsed.lines),
             syncedLyrics: parsed.lines,
             wordSynced: parsed.isEnhanced,
@@ -156,26 +136,22 @@ export class LyricsOrchestrator {
     await Promise.allSettled(promises);
   }
 
-  /**
-   * Fetch first synced lyrics using concurrent launch
-   */
   private async fetchFirstSynced(
     query: TrackQuery,
     abortController: AbortController
   ): Promise<LyricsResult> {
-    const savedOrder = ''; // Should be loaded from settings
+    const savedOrder = '';
     const enabledProviders = this.registry.getOrderedProviders(savedOrder);
 
     const outcomes = new Map<string, ProviderOutcome>();
     const results = new Map<string, string>();
-    const channel = new Set<string>(); // Track settled providers
+    const channel = new Set<string>();
 
     logDebug('Starting concurrent fetch', {
       query: query.title,
       providers: enabledProviders.length,
     });
 
-    // Launch all providers concurrently
     const providerPromises = enabledProviders.map(async ([name, provider]) => {
       if (!provider.isEnabled()) {
         outcomes.set(name, ProviderOutcome.FAILED);
@@ -188,7 +164,7 @@ export class LyricsOrchestrator {
         const start = Date.now();
         const lyrics = await Promise.race([
           provider.getLyrics(query, abortController.signal),
-          new Promise<string | null>(resolve => setTimeout(() => resolve(null), PROVIDER_TIMEOUT_MS)),
+          new Promise<string | null>((resolve) => setTimeout(() => resolve(null), PROVIDER_TIMEOUT_MS)),
         ]);
 
         const latency = Date.now() - start;
@@ -231,21 +207,17 @@ export class LyricsOrchestrator {
       }
     });
 
-    // Wait for providers to settle and check for winner
-    let bestLineSynced: { name: string; lyrics: string; timeMs: number } | null = null;
-    let firstPlain: { name: string; lyrics: string; timeMs: number } | null = null;
+    let bestLineSynced: { lyrics: string; name: string; timeMs: number } | null = null;
+    let firstPlain: { lyrics: string; name: string; timeMs: number } | null = null;
     let lineSyncedTime: number | null = null;
     const startTime = Date.now();
 
     while (channel.size < enabledProviders.length) {
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 50));
 
-      // Check for winner
       const currentNow = Date.now();
 
-      // Grace period logic
       if (lineSyncedTime !== null && currentNow - lineSyncedTime > GRACE_PERIOD_MS) {
-        // Grace period expired, return best line-synced if any
         if (bestLineSynced) {
           abortController.abort();
           return {
@@ -270,7 +242,6 @@ export class LyricsOrchestrator {
         }
       }
 
-      // Check for word-synced (immediate return)
       for (const [name, outcome] of Array.from(outcomes.entries())) {
         if (outcome === ProviderOutcome.SYNCED) {
           const lyrics = results.get(name);
@@ -288,25 +259,23 @@ export class LyricsOrchestrator {
         }
       }
 
-      // Track best line-synced
       for (const [name, outcome] of Array.from(outcomes.entries())) {
         if (outcome === ProviderOutcome.UNSYNCED) {
           const lyrics = results.get(name);
           if (lyrics && !bestLineSynced) {
-            bestLineSynced = { name, lyrics, timeMs: Date.now() };
+            bestLineSynced = { lyrics, name, timeMs: Date.now() };
             lineSyncedTime = Date.now();
           }
         }
         if (outcome !== ProviderOutcome.FAILED) {
           const lyrics = results.get(name);
           if (lyrics && !firstPlain) {
-            firstPlain = { name, lyrics, timeMs: Date.now() };
+            firstPlain = { lyrics, name, timeMs: Date.now() };
           }
         }
       }
     }
 
-    // All providers done, return best available
     if (bestLineSynced) {
       const lyrics = bestLineSynced.lyrics;
       return {
@@ -345,16 +314,10 @@ export class LyricsOrchestrator {
     return `${query.title}:${query.artist}:${query.album || ''}:${query.durationSec}:${query.videoId || ''}`;
   }
 
-  /**
-   * Clear the LRU cache
-   */
   clearCache() {
     this.lruCache.clear();
   }
 
-  /**
-   * Get cache size
-   */
   getCacheSize(): number {
     return this.lruCache.size;
   }

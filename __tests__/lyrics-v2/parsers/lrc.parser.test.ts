@@ -37,10 +37,14 @@ describe('LRC Parser', () => {
       expect(firstLine.words).toBeDefined();
       expect(firstLine.words!.length).toBeGreaterThan(0);
 
-      // Check first word
-      const firstWord = firstLine.words![0];
-      expect(firstWord.text).toBe('Fi');
-      expect(firstWord.start).toBe(12);
+      // Check words parsed (first word from the word line)
+      const words = firstLine.words!;
+      expect(words[0].text).toBe('Fi');
+      expect(words[0].start).toBe(12);
+      expect(words[1].text).toBe('rst');
+      expect(words[1].start).toBe(12.5);
+      expect(words[2].text).toBe(' line');
+      expect(words[2].start).toBe(13);
     });
   });
 

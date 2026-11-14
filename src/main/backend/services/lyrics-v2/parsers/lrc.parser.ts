@@ -111,32 +111,30 @@ export function parseEnhancedLrc(text: string): LyricsEntry[] {
 
     const re = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>([^<]*)/g;
     let m: null | RegExpExecArray;
-    const pieces: { text: string; timeMs: number }[] = [];
-
-    const leading = body.split('<')[0];
-    if (leading?.trim()) {
-      pieces.push({ text: leading, timeMs: lineStartMs });
-    }
-
-    while ((m = re.exec(body)) !== null) {
-      pieces.push({
-        text: m[4] || '',
-        timeMs: stampToMs(m[1], m[2], m[3]),
-      });
-    }
 
     const words: WordTimestamp[] = [];
-    if (pieces.length > 0) {
-      pieces.forEach((piece, idx) => {
-        const core = piece.text.trim();
-        if (!core) return;
-        const next = pieces[idx + 1];
+    let lastTimeMs = lineStartMs;
+
+    while ((m = re.exec(body)) !== null) {
+      const wordTimeMs = stampToMs(m[1], m[2], m[3]);
+      const wordText = m[4] || '';
+      if (wordText.trim()) {
         words.push({
-          end: next ? next.timeMs / 1000 : piece.timeMs / 1000 + 0.4,
-          start: piece.timeMs / 1000,
-          text: piece.text,
+          start: wordTimeMs / 1000,
+          end: 0, // will be updated below
+          text: wordText,
         });
-      });
+      }
+      lastTimeMs = wordTimeMs;
+    }
+
+    // Update end times
+    for (let i = 0; i < words.length; i++) {
+      if (i < words.length - 1) {
+        words[i].end = words[i + 1].start;
+      } else {
+        words[i].end = words[i].start + 0.4;
+      }
     }
 
     let fullText =
