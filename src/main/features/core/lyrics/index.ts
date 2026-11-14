@@ -730,33 +730,42 @@ const getRemoteLyricsById = async (
 // NEW LYRICS v2 IPC HANDLERS
 // =============================================
 
-const { LyricsOrchestrator } = await import('../../../backend/services/lyrics-v2/orchestrator');
-const { ProviderRegistry } = await import('../../../backend/services/lyrics-v2/registry');
-const { LrclibProvider, BetterLyricsProvider, KuGouProvider, UnisonProvider, PaxsenixProvider, NetEaseProvider, QQMusicProvider, BiniLyricsProvider, SpicyLyricsProvider, GeniusProvider, LyricsOvhProvider, YouLyPlusProvider } = await import('../../../backend/services/lyrics-v2/providers');
+// Lazy-initialize the orchestrator to avoid top-level await
+let orchestrator: any = null;
 
-// Initialize the new lyrics orchestrator
-const providerInstances = [
-    new LrclibProvider(),
-    new BetterLyricsProvider(),
-    new KuGouProvider(),
-    new UnisonProvider(),
-    new PaxsenixProvider(),
-    new NetEaseProvider(),
-    new QQMusicProvider(),
-    new BiniLyricsProvider(),
-    new SpicyLyricsProvider(),
-    new GeniusProvider(),
-    new LyricsOvhProvider(),
-    new YouLyPlusProvider(),
-];
+async function getOrchestrator() {
+    if (!orchestrator) {
+        const { LyricsOrchestrator } = await import('../../../backend/services/lyrics-v2/orchestrator');
+        const { ProviderRegistry } = await import('../../../backend/services/lyrics-v2/registry');
+        const { LrclibProvider, BetterLyricsProvider, KuGouProvider, UnisonProvider, PaxsenixProvider, NetEaseProvider, QQMusicProvider, BiniLyricsProvider, SpicyLyricsProvider, GeniusProvider, LyricsOvhProvider, YouLyPlusProvider } = await import('../../../backend/services/lyrics-v2/providers');
 
-const registry = new ProviderRegistry(providerInstances);
-const orchestrator = new LyricsOrchestrator(registry);
+        // Initialize the new lyrics orchestrator
+        const providerInstances = [
+            new LrclibProvider(),
+            new BetterLyricsProvider(),
+            new KuGouProvider(),
+            new UnisonProvider(),
+            new PaxsenixProvider(),
+            new NetEaseProvider(),
+            new QQMusicProvider(),
+            new BiniLyricsProvider(),
+            new SpicyLyricsProvider(),
+            new GeniusProvider(),
+            new LyricsOvhProvider(),
+            new YouLyPlusProvider(),
+        ];
+
+        const registry = new ProviderRegistry(providerInstances);
+        orchestrator = new LyricsOrchestrator(registry);
+    }
+    return orchestrator;
+}
 
 // New IPC handlers for the new lyrics engine
 ipcMain.handle('lyrics-v2:get', async (_event, query: any) => {
     try {
-        const result = await orchestrator.getLyrics(query);
+        const orch = await getOrchestrator();
+        const result = await orch.getLyrics(query);
         return result;
     } catch (e) {
         log.error('Error in lyrics-v2:get:', e);
@@ -769,7 +778,8 @@ ipcMain.handle('lyrics-v2:getAll', async (_event, query: any, callback: any) => 
         // Note: This needs special handling for callbacks
         // For now, just return the results
         const results: any[] = [];
-        await orchestrator.getAllLyrics(query, (result, name) => {
+        const orch = await getOrchestrator();
+        await orch.getAllLyrics(query, (result, name) => {
             results.push({ ...result, provider: name });
         });
         return results;
