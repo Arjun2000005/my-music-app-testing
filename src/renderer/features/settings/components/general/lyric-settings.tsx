@@ -1,7 +1,6 @@
 import isElectron from 'is-electron';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
-
 import { languages } from '/@/i18n/i18n';
 import {
     SettingOption,
@@ -74,7 +73,6 @@ export const LyricSettings = memo(() => {
             title: t('setting.lyricFetch'),
         },
         {
-                    {
             control: (
                 <MultiSelect
                     aria-label="Lyric providers"
