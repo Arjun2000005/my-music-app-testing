@@ -39,10 +39,6 @@ function createSlowProvider(name: string, lyrics: string): LyricsProvider {
   return createFakeProvider(name, lyrics, 100);
 }
 
-function createSyncedProvider(name: string, lyrics: string): LyricsProvider {
-  return createFakeProvider(name, lyrics, 10);
-}
-
 function createFailingProvider(name: string): LyricsProvider {
   return createFakeProvider(name, null, 10, true);
 }
@@ -54,16 +50,15 @@ describe('LyricsOrchestrator', () => {
   beforeEach(() => {
     const providers = [
       createFastProvider('FastSynced', '[00:05.00]Synced lyrics'),
-      createFastProvider('FastPlain', 'Plain lyrics'),
       createSlowProvider('SlowSynced', '[00:10.00]Slow synced'),
-      createFailingProvider('Failing'),
+      createSlowProvider('SlowPlain', 'Slow plain'),
     ];
     registry = new ProviderRegistry(providers);
   });
 
   it('fast synced wins and aborts others', async () => {
     const providers = [
-      createSyncedProvider('FastSynced', '[00:05.00]Synced lyrics'),
+      createFastProvider('FastSynced', '[00:05.00]Synced lyrics'),
       createSlowProvider('SlowSynced', '[00:10.00]Slow synced'),
       createSlowProvider('SlowPlain', 'Slow plain'),
     ];
@@ -92,7 +87,7 @@ describe('LyricsOrchestrator', () => {
   it('failing provider is skipped', async () => {
     const providers = [
       createFailingProvider('Failing'),
-      createSyncedProvider('Working', '[00:05.00]Synced'),
+      createFastProvider('Working', '[00:05.00]Synced'),
     ];
     const registry = new ProviderRegistry(providers);
     const orchestrator = new LyricsOrchestrator(registry);
@@ -130,8 +125,8 @@ describe('LyricsOrchestrator', () => {
 
   it('line-synced then word-synced within 1s grace period - word-synced wins', async () => {
     const providers = [
-      createFakeProvider('LineSynced', '[00:10.00]Line synced', 50),
-      createFakeProvider('WordSynced', '[00:05.00]Word synced', 100), // enhanced LRC with word timing
+      createFastProvider('LineSynced', '[00:10.00]Line synced', 50),
+      createFastProvider('WordSynced', '[00:05.00]Word synced<00:05.50>synced', 100), // enhanced LRC with word timing
     ];
     const registry = new ProviderRegistry(providers);
     const orchestrator = new LyricsOrchestrator(registry);

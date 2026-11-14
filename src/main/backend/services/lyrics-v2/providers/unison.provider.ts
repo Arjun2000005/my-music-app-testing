@@ -12,7 +12,7 @@
  */
 
 import type { LyricsProvider, TrackQuery } from '../types';
-import { parseTTML, parseAnyLrc, linesToLrc } from '../index';
+import { parseTtml, parseAnyLrc, linesToLrc } from '../index';
 
 const BASE_URL = 'https://unison.boidu.dev/';
 
@@ -40,7 +40,7 @@ async function fetchFromUrl(url: URL, signal?: AbortSignal): Promise<string | nu
 
     // Parse TTML or LRC
     if (raw.includes('<tt')) {
-      const parsed = parseTTML(raw);
+      const parsed = parseTtml(raw);
       if (parsed && parsed.lines.length > 0) {
         return linesToLrc(parsed.lines);
       }
