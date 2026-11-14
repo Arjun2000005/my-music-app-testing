@@ -12,8 +12,7 @@
  */
 
 import type { LyricsProvider, TrackQuery } from '../types';
-import { parseAnyLrc } from '../parsers/lrc.parser';
-import { linesToLrc } from '../parsers/lrc.parser';
+import { parseAnyLrc, linesToLrc } from '../index';
 
 export const KuGouProvider = {
   name: 'KuGou',
@@ -99,8 +98,7 @@ export const KuGouProvider = {
       if (!dlJson?.content) return null;
 
       const lrcDecoded = Buffer.from(dlJson.content, 'base64').toString('utf8');
-      const { parseAnyLrc } = await import('../parsers/lrc.parser');
-      const { linesToLrc } = await import('../parsers/lrc.parser');
+      const { parseAnyLrc, linesToLrc } = await import('../index');
       const parsed = parseAnyLrc(lrcDecoded);
       return linesToLrc(parsed.lines);
     } catch (e) {

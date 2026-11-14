@@ -12,8 +12,7 @@
  */
 
 import type { LyricsProvider, TrackQuery } from '../types';
-import { parseAnyLrc } from '../parsers';
-import { linesToLrc } from '../parsers/lrc.parser';
+import { parseAnyLrc, linesToLrc } from '../index';
 
 const BASE_URL = 'https://lrclib.net/api/';
 

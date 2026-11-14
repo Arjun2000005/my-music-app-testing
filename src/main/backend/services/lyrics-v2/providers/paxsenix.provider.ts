@@ -11,8 +11,7 @@
  */
 
 import type { LyricsProvider, TrackQuery } from '../types';
-import { parseTTML, parseAnyLrc } from '../parsers';
-import { linesToLrc } from '../parsers/lrc.parser';
+import { parseTTML, parseAnyLrc, linesToLrc } from '../index';
 
 const BASE_URL = 'https://lyrics.paxsenix.org/apple-music';
 
@@ -87,7 +86,7 @@ async function fetchFromUrl(url: URL, signal?: AbortSignal): Promise<string | nu
       }
 
       if (lines.length > 0) {
-        const { linesToLrc } = await import('../parsers/lrc.parser');
+        const { linesToLrc } = await import('../index');
         return linesToLrc(lines);
       }
     }

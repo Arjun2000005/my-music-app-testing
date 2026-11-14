@@ -12,8 +12,7 @@
  */
 
 import type { LyricsProvider, TrackQuery } from '../types';
-import { parseTTML, parseAnyLrc } from '../parsers';
-import { linesToLrc } from '../parsers/lrc.parser';
+import { parseTTML, parseAnyLrc, linesToLrc } from '../index';
 
 const BASE_URL = 'https://lyrics-api.boidu.dev';
 
