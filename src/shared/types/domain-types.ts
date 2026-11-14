@@ -1403,6 +1403,7 @@ export type GetScanStatusResponse = ScanStatus;
 
 export type InternetProviderLyricResponse = {
     artist: string;
+    attempts?: Record<string, string>;
     id: string;
     lyrics: string;
     name: string;
@@ -1580,6 +1581,7 @@ export enum LyricSource {
     LYRICS_OVH = 'LyricsOvh',
     NETEASE = 'NetEase',
     PAXSENIX = 'Paxsenix',
+    QQ_MUSIC = 'QQMusic',
     SIMPMUSIC = 'SimpMusic',
     SPICYLYRICS = 'SpicyLyrics',
     UNISON = 'Unison',

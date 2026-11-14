@@ -15,6 +15,19 @@ export const NOISE_PATTERNS = [
     /\s+(?:feat\.?|ft\.?)\s.*$/i,
 ];
 
+export const SOUNDTRACK_PATTERNS = [
+    /\s*[([](?:from\s+(?:the\s+)?(?:movie|film|motion\s+picture|series|soundtrack)?\s*["“'']?[^)"\]]+["”'']?)[)\]]/gi,
+    /\s*[([](?:original\s+(?:motion\s+picture\s+)?soundtrack|ost|soundtrack\s+version)[)\]]/gi,
+    /\s+-\s+(?:from\s+["“'']?[^"”'']+(?:["”'']|$))/i,
+    /\s*[([](?:tamil|telugu|hindi|kannada|malayalam)\s*(?:version)?[)\]]/gi,
+];
+
+export interface LyricsQueryVariant {
+    artist: string;
+    isCleaned: boolean;
+    title: string;
+}
+
 export function artistForSearch(artist: string, keepCommaArtists: string[] = []): string {
     const a = String(artist || '').trim();
     if (!a) return a;
@@ -26,9 +39,15 @@ export function artistForSearch(artist: string, keepCommaArtists: string[] = [])
     );
 }
 
-export function forLyricsSearch(title: string): string {
+export function forLyricsSearch(
+    title: string,
+    options: { stripSoundtrack?: boolean } = {},
+): string {
     let t = String(title || '');
     for (const re of NOISE_PATTERNS) t = t.replace(re, '');
+    if (options.stripSoundtrack) {
+        for (const re of SOUNDTRACK_PATTERNS) t = t.replace(re, '');
+    }
     return t.replace(/\s{2,}/g, ' ').trim() || String(title || '').trim();
 }
 
@@ -95,4 +114,49 @@ export class MetadataCleaner {
             .replace(/[“”]/g, '"')
             .trim();
     }
+}
+
+export function generateLyricsQueryVariants(
+    rawTitle: string,
+    rawArtist: string,
+): LyricsQueryVariant[] {
+    const variants: LyricsQueryVariant[] = [];
+    const seen = new Set<string>();
+
+    const add = (title: string, artist: string, isCleaned: boolean) => {
+        const t = (title || '').trim();
+        const a = (artist || '').trim();
+        if (!t) return;
+        const key = `${t.toLowerCase()}|${a.toLowerCase()}`;
+        if (!seen.has(key)) {
+            seen.add(key);
+            variants.push({ artist: a, isCleaned, title: t });
+        }
+    };
+
+    const cleanTitleCore = forLyricsSearch(rawTitle, { stripSoundtrack: true });
+    const cleanTitleStandard = forLyricsSearch(rawTitle, { stripSoundtrack: false });
+    const primaryArtist = artistForSearch(rawArtist);
+    const cleanArtist = rawArtist.replace(/\s*-\s*Topic$/i, '').trim();
+
+    // 1. Core clean title (soundtrack stripped) + primary artist (Best match for streaming databases)
+    add(cleanTitleCore, primaryArtist, true);
+    // 2. Core clean title + clean full artist
+    add(cleanTitleCore, cleanArtist, true);
+    // 3. Standard clean title (with soundtrack) + primary artist
+    add(cleanTitleStandard, primaryArtist, false);
+    // 4. Standard clean title + clean full artist
+    add(cleanTitleStandard, cleanArtist, false);
+    // 5. Exact raw inputs
+    add(rawTitle, rawArtist, false);
+
+    return variants;
+}
+
+export function stripSoundtrackTags(title: string): string {
+    let t = String(title || '');
+    for (const re of SOUNDTRACK_PATTERNS) {
+        t = t.replace(re, '');
+    }
+    return t.replace(/\s{2,}/g, ' ').trim() || String(title || '').trim();
 }

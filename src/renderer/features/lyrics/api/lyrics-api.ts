@@ -60,9 +60,7 @@ export function computeSelectedFromResult(
     if (overrideSelection && overrideData) {
         const overrideLyrics: FullLyricsMetadata = {
             artist: overrideSelection.artist,
-            attempts: Array.isArray(local)
-                ? (local[0] as any)?.attempts
-                : ((local as any)?.attempts ?? (remoteAuto as any)?.attempts),
+            attempts: (overrideData as any)?.attempts ?? {},
             lyrics: overrideData,
             name: overrideSelection.name,
             offsetMs: selectedOffsetMs,
@@ -155,6 +153,54 @@ export async function fetchLocalLyrics(params: {
     return null;
 }
 
+export async function fetchLyricsFromSource(
+    song: QueueSong | Song,
+    source: LyricSource,
+): Promise<FullLyricsMetadata | null> {
+    const artistName =
+        song.artistName ||
+        song.artists?.map((a) => a.name).join(', ') ||
+        (song as any).artist ||
+        '';
+    const albumName =
+        (typeof song.album === 'string' ? song.album : (song as any).album?.name) ||
+        (song as any).albumName ||
+        undefined;
+    const albumArtist = song.albumArtistName || undefined;
+    const songName = song.name || '';
+    const duration = song.duration
+        ? Math.round(song.duration > 10000 ? song.duration / 1000 : song.duration)
+        : undefined;
+    const filePath = (song as any).filePath || (song as any).file_path || (song as any).path;
+    const isrc = (song as any).isrc;
+
+    // Build the remote song ID with all metadata
+    const remoteSongId = JSON.stringify({
+        album: albumName,
+        albumArtist,
+        artist: artistName,
+        duration,
+        filePath,
+        id: song.id?.toString(),
+        isrc,
+        title: songName,
+    });
+
+    const result = await lyricsIpc?.getRemoteLyricsByRemoteId({
+        remoteSongId,
+        remoteSource: source,
+        song,
+    } as any);
+    if (result) {
+        return {
+            ...result,
+            lyrics: formatLyrics(result.lyrics),
+            remote: true,
+        };
+    }
+    return null;
+}
+
 export async function fetchRemoteLyricsAuto(song: QueueSong): Promise<FullLyricsMetadata | null> {
     const { fetch } = useSettingsStore.getState().lyrics;
     if (!fetch) return null;
@@ -176,8 +222,14 @@ export async function fetchRemoteLyricsById(params: {
     remoteSongId: string;
     remoteSource: LyricSource;
     song?: QueueSong | Song;
-}): Promise<LyricsResponse | null> {
-    const artistName = params.song?.artists?.[0]?.name || (params.song as any)?.artistName || '';
+}): Promise<FullLyricsMetadata | null> {
+    const artistName =
+        params.song?.artistName ||
+        params.song?.artists?.map((a) => a.name).join(', ') ||
+        (params.song as any)?.artist ||
+        '';
+    const albumName = params.song?.album || (params.song as any)?.albumName || undefined;
+    const albumArtist = params.song?.albumArtistName || undefined;
     const songName = params.song?.name || '';
     const duration = params.song?.duration
         ? Math.round(
@@ -188,6 +240,8 @@ export async function fetchRemoteLyricsById(params: {
     const idToSend =
         params.remoteSongId && !params.remoteSongId.startsWith('{')
             ? JSON.stringify({
+                  album: albumName,
+                  albumArtist,
                   artist: artistName,
                   duration,
                   id: params.remoteSongId,
@@ -199,7 +253,13 @@ export async function fetchRemoteLyricsById(params: {
         ...params,
         remoteSongId: idToSend,
     } as any);
-    if (result) return formatLyrics(result);
+    if (result) {
+        return {
+            ...result,
+            lyrics: formatLyrics(result.lyrics),
+            remote: true,
+        };
+    }
     return null;
 }
 
@@ -288,7 +348,7 @@ export const lyricsQueries = {
 
                 let local: FullLyricsMetadata | null | StructuredLyric[];
                 let remoteAuto: FullLyricsMetadata | null;
-                let overrideData: LyricsResponse | null;
+                let overrideData: FullLyricsMetadata | null;
 
                 if (preferLocalLyrics) {
                     local = await localPromise;
@@ -344,6 +404,7 @@ export const lyricsQueries = {
                     preferLocalLyrics,
                     selectedStructuredIndex,
                 );
+
                 return {
                     ...emptyResult(),
                     ...partial,

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import isElectron from 'is-electron';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -21,18 +22,18 @@ import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Play } from '/@/shared/types/types';
 
 const ECHO_API_BASE =
-    typeof window !== 'undefined' && window.location?.hostname
-        ? `http://${window.location.hostname}:5000/api`
+    typeof window !== 'undefined' && !isElectron() && window.location?.origin
+        ? `${window.location.origin}/api`
         : 'http://127.0.0.1:5000/api';
 
 export type FilterKey =
-    | 'all'
-    | 'songs'
-    | 'videos'
     | 'albums'
+    | 'all'
     | 'artists'
     | 'community_playlists'
-    | 'featured_playlists';
+    | 'featured_playlists'
+    | 'songs'
+    | 'videos';
 
 interface SearchFilterOption {
     id: FilterKey;
@@ -69,8 +70,8 @@ export const EchoSearchView = () => {
 
     const [loading, setLoading] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
-    const [continuation, setContinuation] = useState<string | null>(null);
-    const [summaryData, setSummaryData] = useState<SearchSummaryResponse | null>(null);
+    const [continuation, setContinuation] = useState<null | string>(null);
+    const [summaryData, setSummaryData] = useState<null | SearchSummaryResponse>(null);
     const [filteredItems, setFilteredItems] = useState<any[]>([]);
     const [favoritesState, setFavoritesState] = useState<Record<string, boolean>>({});
 
@@ -331,7 +332,9 @@ export const EchoSearchView = () => {
                         <span className={styles.emptyStateTitle}>
                             {t('page.search.noResults', 'No results found')}
                         </span>
-                        <span>{t('page.search.tryDifferent', 'Try searching for something else')}</span>
+                        <span>
+                            {t('page.search.tryDifferent', 'Try searching for something else')}
+                        </span>
                     </div>
                 )}
 
@@ -411,9 +414,15 @@ const AllResultsView = ({
                                 }`}
                                 src={
                                     upgradeThumbnailUrl(topResult.thumbnail) ||
-                                    (topResult.id ? `https://i.ytimg.com/vi/${topResult.id}/hqdefault.jpg` : '')
+                                    (topResult.id
+                                        ? `https://i.ytimg.com/vi/${topResult.id}/hqdefault.jpg`
+                                        : '')
                                 }
-                                unloaderIcon={topResult.type === 'artist' ? 'emptyArtistImage' : 'emptySongImage'}
+                                unloaderIcon={
+                                    topResult.type === 'artist'
+                                        ? 'emptyArtistImage'
+                                        : 'emptySongImage'
+                                }
                             />
                             <div className={styles.topResultInfo}>
                                 <h3 className={styles.topResultTitle}>{topResult.title}</h3>
@@ -467,8 +476,7 @@ const AllResultsView = ({
                 const lowerTitle = shelf.title.toLowerCase();
 
                 const isVideoShelf =
-                    lowerTitle.includes('video') ||
-                    shelf.items.every((it: any) => it.isVideoSong);
+                    lowerTitle.includes('video') || shelf.items.every((it: any) => it.isVideoSong);
 
                 const isArtistShelf =
                     lowerTitle.includes('artist') ||
@@ -552,7 +560,8 @@ const AllResultsView = ({
                                         </div>
                                         <h4 className={styles.itemCardTitle}>{video.title}</h4>
                                         <span className={styles.itemCardSubtitle}>
-                                            {video.artists?.map((a: any) => a.name).join(', ') || 'Video'}
+                                            {video.artists?.map((a: any) => a.name).join(', ') ||
+                                                'Video'}
                                         </span>
                                     </div>
                                 ))}
@@ -567,12 +576,16 @@ const AllResultsView = ({
                                     .map((song) => (
                                         <SongRow
                                             isCurrent={currentSongId === song.id}
-                                            isFav={favoritesState[song.id] ?? isSongFavorite(song.id)}
+                                            isFav={
+                                                favoritesState[song.id] ?? isSongFavorite(song.id)
+                                            }
                                             key={song.id}
                                             onPlay={() =>
                                                 onPlaySong(
                                                     song,
-                                                    shelf.items.filter((it: any) => !it.isVideoSong),
+                                                    shelf.items.filter(
+                                                        (it: any) => !it.isVideoSong,
+                                                    ),
                                                 )
                                             }
                                             onToggleFav={(e) => onToggleFavorite(e, song)}
@@ -603,7 +616,10 @@ const AllResultsView = ({
                                                 unloaderIcon="emptyArtistImage"
                                             />
                                         </div>
-                                        <h4 className={styles.itemCardTitle} style={{ textAlign: 'center' }}>
+                                        <h4
+                                            className={styles.itemCardTitle}
+                                            style={{ textAlign: 'center' }}
+                                        >
                                             {artist.title}
                                         </h4>
                                         <span
@@ -624,7 +640,9 @@ const AllResultsView = ({
                                     <div
                                         className={styles.itemCard}
                                         key={al.id}
-                                        onClick={() => navigate(`/library/albums/${al.id || al.browseId}`)}
+                                        onClick={() =>
+                                            navigate(`/library/albums/${al.id || al.browseId}`)
+                                        }
                                         role="button"
                                     >
                                         <div className={styles.itemCardArtworkWrapper}>
@@ -632,7 +650,11 @@ const AllResultsView = ({
                                                 alt={al.title}
                                                 className={styles.itemCardArtwork}
                                                 containerClassName={styles.itemCardArtwork}
-                                                src={upgradeThumbnailUrl(al.thumbnail) || al.thumbnail || ''}
+                                                src={
+                                                    upgradeThumbnailUrl(al.thumbnail) ||
+                                                    al.thumbnail ||
+                                                    ''
+                                                }
                                                 unloaderIcon="emptyAlbumImage"
                                             />
                                         </div>
@@ -660,7 +682,11 @@ const AllResultsView = ({
                                                 alt={pl.title}
                                                 className={styles.itemCardArtwork}
                                                 containerClassName={styles.itemCardArtwork}
-                                                src={upgradeThumbnailUrl(pl.thumbnail) || pl.thumbnail || ''}
+                                                src={
+                                                    upgradeThumbnailUrl(pl.thumbnail) ||
+                                                    pl.thumbnail ||
+                                                    ''
+                                                }
                                                 unloaderIcon="emptyPlaylistImage"
                                             />
                                         </div>
@@ -864,9 +890,7 @@ const FilteredResultsView = ({
                         />
                     </div>
                     <h4 className={styles.itemCardTitle}>{pl.title}</h4>
-                    <span className={styles.itemCardSubtitle}>
-                        {pl.author?.name || 'Playlist'}
-                    </span>
+                    <span className={styles.itemCardSubtitle}>{pl.author?.name || 'Playlist'}</span>
                 </div>
             ))}
         </div>

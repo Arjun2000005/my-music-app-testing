@@ -27,7 +27,7 @@
         "web": "concurrently -k -n backend,web -c blue,green \"pnpm run backend\" \"pnpm run dev:web\"",
         "build:electron": "cross-env NODE_OPTIONS=--max-old-space-size=4096 electron-vite build",
         "build:remote": "vite build --config remote.vite.config.ts",
-        "build:web": "vite build --config web.vite.config.ts",
+        "build:web": "cross-env NODE_OPTIONS=--max-old-space-size=4096 vite build --config web.vite.config.ts",
         "dev": "electron-vite dev",
         "dev:web": "vite dev --config web.vite.config.ts --host 0.0.0.0 --port 5174",
         "dev:remote": "vite dev --config remote.vite.config.ts",

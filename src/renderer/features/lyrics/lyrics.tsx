@@ -12,6 +12,7 @@ import { PlayerLyricsFetchedEventPayload } from '/@/renderer/events/events';
 import { translateLyrics } from '/@/renderer/features/lyrics/api/lyric-translate';
 import {
     computeSelectedFromResult,
+    fetchLyricsFromSource,
     getDisplayOffset,
     lyricsQueries,
     type LyricsQueryResult,
@@ -52,7 +53,7 @@ import { Group } from '/@/shared/components/group/group';
 import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Text } from '/@/shared/components/text/text';
 import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
-import { LyricsOverride } from '/@/shared/types/domain-types';
+import { LyricSource, LyricsOverride } from '/@/shared/types/domain-types';
 
 type LyricsProps = {
     fadeOutNoLyricsMessage?: boolean;
@@ -355,17 +356,35 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
     }, [displayLyrics]);
 
     const handlePickSource = useCallback(
-        (sourceId: string) => {
-            if (!currentSong) return;
-            handleOnSearchOverride({
-                artist: currentSong.artistName || '',
-                id: currentSong.id,
-                name: currentSong.name || '',
-                remote: true,
-                source: sourceId as LyricSource,
-            });
+        async (sourceId: string) => {
+            if (!currentSong || !lyricsKey) return;
+            // Set override selection and fetch lyrics from the selected source
+            // Don't use handleOnSearchOverride here as it invalidates the query which would overwrite our manual cache update
+            try {
+                const result = await fetchLyricsFromSource(currentSong, sourceId as LyricSource);
+                if (result) {
+                    // Update the query cache with the fetched lyrics and override selection
+                    queryClient.setQueryData<LyricsQueryResult>(lyricsKey, (prev) =>
+                        prev
+                            ? {
+                                  ...prev,
+                                  overrideData: result.lyrics,
+                                  overrideSelection: {
+                                      artist: currentSong.artistName || '',
+                                      id: currentSong.id,
+                                      name: currentSong.name || '',
+                                      remote: true,
+                                      source: sourceId as LyricSource,
+                                  },
+                              }
+                            : prev,
+                    );
+                }
+            } catch (error) {
+                console.error(`Failed to fetch lyrics from ${sourceId}:`, error);
+            }
         },
-        [currentSong, handleOnSearchOverride],
+        [currentSong, lyricsKey],
     );
 
     const handleRefreshSources = useCallback(() => {
@@ -607,7 +626,15 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                                     )
                                 ) : (
                                     <UnsynchronizedLyrics
-                                        {...(displayLyrics as UnsynchronizedLyricsProps)}
+                                        {...(displayLyrics as Omit<
+                                            UnsynchronizedLyricsProps,
+                                            'lyrics'
+                                        >)}
+                                        lyrics={
+                                            typeof displayLyrics?.lyrics === 'string'
+                                                ? displayLyrics.lyrics
+                                                : ''
+                                        }
                                         romajiLyrics={
                                             enableRomaji
                                                 ? (romajiConvertedLyrics as UnsynchronizedLyricsProps['romajiLyrics'])
@@ -629,6 +656,7 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                     <LyricsActions
                         attempts={attempts}
                         currentSource={currentSource}
+                        fetchLyricsFromSource={fetchLyricsFromSource}
                         hasLyrics={!!displayLyrics}
                         index={indexToUse}
                         isKaraoke={isKaraoke}

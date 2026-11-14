@@ -1,245 +1,261 @@
-export interface Artist {
-  name: string;
-  id: string | null;
-}
-
 export interface Album {
-  name: string;
-  id: string | null;
-}
-
-export interface SongItem {
-  type?: 'song';
-  id: string;
-  title: string;
-  artists: Artist[];
-  album?: Album | null;
-  duration?: number | null; // in seconds
-  durationText?: string | null;
-  thumbnail: string | null;
-  explicit: boolean;
-  isVideoSong?: boolean;
-  shareLink?: string;
+    id: null | string;
+    name: string;
 }
 
 export interface AlbumItem {
-  type?: 'album';
-  id: string; // browseId
-  browseId: string;
-  playlistId: string;
-  title: string;
-  artists?: Artist[];
-  year?: number | null;
-  thumbnail: string | null;
-  explicit: boolean;
-  songCount?: number | null;
-  description?: string | null;
-  shareLink?: string;
-  releaseType?: string | null;
-}
-
-export interface PlaylistItem {
-  type?: 'playlist';
-  id: string;
-  title: string;
-  author?: Artist | null;
-  songCountText?: string | null;
-  thumbnail?: string | null;
-  isEditable?: boolean;
-  shareLink?: string;
-}
-
-export interface ArtistItem {
-  type?: 'artist';
-  id: string;
-  title: string;
-  thumbnail?: string | null;
-  channelId?: string | null;
-  subscriberCountText?: string | null;
-  shareLink?: string;
-}
-
-export type YTItem = SongItem | AlbumItem | PlaylistItem | ArtistItem;
-
-export type SearchFilter = 'songs' | 'videos' | 'albums' | 'artists' | 'playlists';
-
-export interface SearchSummary {
-  title: string;
-  items: YTItem[];
-}
-
-export interface SearchSummaryResult {
-  topResult?: YTItem | null;
-  summaries: SearchSummary[];
-}
-
-export interface SearchResult {
-  items: YTItem[];
-  continuation?: string | null;
-}
-
-export interface SearchSuggestionsResult {
-  queries: string[];
-  recommendedItems: YTItem[];
-}
-
-export interface HomeSection {
-  title: string;
-  label?: string | null;
-  thumbnail?: string | null;
-  items: YTItem[];
-}
-
-export interface HomeChip {
-  title: string;
-  browseId?: string | null;
-  params?: string | null;
-}
-
-export interface HomePageResult {
-  chips?: HomeChip[];
-  sections: HomeSection[];
-  continuation?: string | null;
-}
-
-export interface MoodGenreItem {
-  title: string;
-  color?: string | null;
-  browseId?: string | null;
-  params?: string | null;
-}
-
-export interface MoodGenreCategory {
-  title: string;
-  items: MoodGenreItem[];
-}
-
-export interface ExplorePageResult {
-  newReleaseAlbums: AlbumItem[];
-  moodAndGenres: MoodGenreCategory[];
-}
-
-export interface ChartSection {
-  title: string;
-  chartType: 'TRENDING' | 'TOP' | 'GENRE' | 'NEW_RELEASES';
-  items: YTItem[];
-}
-
-export interface ChartsPageResult {
-  sections: ChartSection[];
+    artists?: Artist[];
+    browseId: string;
+    description?: null | string;
+    explicit: boolean;
+    id: string; // browseId
+    playlistId: string;
+    releaseType?: null | string;
+    shareLink?: string;
+    songCount?: null | number;
+    thumbnail: null | string;
+    title: string;
+    type?: 'album';
+    year?: null | number;
 }
 
 export interface AlbumPageResult {
-  album: AlbumItem;
-  songs: SongItem[];
-  otherVersions?: AlbumItem[];
-  releasesForYou?: AlbumItem[];
-  description?: string | null;
-}
-
-export interface ArtistSection {
-  title: string;
-  type?: 'top_songs' | 'albums' | 'singles' | 'videos' | 'live' | 'featured' | 'playlists' | 'similar' | 'other';
-  items: YTItem[];
-  moreBrowseId?: string | null;
-  moreParams?: string | null;
-}
-
-export interface ArtistPageResult {
-  artist: ArtistItem;
-  sections: ArtistSection[];
-  description?: string | null;
-  subscriberCountText?: string | null;
-  monthlyListenerCount?: string | null;
-}
-
-export interface ArtistItemsPageResult {
-  title: string;
-  items: YTItem[];
-  continuation?: string | null;
-}
-
-export interface PlaylistPageResult {
-  playlist: PlaylistItem;
-  songs: SongItem[];
-  continuation?: string | null;
-}
-
-export interface NextResult {
-  title?: string | null;
-  currentIndex?: number | null;
-  items: SongItem[];
-  continuation?: string | null;
-}
-
-export interface AudioStreamFormat {
-  itag: number;
-  mimeType: string;
-  bitrate: number;
-  audioQuality?: string;
-  audioSampleRate?: string;
-  audioChannels?: number;
-  contentLength?: string;
-  url: string;
-  hasDirectUrl: boolean;
-  container: 'webm' | 'm4a' | 'mp4' | 'other';
-  codec: string;
-}
-
-export interface SongDetailsResult {
-  id: string;
-  title: string;
-  artists: Artist[];
-  album?: Album | null;
-  duration?: number | null;
-  thumbnail: string;
-  formats: AudioStreamFormat[];
-  bestFormat?: AudioStreamFormat | null;
-  streamUrl?: string; // Direct /api/stream/:id proxy URL
-}
-
-export interface StreamInfoResult {
-  id: string;
-  title: string;
-  artists: Artist[];
-  duration?: number | null;
-  thumbnail?: string | null;
-  formats: AudioStreamFormat[];
-  bestFormat: AudioStreamFormat | null;
-  streamUrl: string;
-}
-
-export interface LyricsWord {
-  timeMs: number;
-  endMs?: number;
-  word: string;
-}
-
-export interface LyricsLine {
-  timeMs: number;
-  timestamp: string; // [mm:ss.xx]
-  text: string;
-  words?: LyricsWord[];
-}
-
-export interface LyricsResult {
-  attempts?: Record<string, string>;
-  plainLyrics?: null | string;
-  rawLrc?: null | string;
-  source: string;
-  synced: boolean;
-  syncedLyrics?: LyricsLine[] | null;
-  wordSynced?: boolean;
-}
-
-export interface HealthResponse {
-  status: 'ok';
-  uptime: number;
-  timestamp: string;
+    album: AlbumItem;
+    description?: null | string;
+    otherVersions?: AlbumItem[];
+    releasesForYou?: AlbumItem[];
+    songs: SongItem[];
 }
 
 export interface ApiErrorResponse {
-  error: string;
-  message?: string;
-  upstreamStatus?: number;
+    error: string;
+    message?: string;
+    upstreamStatus?: number;
 }
+
+export interface Artist {
+    id: null | string;
+    name: string;
+}
+
+export interface ArtistItem {
+    channelId?: null | string;
+    id: string;
+    shareLink?: string;
+    subscriberCountText?: null | string;
+    thumbnail?: null | string;
+    title: string;
+    type?: 'artist';
+}
+
+export interface ArtistItemsPageResult {
+    continuation?: null | string;
+    items: YTItem[];
+    title: string;
+}
+
+export interface ArtistPageResult {
+    artist: ArtistItem;
+    description?: null | string;
+    monthlyListenerCount?: null | string;
+    sections: ArtistSection[];
+    subscriberCountText?: null | string;
+}
+
+export interface ArtistSection {
+    items: YTItem[];
+    moreBrowseId?: null | string;
+    moreParams?: null | string;
+    title: string;
+    type?:
+        | 'albums'
+        | 'featured'
+        | 'live'
+        | 'other'
+        | 'playlists'
+        | 'similar'
+        | 'singles'
+        | 'top_songs'
+        | 'videos';
+}
+
+export interface AudioStreamFormat {
+    audioChannels?: number;
+    audioQuality?: string;
+    audioSampleRate?: string;
+    bitrate: number;
+    codec: string;
+    container: 'm4a' | 'mp4' | 'other' | 'webm';
+    contentLength?: string;
+    hasDirectUrl: boolean;
+    itag: number;
+    mimeType: string;
+    url: string;
+}
+
+export interface ChartSection {
+    chartType: 'GENRE' | 'NEW_RELEASES' | 'TOP' | 'TRENDING';
+    items: YTItem[];
+    title: string;
+}
+
+export interface ChartsPageResult {
+    sections: ChartSection[];
+}
+
+export interface ExplorePageResult {
+    moodAndGenres: MoodGenreCategory[];
+    newReleaseAlbums: AlbumItem[];
+}
+
+export interface HealthResponse {
+    status: 'ok';
+    timestamp: string;
+    uptime: number;
+}
+
+export interface HomeChip {
+    browseId?: null | string;
+    params?: null | string;
+    title: string;
+}
+
+export interface HomePageResult {
+    chips?: HomeChip[];
+    continuation?: null | string;
+    sections: HomeSection[];
+}
+
+export interface HomeSection {
+    items: YTItem[];
+    label?: null | string;
+    thumbnail?: null | string;
+    title: string;
+}
+
+export interface LyricsLine {
+    romanized?: string;
+    romanizedWords?: LyricsWord[];
+    text: string;
+    timeMs: number;
+    timestamp: string; // [mm:ss.xx]
+    translation?: string;
+    words?: LyricsWord[];
+}
+
+export interface LyricsResult {
+    attempts?: Record<string, string>;
+    instrumental?: boolean;
+    offsetMs?: number;
+    pinned?: boolean;
+    plainLyrics?: null | string;
+    provider?: string;
+    rawLrc?: null | string;
+    source: string;
+    synced: boolean;
+    syncedLyrics?: LyricsLine[] | null;
+    wordSynced?: boolean;
+}
+
+export interface LyricsWord {
+    endMs?: number;
+    timeMs: number;
+    word: string;
+}
+
+export interface MoodGenreCategory {
+    items: MoodGenreItem[];
+    title: string;
+}
+
+export interface MoodGenreItem {
+    browseId?: null | string;
+    color?: null | string;
+    params?: null | string;
+    title: string;
+}
+
+export interface NextResult {
+    continuation?: null | string;
+    currentIndex?: null | number;
+    items: SongItem[];
+    title?: null | string;
+}
+
+export interface PlaylistItem {
+    author?: Artist | null;
+    id: string;
+    isEditable?: boolean;
+    shareLink?: string;
+    songCountText?: null | string;
+    thumbnail?: null | string;
+    title: string;
+    type?: 'playlist';
+}
+
+export interface PlaylistPageResult {
+    continuation?: null | string;
+    playlist: PlaylistItem;
+    songs: SongItem[];
+}
+
+export type SearchFilter = 'albums' | 'artists' | 'playlists' | 'songs' | 'videos';
+
+export interface SearchResult {
+    continuation?: null | string;
+    items: YTItem[];
+}
+
+export interface SearchSuggestionsResult {
+    queries: string[];
+    recommendedItems: YTItem[];
+}
+
+export interface SearchSummary {
+    items: YTItem[];
+    title: string;
+}
+
+export interface SearchSummaryResult {
+    summaries: SearchSummary[];
+    topResult?: null | YTItem;
+}
+
+export interface SongDetailsResult {
+    album?: Album | null;
+    artists: Artist[];
+    bestFormat?: AudioStreamFormat | null;
+    duration?: null | number;
+    formats: AudioStreamFormat[];
+    id: string;
+    streamUrl?: string; // Direct /api/stream/:id proxy URL
+    thumbnail: string;
+    title: string;
+}
+
+export interface SongItem {
+    album?: Album | null;
+    artists: Artist[];
+    duration?: null | number; // in seconds
+    durationText?: null | string;
+    explicit: boolean;
+    id: string;
+    isVideoSong?: boolean;
+    shareLink?: string;
+    thumbnail: null | string;
+    title: string;
+    type?: 'song';
+}
+
+export interface StreamInfoResult {
+    artists: Artist[];
+    bestFormat: AudioStreamFormat | null;
+    duration?: null | number;
+    formats: AudioStreamFormat[];
+    id: string;
+    streamUrl: string;
+    thumbnail?: null | string;
+    title: string;
+}
+
+export type YTItem = AlbumItem | ArtistItem | PlaylistItem | SongItem;

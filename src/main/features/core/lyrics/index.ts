@@ -1,3 +1,15 @@
+import type {
+    FullLyricsMetadata,
+    InternetProviderLyricResponse,
+    InternetProviderLyricSearchResponse,
+    LyricGetQuery,
+    LyricOverride,
+    LyricSearchQuery,
+    LyricsResponse,
+    Song,
+    SynchronizedLyricsArray,
+} from '/@/shared/types/domain-types';
+
 import { ipcMain } from 'electron';
 
 import { lyricsService } from '../../../backend/services/lyrics/lyrics.service';
@@ -19,51 +31,19 @@ import {
 } from './simpmusic';
 
 import log from '/@/main/logger';
-import { LyricSource, Song } from '/@/shared/types/domain-types';
+import { LyricSource } from '/@/shared/types/domain-types';
 
+export type {
+    FullLyricsMetadata,
+    InternetProviderLyricResponse,
+    InternetProviderLyricSearchResponse,
+    LyricGetQuery,
+    LyricOverride,
+    LyricSearchQuery,
+    LyricsResponse,
+    SynchronizedLyricsArray,
+};
 export { LyricSource };
-
-export type FullLyricsMetadata = Omit<InternetProviderLyricResponse, 'id' | 'lyrics' | 'source'> & {
-    lyrics: LyricsResponse;
-    remote: boolean;
-    source: string;
-};
-
-export type InternetProviderLyricResponse = {
-    artist: string;
-    id: string;
-    lyrics: string;
-    name: string;
-    source: LyricSource;
-};
-
-export type InternetProviderLyricSearchResponse = {
-    artist: string;
-    id: string;
-    isSync: boolean | null;
-    name: string;
-    score?: number;
-    source: LyricSource;
-};
-
-export type LyricGetQuery = {
-    remoteSongId: string;
-    remoteSource: LyricSource;
-    song: Song;
-};
-
-export type LyricOverride = Omit<InternetProviderLyricResponse, 'lyrics'>;
-
-export type LyricSearchQuery = {
-    album?: string;
-    artist?: string;
-    duration?: number;
-    name?: string;
-};
-
-export type LyricsResponse = string | SynchronizedLyricsArray;
-
-export type SynchronizedLyricsArray = Array<[number, string]>;
 
 type CachedLyrics = Partial<Record<LyricSource, InternetProviderLyricResponse>>;
 type GetFetcher = (id: string) => Promise<null | string>;
@@ -165,7 +145,6 @@ const SEARCH_FETCHERS: Record<LyricSource, SearchFetcher> = {
             return null;
         }
     },
-    [LyricSource.LOCAL]: async () => null,
     [LyricSource.LRCLIB]: searchLrcLib,
     [LyricSource.LYRICS_OVH]: async (params) => {
         if (!params.name || !params.artist) return null;
@@ -181,7 +160,30 @@ const SEARCH_FETCHERS: Record<LyricSource, SearchFetcher> = {
             },
         ];
     },
-    [LyricSource.NETEASE]: searchNetease,
+    [LyricSource.NETEASE]: async (params) => {
+        if (!params.name) return null;
+        const res = await lyricsService.queryNetease(
+            params.name,
+            params.artist || '',
+            params.duration,
+        );
+        if (res) {
+            return [
+                {
+                    artist: params.artist || '',
+                    id: JSON.stringify({
+                        artist: params.artist || '',
+                        duration: params.duration,
+                        title: params.name,
+                    }),
+                    isSync: res.synced,
+                    name: params.name,
+                    source: LyricSource.NETEASE,
+                },
+            ];
+        }
+        return searchNetease(params);
+    },
     [LyricSource.PAXSENIX]: async (params) => {
         if (!params.name) return null;
         try {
@@ -201,6 +203,28 @@ const SEARCH_FETCHERS: Record<LyricSource, SearchFetcher> = {
         } catch {
             return null;
         }
+    },
+    [LyricSource.QQ_MUSIC]: async (params) => {
+        if (!params.name) return null;
+        const res = await lyricsService.queryQQMusic(
+            params.name,
+            params.artist || '',
+            params.duration,
+        );
+        if (!res) return null;
+        return [
+            {
+                artist: params.artist || '',
+                id: JSON.stringify({
+                    artist: params.artist || '',
+                    duration: params.duration,
+                    title: params.name,
+                }),
+                isSync: res.synced,
+                name: params.name,
+                source: LyricSource.QQ_MUSIC,
+            },
+        ];
     },
     [LyricSource.SIMPMUSIC]: searchSimpMusic,
     [LyricSource.SPICYLYRICS]: async (params) => {
@@ -317,10 +341,6 @@ const GET_FETCHERS: Record<LyricSource, GetFetcher> = {
     [LyricSource.KUGOU]: async (hash) => {
         return lyricsService.queryKuGouByHash(hash);
     },
-    [LyricSource.LOCAL]: async (filePath) => {
-        const res = await lyricsService.queryLocalFile(filePath);
-        return res?.rawLrc || null;
-    },
     [LyricSource.LRCLIB]: getLrcLib,
     [LyricSource.LYRICS_OVH]: async (id) => {
         try {
@@ -331,10 +351,41 @@ const GET_FETCHERS: Record<LyricSource, GetFetcher> = {
             return null;
         }
     },
-    [LyricSource.NETEASE]: getNetease,
+    [LyricSource.NETEASE]: async (id) => {
+        try {
+            if (id.startsWith('{')) {
+                const parsed = JSON.parse(id);
+                const res = await lyricsService.queryNetease(
+                    parsed.title,
+                    parsed.artist,
+                    parsed.duration,
+                );
+                return res?.rawLrc || null;
+            }
+        } catch {
+            // Fall through
+        }
+        return getNetease(id);
+    },
     [LyricSource.PAXSENIX]: async (id) => {
         const res = await lyricsService.queryPaxsenixById(id);
         return res?.rawLrc || null;
+    },
+    [LyricSource.QQ_MUSIC]: async (id) => {
+        try {
+            if (id.startsWith('{')) {
+                const parsed = JSON.parse(id);
+                const res = await lyricsService.queryQQMusic(
+                    parsed.title,
+                    parsed.artist,
+                    parsed.duration,
+                );
+                return res?.rawLrc || null;
+            }
+        } catch {
+            // Fall through
+        }
+        return null;
     },
     [LyricSource.SIMPMUSIC]: getSimpMusic,
     [LyricSource.SPICYLYRICS]: async (id) => {
@@ -391,22 +442,25 @@ const MAX_CACHED_ITEMS = 10;
 const lyricCache = new Map<string, CachedLyrics>();
 
 const DEFAULT_LYRICS_SOURCES: LyricSource[] = [
-    LyricSource.LOCAL,
+    // Syllable/word-synced capable providers (highest priority)
+    LyricSource.BETTER_LYRICS,
+    LyricSource.UNISON,
+    LyricSource.YOULYPLUS,
     LyricSource.BINILYRICS,
     LyricSource.SPICYLYRICS,
-    LyricSource.BETTER_LYRICS,
-    LyricSource.BETTER_LYRICS_QQ,
-    LyricSource.YOULYPLUS,
-    LyricSource.UNISON,
-    LyricSource.LRCLIB,
-    LyricSource.KUGOU,
-    LyricSource.LYRICS_OVH,
     LyricSource.PAXSENIX,
-    LyricSource.SIMPMUSIC,
-    LyricSource.YOUTUBE_SUBTITLE,
-    LyricSource.YOUTUBE_MUSIC,
-    LyricSource.GENIUS,
     LyricSource.NETEASE,
+    LyricSource.QQ_MUSIC,
+    LyricSource.SIMPMUSIC,
+    // Line-synced capable providers
+    LyricSource.LRCLIB,
+    LyricSource.YOUTUBE_MUSIC,
+    LyricSource.KUGOU,
+    LyricSource.BETTER_LYRICS_QQ,
+    // Plain text only providers (lowest priority)
+    LyricSource.LYRICS_OVH,
+    LyricSource.YOUTUBE_SUBTITLE,
+    LyricSource.GENIUS,
 ];
 
 const getStoredSources = (): LyricSource[] => {
@@ -449,7 +503,15 @@ const searchAllSources = async (
 };
 
 const getRemoteLyrics = async (song: Song) => {
-    const artistName = song.artists?.[0]?.name || (song as any).artist || '';
+    const artistName =
+        song.artistName ||
+        (song.artists?.length ? song.artists.map((a) => a.name).join(', ') : '') ||
+        (song as any).artist ||
+        '';
+    const albumArtistName =
+        song.albumArtistName ||
+        (song.albumArtists?.length ? song.albumArtists.map((a) => a.name).join(', ') : '') ||
+        undefined;
     const durationSec = song.duration
         ? song.duration > 10000
             ? song.duration / 1000.0
@@ -459,6 +521,10 @@ const getRemoteLyrics = async (song: Song) => {
     const sources = getStoredSources();
     const filePath = (song as any).filePath || (song as any).file_path || (song as any).path;
     const isrc = (song as any).isrc;
+    const albumName =
+        (typeof song.album === 'string' ? song.album : (song as any).album?.name) ||
+        (song as any).albumName ||
+        undefined;
 
     try {
         const echoResult = await lyricsService.getLyrics(
@@ -469,6 +535,8 @@ const getRemoteLyrics = async (song: Song) => {
             sources?.length ? (sources as string[]) : undefined,
             filePath,
             isrc,
+            albumName,
+            albumArtistName,
         );
         if (
             echoResult &&
@@ -477,7 +545,15 @@ const getRemoteLyrics = async (song: Song) => {
             const rawLrc =
                 echoResult.rawLrc ||
                 (echoResult.syncedLyrics
-                    ? echoResult.syncedLyrics.map((l) => `[${l.timestamp}] ${l.text}`).join('\n')
+                    ? echoResult.syncedLyrics
+                          .map((l) => {
+                              const ts =
+                                  l.timestamp?.startsWith('[') && l.timestamp?.endsWith(']')
+                                      ? l.timestamp
+                                      : `[${l.timestamp}]`;
+                              return `${ts} ${l.text}`;
+                          })
+                          .join('\n')
                     : echoResult.plainLyrics || '');
 
             return {
@@ -591,8 +667,10 @@ const searchRemoteLyrics = async (params: LyricSearchQuery) => {
     return results;
 };
 
-const getRemoteLyricsById = async (params: LyricGetQuery): Promise<null | string> => {
-    const { remoteSongId, remoteSource } = params;
+const getRemoteLyricsById = async (
+    params: LyricGetQuery,
+): Promise<InternetProviderLyricResponse | null> => {
+    const { remoteSongId, remoteSource, song } = params;
     let parsed: any = null;
     try {
         if (remoteSongId && remoteSongId.startsWith('{')) {
@@ -611,9 +689,20 @@ const getRemoteLyricsById = async (params: LyricGetQuery): Promise<null | string
                 parsed.id,
                 [remoteSource as string],
                 parsed.filePath,
+                parsed.isrc,
+                parsed.album,
+                parsed.albumArtist,
             );
             if (result && (result.rawLrc || result.plainLyrics)) {
-                return result.rawLrc || result.plainLyrics || null;
+                const rawLrc = result.rawLrc || result.plainLyrics || '';
+                return {
+                    artist: parsed.artist || '',
+                    attempts: result.attempts,
+                    id: parsed.id || 'echo',
+                    lyrics: rawLrc,
+                    name: parsed.title || '',
+                    source: (result.source as any) || remoteSource,
+                };
             }
         } catch (e) {
             log.error(`Error querying ${remoteSource} via lyricsService:`, e);
@@ -622,7 +711,17 @@ const getRemoteLyricsById = async (params: LyricGetQuery): Promise<null | string
 
     const fetcher = GET_FETCHERS[remoteSource];
     if (fetcher) {
-        return await fetcher(remoteSongId);
+        const lyrics = await fetcher(remoteSongId);
+        if (lyrics) {
+            return {
+                artist: song?.artistName || '',
+                attempts: {},
+                id: remoteSongId,
+                lyrics,
+                name: song?.name || '',
+                source: remoteSource,
+            };
+        }
     }
     return null;
 };

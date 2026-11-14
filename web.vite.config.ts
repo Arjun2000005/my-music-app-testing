@@ -1,4 +1,3 @@
-
 import path from 'path';
 import { defineConfig, normalizePath } from 'vite';
 import { ViteEjsPlugin } from 'vite-plugin-ejs';
@@ -9,20 +8,6 @@ import { createReactPlugin } from './vite.react-plugin';
 
 export default defineConfig({
     base: './',
-
-    server: {
-        cors: true,
-        host: '0.0.0.0',
-        port: 5174,
-    },
-
-    preview: {
-        host: '0.0.0.0',
-        port: 4173,
-        allowedHosts: [
-            '1793-103-183-240-250.ngrok-free.app',
-        ],
-    },
 
     build: {
         emptyOutDir: true,
@@ -74,12 +59,14 @@ export default defineConfig({
     },
 
     optimizeDeps: {
-        exclude: [
-            '@atlaskit/pragmatic-drag-and-drop',
-            '@atlaskit/pragmatic-drag-and-drop-auto-scroll',
-            '@atlaskit/pragmatic-drag-and-drop-hitbox',
-            '@tanstack/react-query-persist-client',
-            'idb-keyval',
+        exclude: ['@tanstack/react-query-persist-client', 'idb-keyval'],
+        include: [
+            '@atlaskit/pragmatic-drag-and-drop/combine',
+            '@atlaskit/pragmatic-drag-and-drop/element/adapter',
+            '@atlaskit/pragmatic-drag-and-drop/element/disable-native-drag-preview',
+            '@atlaskit/pragmatic-drag-and-drop/element/set-custom-native-drag-preview',
+            '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge',
+            '@atlaskit/pragmatic-drag-and-drop-auto-scroll/element',
         ],
     },
 
@@ -162,6 +149,19 @@ export default defineConfig({
         }),
     ],
 
+    preview: {
+        allowedHosts: true,
+        host: '0.0.0.0',
+        port: 4173,
+        proxy: {
+            '^/api/(lyrics|stream|health|search|home|explore|charts|song|album|artist|artist-items|playlist|next)':
+                {
+                    changeOrigin: true,
+                    target: 'http://127.0.0.1:5000',
+                },
+        },
+    },
+
     resolve: {
         alias: {
             '/@/i18n': path.resolve(__dirname, './src/i18n'),
@@ -177,4 +177,18 @@ export default defineConfig({
     },
 
     root: path.resolve(__dirname, './src/renderer'),
+
+    server: {
+        allowedHosts: true,
+        cors: true,
+        host: '0.0.0.0',
+        port: 5174,
+        proxy: {
+            '^/api/(lyrics|stream|health|search|home|explore|charts|song|album|artist|artist-items|playlist|next)':
+                {
+                    changeOrigin: true,
+                    target: 'http://127.0.0.1:5000',
+                },
+        },
+    },
 });

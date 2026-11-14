@@ -1,4 +1,6 @@
 .window-bar {
+    position: relative;
+    z-index: 500;
     grid-area: window-bar;
     height: 44px;
 }
@@ -15,10 +17,12 @@
 }
 
 .center-search-container {
+    position: relative;
+    z-index: 501;
     display: flex;
+    flex: 0 1 480px;
     align-items: center;
     justify-content: center;
-    flex: 0 1 480px;
     height: 100%;
     margin: 0 auto;
     -webkit-app-region: no-drag;
@@ -104,10 +108,10 @@
     align-items: center;
     width: 100%;
     height: 100%;
+    padding-left: 80px;
     background: var(--theme-colors-background);
     border-bottom: 1px solid alpha(var(--theme-colors-border), 0.5);
     -webkit-app-region: drag;
-    padding-left: 80px;
 }
 
 .macos-container .player-status-container {

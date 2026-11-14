@@ -1,6 +1,6 @@
 import axios from 'axios';
+import isElectron from 'is-electron';
 
-import { useSettingsStore } from '/@/renderer/store/settings.store';
 import {
     EchoAlbumItem,
     EchoArtistItem,
@@ -40,13 +40,22 @@ import {
 import { ServerFeature } from '/@/shared/types/features-types';
 
 const ECHO_API_BASE =
-    typeof window !== 'undefined' && window.location?.hostname
-        ? `http://${window.location.hostname}:5000/api`
+    typeof window !== 'undefined' && !isElectron() && window.location?.origin
+        ? `${window.location.origin}/api`
         : 'http://127.0.0.1:5000/api';
 
 const STORAGE_KEY_PLAYLISTS = 'echo_user_playlists';
 const STORAGE_KEY_FAVORITES = 'echo_user_favorites';
 const STORAGE_PREFIX_PLAYLIST_SONGS = 'echo_playlist_songs_';
+
+function getStoredFavorites(): Song[] {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_FAVORITES);
+        return raw ? JSON.parse(raw) : [];
+    } catch {
+        return [];
+    }
+}
 
 function getStoredPlaylists(): Playlist[] {
     try {
@@ -61,34 +70,9 @@ function getStoredPlaylists(): Playlist[] {
     }
 }
 
-function saveStoredPlaylists(playlists: Playlist[]): void {
-    try {
-        localStorage.setItem(STORAGE_KEY_PLAYLISTS, JSON.stringify(playlists));
-    } catch (e) {
-        console.error('Failed to save playlists to localStorage', e);
-    }
-}
-
 function getStoredPlaylistSongs(playlistId: string): Song[] {
     try {
         const raw = localStorage.getItem(`${STORAGE_PREFIX_PLAYLIST_SONGS}${playlistId}`);
-        return raw ? JSON.parse(raw) : [];
-    } catch {
-        return [];
-    }
-}
-
-function saveStoredPlaylistSongs(playlistId: string, songs: Song[]): void {
-    try {
-        localStorage.setItem(`${STORAGE_PREFIX_PLAYLIST_SONGS}${playlistId}`, JSON.stringify(songs));
-    } catch (e) {
-        console.error('Failed to save playlist songs to localStorage', e);
-    }
-}
-
-function getStoredFavorites(): Song[] {
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY_FAVORITES);
         return raw ? JSON.parse(raw) : [];
     } catch {
         return [];
@@ -103,6 +87,25 @@ function saveStoredFavorites(songs: Song[]): void {
     }
 }
 
+function saveStoredPlaylists(playlists: Playlist[]): void {
+    try {
+        localStorage.setItem(STORAGE_KEY_PLAYLISTS, JSON.stringify(playlists));
+    } catch (e) {
+        console.error('Failed to save playlists to localStorage', e);
+    }
+}
+
+function saveStoredPlaylistSongs(playlistId: string, songs: Song[]): void {
+    try {
+        localStorage.setItem(
+            `${STORAGE_PREFIX_PLAYLIST_SONGS}${playlistId}`,
+            JSON.stringify(songs),
+        );
+    } catch (e) {
+        console.error('Failed to save playlist songs to localStorage', e);
+    }
+}
+
 // Cached items across views to reduce redundant network calls
 const cachedSongs = new Map<string, Song>();
 const cachedAlbums = new Map<string, Album>();
@@ -111,6 +114,17 @@ const cachedPlaylists = new Map<string, Playlist>();
 const artistAlbumsCache = new Map<string, Album[]>();
 const artistTopSongsCache = new Map<string, Song[]>();
 export const artistPageDataCache = new Map<string, EchoArtistPageData>();
+
+export async function fetchEchoArtistItems(
+    browseId?: string,
+    params?: string,
+    continuation?: string,
+): Promise<{ continuation?: null | string; items: any[]; title: string }> {
+    const res = await axios.get(`${ECHO_API_BASE}/artist/items`, {
+        params: { browseId, continuation, params },
+    });
+    return res.data;
+}
 
 export async function fetchEchoArtistPage(artistId: string): Promise<EchoArtistPageData | null> {
     if (!artistId) return null;
@@ -175,21 +189,27 @@ export async function fetchEchoArtistPage(artistId: string): Promise<EchoArtistP
     }
 }
 
-export async function fetchEchoArtistItems(
-    browseId?: string,
-    params?: string,
-    continuation?: string
-): Promise<{ continuation?: null | string; items: any[]; title: string }> {
-    const res = await axios.get(`${ECHO_API_BASE}/artist/items`, {
-        params: { browseId, continuation, params },
-    });
-    return res.data;
-}
-
 const STORAGE_KEY_IMAGE_CACHE = 'echo_image_cache';
 const memoryImageCache = new Map<string, string>();
 
-function getCachedImageUrl(id: string): string | null {
+function cacheImageUrl(id: string, url: null | string | undefined): void {
+    if (!id || !url) return;
+    memoryImageCache.set(id, url);
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_IMAGE_CACHE);
+        const parsed = raw ? JSON.parse(raw) : {};
+        parsed[id] = url;
+        const keys = Object.keys(parsed);
+        if (keys.length > 1000) {
+            delete parsed[keys[0]];
+        }
+        localStorage.setItem(STORAGE_KEY_IMAGE_CACHE, JSON.stringify(parsed));
+    } catch {
+        // ignore
+    }
+}
+
+function getCachedImageUrl(id: string): null | string {
     if (!id) return null;
     if (memoryImageCache.has(id)) {
         return memoryImageCache.get(id)!;
@@ -203,23 +223,10 @@ function getCachedImageUrl(id: string): string | null {
                 return parsed[id];
             }
         }
-    } catch {}
+    } catch {
+        // ignore
+    }
     return null;
-}
-
-function cacheImageUrl(id: string, url: string | null | undefined): void {
-    if (!id || !url) return;
-    memoryImageCache.set(id, url);
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY_IMAGE_CACHE);
-        const parsed = raw ? JSON.parse(raw) : {};
-        parsed[id] = url;
-        const keys = Object.keys(parsed);
-        if (keys.length > 1000) {
-            delete parsed[keys[0]];
-        }
-        localStorage.setItem(STORAGE_KEY_IMAGE_CACHE, JSON.stringify(parsed));
-    } catch {}
 }
 
 const defaultGenres: Genre[] = [
@@ -383,7 +390,9 @@ export const EchoController: InternalControllerEndpoint = {
         saveStoredPlaylists(stored);
         try {
             localStorage.removeItem(`${STORAGE_PREFIX_PLAYLIST_SONGS}${query.id}`);
-        } catch {}
+        } catch {
+            // ignore
+        }
         return null;
     },
 
@@ -453,7 +462,7 @@ export const EchoController: InternalControllerEndpoint = {
                     s.type === 'similar' ||
                     s.title?.toLowerCase()?.includes('similar') ||
                     s.title?.toLowerCase()?.includes('fan') ||
-                    s.title?.toLowerCase()?.includes('like')
+                    s.title?.toLowerCase()?.includes('like'),
             );
 
             const similarArtists =
@@ -678,7 +687,10 @@ export const EchoController: InternalControllerEndpoint = {
                                     artistAlbums.push(album);
                                     cachedAlbums.set(album.id, album);
                                 } else if (item.type === 'song' || (item.id && !item.browseId)) {
-                                    const song = mapEchoSongToFeishinSong(item as EchoSongItem, artistSongs.length);
+                                    const song = mapEchoSongToFeishinSong(
+                                        item as EchoSongItem,
+                                        artistSongs.length,
+                                    );
                                     artistSongs.push(song);
                                     cachedSongs.set(song.id, song);
                                 }
@@ -699,7 +711,8 @@ export const EchoController: InternalControllerEndpoint = {
 
                 if (albums.length === 0) {
                     try {
-                        const artistName = cachedArtists.get(artistId)?.name || artistId.replace(/^artist_/, '');
+                        const artistName =
+                            cachedArtists.get(artistId)?.name || artistId.replace(/^artist_/, '');
                         const searchRes = await axios.get(`${ECHO_API_BASE}/search`, {
                             params: { filter: 'albums', q: artistName },
                         });
@@ -919,7 +932,8 @@ export const EchoController: InternalControllerEndpoint = {
                                 }
                             } else if (raw.startsWith('album_')) {
                                 const sid = raw.replace('album_', '');
-                                const songImg = cachedSongs.get(sid)?.imageUrl || getCachedImageUrl(sid);
+                                const songImg =
+                                    cachedSongs.get(sid)?.imageUrl || getCachedImageUrl(sid);
                                 if (songImg) {
                                     url = songImg;
                                 } else if (sid.length === 11) {
@@ -1006,13 +1020,28 @@ export const EchoController: InternalControllerEndpoint = {
             const durationSec = song?.duration
                 ? Math.round(song.duration > 10000 ? song.duration / 1000 : song.duration)
                 : undefined;
+            const albumName = song?.album || (song as any)?.albumName || undefined;
+            const artistName =
+                song?.artistName ||
+                (song?.artists?.length ? song.artists.map((a) => a.name).join(', ') : '') ||
+                (song as any)?.artist ||
+                '';
+            const albumArtist =
+                (song as any)?.albumArtistName ||
+                (song?.albumArtists?.length
+                    ? song.albumArtists.map((a) => a.name).join(', ')
+                    : '') ||
+                undefined;
+            const isYouTubeId = query.songId && /^[a-zA-Z0-9_-]{11}$/.test(query.songId);
             const res = await axios.get(`${ECHO_API_BASE}/lyrics`, {
                 params: {
-                    artist: song?.artistName || '',
+                    album: albumName,
+                    albumArtist,
+                    artist: artistName,
                     duration: durationSec,
                     sources: configuredSources?.length ? configuredSources.join(',') : undefined,
                     title: song?.name || '',
-                    videoId: query.songId,
+                    videoId: isYouTubeId ? query.songId : undefined,
                 },
             });
             return res.data.rawLrc || res.data.plainLyrics || '';
@@ -1251,11 +1280,28 @@ export const EchoController: InternalControllerEndpoint = {
         };
     },
 
+    getSearchSuggestions: async (
+        query: string,
+    ): Promise<{ queries: string[]; recommendedItems: any[] }> => {
+        const q = query?.trim();
+        if (!q) {
+            return { queries: [], recommendedItems: [] };
+        }
+        try {
+            const res = await axios.get(`${ECHO_API_BASE}/search/suggestions`, {
+                params: { q },
+            });
+            return res.data || { queries: [], recommendedItems: [] };
+        } catch {
+            return { queries: [], recommendedItems: [] };
+        }
+    },
+
     getServerInfo: async () => {
         return {
             features: {
-                [ServerFeature.LYRICS_SINGLE_STRUCTURED]: [1],
                 [ServerFeature.LYRICS_MULTIPLE_STRUCTURED]: [1],
+                [ServerFeature.LYRICS_SINGLE_STRUCTURED]: [1],
             },
             id: SERVER_ID_ECHO,
             version: '1.0.0',
@@ -1476,13 +1522,28 @@ export const EchoController: InternalControllerEndpoint = {
             const durationSec = song?.duration
                 ? Math.round(song.duration > 10000 ? song.duration / 1000 : song.duration)
                 : undefined;
+            const albumName = song?.album || (song as any)?.albumName || undefined;
+            const artistName =
+                song?.artistName ||
+                (song?.artists?.length ? song.artists.map((a) => a.name).join(', ') : '') ||
+                (song as any)?.artist ||
+                '';
+            const albumArtist =
+                (song as any)?.albumArtistName ||
+                (song?.albumArtists?.length
+                    ? song.albumArtists.map((a) => a.name).join(', ')
+                    : '') ||
+                undefined;
+            const isYouTubeId = query.songId && /^[a-zA-Z0-9_-]{11}$/.test(query.songId);
             const res = await axios.get(`${ECHO_API_BASE}/lyrics`, {
                 params: {
-                    artist: song?.artistName || '',
+                    album: albumName,
+                    albumArtist,
+                    artist: artistName,
                     duration: durationSec,
                     sources: configuredSources?.length ? configuredSources.join(',') : undefined,
                     title: song?.name || '',
-                    videoId: query.songId,
+                    videoId: isYouTubeId ? query.songId : undefined,
                 },
             });
             return mapEchoLyricsToStructuredLyrics(
@@ -1615,6 +1676,10 @@ export const EchoController: InternalControllerEndpoint = {
         };
     },
 
+    jukeboxControl: async () => ({}),
+
+    movePlaylistItem: async () => {},
+
     refreshItems: async () => {
         return null;
     },
@@ -1701,7 +1766,10 @@ export const EchoController: InternalControllerEndpoint = {
                     });
                     for (const item of songsRes.data?.items || []) {
                         if (!songs.some((s) => s.id === item.id)) {
-                            const song = mapEchoSongToFeishinSong(item as EchoSongItem, songs.length);
+                            const song = mapEchoSongToFeishinSong(
+                                item as EchoSongItem,
+                                songs.length,
+                            );
                             songs.push(song);
                             cachedSongs.set(song.id, song);
                         }
@@ -1736,7 +1804,9 @@ export const EchoController: InternalControllerEndpoint = {
                     });
                     for (const item of artistsRes.data?.items || []) {
                         if (!albumArtists.some((a) => a.id === item.id)) {
-                            const artist = mapEchoArtistToFeishinAlbumArtist(item as EchoArtistItem);
+                            const artist = mapEchoArtistToFeishinAlbumArtist(
+                                item as EchoArtistItem,
+                            );
                             albumArtists.push(artist);
                             cachedArtists.set(artist.id, artist);
                         }
@@ -1760,6 +1830,10 @@ export const EchoController: InternalControllerEndpoint = {
         return null;
     },
 
+    setRating: async () => null,
+
+    shareItem: async () => undefined,
+
     startLibraryScan: async () => {
         return null;
     },
@@ -1779,14 +1853,6 @@ export const EchoController: InternalControllerEndpoint = {
         }
         return null;
     },
-
-    jukeboxControl: async () => ({}),
-
-    movePlaylistItem: async () => {},
-
-    setRating: async () => null,
-
-    shareItem: async () => undefined,
 
     uploadArtistImage: async () => true,
 

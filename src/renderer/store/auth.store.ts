@@ -1,3 +1,4 @@
+import isElectron from 'is-electron';
 import merge from 'lodash/merge';
 import { nanoid } from 'nanoid/non-secure';
 import { devtools, persist } from 'zustand/middleware';
@@ -6,15 +7,19 @@ import { shallow } from 'zustand/shallow';
 import { createWithEqualityFn } from 'zustand/traditional';
 
 import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
-import { ServerListItem, ServerListItemWithCredential, ServerType } from '/@/shared/types/domain-types';
+import {
+    ServerListItem,
+    ServerListItemWithCredential,
+    ServerType,
+} from '/@/shared/types/domain-types';
 import { ServerFeature } from '/@/shared/types/features-types';
 
 export const DEFAULT_ECHO_SERVER: ServerListItemWithCredential = {
     credential: 'local',
     enableAudiobooks: false,
     features: {
-        [ServerFeature.LYRICS_SINGLE_STRUCTURED]: [1],
         [ServerFeature.LYRICS_MULTIPLE_STRUCTURED]: [1],
+        [ServerFeature.LYRICS_SINGLE_STRUCTURED]: [1],
     },
     id: SERVER_ID_ECHO,
     isAdmin: true,
@@ -23,8 +28,8 @@ export const DEFAULT_ECHO_SERVER: ServerListItemWithCredential = {
     savePassword: true,
     type: ServerType.SUBSONIC,
     url:
-        typeof window !== 'undefined' && window.location?.hostname
-            ? `http://${window.location.hostname}:5000`
+        typeof window !== 'undefined' && !isElectron() && window.location?.origin
+            ? window.location.origin
             : 'http://127.0.0.1:5000',
     userId: 'echo-user',
     username: 'echo',

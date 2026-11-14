@@ -22,7 +22,10 @@ export interface MenuItemProps extends MantineMenuItemProps {
 type MenuDividerProps = MantineMenuDividerProps;
 type MenuDropdownProps = MantineMenuDropdownProps;
 type MenuLabelProps = MantineMenuLabelProps;
-type MenuProps = MantineMenuProps;
+type MenuProps = MantineMenuProps & {
+    onClose?: () => void;
+    onOpen?: () => void;
+};
 
 const getTransition = (position?: string) => {
     if (position?.includes('top')) {
@@ -44,7 +47,7 @@ const getTransition = (position?: string) => {
     return 'fade';
 };
 
-export const DropdownMenu = ({ children, ...props }: MenuProps) => {
+export const DropdownMenu = ({ children, onClose, onOpen, ...props }: MenuProps) => {
     return (
         <MantineMenu
             classNames={{
@@ -52,6 +55,8 @@ export const DropdownMenu = ({ children, ...props }: MenuProps) => {
                 itemSection: styles['menu-item-section'],
             }}
             offset={10}
+            onClose={onClose}
+            onOpen={onOpen}
             transitionProps={{
                 transition: getTransition(props.position),
             }}
