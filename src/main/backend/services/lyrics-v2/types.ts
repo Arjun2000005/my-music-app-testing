@@ -4,40 +4,20 @@
  * Types for the new lyrics architecture, compatible with Echo-Music's patterns.
  */
 
-export interface TrackQuery {
-  id?: string;
-  title: string;
-  artist: string;
-  album?: string | null;
-  durationSec: number;
-  videoId?: string | null;
-}
-
-export interface WordTimestamp {
-  text: string;
-  start: number; // seconds (can be fractional)
-  end: number;   // seconds (can be fractional)
+export enum ProviderOutcome {
+    FAILED = 'FAILED',
+    SYNCED = 'SYNCED',
+    UNSYNCED = 'UNSYNCED',
 }
 
 export interface LyricsEntry {
-  timeMs: number;
-  text: string;
-  words?: WordTimestamp[];
-  agent?: string | null;
-  isBackground?: boolean;
-  romanized?: string | null;
-  translation?: string | null;
-}
-
-export enum ProviderOutcome {
-  SYNCED = 'SYNCED',
-  UNSYNCED = 'UNSYNCED',
-  FAILED = 'FAILED',
-}
-
-export interface ProviderChoice {
-  type: 'pending' | 'selected' | 'none';
-  name?: string;
+    agent?: null | string;
+    isBackground?: boolean;
+    romanized?: null | string;
+    text: string;
+    timeMs: number;
+    translation?: null | string;
+    words?: WordTimestamp[];
 }
 
 /**
@@ -45,34 +25,51 @@ export interface ProviderChoice {
  * Each provider implements this to fetch lyrics from its source.
  */
 export interface LyricsProvider {
-  readonly name: string;
+    /**
+     * Fetch lyrics for the given track query.
+     * @param query - Track metadata to search
+     * @param signal - Optional AbortSignal for cancellation
+     * @returns Promise resolving to lyrics string, or null if not found
+     */
+    getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<null | string>;
 
-  /**
-   * Check if this provider is enabled in user settings
-   */
-  isEnabled(): boolean;
+    /**
+     * Check if this provider is enabled in user settings
+     */
+    isEnabled(): boolean;
 
-  /**
-   * Fetch lyrics for the given track query.
-   * @param query - Track metadata to search
-   * @param signal - Optional AbortSignal for cancellation
-   * @returns Promise resolving to lyrics string, or null if not found
-   */
-  getLyrics(
-    query: TrackQuery,
-    signal?: AbortSignal
-  ): Promise<string | null>;
+    readonly name: string;
 }
 
 /**
  * Result from a lyrics provider call
  */
 export interface LyricsResult {
-  provider: string;
-  lyrics: string;
-  synced: boolean;
-  plainLyrics?: string | null;
-  syncedLyrics?: LyricsEntry[] | null;
-  wordSynced?: boolean;
-  attempts?: Record<string, string>;
+    attempts?: Record<string, string>;
+    lyrics: string;
+    plainLyrics?: null | string;
+    provider: string;
+    synced: boolean;
+    syncedLyrics?: LyricsEntry[] | null;
+    wordSynced?: boolean;
+}
+
+export interface ProviderChoice {
+    name?: string;
+    type: 'none' | 'pending' | 'selected';
+}
+
+export interface TrackQuery {
+    album?: null | string;
+    artist: string;
+    durationSec: number;
+    id?: string;
+    title: string;
+    videoId?: null | string;
+}
+
+export interface WordTimestamp {
+    end: number; // seconds (can be fractional)
+    start: number; // seconds (can be fractional)
+    text: string;
 }
