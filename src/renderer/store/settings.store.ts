@@ -638,6 +638,7 @@ const LyricsSettingsSchema = z.object({
     enableFurigana: z.boolean().optional(),
     enableNeteaseTranslation: z.boolean(),
     enableRomaji: z.boolean().optional(),
+    engine: z.enum(['classic', 'new']).default('classic'),
     fetch: z.boolean(),
     follow: z.boolean(),
     followScrollAlignment: z.number(),

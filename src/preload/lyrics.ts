@@ -46,11 +46,22 @@ const convertRomajiTokens = (text: string) => {
     return ipcRenderer.invoke('lyric-convert-romaji-tokens', text);
 };
 
+// New v2 lyrics engine
+const getLyricsV2 = (query: any) => {
+    return ipcRenderer.invoke('lyrics-v2:get', query);
+};
+
+const getAllLyricsV2 = (query: any) => {
+    return ipcRenderer.invoke('lyrics-v2:getAll', query);
+};
+
 export const lyrics = {
     convertFurigana,
     convertFuriganaFragment,
     convertRomaji,
     convertRomajiTokens,
+    getAllLyricsV2,
+    getLyricsV2,
     getRemoteLyricsByRemoteId,
     getRemoteLyricsBySong,
     parseLyricsTextTokens,
