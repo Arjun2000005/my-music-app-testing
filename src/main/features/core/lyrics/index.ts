@@ -741,18 +741,18 @@ async function getOrchestrator() {
 
         // Initialize the new lyrics orchestrator
         const providerInstances = [
-            new LrclibProvider(),
-            new BetterLyricsProvider(),
-            new KuGouProvider(),
-            new UnisonProvider(),
-            new PaxsenixProvider(),
-            new NetEaseProvider(),
-            new QQMusicProvider(),
-            new BiniLyricsProvider(),
-            new SpicyLyricsProvider(),
-            new GeniusProvider(),
-            new LyricsOvhProvider(),
-            new YouLyPlusProvider(),
+            LrclibProvider,
+            BetterLyricsProvider,
+            KuGouProvider,
+            UnisonProvider,
+            PaxsenixProvider,
+            NetEaseProvider,
+            QQMusicProvider,
+            BiniLyricsProvider,
+            SpicyLyricsProvider,
+            GeniusProvider,
+            LyricsOvhProvider,
+            YouLyPlusProvider,
         ];
 
         const registry = new ProviderRegistry(providerInstances);
