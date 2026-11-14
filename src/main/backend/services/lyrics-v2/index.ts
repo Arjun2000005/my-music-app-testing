@@ -5,6 +5,7 @@
 export * from './orchestrator';
 export {
     findCurrentLineIndex,
+    formatTimeMs,
     hasSyncedLyrics,
     isEnhancedLrc,
     linesToLrc,

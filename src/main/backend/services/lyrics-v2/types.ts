@@ -65,6 +65,7 @@ export interface TrackQuery {
     artist: string;
     durationSec: number;
     id?: string;
+    isrc?: null | string;
     title: string;
     videoId?: null | string;
 }
