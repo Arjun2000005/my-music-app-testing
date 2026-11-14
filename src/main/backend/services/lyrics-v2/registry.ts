@@ -5,7 +5,8 @@
  * Compatible with Echo-Music's LyricsProviderRegistry patterns.
  */
 
-import type { LyricsProvider, ProviderChoice, ProviderOutcome } from './types';
+import type { LyricsProvider, ProviderChoice } from './types';
+import { ProviderOutcome } from './types';
 
 /**
  * Default provider order

@@ -8,7 +8,8 @@
  * - Shared AbortController so one caller canceling doesn't kill others
  */
 
-import type { LyricsEntry, LyricsResult, ProviderChoice, ProviderOutcome, TrackQuery } from './types';
+import type { LyricsEntry, LyricsResult, ProviderChoice, TrackQuery } from './types';
+import { ProviderOutcome } from './types';
 import { ProviderRegistry } from './registry';
 import { hasSyncedLyrics } from './parsers/lrc.parser';
 import { parseAnyLrc } from './parsers/lrc.parser';
@@ -270,7 +271,7 @@ export class LyricsOrchestrator {
       }
 
       // Check for word-synced (immediate return)
-      for (const [name, outcome] of outcomes) {
+      for (const [name, outcome] of Array.from(outcomes.entries())) {
         if (outcome === ProviderOutcome.SYNCED) {
           const lyrics = results.get(name);
           if (lyrics) {
@@ -288,7 +289,7 @@ export class LyricsOrchestrator {
       }
 
       // Track best line-synced
-      for (const [name, outcome] of outcomes) {
+      for (const [name, outcome] of Array.from(outcomes.entries())) {
         if (outcome === ProviderOutcome.UNSYNCED) {
           const lyrics = results.get(name);
           if (lyrics && !bestLineSynced) {
@@ -296,7 +297,7 @@ export class LyricsOrchestrator {
             lineSyncedTime = Date.now();
           }
         }
-        if (outcome === ProviderOutcome.FAILED === false) {
+        if (outcome !== ProviderOutcome.FAILED) {
           const lyrics = results.get(name);
           if (lyrics && !firstPlain) {
             firstPlain = { name, lyrics, timeMs: Date.now() };

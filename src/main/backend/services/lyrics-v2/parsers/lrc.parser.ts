@@ -7,7 +7,7 @@
 
 import type { LyricsEntry, WordTimestamp } from '../types';
 
-const LINE_STAMP = /\\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\\]/g;
+const LINE_STAMP = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
 const WORD_STAMP = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
 const META_TAG = /^\[(ar|ti|al|au|by|re|ve|length|offset|id|hash|sign|qq|total|#)\s*:.*\]$/i;
 const CREDIT_WORDS =
