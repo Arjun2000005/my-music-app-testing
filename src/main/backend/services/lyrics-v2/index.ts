@@ -15,6 +15,7 @@ export {
 export {
     clockToMs,
     parseTtml,
+    parseTtml as parseTTML,
     formatTimeMs as ttmlFormatTimeMs,
     ttmlToLrc,
 } from './parsers/ttml.parser';
@@ -23,7 +24,4 @@ export * from './registry';
 
 export * from './types';
 
-// Provider implementations will be added in Phase 3
-// export * from './providers/lrclib.provider';
-// export * from './providers/betterlyrics.provider';
-// etc.
+export * from './providers';

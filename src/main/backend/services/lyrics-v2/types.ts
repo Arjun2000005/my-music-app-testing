@@ -6,8 +6,9 @@
 
 export enum ProviderOutcome {
     FAILED = 'FAILED',
-    SYNCED = 'SYNCED',
-    UNSYNCED = 'UNSYNCED',
+    SYNCED = 'SYNCED',           // word-synced (enhanced LRC with word timing)
+    LINE_SYNCED = 'LINE_SYNCED', // line-synced (standard LRC with timestamps > 0)
+    UNSYNCED = 'UNSYNCED',       // plain text (no timestamps or all timestamps = 0)
 }
 
 export interface LyricsEntry {
