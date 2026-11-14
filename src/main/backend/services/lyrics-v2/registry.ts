@@ -48,7 +48,6 @@ export const DEFAULT_PROVIDER_ORDER: string[] = [
     'QQMusic',
     'BiniLyrics',
     'SpicyLyrics',
-    'Genius',
     'LyricsOvh',
     'BetterLyricsQQ',
 ];

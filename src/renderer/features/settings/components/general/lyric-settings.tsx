@@ -74,20 +74,7 @@ export const LyricSettings = memo(() => {
             title: t('setting.lyricFetch'),
         },
         {
-            control: (
-                <Select
-                    data={['classic', 'new']}
-                    onChange={(value) => updateSetting({ engine: value })}
-                    value={settings.engine}
-                />
-            ),
-            description: t('setting.lyricEngine', {
-                context: 'description',
-            }),
-            isHidden: !isElectron(),
-            title: t('setting.lyricEngine'),
-        },
-        {
+                    {
             control: (
                 <MultiSelect
                     aria-label="Lyric providers"

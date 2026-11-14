@@ -125,7 +125,6 @@ export const store = new Store<any>({
             'BetterLyricsQQ',
             'LyricsOvh',
             'YouTubeSubtitle',
-            'Genius',
         ],
         mediaSession: false,
         playbackType: 'web',
