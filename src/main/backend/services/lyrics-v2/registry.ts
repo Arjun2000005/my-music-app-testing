@@ -88,7 +88,7 @@ export class ProviderRegistry {
      * Get the default provider order
      */
     getDefaultOrder(): string[] {
-        return [...DEFAULT_PROVIDER_ORDER];
+        return [...this.allProviderNames];
     }
 
     /**

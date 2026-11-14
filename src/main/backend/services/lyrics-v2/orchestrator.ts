@@ -208,7 +208,7 @@ export class LyricsOrchestrator {
                         ? ProviderOutcome.SYNCED
                         : tier === 'line'
                           ? ProviderOutcome.UNSYNCED
-                          : ProviderOutcome.UNSYNCED,
+                          : ProviderOutcome.FAILED, // plain text treated as "not synced"
                 );
                 results.set(name, lyrics);
 
