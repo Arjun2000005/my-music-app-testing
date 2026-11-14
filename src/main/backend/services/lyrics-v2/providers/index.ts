@@ -11,5 +11,5 @@ export { PaxsenixProvider } from './paxsenix.provider';
 
 // Re-export parser functions for providers that need them
 export { parseTTML, parseAnyLrc } from '../parsers/ttml.parser';
-export { parseAnyLrc } from '../parsers/lrc.parser';
+export { parseAnyLrc as parseAnyLrcLrc } from '../parsers/lrc.parser';
 export { linesToLrc } from '../parsers/lrc.parser';
