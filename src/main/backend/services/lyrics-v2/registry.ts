@@ -25,7 +25,7 @@ export const PROVIDER_NAME_MAP: Record<string, string> = {
     'QQMusic': 'QQMusic',
     'SimpMusic': 'SimpMusic',
     'SpicyLyrics': 'SpicyLyrics',
-    'Unison': 'Unison',
+    // 'Unison': 'Unison', // Disabled by default - requires enabling in settings
     'YouLyPlus': 'YouLyPlus',
     'YouTubeMusic': 'YouTubeMusic',
     'YouTubeSubtitle': 'YouTubeSubtitle',

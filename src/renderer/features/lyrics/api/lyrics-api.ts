@@ -272,8 +272,6 @@ export async function fetchRemoteLyricsById(params: {
     remoteSource: LyricSource;
     song?: QueueSong | Song;
 }): Promise<FullLyricsMetadata | null> {
-    const { engine } = useSettingsStore.getState().lyrics;
-
     // The new engine doesn't have a fetch-by-id equivalent yet,
     // so always use the classic path for fetch-by-id
     const artistName =
