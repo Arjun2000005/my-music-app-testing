@@ -6,8 +6,30 @@
  */
 
 import type { LyricsProvider, ProviderChoice } from './types';
-
 import { ProviderOutcome } from './types';
+import { store } from '../../../features/core/settings';
+
+/**
+ * Mapping from classic LyricSource to lyrics-v2 provider names
+ */
+export const PROVIDER_NAME_MAP: Record<string, string> = {
+    'BetterLyrics': 'BetterLyrics',
+    'BetterLyricsQQ': 'BetterLyricsQQ',
+    'BiniLyrics': 'BiniLyrics',
+    'Genius': 'Genius',
+    'KuGou': 'KuGou',
+    'lrclib.net': 'Lrclib',
+    'LyricsOvh': 'LyricsOvh',
+    'NetEase': 'NetEase',
+    'Paxsenix': 'Paxsenix',
+    'QQMusic': 'QQMusic',
+    'SimpMusic': 'SimpMusic',
+    'SpicyLyrics': 'SpicyLyrics',
+    'Unison': 'Unison',
+    'YouLyPlus': 'YouLyPlus',
+    'YouTubeMusic': 'YouTubeMusic',
+    'YouTubeSubtitle': 'YouTubeSubtitle',
+};
 
 /**
  * Default provider order
@@ -92,12 +114,43 @@ export class ProviderRegistry {
     }
 
     /**
-     * Get enabled providers in order
+     * Get enabled providers in order based on user's saved settings
      */
-    getOrderedProviders(savedOrder: string): [string, LyricsProvider][] {
-        return this.orderedProviderNames(savedOrder)
+    getOrderedProviders(savedOrder?: string): [string, LyricsProvider][] {
+        // Read from settings if not provided
+        let orderString = savedOrder;
+        if (!orderString) {
+            try {
+                const saved = store.get('lyrics', []);
+                orderString = Array.isArray(saved) ? saved.join(',') : '';
+            } catch {
+                orderString = '';
+            }
+        }
+
+        const orderedNames = this.orderedProviderNames(orderString ? Array.isArray(savedOrder) ? savedOrder.join(',') : orderString : '');
+
+        return orderedNames
             .map((name) => [name, this.providerMap.get(name)])
-            .filter(([, provider]) => provider !== null) as [string, LyricsProvider][];
+            .filter(([, provider]) => provider !== null && provider.isEnabled()) as [string, LyricsProvider][];
+    }
+
+    /**
+     * Get enabled providers in order using classic LyricSource names from settings
+     */
+    getOrderedProvidersFromSettings(): [string, LyricsProvider][] {
+        try {
+            const saved = store.get('lyrics', []) as string[];
+            if (Array.isArray(saved)) {
+                // Map classic names to lyrics-v2 provider names
+                const mapped = saved.map((s) => PROVIDER_NAME_MAP[s] || s).filter((s) => this.providerMap.has(s));
+                return mapped
+                    .map((name) => [name, this.providerMap.get(name)!])
+                    .filter(([, provider]) => provider.isEnabled()) as [string, LyricsProvider][];
+            }
+        } catch {
+            return this.getOrderedProviders();
+        }
     }
 
     /**

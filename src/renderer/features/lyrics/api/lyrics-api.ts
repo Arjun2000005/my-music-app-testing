@@ -264,6 +264,9 @@ export async function fetchRemoteLyricsAuto(song: QueueSong): Promise<FullLyrics
     return null;
 }
 
+// Classic engine - search and fetch-by-id stay on the Classic path
+// until the new engine has an equivalent fetch-by-id capability.
+// Only the automatic lyrics fetch uses lyrics-v2.
 export async function fetchRemoteLyricsById(params: {
     remoteSongId: string;
     remoteSource: LyricSource;
@@ -271,54 +274,8 @@ export async function fetchRemoteLyricsById(params: {
 }): Promise<FullLyricsMetadata | null> {
     const { engine } = useSettingsStore.getState().lyrics;
 
-    if (engine === 'new') {
-        const lyricsIpcV2 = isElectron() ? window.api.lyrics : null;
-        if (!lyricsIpcV2) return null;
-
-        const query = {
-            album: params.song?.album || (params.song as any)?.albumName,
-            artist:
-                params.song?.artistName ||
-                params.song?.artists?.map((a) => a.name).join(', ') ||
-                '',
-            durationSec: params.song?.duration
-                ? params.song.duration > 10000
-                    ? params.song.duration / 1000
-                    : params.song.duration
-                : undefined,
-            id: params.remoteSongId,
-            isrc: (params.song as any)?.isrc,
-            title: params.song?.name,
-            videoId: (params.song as any)?.videoId,
-        };
-
-        const remoteLyricsResult: any = await window.api.lyrics?.getLyricsV2(query);
-
-        if (remoteLyricsResult && (remoteLyricsResult.lyrics || remoteLyricsResult.syncedLyrics)) {
-            const lyricsText =
-                remoteLyricsResult.rawLrc ||
-                (remoteLyricsResult.syncedLyrics
-                    ? remoteLyricsResult.syncedLyrics
-                          .map((l: any) => `${l.timestamp || formatTimeMs(l.timeMs)}${l.text}`)
-                          .join('\n')
-                    : remoteLyricsResult.lyrics || '');
-            return {
-                artist: params.song?.artistName || '',
-                attempts: remoteLyricsResult.attempts ?? {},
-                id: params.remoteSongId,
-                lyrics: lyricsText,
-                name: params.song?.name || '',
-                remote: true,
-                source: remoteLyricsResult.provider,
-                synced: remoteLyricsResult.synced,
-                syncedLyrics: remoteLyricsResult.syncedLyrics,
-                wordSynced: remoteLyricsResult.wordSynced,
-            };
-        }
-        return null;
-    }
-
-    // Classic engine
+    // The new engine doesn't have a fetch-by-id equivalent yet,
+    // so always use the classic path for fetch-by-id
     const artistName =
         params.song?.artistName ||
         params.song?.artists?.map((a) => a.name).join(', ') ||

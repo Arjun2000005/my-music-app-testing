@@ -98,16 +98,14 @@ export class LyricsOrchestrator {
   }
 
   async getAllLyrics(
-    query: TrackQuery,
-    callback: (result: LyricsResult, providerName: string) => void
-  ): Promise<void> {
-    const savedOrder = '';
-    const enabledProviders = this.registry.getOrderedProviders(savedOrder);
+    query: TrackQuery
+  ): Promise<LyricsResult[]> {
+    const enabledProviders = this.registry.getOrderedProvidersFromSettings();
 
     const controller = new AbortController();
 
     const promises = enabledProviders.map(async ([name, provider]) => {
-      if (!provider.isEnabled()) return;
+      if (!provider.isEnabled()) return null;
 
       try {
         const start = Date.now();
@@ -116,33 +114,44 @@ export class LyricsOrchestrator {
           new Promise<string | null>((resolve) => setTimeout(() => resolve(null), PROVIDER_TIMEOUT_MS)),
         ]);
 
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return null;
 
-        if (lyrics) {
-          const parsed = parseAnyLrc(lyrics);
-          const result: LyricsResult = {
-            lyrics: parsed.lines.map((l) => l.text).join('\n'),
-            provider: name,
-            synced: parsed.isEnhanced || hasSyncedLyrics(parsed.lines),
-            syncedLyrics: parsed.lines,
-            wordSynced: parsed.isEnhanced,
-          };
-          callback(result, name);
-        }
+        if (!lyrics || !lyrics.trim()) return null;
+
+        const parsed = parseAnyLrc(lyrics);
+        const isSynced = parsed.isEnhanced || hasSyncedLyrics(parsed.lines);
+
+        const tier = isSynced
+          ? (parsed.isEnhanced ? 'word' : 'line')
+          : 'plain';
+
+        return {
+          lyrics: parsed.lines.map((l) => l.text).join('\n'),
+          provider: name,
+          synced: isSynced,
+          syncedLyrics: parsed.lines,
+          wordSynced: parsed.isEnhanced,
+          plainLyrics: tier === 'plain' ? lyrics : null,
+          rawLrc: lyrics,
+        };
       } catch (e) {
         logDebug('Provider failed', { provider: name, error: String(e) });
+        return null;
       }
     });
 
-    await Promise.allSettled(promises);
+    const results = await Promise.allSettled(promises);
+    return results
+      .filter((r): r is PromiseFulfilledResult<LyricsResult> => r.status === 'fulfilled' && r.value !== null)
+      .map((r) => r.value);
   }
 
   private async fetchFirstSynced(
     query: TrackQuery,
     abortController: AbortController
   ): Promise<LyricsResult> {
-    const savedOrder = '';
-    const enabledProviders = this.registry.getOrderedProviders(savedOrder);
+    // Use settings-based provider order
+    const enabledProviders = this.registry.getOrderedProvidersFromSettings();
 
     const outcomes = new Map<string, ProviderOutcome>();
     const results = new Map<string, string>();

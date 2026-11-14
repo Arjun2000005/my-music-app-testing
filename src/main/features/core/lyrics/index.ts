@@ -773,15 +773,10 @@ ipcMain.handle('lyrics-v2:get', async (_event, query: any) => {
     }
 });
 
-ipcMain.handle('lyrics-v2:getAll', async (_event, query: any, callback: any) => {
+ipcMain.handle('lyrics-v2:getAll', async (_event, query: any) => {
     try {
-        // Note: This needs special handling for callbacks
-        // For now, just return the results
-        const results: any[] = [];
         const orch = await getOrchestrator();
-        await orch.getAllLyrics(query, (result, name) => {
-            results.push({ ...result, provider: name });
-        });
+        const results = await orch.getAllLyrics(query);
         return results;
     } catch (e) {
         log.error('Error in lyrics-v2:getAll:', e);
