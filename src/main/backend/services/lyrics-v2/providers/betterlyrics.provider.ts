@@ -1,31 +1,31 @@
 /**
  * BetterLyrics Provider
  *
- * Echo-Music reference: /home/arjun/Documents/Projects/Reference For MyMusic/Echo-Music/betterlyrics/src/main/kotlin/com/music/echo/betterlyrics/BetterLyrics.kt
- * Current app: src/main/backend/services/lyrics/lyrics.service.ts queryBetterLyrics()
+ * Echo-Music reference: lyrics-api.boidu.dev
+ * Matches Echo-Music's BetterLyrics implementation
  *
- * Endpoint differences fixed:
- * - Base URL: https://lyrics-api.boidu.dev (both)
- * - Params: s, a, d, al (both)
- * - Echo-Music uses Ktor client with 15s timeout, current app uses fetch with 5s timeout
- * - Response: Both handle TTML -> LRC conversion
+ * Endpoint: https://lyrics-api.boidu.dev/getLyrics
+ * Params: s (title), a (artist), d (duration), al (album)
  */
 
-import type { LyricsProvider, TrackQuery } from '../types';
-import { parseTTML, parseAnyLrc, linesToLrc } from '../index';
+import type { TrackQuery } from '../types';
+import { parseTTML as parseTtml, parseAnyLrc, linesToLrc } from '../index';
 
-const BASE_URL = 'https://lyrics-api.boidu.dev';
+const BASE_URL = 'https://lyrics-api.boidu.dev/getLyrics';
 
 async function fetchFromUrl(url: URL, signal?: AbortSignal): Promise<string | null> {
   const controller = new AbortController();
-  const tid = setTimeout(() => controller.abort(), 5000);
+  if (signal) {
+    signal.addEventListener('abort', () => controller.abort());
+  }
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
 
   try {
     const res = await fetch(url.toString(), {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
       signal: controller.signal,
     });
-    clearTimeout(tid);
+    clearTimeout(timeoutId);
 
     if (!res.ok) return null;
     const body: any = await res.json();
@@ -37,7 +37,7 @@ async function fetchFromUrl(url: URL, signal?: AbortSignal): Promise<string | nu
     else if (body.lrc) ttmlStr = body.lrc;
 
     if (ttmlStr.includes('<tt')) {
-      const parsed = parseTTML(ttmlStr);
+      const parsed = parseTtml(ttmlStr);
       if (parsed && parsed.lines.length > 0) {
         return linesToLrc(parsed.lines);
       }
@@ -51,6 +51,8 @@ async function fetchFromUrl(url: URL, signal?: AbortSignal): Promise<string | nu
     return null;
   } catch (e) {
     return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -65,18 +67,13 @@ export const BetterLyricsProvider = {
     const { title, artist, durationSec, album } = query;
     if (!title || !artist) return null;
 
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
-
     try {
       const cleanTitle = title.trim();
       const cleanArtist = artist.trim();
 
       // Try with album first
       if (album) {
-        const url = new URL('https://lyrics-api.boidu.dev/getLyrics');
+        const url = new URL(BASE_URL);
         url.searchParams.set('s', cleanTitle);
         url.searchParams.set('a', cleanArtist);
         url.searchParams.set('al', album.trim());
@@ -87,9 +84,9 @@ export const BetterLyricsProvider = {
       }
 
       // Retry without album
-      const url = new URL('https://lyrics-api.boidu.dev/getLyrics');
+      const url = new URL(BASE_URL);
       url.searchParams.set('s', cleanTitle);
-      url.searchParams.set('a', artist.trim());
+      url.searchParams.set('a', cleanArtist);
       if (durationSec) url.searchParams.set('d', Math.round(durationSec).toString());
 
       return fetchFromUrl(url, signal);

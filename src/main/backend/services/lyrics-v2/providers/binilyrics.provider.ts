@@ -1,15 +1,32 @@
 /**
  * BiniLyrics Provider
  *
- * Current app: src/main/backend/services/lyrics/lyrics.service.ts queryBiniLyrics()
+ * Reference: src/main/backend/services/lyrics/lyrics.service.ts queryBiniLyrics()
+ * Feishin-specific provider (not in Echo-Music)
  *
- * Endpoint differences fixed:
- * - Search: https://lyrics-api.binimum.org/ (GET with isrc or track/artist/duration)
- * - Response parsing: handles TTML -> LRC conversion
+ * Endpoint: https://lyrics-api.binimum.org/
+ * Supports ISRC lookup and search by track/artist/duration
+ * Response: TTML -> LRC conversion
  */
 
-import type { LyricsProvider, TrackQuery } from '../types';
-import { parseTTML, linesToLrc } from '../index';
+import type { TrackQuery } from '../types';
+import { parseTTML as parseTtml, linesToLrc } from '../index';
+
+function norm(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function isArtistMatch(hitArtist: string, wantArtist: string): boolean {
+  if (!hitArtist || !wantArtist) return false;
+  if (hitArtist === wantArtist || hitArtist.includes(wantArtist) || wantArtist.includes(hitArtist)) return true;
+  if ((wantArtist.includes('the weeknd') || wantArtist.includes('weeknd')) && hitArtist.includes('abel tesfaye')) return true;
+  if (wantArtist.includes('abel tesfaye') && (hitArtist.includes('the weeknd') || hitArtist.includes('weeknd'))) return true;
+  return false;
+}
 
 export const BiniLyricsProvider = {
   name: 'BiniLyrics',
@@ -19,13 +36,8 @@ export const BiniLyricsProvider = {
   },
 
   async getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<string | null> {
-    const { title, artist, durationSec, isrc, album } = query;
+    const { title, artist, durationSec, isrc } = query;
     if (!title || !artist) return null;
-
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
 
     try {
       let durSec = durationSec;
@@ -40,11 +52,11 @@ export const BiniLyricsProvider = {
       const searchQueries: { artist: string; title: string }[] = isrc
         ? [{ artist: cleanArtist, title: cleanTitleCore }]
         : [
-              { artist: cleanArtist, title: cleanTitleCore },
-              ...(cleanTitleCore !== cleanTitleStandard
-                  ? [{ artist: cleanArtist, title: cleanTitleStandard }]
-                  : []),
-              { artist: cleanArtist, title: title },
+            { artist: cleanArtist, title: cleanTitleCore },
+            ...(cleanTitleCore !== cleanTitleStandard
+              ? [{ artist: cleanArtist, title: cleanTitleStandard }]
+              : []),
+            { artist: cleanArtist, title: title },
           ];
 
       for (const q of searchQueries) {
@@ -57,36 +69,29 @@ export const BiniLyricsProvider = {
           if (durSec) url.searchParams.set('duration', Math.round(durSec).toString());
         }
 
+        const controller = new AbortController();
+        if (signal) {
+          signal.addEventListener('abort', () => controller.abort());
+        }
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
+
         const res = await fetch(url.toString(), {
           headers: {
             Accept: 'application/json, text/plain, */*',
             'User-Agent': 'Feishin/1.0',
           },
           redirect: 'follow',
-          signal,
+          signal: controller.signal,
         });
+        clearTimeout(timeoutId);
 
         if (!res.ok) continue;
         const data: any = await res.json();
         const items: any[] = Array.isArray(data) ? data : data?.results || [];
         if (items.length === 0) continue;
 
-        const norm = (s: string) =>
-          s
-            .toLowerCase()
-            .normalize('NFKD')
-            .replace(/[^a-z0-9]+/g, ' ')
-            .trim();
         const targetTitle = norm(q.title);
         const targetArtist = norm(q.artist);
-
-        const isArtistMatch = (hitArtist: string, wantArtist: string) => {
-          if (!hitArtist || !wantArtist) return false;
-          if (hitArtist === wantArtist || hitArtist.includes(wantArtist) || wantArtist.includes(hitArtist)) return true;
-          if ((wantArtist.includes('the weeknd') || wantArtist.includes('weeknd')) && hitArtist.includes('abel tesfaye')) return true;
-          if (wantArtist.includes('abel tesfaye') && (hitArtist.includes('the weeknd') || hitArtist.includes('weeknd'))) return true;
-          return false;
-        };
 
         const currentDuration = durationSec;
         const hasDurationMatch = currentDuration && currentDuration > 0
@@ -134,13 +139,20 @@ export const BiniLyricsProvider = {
         const ttmlUrl = bestHit?.lyricsUrl || bestHit?.ttml_url || bestHit?.url;
         if (!bestHit || bestScore < 0 || !ttmlUrl) continue;
 
-        const ttmlRes = await fetch(ttmlUrl, { signal });
+        const ttmlCtrl = new AbortController();
+        if (signal) {
+          signal.addEventListener('abort', () => ttmlCtrl.abort());
+        }
+        const ttmlTimeoutId = setTimeout(() => ttmlCtrl.abort(), 5000);
+
+        const ttmlRes = await fetch(ttmlUrl, { signal: ttmlCtrl.signal });
+        clearTimeout(ttmlTimeoutId);
+
         if (!ttmlRes.ok) continue;
         const ttml = await ttmlRes.text();
         if (!ttml || !ttml.includes('<tt')) continue;
 
-        const { parseTTML, linesToLrc } = await import('../index');
-        const parsed = parseTTML(ttml);
+        const parsed = parseTtml(ttml);
         if (parsed && parsed.lines.length > 0) {
           if (durationSec && durationSec > 45) {
             const lastLineSec = parsed.lines[parsed.lines.length - 1].timeMs / 1000;
@@ -148,7 +160,6 @@ export const BiniLyricsProvider = {
               continue;
             }
           }
-          const { linesToLrc } = await import('../index');
           return linesToLrc(parsed.lines);
         }
       }

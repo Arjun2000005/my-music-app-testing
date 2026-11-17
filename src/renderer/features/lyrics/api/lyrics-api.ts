@@ -10,6 +10,17 @@ import {
 import { queryClient, QueryHookArgs } from '/@/renderer/lib/react-query';
 import { getServerById, useSettingsStore } from '/@/renderer/store';
 import { hasFeature } from '/@/shared/api/utils';
+
+/**
+ * Format milliseconds to LRC timestamp (e.g., 123456 -> 02:03.45)
+ */
+function formatTimeMs(timeMs: number): string {
+    const totalSec = Math.floor(timeMs / 1000);
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    const ms = Math.floor((timeMs % 1000) / 10);
+    return `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(ms).padStart(2, '0')}]`;
+}
 import {
     FullLyricsMetadata,
     InternetProviderLyricSearchResponse,
@@ -88,18 +99,21 @@ export function computeSelectedFromResult(
     if (remoteAuto) {
         return {
             selected: remoteAuto,
-            selectedSynced: Array.isArray(remoteAuto.lyrics),
+            selectedSynced: remoteAuto.synced || !!remoteAuto.syncedLyrics,
         };
     }
 
     // Otherwise, we just return the local lyrics if available, using structured lyrics if available
     if (Array.isArray(local) && local.length > 0) {
         const item = local[Math.min(selectedStructuredIndex, local.length - 1)];
-        return { selected: item, selectedSynced: item.synced };
+        // Derive synced state from timestamps if not explicitly set
+        const isSynced = item.synced || !!item.startMs || !!(item as any).cueLines;
+        return { selected: item, selectedSynced: isSynced };
     }
 
     if (local != null && !Array.isArray(local) && 'lyrics' in local && local.lyrics) {
-        return { selected: local, selectedSynced: Array.isArray(local.lyrics) };
+        // Handle FullLyricsMetadata with string lyrics
+        return { selected: local, selectedSynced: Array.isArray((local as any).syncedLyrics) };
     }
 
     // If no lyrics are available, return null
@@ -224,27 +238,43 @@ export async function fetchRemoteLyricsAuto(song: QueueSong): Promise<FullLyrics
     const remoteLyricsResult: any = await lyricsIpcV2?.getLyricsV2(query);
 
     if (remoteLyricsResult && (remoteLyricsResult.lyrics || remoteLyricsResult.syncedLyrics)) {
-        const lyricsText =
-            remoteLyricsResult.rawLrc ||
-            (remoteLyricsResult.syncedLyrics
-                ? remoteLyricsResult.syncedLyrics
-                      .map((l: any) => `${l.timestamp || formatTimeMs(l.timeMs)}${l.text}`)
-                      .join('\n')
-                : remoteLyricsResult.lyrics || '');
-        return {
-            artist: query.artist,
-            attempts: remoteLyricsResult.attempts ?? {},
-            id: song.id?.toString() || 'v2',
-            lyrics: lyricsText,
-            name: song.name,
-            remote: true,
-            source: remoteLyricsResult.provider,
-            synced: remoteLyricsResult.synced,
-            syncedLyrics: remoteLyricsResult.syncedLyrics,
-            wordSynced: remoteLyricsResult.wordSynced,
-        };
-    }
-    return null;
+        // Handle syncedLyrics from v2 engine - convert timeMs to startMs format expected by UI
+        let syncedLyricsForUI: any = remoteLyricsResult.syncedLyrics;
+        let lyricsText: string;
+
+        if (syncedLyricsForUI && syncedLyricsForUI.length > 0) {
+            // Normalize syncedLyrics to use startMs instead of timeMs
+            syncedLyricsForUI = syncedLyricsForUI.map((l: any) => ({
+                ...l,
+                startMs: l.startMs ?? l.timeMs,
+                text: l.text ?? l.lyrics ?? '',
+                cueLines: l.cueLines,
+                words: l.words,
+            })).filter((l: any) => l.text?.trim());
+
+            lyricsText = syncedLyricsForUI.map((l: any) => `${l.timestamp || formatTimeMs(l.startMs)}${l.text}`).join('\n');
+        } else {
+            lyricsText = remoteLyricsResult.rawLrc || remoteLyricsResult.lyrics || '';
+        }
+
+        // For synced lyrics, return the array as 'lyrics' so UI can render properly
+            const returnLyrics: string | typeof syncedLyricsForUI =
+                (remoteLyricsResult.synced && syncedLyricsForUI) ? syncedLyricsForUI : lyricsText;
+
+            return {
+                artist: query.artist,
+                attempts: remoteLyricsResult.attempts ?? {},
+                id: song.id?.toString() || 'v2',
+                lyrics: returnLyrics,
+                name: song.name,
+                remote: true,
+                source: remoteLyricsResult.provider,
+                synced: remoteLyricsResult.synced,
+                syncedLyrics: syncedLyricsForUI,
+                wordSynced: remoteLyricsResult.wordSynced,
+            };
+        }
+        return null;
 }
 
 // Classic engine - search and fetch-by-id stay on the Classic path

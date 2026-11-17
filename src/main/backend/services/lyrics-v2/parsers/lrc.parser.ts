@@ -152,7 +152,6 @@ export function parseEnhancedLrc(text: string): LyricsEntry[] {
         let m: null | RegExpExecArray;
 
         const words: WordTimestamp[] = [];
-        let lastTimeMs = lineStartMs;
 
         while ((m = re.exec(body)) !== null) {
             const wordTimeMs = stampToMs(m[1], m[2], m[3]);
@@ -164,7 +163,6 @@ export function parseEnhancedLrc(text: string): LyricsEntry[] {
                     text: wordText,
                 });
             }
-            lastTimeMs = wordTimeMs;
         }
 
         // Update end times
@@ -266,4 +264,27 @@ function stampToMs(minStr: string, secStr: string, fracStr?: string): number {
                   : parseInt(fracStr.slice(0, 3), 10);
     }
     return min * 60000 + sec * 1000 + ms;
+}
+
+/**
+ * LRCMux multiplexer matching Limusic's lrc_mux:
+ * Merges primary line lyrics with word timing or translations within an 800ms window.
+ */
+export function lrcMux(primary: LyricsEntry[], wordSource: LyricsEntry[]): LyricsEntry[] {
+    if (!wordSource || wordSource.length === 0) return primary;
+    return primary.map((p) => {
+        if (p.timeMs === undefined) return p;
+        const match = wordSource.find(
+            (ws) => ws.timeMs !== undefined && Math.abs(p.timeMs - ws.timeMs) <= 800,
+        );
+        if (match) {
+            return {
+                ...p,
+                romanized: p.romanized || match.romanized,
+                translation: p.translation || match.translation,
+                words: p.words || match.words,
+            };
+        }
+        return p;
+    });
 }

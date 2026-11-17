@@ -1,44 +1,42 @@
 /**
  * Unison Lyrics Provider
  *
- * Echo-Music reference: /home/arjun/Documents/Projects/Reference For MyMusic/Echo-Music/unison/src/main/kotlin/com/music/echo/unison/Unison.kt
+ * Echo-Music reference: lyrics-api.boidu.dev/qq/endpoints
  * Current app: src/main/backend/services/lyrics/lyrics.service.ts queryUnison()
  *
- * Endpoint differences fixed:
- * - Base URL: https://unison.boidu.dev/ (Echo-Music) vs https://unison.betterlyrics.org/lyrics (current app)
- * - Params: song, artist, album, duration (Echo-Music) vs song, artist, duration (current app - no album param)
- * - Video ID param: v=... (both)
- * - Response parsing: Echo-Music uses Ktor with UnisonResponse model, current app manually parses JSON
+ * Uses the official Unison API at https://unison.boidu.dev/
+ * with alternate at https://unison.betterlyrics.org/lyrics
+ *
+ * Supports both video ID and metadata (title, artist, album, duration) searches.
+ * Converts TTML to LRC format.
  */
 
-import type { LyricsProvider, TrackQuery } from '../types';
+import type { TrackQuery } from '../types';
 import { parseTtml, parseAnyLrc, linesToLrc } from '../index';
 
 const BASE_URL = 'https://unison.boidu.dev/';
+const ALTERNATE_BASE_URL = 'https://unison.betterlyrics.org/lyrics';
 
 async function fetchFromUrl(url: URL, signal?: AbortSignal): Promise<string | null> {
   const controller = new AbortController();
-  const tid = setTimeout(() => controller.abort(), 5000);
+  if (signal) {
+    signal.addEventListener('abort', () => controller.abort());
+  }
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
 
   try {
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
-
     const res = await fetch(url.toString(), {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
       signal: controller.signal,
     });
-    clearTimeout(tid);
+    clearTimeout(timeoutId);
 
     if (!res.ok) return null;
     const body: any = await res.json();
 
-    // Echo-Music response format: { success: true, data: { lyrics, format, syncType } }
     const raw = body?.data?.lyrics || body?.lyrics;
     if (!raw || typeof raw !== 'string') return null;
 
-    // Parse TTML or LRC
     if (raw.includes('<tt')) {
       const parsed = parseTtml(raw);
       if (parsed && parsed.lines.length > 0) {
@@ -54,6 +52,8 @@ async function fetchFromUrl(url: URL, signal?: AbortSignal): Promise<string | nu
     return null;
   } catch (e) {
     return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -61,7 +61,7 @@ export const UnisonProvider = {
   name: 'Unison',
 
   isEnabled(): boolean {
-    return false;
+    return true;
   },
 
   async getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<string | null> {
@@ -69,35 +69,37 @@ export const UnisonProvider = {
 
     if (!title || !artist) return null;
 
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
+    // Try both official and alternate endpoints
+    const endpoints = [
+      new URL('lyrics', BASE_URL),
+      new URL(ALTERNATE_BASE_URL),
+    ];
 
-    try {
-      // Try video ID first if available
-      if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
-        const vUrl = new URL(BASE_URL + 'lyrics');
-        vUrl.searchParams.set('v', videoId);
-        const result = await fetchFromUrl(vUrl, controller.signal);
+    for (const baseUrl of endpoints) {
+      try {
+        if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+          const vUrl = new URL(baseUrl.toString());
+          vUrl.searchParams.set('v', videoId);
+          const result = await fetchFromUrl(vUrl, signal);
+          if (result) return result;
+        }
+
+        const metaUrl = new URL(baseUrl.toString());
+        metaUrl.searchParams.set('song', title);
+        metaUrl.searchParams.set('artist', artist);
+        if (album) metaUrl.searchParams.set('album', album);
+        if (durationSec && durationSec > 0) {
+          metaUrl.searchParams.set('duration', Math.round(durationSec).toString());
+        }
+
+        const result = await fetchFromUrl(metaUrl, signal);
         if (result) return result;
+      } catch (e) {
+        // Skip and try next
       }
-
-      // Fallback to metadata search
-      const metaUrl = new URL(BASE_URL + 'lyrics');
-      const cleanTitle = title.trim();
-      metaUrl.searchParams.set('song', title);
-      metaUrl.searchParams.set('artist', artist);
-      if (album) metaUrl.searchParams.set('album', album);
-      if (durationSec && durationSec > 0) {
-        metaUrl.searchParams.set('duration', Math.round(durationSec).toString());
-      }
-
-      return await fetchFromUrl(metaUrl, controller.signal);
-    } catch (e) {
-      if (e instanceof Error && e.name === 'AbortError') throw e;
-      return null;
     }
+
+    return null;
   },
 };
 

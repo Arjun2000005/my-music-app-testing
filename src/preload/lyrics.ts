@@ -55,12 +55,17 @@ const getAllLyricsV2 = (query: any) => {
     return ipcRenderer.invoke('lyrics-v2:getAll', query);
 };
 
+const getByProviderV2 = (query: { providerName: string; title: string; artist: string; durationSec?: number; videoId?: string }) => {
+    return ipcRenderer.invoke('lyrics-v2:getByProvider', query);
+};
+
 export const lyrics = {
     convertFurigana,
     convertFuriganaFragment,
     convertRomaji,
     convertRomajiTokens,
     getAllLyricsV2,
+    getByProviderV2,
     getLyricsV2,
     getRemoteLyricsByRemoteId,
     getRemoteLyricsBySong,

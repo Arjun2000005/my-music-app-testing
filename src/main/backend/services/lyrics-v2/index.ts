@@ -9,6 +9,7 @@ export {
     hasSyncedLyrics,
     isEnhancedLrc,
     linesToLrc,
+    lrcMux,
     parseAnyLrc,
     parseEnhancedLrc,
     parseStandardLrc,
@@ -22,6 +23,7 @@ export {
 } from './parsers/ttml.parser';
 
 export * from './registry';
+export { ProviderOutcome } from './types';
 
 export * from './types';
 

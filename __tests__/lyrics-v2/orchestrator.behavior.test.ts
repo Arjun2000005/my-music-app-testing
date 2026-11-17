@@ -17,6 +17,7 @@ interface FakeProvider {
     getLyrics: (q: unknown, signal?: AbortSignal) => Promise<string>;
     isEnabled: () => boolean;
     name: string;
+    chooseProvider: (order: string[], outcomes: Map<string, ProviderOutcome>) => { type: 'selected' | 'none' | 'pending'; name?: string };
 }
 
 // lyrics: string = resolves after delayMs, null = rejects after delayMs, 'never' = hangs

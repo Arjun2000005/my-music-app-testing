@@ -737,12 +737,10 @@ async function getOrchestrator() {
     if (!orchestrator) {
         const { LyricsOrchestrator } = await import('../../../backend/services/lyrics-v2/orchestrator');
         const { ProviderRegistry } = await import('../../../backend/services/lyrics-v2/registry');
-        const { LrclibProvider, BetterLyricsProvider, KuGouProvider, UnisonProvider, PaxsenixProvider, NetEaseProvider, QQMusicProvider, BiniLyricsProvider, SpicyLyricsProvider, GeniusProvider, LyricsOvhProvider, YouLyPlusProvider } = await import('../../../backend/services/lyrics-v2/providers');
-
-        // Initialize the new lyrics orchestrator
-        const providerInstances = [
+        const {
             LrclibProvider,
             BetterLyricsProvider,
+            BetterLyricsQQProvider,
             KuGouProvider,
             UnisonProvider,
             PaxsenixProvider,
@@ -753,6 +751,29 @@ async function getOrchestrator() {
             GeniusProvider,
             LyricsOvhProvider,
             YouLyPlusProvider,
+            SimpMusicProvider,
+            YouTubeProvider,
+            YouTubeSubtitleProvider,
+        } = await import('../../../backend/services/lyrics-v2/providers');
+
+        // Initialize the new lyrics orchestrator - Echo-Music compatible order
+        const providerInstances = [
+            LrclibProvider,
+            BetterLyricsProvider,
+            BetterLyricsQQProvider,
+            KuGouProvider,
+            UnisonProvider,
+            PaxsenixProvider,
+            NetEaseProvider,
+            QQMusicProvider,
+            BiniLyricsProvider,
+            SpicyLyricsProvider,
+            GeniusProvider,
+            LyricsOvhProvider,
+            YouLyPlusProvider,
+            SimpMusicProvider,
+            YouTubeProvider,
+            YouTubeSubtitleProvider,
         ];
 
         const registry = new ProviderRegistry(providerInstances);
@@ -781,6 +802,17 @@ ipcMain.handle('lyrics-v2:getAll', async (_event, query: any) => {
     } catch (e) {
         log.error('Error in lyrics-v2:getAll:', e);
         return [];
+    }
+});
+
+ipcMain.handle('lyrics-v2:getByProvider', async (_event, query: any) => {
+    try {
+        const orch = await getOrchestrator();
+        const result = await orch.getByProvider(query);
+        return result;
+    } catch (e) {
+        log.error('Error in lyrics-v2:getByProvider:', e);
+        return { lyrics: '', provider: 'none', synced: false, wordSynced: false };
     }
 });
 

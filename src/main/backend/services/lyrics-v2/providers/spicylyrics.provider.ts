@@ -1,15 +1,14 @@
 /**
  * SpicyLyrics Provider
  *
- * Current app: src/main/backend/services/lyrics/lyrics.service.ts querySpicyLyrics()
+ * Reference: src/main/backend/services/lyrics/lyrics.service.ts querySpicyLyrics()
+ * Feishin-specific provider (not in Echo-Music)
  *
- * Endpoint differences fixed:
- * - Search via Deezer -> Song.link -> Spotify ID
- * - Lyrics: https://api.spicylyrics.org/v1/lyrics/{spotifyId}
- * - Response parsing: handles Syllable and Line type responses
+ * Flow: ISRC -> Deezer -> Song.link -> Spotify ID -> SpicyLyrics
+ * Response parsing: handles Syllable (word timing) and Line type responses
  */
 
-import type { LyricsProvider, TrackQuery } from '../types';
+import type { TrackQuery } from '../types';
 import { linesToLrc, formatTimeMs } from '../index';
 
 export const SpicyLyricsProvider = {
@@ -22,11 +21,6 @@ export const SpicyLyricsProvider = {
   async getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<string | null> {
     const { title, artist, durationSec, isrc } = query;
     if (!title || !artist) return null;
-
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
 
     try {
       let durSec = durationSec;
@@ -97,26 +91,30 @@ export const SpicyLyricsProvider = {
       if (!lyrics) return null;
 
       if (lyrics.Type === 'Syllable' && Array.isArray(lyrics.Content)) {
-        const lines = [];
+        const lines: Array<{ text: string; timeMs: number; timestamp: string; words: Array<{ start: number; end: number; text: string }> }> = [];
         for (const line of lyrics.Content) {
           const syllables = line?.Lead?.Syllables || [];
           const startMs = Math.round(
             Number(line?.Lead?.StartTime ?? syllables[0]?.StartTime ?? 0),
           );
           const words = syllables.map((s: any) => ({
-            endMs: Math.round(Number(s.EndTime ?? s.StartTime ?? 0)),
-            timeMs: Math.round(Number(s.StartTime || 0)),
-            word: String(s.Text || ''),
+            end: Math.round(Number(s.EndTime ?? s.StartTime ?? 0)),
+            start: Math.round(Number(s.StartTime || 0)),
+            text: String(s.Text || ''),
           }));
 
-          const text = words.map((w) => w.word).join('');
+          const text = words.map((w) => w.text).join('');
           if (!text.trim()) continue;
 
           lines.push({
             text: text.trim(),
             timeMs: startMs,
             timestamp: formatTimeMs(startMs),
-            words,
+            words: words.map((w) => ({
+              start: w.start,
+              end: w.end,
+              text: w.text,
+            })),
           });
         }
 
@@ -143,14 +141,6 @@ export const SpicyLyricsProvider = {
       return null;
     }
     return null;
-  },
-
-  formatTimeMs(timeMs: number): string {
-    const totalSec = Math.floor(timeMs / 1000);
-    const min = Math.floor(totalSec / 60);
-    const sec = totalSec % 60;
-    const ms = Math.floor((timeMs % 1000) / 10);
-    return `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(ms).padStart(2, '0')}]`;
   },
 };
 

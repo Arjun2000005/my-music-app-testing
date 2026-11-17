@@ -7,11 +7,7 @@
 
 import type { LyricsEntry, WordTimestamp } from '../types';
 
-interface IntermediateUnit {
-    end: number; // seconds
-    start: number; // seconds
-    text: string;
-}
+// interface IntermediateUnit { ... } - removed, unused
 
 interface XmlNode {
     attrs?: Record<string, string>;

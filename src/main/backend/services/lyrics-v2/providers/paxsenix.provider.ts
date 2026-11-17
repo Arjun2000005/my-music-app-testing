@@ -2,98 +2,174 @@
  * Paxsenix Lyrics Provider
  *
  * Echo-Music reference: /home/arjun/Documents/Projects/Reference For MyMusic/Echo-Music/paxsenixlyrics/src/main/kotlin/com/music/paxsenix/Paxsenix.kt
- * Current app: src/main/backend/services/lyrics/lyrics.service.ts queryPaxsenix()
+ * Matches Echo-Music's Paxsenix implementation
  *
- * Endpoint differences fixed:
- * - Search: https://lyrics.paxsenix.org/apple-music/search?q=... (both)
- * - Get lyrics: https://lyrics.paxsenix.org/apple-music/lyrics?id=... (both)
- * - Response parsing: Both handle TTML, eLRC, and content array formats
+ * Endpoints:
+ * - Search: https://lyrics.paxsenix.org/apple-music/search?q=...
+ * - Get lyrics: https://lyrics.paxsenix.org/apple-music/lyrics?id=...
+ * - Response parsing: handles TTML, eLRC, content array formats
  */
 
-import type { LyricsProvider, TrackQuery } from '../types';
-import { parseTTML, parseAnyLrc, linesToLrc } from '../index';
+import type { TrackQuery } from '../types';
+import { parseTTML, linesToLrc } from '../index';
 
 const BASE_URL = 'https://lyrics.paxsenix.org/apple-music';
 
-async function fetchFromUrl(url: URL, signal?: AbortSignal): Promise<string | null> {
+function cleanTitle(title: string): string {
+  return title.replace(/\s*\(.*?\)|\s*\[.*?\]/g, '').toLowerCase().trim();
+}
+
+function cleanArtist(artist: string): string {
+  return artist.toLowerCase().trim();
+}
+
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   const controller = new AbortController();
-  const tid = setTimeout(() => controller.abort(), 5000);
+  if (signal) {
+    signal.addEventListener('abort', () => controller.abort());
+  }
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
 
   try {
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
-
-    const res = await fetch(url.toString(), {
+    const res = await fetch(url, {
       headers: { 'User-Agent': 'echomusic/1.0' },
       signal: controller.signal,
     });
-    clearTimeout(tid);
+    clearTimeout(timeoutId);
 
     if (!res.ok) return null;
-    const body: any = await res.json();
-    if (!body) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
 
-    // Echo-Music's Paxsenix.kt handles multiple response formats
-    if (body.ttmlContent && typeof body.ttmlContent === 'string' && body.ttmlContent.includes('<tt')) {
-      const parsed = parseTTML(body.ttmlContent);
+function scoreAndFilterResults(
+  results: any[],
+  title: string,
+  artist: string,
+  durationSec: number | undefined
+): Array<{ item: any; score: number }> {
+  const durationMs = durationSec ? durationSec * 1000 : 0;
+  const cleanupRegex = /\s*\(.*?\)|\s*\[.*?\]/g;
+
+  const targetTitle = cleanTitle(title);
+  const targetArtist = cleanArtist(artist);
+  const targetIsMixed = title.toLowerCase().includes('mixed');
+  const targetIsRemix = title.toLowerCase().includes('remix');
+
+  return results
+    .map((result) => {
+      let score = 0;
+
+      result.duration?.let((d: number) => {
+        const diff = Math.abs(d - durationMs);
+        if (diff <= 2000) score += 100;
+        else if (diff <= 5000) score += 50;
+        else if (diff <= 10000) score += 10;
+        else score -= 50;
+      });
+
+      const resultTitleCleaned = (result.displayName || '').replace(cleanupRegex, '').toLowerCase().trim();
+      if (resultTitleCleaned === targetTitle) score += 80;
+      else if (resultTitleCleaned.includes(targetTitle) || targetTitle.includes(resultTitleCleaned)) score += 40;
+
+      const resultIsMixed = (result.displayName || '').toLowerCase().includes('mixed');
+      const resultIsRemix = (result.displayName || '').toLowerCase().includes('remix');
+      if (resultIsMixed && !targetIsMixed) score -= 60;
+      if (resultIsRemix && !targetIsRemix) score -= 40;
+
+      const resultArtistLower = (result.displayArtist || '').toLowerCase();
+      if (resultArtistLower.includes(targetArtist)) score += 50;
+      else {
+        const artistWords = targetArtist.split(/\s+/).filter((w) => w.length > 2);
+        if (artistWords.some((w) => resultArtistLower.includes(w))) score += 25;
+      }
+
+      return { item: result, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .filter((r) => r.score > 0)
+    .slice(0, 10);
+}
+
+async function fetchLyricsForTrack(id: string): Promise<{ lrc: string; hasWordTimings: boolean }> {
+  try {
+    const lyricsUrl = `${BASE_URL}/lyrics?id=${encodeURIComponent(id)}`;
+    const lyricData = await fetchJson<any>(lyricsUrl);
+    if (!lyricData) return { lrc: '', hasWordTimings: false };
+
+    // TTML content
+    if (lyricData.ttmlContent && typeof lyricData.ttmlContent === 'string' && lyricData.ttmlContent.includes('<tt')) {
+      const parsed = parseTTML(lyricData.ttmlContent);
       if (parsed && parsed.lines.length > 0) {
-        return linesToLrc(parsed.lines);
+        const lrc = linesToLrc(parsed.lines);
+        return { lrc, hasWordTimings: lrc.includes('<') && lrc.includes('>') };
       }
     }
 
-    const elrc = body.elrcMultiPerson || body.elrc;
-    if (elrc && typeof elrc === 'string' && elrc.trim()) {
-      const lrcParsed = parseAnyLrc(elrc);
-      if (lrcParsed.lines.length > 0) {
-        return linesToLrc(lrcParsed.lines);
-      }
+    // eLRC multi-person
+    if (lyricData.elrcMultiPerson && typeof lyricData.elrcMultiPerson === 'string' && lyricData.elrcMultiPerson.trim()) {
+      const lrc = lyricData.elrcMultiPerson;
+      return { lrc, hasWordTimings: lrc.includes('<') && lrc.includes('>') };
     }
 
-    if (Array.isArray(body.content) && body.content.length > 0) {
-      const lines = [];
-      for (const line of body.content) {
+    // eLRC
+    if (lyricData.elrc && typeof lyricData.elrc === 'string' && lyricData.elrc.trim()) {
+      const lrc = lyricData.elrc;
+      return { lrc, hasWordTimings: lrc.includes('<') && lrc.includes('>') };
+    }
+
+    // Plain lyrics
+    if (lyricData.plain && typeof lyricData.plain === 'string' && lyricData.plain.trim()) {
+      return { lrc: lyricData.plain, hasWordTimings: false };
+    }
+
+    // Content array
+    if (Array.isArray(lyricData.content) && lyricData.content.length > 0) {
+      const hasWordLevel = lyricData.type === 'Syllable';
+
+      if (!hasWordLevel) {
+        const plain = lyricData.content
+          .map((line: any) => line.text?.join(' ') || '')
+          .filter((t: string) => t.trim())
+          .join('\n');
+        return { lrc: plain, hasWordTimings: false };
+      }
+
+      // Build LRC with word timings
+      let lrc = '';
+      for (const line of lyricData.content) {
         const timeMs = line.timestamp || 0;
-        const wordsList = [];
-        const textParts = [];
+        const minutes = Math.floor(timeMs / 60000);
+        const seconds = Math.floor((timeMs / 1000) % 60);
+        const centiseconds = Math.floor((timeMs % 1000) / 10);
 
-        if (Array.isArray(line.text)) {
-          for (const w of line.text) {
-            const wText = w.text || '';
-            textParts.push(wText);
-            wordsList.push({
-              endMs: w.endtime || (w.timestamp ? w.timestamp + 300 : timeMs + 300),
-              timeMs: w.timestamp || timeMs,
-              word: wText,
-            });
+        const agent = line.background ? '{bg}' : line.oppositeTurn ? '{agent:v2}' : '{agent:v1}';
+
+        const lineText = line.text?.join(' ') || '';
+        if (!lineText.trim()) continue;
+
+        lrc += `[${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(centiseconds).padStart(2, '0')}]${agent}${lineText}\n`;
+
+        if (line.text?.length) {
+          const wordsData = line.text
+            .map((w: any) => `${w.text}:${w.timestamp / 1000}:${w.endtime / 1000}`)
+            .join('|');
+          if (wordsData) {
+            lrc += `<${wordsData}>\n`;
           }
         }
-
-        const lineText = textParts.join(' ').trim();
-        if (lineText) {
-          const minutes = Math.floor(timeMs / 60000);
-          const seconds = Math.floor((timeMs % 60000) / 1000);
-          const millis = Math.floor((timeMs % 1000) / 10);
-          const timestamp = `[${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(2, '0')}]`;
-
-          lines.push({
-            text: lineText,
-            timeMs,
-            timestamp,
-            words: wordsList.length > 0 ? wordsList : undefined,
-          });
-        }
       }
 
-      if (lines.length > 0) {
-        const { linesToLrc } = await import('../index');
-        return linesToLrc(lines);
-      }
+      return { lrc: lrc.trim(), hasWordTimings: true };
     }
 
-    return null;
-  } catch (e) {
-    return null;
+    return { lrc: '', hasWordTimings: false };
+  } catch {
+    return { lrc: '', hasWordTimings: false };
   }
 }
 
@@ -105,77 +181,50 @@ export const PaxsenixProvider = {
   },
 
   async getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<string | null> {
-    const { title, artist, durationSec } = query;
+    const { title, artist, durationSec, album } = query;
     if (!title || !artist) return null;
 
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
-
     try {
-      // Search for lyrics
-      const searchUrl = new URL(BASE_URL + '/search');
-      searchUrl.searchParams.set('q', `${title} ${artist}`.trim());
+      // Build search queries (same as Echo-Music)
+      const searchQueries = [
+        `${title} ${artist}`.trim(),
+        title,
+        album ? `${title} ${artist} ${album}` : '',
+      ].filter(Boolean);
 
-      const res = await fetch(searchUrl.toString(), {
-        headers: { 'User-Agent': 'echomusic/1.0' },
-        signal,
-      });
+      let allResults: Array<{ item: any; score: number }> = [];
 
-      if (!res.ok) return null;
-      const results: any[] = await res.json();
-      if (!Array.isArray(results) || results.length === 0) return null;
-
-      // Score results by duration match
-      const scored = results.map(item => {
-        let score = 0;
-        if (durationSec && item.duration) {
-          const diff = Math.abs(item.duration - durationSec * 1000);
-          if (diff <= 2000) score += 100;
-          else if (diff <= 5000) score += 50;
-          else if (diff <= 10000) score += 10;
-          else score -= 50;
-        }
-
-        const itemTitle = (item.displayName || '')
-          .replace(/\s*\(.*?\)|\s*\[.*?\]/g, '')
-          .toLowerCase()
-          .trim();
-        const cleanTargetTitle = title.replace(/\s*\(.*?\)|\s*\[.*?\]/g, '').toLowerCase().trim();
-        if (itemTitle === cleanTargetTitle) score += 80;
-        else if (itemTitle.includes(cleanTargetTitle) || cleanTargetTitle.includes(itemTitle)) score += 40;
-
-        return { item, score };
-      });
-
-      scored.sort((a, b) => b.score - a.score);
-      const topCandidates = scored.slice(0, 3).map(s => s.item);
-
-      for (const cand of topCandidates) {
-        if (!cand?.id) continue;
-        const lyricsUrl = `${BASE_URL}/lyrics?id=${encodeURIComponent(cand.id)}`;
-        const res = await fetch(lyricsUrl, { headers: { 'User-Agent': 'echomusic/1.0' } });
-        if (!res.ok) continue;
-
-        const lyricData: any = await res.json();
-        if (!lyricData) continue;
-
-        if (lyricData.ttmlContent && typeof lyricData.ttmlContent === 'string' && lyricData.ttmlContent.includes('<tt')) {
-          const parsed = parseTTML(lyricData.ttmlContent);
-          if (parsed && parsed.lines.length > 0) {
-            return linesToLrc(parsed.lines);
-          }
-        }
-
-        const elrc = lyricData.elrcMultiPerson || lyricData.elrc;
-        if (elrc && typeof elrc === 'string' && elrc.trim()) {
-          const lrcParsed = parseAnyLrc(elrc);
-          if (lrcParsed.lines.length > 0) {
-            return linesToLrc(lrcParsed.lines);
+      for (const query of searchQueries) {
+        if (allResults.length === 0) {
+          const searchUrl = `${BASE_URL}/search?q=${encodeURIComponent(query)}`;
+          const results = await fetchJson<any[]>(searchUrl, signal);
+          if (Array.isArray(results) && results.length > 0) {
+            allResults = scoreAndFilterResults(results, title, artist, durationSec);
           }
         }
       }
+
+      if (allResults.length === 0) return null;
+
+      // Fetch top 5 candidates in parallel; return first word-timed result
+      const candidates = allResults.slice(0, 5);
+      let plainFallback: string | null = null;
+
+      for (const { item } of candidates) {
+        if (!item?.id) continue;
+
+        const { lrc, hasWordTimings } = await fetchLyricsForTrack(item.id);
+
+        if (lrc && lrc.trim()) {
+          if (hasWordTimings) {
+            return lrc;
+          } else if (plainFallback === null) {
+            plainFallback = lrc;
+          }
+        }
+      }
+
+      if (plainFallback) return plainFallback;
 
       return null;
     } catch (e) {

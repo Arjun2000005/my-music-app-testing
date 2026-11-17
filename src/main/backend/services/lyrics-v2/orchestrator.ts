@@ -1,17 +1,20 @@
 /**
  * Lyrics Orchestrator
  *
- * - all enabled providers start at once
+ * Matches Echo-Music's LyricsHelper behavior:
+ * - all enabled providers start at once (concurrent)
  * - 5s timeout per provider (timer cleared on settle, request aborted on timeout)
- * - word-synced result wins immediately
- * - after the first line-synced result, wait at most GRACE_PERIOD_MS for word-synced
- * - plain text only wins when nothing synced exists
+ * - SYNCED result wins immediately (cancels remaining)
+ * - UNSYNCED used as fallback if no SYNCED found
  * - the fetch owns its AbortController; callers only attach to the shared promise
+ * - LRU cache for results (not "not found")
+ * - Deduplication: concurrent requests for same query share the same fetch
  */
 
 import type { LyricsProvider, LyricsResult, TrackQuery } from './types';
 import { hasSyncedLyrics, parseAnyLrc } from './parsers/lrc.parser';
 import { ProviderRegistry } from './registry';
+import { ProviderOutcome } from './types';
 
 const LYRICS_DEBUG = process.env.LYRICS_DEBUG === '1';
 
@@ -21,7 +24,7 @@ function logDebug(message: string, data?: Record<string, unknown>) {
     }
 }
 
-type Tier = 'line' | 'plain' | 'word';
+type Tier = 'synced' | 'unsynced';
 
 interface CacheEntry {
     result: LyricsResult;
@@ -36,16 +39,15 @@ interface InFlightRequest {
 
 const MAX_CACHE_SIZE = 20;
 const PROVIDER_TIMEOUT_MS = 5000;
-const GRACE_PERIOD_MS = 1000;
 
 function classify(lyrics: string): Tier {
     const parsed = parseAnyLrc(lyrics);
-    if (parsed.isEnhanced) return 'word';
-    return hasSyncedLyrics(parsed.lines) ? 'line' : 'plain';
+    return hasSyncedLyrics(parsed.lines) ? 'synced' : 'unsynced';
 }
 
 function buildResult(name: string, lyrics: string, tier: Tier): LyricsResult {
-    if (tier === 'plain') {
+    const parsed = parseAnyLrc(lyrics);
+    if (tier === 'unsynced') {
         return {
             lyrics,
             plainLyrics: lyrics,
@@ -60,8 +62,8 @@ function buildResult(name: string, lyrics: string, tier: Tier): LyricsResult {
         plainLyrics: null,
         provider: name,
         synced: true,
-        syncedLyrics: parseAnyLrc(lyrics).lines,
-        wordSynced: tier === 'word',
+        syncedLyrics: parsed.lines,
+        wordSynced: parsed.isEnhanced,
     } as LyricsResult;
 }
 
@@ -123,7 +125,7 @@ export class LyricsOrchestrator {
                     latency: Date.now() - start,
                     provider: result.provider,
                     query: query.title,
-                    tier: result.wordSynced ? 'word' : result.synced ? 'line' : 'plain',
+                    tier: result.wordSynced ? 'word' : result.synced ? 'synced' : 'unsynced',
                 });
                 return result;
             })
@@ -157,6 +159,29 @@ export class LyricsOrchestrator {
         return results.filter((r): r is LyricsResult => r !== null);
     }
 
+    async getByProvider(query: TrackQuery): Promise<LyricsResult> {
+        const { providerName } = query as any;
+        const provider = this.registry.getProviderByName(providerName);
+        if (!provider || !provider.isEnabled()) {
+            return emptyResult();
+        }
+
+        const controller = new AbortController();
+        const lyrics = await this.runProvider(provider, query, controller.signal);
+        if (!lyrics) {
+            return {
+                lyrics: '',
+                plainLyrics: '',
+                provider: providerName,
+                synced: false,
+                wordSynced: false,
+            };
+        }
+
+        const tier = classify(lyrics);
+        return buildResult(providerName, lyrics, tier);
+    }
+
     clearCache() {
         this.lruCache.clear();
     }
@@ -180,20 +205,13 @@ export class LyricsOrchestrator {
         return new Promise<LyricsResult>((resolve) => {
             let finished = false;
             let settledCount = 0;
-            let bestLine: null | { lyrics: string; name: string } = null;
-            let firstPlain: null | { lyrics: string; name: string } = null;
-            let graceTimer: ReturnType<typeof setTimeout> | undefined;
-
-            const best = (): LyricsResult => {
-                if (bestLine) return buildResult(bestLine.name, bestLine.lyrics, 'line');
-                if (firstPlain) return buildResult(firstPlain.name, firstPlain.lyrics, 'plain');
-                return emptyResult();
-            };
+            const order: string[] = [];
+            const outcomes = new Map<string, ProviderOutcome>();
+            const lyricsByProvider = new Map<string, string>();
 
             const finish = (result: LyricsResult) => {
                 if (finished) return;
                 finished = true;
-                if (graceTimer) clearTimeout(graceTimer);
                 abortController.abort(); // stop the losers
                 resolve(result);
             };
@@ -202,27 +220,91 @@ export class LyricsOrchestrator {
                 if (finished) return;
                 settledCount++;
 
+                order.push(name);
+
                 if (lyrics) {
                     const tier = classify(lyrics);
                     logDebug('Provider settled', { latency, provider: name, tier });
 
-                    if (tier === 'word') {
-                        finish(buildResult(name, lyrics, 'word'));
-                        return;
-                    }
-                    if (tier === 'line' && !bestLine) {
-                        bestLine = { lyrics, name };
-                        // real timer: wait at most GRACE_PERIOD_MS for a word-synced result
-                        graceTimer = setTimeout(() => finish(best()), GRACE_PERIOD_MS);
-                    }
-                    if (tier === 'plain' && !firstPlain) {
-                        firstPlain = { lyrics, name };
-                    }
+                    lyricsByProvider.set(name, lyrics);
+                    outcomes.set(name, tier === 'synced' ? ProviderOutcome.SYNCED : ProviderOutcome.UNSYNCED);
                 } else {
                     logDebug('Provider failed', { latency, provider: name });
+                    outcomes.set(name, ProviderOutcome.FAILED);
                 }
 
-                if (settledCount >= providers.length) finish(best());
+                // Echo-Music: check provider choice after each settlement
+                // Select best available result: SYNCED > UNSYNCED > first resolved provider
+                let selectedName: string | undefined;
+
+                // First try to find a SYNCED result
+                for (const name of order) {
+                    const outcome = outcomes.get(name);
+                    if (outcome === ProviderOutcome.SYNCED && lyricsByProvider.has(name)) {
+                        selectedName = name;
+                        break;
+                    }
+                }
+
+                // If no SYNCED, try UNSYNCED
+                if (!selectedName) {
+                    for (const name of order) {
+                        const outcome = outcomes.get(name);
+                        if (outcome === ProviderOutcome.UNSYNCED && lyricsByProvider.has(name)) {
+                            selectedName = name;
+                            break;
+                        }
+                    }
+                }
+
+                // Still no match - use simple heuristics based on lyrics presence
+                if (!selectedName) {
+                    for (const name of order) {
+                        const lyrics = lyricsByProvider.get(name);
+                        if (lyrics && lyrics !== '') {
+                            const parsed = parseAnyLrc(lyrics);
+                            if (parsed.isEnhanced || parsed.lines.some((l) => l.timeMs > 0)) {
+                                selectedName = name;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // Still no match - use first resolved provider
+                if (!selectedName) {
+                    for (const name of order) {
+                        if (lyricsByProvider.has(name)) {
+                            selectedName = name;
+                            break;
+                        }
+                    }
+                }
+
+                if (selectedName) {
+                    const lyrics = lyricsByProvider.get(selectedName);
+                    if (lyrics) {
+                        finish(buildResult(selectedName, lyrics, classify(lyrics)));
+                        return;
+                    }
+                } else {
+                    finish(emptyResult());
+                    return;
+                }
+
+                // If all settled and no winner yet, return best available
+                if (settledCount >= providers.length) {
+                    // Try to return unsynced if available
+                    for (const name of order) {
+                        const lyrics = lyricsByProvider.get(name);
+                        const outcome = outcomes.get(name);
+                        if (lyrics && outcome && (outcome === ProviderOutcome.UNSYNCED || outcome === ProviderOutcome.SYNCED)) {
+                            finish(buildResult(name, lyrics, classify(lyrics)));
+                            return;
+                        }
+                    }
+                    finish(emptyResult());
+                }
             };
 
             if (providers.length === 0) {

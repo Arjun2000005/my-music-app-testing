@@ -1,16 +1,19 @@
 /**
  * NetEase Lyrics Provider
  *
- * Current app: src/main/backend/services/lyrics/lyrics.service.ts queryNetease()
+ * Reference: src/main/backend/services/lyrics/lyrics.service.ts queryNetease()
+ * Feishin-specific provider (not in Echo-Music)
  *
- * Endpoint differences fixed:
+ * Endpoints:
  * - Search: https://music.163.com/api/search/get (POST)
  * - Lyrics: https://music.163.com/api/song/lyric?id={id}&lv=1&kv=1&tv=-1
  * - Response parsing: handles lrc, klyric (word timing), tlyric (translation)
  */
 
-import type { LyricsProvider, TrackQuery } from '../types';
-import { parseAnyLrc, linesToLrc } from '../index';
+import type { TrackQuery } from '../types';
+import { parseAnyLrc, linesToLrc, lrcMux } from '../index';
+
+const MATCH_TOLERANCE_SECS = 5;
 
 export const NetEaseProvider = {
   name: 'NetEase',
@@ -22,11 +25,6 @@ export const NetEaseProvider = {
   async getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<string | null> {
     const { title, artist, durationSec } = query;
     if (!title || !artist) return null;
-
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
 
     try {
       const cleanTitle = title.trim();
@@ -40,6 +38,12 @@ export const NetEaseProvider = {
         type: '1',
       });
 
+      const controller = new AbortController();
+      if (signal) {
+        signal.addEventListener('abort', () => controller.abort());
+      }
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+
       const searchRes = await fetch(searchUrl, {
         method: 'POST',
         headers: {
@@ -50,6 +54,7 @@ export const NetEaseProvider = {
         body: bodyParams.toString(),
         signal: controller.signal,
       });
+      clearTimeout(timeoutId);
 
       if (!searchRes.ok) return null;
       const searchJson: any = await searchRes.json();
@@ -57,13 +62,24 @@ export const NetEaseProvider = {
       if (songs.length === 0) return null;
 
       // Find best match by duration
-      const song = songs.find((s: any) =>
-        s.duration && durationSec && Math.abs(s.duration / 1000 - durationSec) <= 5
-      ) || songs[0];
+      let bestSong = songs[0];
+      if (durationSec && durationSec > 0) {
+        const validSongs = songs.filter((s) =>
+          s.duration && Math.abs(s.duration / 1000 - durationSec) <= MATCH_TOLERANCE_SECS
+        );
+        if (validSongs.length > 0) {
+          bestSong = validSongs.reduce((prev, curr) =>
+            Math.abs((curr.duration || 0) / 1000 - durationSec) <
+            Math.abs((prev.duration || 0) / 1000 - durationSec)
+              ? curr
+              : prev
+          );
+        }
+      }
 
-      if (!song?.id) return null;
+      if (!bestSong?.id) return null;
 
-      const lyricUrl = `https://music.163.com/api/song/lyric?id=${song.id}&lv=1&kv=1&tv=-1`;
+      const lyricUrl = `https://music.163.com/api/song/lyric?id=${bestSong.id}&lv=1&kv=1&tv=-1`;
       const lyricRes = await fetch(lyricUrl, {
         headers: {
           Referer: 'https://music.163.com/',
@@ -80,25 +96,18 @@ export const NetEaseProvider = {
 
       if (!lrcStr) return null;
 
-      const { parseAnyLrc, linesToLrc } = await import('../index');
       const parsedLrc = parseAnyLrc(lrcStr);
       let lines = parsedLrc.lines;
 
+      // Merge klyric (word timing)
       if (klyricStr && typeof klyricStr === 'string' && klyricStr.trim()) {
         const parsedKlrc = parseAnyLrc(klyricStr);
         if (parsedKlrc.lines.length > 0) {
-          lines = lines.map((l, idx) => {
-            const match = parsedKlrc.lines.find(
-              (kl) => kl.timeMs !== undefined && Math.abs(kl.timeMs - l.timeMs) <= 800,
-            );
-            if (match && match.text.trim()) {
-              return { ...l, text: `${l.text}_BREAK_${match.text.trim()}` };
-            }
-            return l;
-          });
+          lines = lrcMux(lines, parsedKlrc.lines);
         }
       }
 
+      // Merge tlyric (translation)
       if (tlyricStr && typeof tlyricStr === 'string' && tlyricStr.trim()) {
         const parsedTlrc = parseAnyLrc(tlyricStr);
         if (parsedTlrc.lines.length > 0) {
@@ -116,7 +125,6 @@ export const NetEaseProvider = {
       }
 
       if (lines.length > 0) {
-        const { linesToLrc } = await import('../index');
         return linesToLrc(lines);
       }
 

@@ -1,8 +1,11 @@
 /**
  * Lyrics Provider Registry
  *
- * Manages the list of providers, their default order, and selection logic.
- * Compatible with Echo-Music's LyricsProviderRegistry patterns.
+ * Matches Echo-Music's LyricsProviderRegistry behavior:
+ * - Maps provider names to provider instances
+ * - Manages provider order (Echo-Music compatible default)
+ * - Chooses providers based on outcomes (SYNCED/UNSYNCED/FAILED)
+ * - Handles enable/disable via settings
  */
 
 import type { LyricsProvider, ProviderChoice } from './types';
@@ -25,31 +28,37 @@ export const PROVIDER_NAME_MAP: Record<string, string> = {
     'QQMusic': 'QQMusic',
     'SimpMusic': 'SimpMusic',
     'SpicyLyrics': 'SpicyLyrics',
-    // 'Unison': 'Unison', // Disabled by default - requires enabling in settings
+    'Unison': 'Unison',
     'YouLyPlus': 'YouLyPlus',
     'YouTubeMusic': 'YouTubeMusic',
     'YouTubeSubtitle': 'YouTubeSubtitle',
 };
 
 /**
- * Default provider order
- * Echo-Music providers first, then current-only providers
+ * Default provider order - Echo-Music compatible
+ * Syllable/word-synced capable providers first, then line-synced, then plain
  */
 export const DEFAULT_PROVIDER_ORDER: string[] = [
-    // Echo-Music providers
+    // Echo-Music providers (syllable/word-synced capable)
     'BetterLyrics',
     'Unison',
     'YouLyPlus',
     'Lrclib',
     'Paxsenix',
     'KuGou',
-    // Current-only providers (to be ported)
+    // Current-only providers added
     'NetEase',
     'QQMusic',
     'BiniLyrics',
     'SpicyLyrics',
-    'LyricsOvh',
+    'SimpMusic',
     'BetterLyricsQQ',
+    // Line-synced capable
+    'YouTubeMusic',
+    // Plain text only
+    'LyricsOvh',
+    'YouTubeSubtitle',
+    'Genius',
 ];
 
 /**
@@ -95,7 +104,8 @@ export class ProviderRegistry {
         return orderString
             .split(',')
             .map((s) => s.trim())
-            .filter((s) => this.allProviderNames.includes(s));
+            .filter((s) => this.allProviderNames.includes(s))
+            .filter((value, index, self) => self.indexOf(value) === index);
     }
 
     /**
@@ -127,11 +137,11 @@ export class ProviderRegistry {
             }
         }
 
-        const orderedNames = this.orderedProviderNames(orderString ? Array.isArray(savedOrder) ? savedOrder.join(',') : orderString : '');
+        const orderedNames = this.orderedProviderNames(orderString ? (Array.isArray(savedOrder) ? savedOrder.join(',') : orderString) : '');
 
         return orderedNames
-            .map((name) => [name, this.providerMap.get(name)])
-            .filter(([, provider]) => provider !== null && provider.isEnabled()) as [string, LyricsProvider][];
+            .map((name) => [name, this.providerMap.get(name)] as [string, LyricsProvider | undefined])
+            .filter(([, provider]) => provider !== null && provider !== undefined && provider.isEnabled()) as [string, LyricsProvider][];
     }
 
     /**
@@ -144,12 +154,13 @@ export class ProviderRegistry {
                 // Map classic names to lyrics-v2 provider names
                 const mapped = saved.map((s) => PROVIDER_NAME_MAP[s] || s).filter((s) => this.providerMap.has(s));
                 return mapped
-                    .map((name) => [name, this.providerMap.get(name)!])
-                    .filter(([, provider]) => provider.isEnabled()) as [string, LyricsProvider][];
+                    .map((name) => [name, this.providerMap.get(name)!] as [string, LyricsProvider])
+                    .filter(([, provider]) => provider !== null && provider !== undefined && provider.isEnabled()) as [string, LyricsProvider][];
             }
         } catch {
             return this.getOrderedProviders();
         }
+        return this.getOrderedProviders();
     }
 
     /**

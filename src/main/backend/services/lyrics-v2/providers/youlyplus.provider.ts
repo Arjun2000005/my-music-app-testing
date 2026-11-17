@@ -2,18 +2,140 @@
  * YouLyPlus Provider
  *
  * Echo-Music reference: /home/arjun/Documents/Projects/Reference For MyMusic/Echo-Music/youlyplus/src/main/kotlin/com/music/youlyplus/YouLyPlus.kt
- * Current app: src/main/backend/services/lyrics/lyrics.service.ts queryYouLyPlus()
+ * Matches Echo-Music's YouLyPlus implementation
  *
- * Endpoint differences fixed:
- * - Multi-mirror racing against KPoe API mirrors
- * - Params: title, artist, album, duration, id (videoId)
- * - Response parsing: handles word timing (Type: "Word") and plain/synced LRC
+ * Multi-mirror racing against KPoe API mirrors.
+ * Remembers the last working server for fast path on repeated fetches.
  */
 
-import type { LyricsProvider, TrackQuery } from '../types';
-import { parseAnyLrc, linesToLrc } from '../index';
+import type { TrackQuery } from '../types';
 
-const BASE_URL = 'https://lyrics-api.boidu.dev'; // Same as BetterLyrics - KPoe mirrors
+interface YouLyPlusResponse {
+  metadata?: {
+    totalDuration?: string;
+  };
+  type?: string;
+  syncedLyrics?: string;
+  plainLyrics?: string;
+  lyrics?: Array<{
+    time?: number;
+    text?: string;
+    syllabus?: Array<{
+      time?: number;
+      duration?: number;
+      text?: string;
+      isBackground?: boolean;
+    }>;
+  }>;
+}
+
+
+function formatTime(timeMs: number, isSyllable: boolean = false): string {
+  const minutes = Math.floor(timeMs / 60000);
+  const seconds = Math.floor((timeMs / 1000) % 60);
+  const millis = timeMs % 1000;
+  const prefix = isSyllable ? '<' : '[';
+  const suffix = isSyllable ? '>' : ']';
+  return `${prefix}${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}${suffix}`;
+}
+
+function convertToLrc(lyrics: YouLyPlusResponse['lyrics']): string | null {
+  if (!lyrics || lyrics.length === 0) return null;
+
+  return lyrics
+    .map((item) => {
+      const lineTime = item.time || 0;
+      const isBg = item.syllabus?.some((s) => s.isBackground === true) === true;
+      const lineTimestamp = formatTime(lineTime);
+      const bgMarker = isBg ? '{bg}' : '';
+
+      const syllabus = item.syllabus;
+      if (syllabus && syllabus.length > 0) {
+        let sb = `${lineTimestamp}${bgMarker}`;
+        let word = '';
+        let wordTime = 0;
+
+        const flushWord = () => {
+          const wordText = word.trim();
+          if (wordText) {
+            sb += formatTime(wordTime, true) + wordText + ' ';
+          }
+          word = '';
+        };
+
+        for (const syl of syllabus) {
+          const text = syl.text || '';
+          if (text.startsWith(' ')) flushWord();
+          if (!word) wordTime = syl.time || 0;
+          word += text;
+          if (text.endsWith(' ')) flushWord();
+        }
+        flushWord();
+        return sb.trim();
+      } else {
+        return `${lineTimestamp}${bgMarker}${item.text || ''}`;
+      }
+    })
+    .join('\n');
+}
+
+function fetchFromServer(
+  server: string,
+  title: string,
+  artist: string,
+  durationSec: number | undefined,
+  album: string | undefined,
+  videoId: string | undefined,
+  signal: AbortSignal | undefined
+): Promise<YouLyPlusResponse | null> {
+  return new Promise((resolve) => {
+    const controller = new AbortController();
+    if (signal) {
+      signal.addEventListener('abort', () => controller.abort());
+    }
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+    const url = new URL(`${server.replace(/\/+$/, '')}/v2/lyrics/get`);
+    url.searchParams.set('title', title);
+    url.searchParams.set('artist', artist);
+    if (durationSec) url.searchParams.set('duration', Math.round(durationSec).toString());
+    if (album) url.searchParams.set('album', album);
+    if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) url.searchParams.set('id', videoId);
+
+    fetch(url.toString(), {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        clearTimeout(timeoutId);
+        if (!res.ok) return resolve(null);
+        const data = await res.json();
+        return resolve(data);
+      })
+      .catch(() => {
+        clearTimeout(timeoutId);
+        resolve(null);
+      });
+  });
+}
+
+let lastWorkingServer: string | null = null;
+
+const BASE_SERVERS = [
+  'https://lyricsplus.prjktla.my.id',
+  'https://lyricsplus.atomix.one',
+  'https://lyricsplus.binimum.org',
+  'https://lyricsplus.prjktla.workers.dev',
+  'https://lyricsplus-seven.vercel.app',
+  'https://lyrics-plus-backend.vercel.app',
+  'http://127.0.0.1:8080',
+];
+
+function getServers(): string[] {
+  const lws = lastWorkingServer;
+  if (!lws) return BASE_SERVERS;
+  return [lws, ...BASE_SERVERS.filter((s) => s !== lws)];
+}
 
 export const YouLyPlusProvider = {
   name: 'YouLyPlus',
@@ -26,135 +148,36 @@ export const YouLyPlusProvider = {
     const { title, artist, durationSec, album, videoId } = query;
     if (!title || !artist) return null;
 
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
-
     try {
-      const sTitle = title.trim();
-      const servers = [
-        'https://lyricsplus.binimum.org',
-        'https://lyricsplus.prjktla.my.id',
-        'https://lyricsplus.atomix.one',
-        'https://lyricsplus.prjktla.workers.dev',
-        'https://lyricsplus-seven.vercel.app',
-        'https://lyrics-plus-backend.vercel.app',
-        'http://127.0.0.1:8080',
-      ];
+      const servers = getServers();
+      const jobs = servers.map((server) => ({
+        server,
+        promise: fetchFromServer(server, title, artist, durationSec, album ?? undefined, videoId ?? undefined, signal),
+      }));
 
-      const fetchServer = async (server: string): Promise<{ data: any; server: string } | null> => {
-        try {
-          const url = new URL(`${server.replace(/\/+$/, '')}/v2/lyrics/get`);
-          url.searchParams.set('title', sTitle);
-          if (artist) url.searchParams.set('artist', artist);
-          if (album) url.searchParams.set('album', album);
-          if (durationSec) url.searchParams.set('duration', Math.round(durationSec).toString());
-          if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId))
-            url.searchParams.set('id', videoId);
+      // Poll until one server returns a usable result
+      const remaining = [...jobs];
+      while (remaining.length > 0) {
+        // Wait for the first to complete
+        const winner = await Promise.race(remaining.map((j) => j.promise.then((r) => ({ ...j, result: r }))));
+        const idx = remaining.findIndex((j) => j.server === winner.server);
+        if (idx >= 0) remaining.splice(idx, 1);
 
-          const ctrl = new AbortController();
-          const tid = setTimeout(() => ctrl.abort(), 4000);
-          const res = await fetch(url.toString(), {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-            signal: ctrl.signal,
-          });
-          clearTimeout(tid);
+        const lrc =
+          winner.result?.syncedLyrics?.trim() ||
+          (winner.result?.lyrics && convertToLrc(winner.result.lyrics)) ||
+          winner.result?.plainLyrics?.trim();
 
-          if (!res.ok) return null;
-          const data = await res.json();
-          return { data, server };
-        } catch {
-          return null;
-        }
-      };
-
-      // Race all servers in parallel
-      const promises = servers.map(fetchServer);
-      const results = await Promise.allSettled(promises);
-
-      for (const r of results) {
-        if (r.status !== 'fulfilled' || !r.value) continue;
-        const { data, server } = r.value;
-        if (!data) continue;
-
-        // Reject hit if totalDuration disagrees beyond tolerance
-        if (data.metadata?.totalDuration && durationSec && durationSec > 0) {
-          const theirsMs = this.clockToMs(data.metadata.totalDuration);
-          if (theirsMs) {
-            const diff = Math.abs(theirsMs / 1000 - durationSec);
-            if (diff > 5) { // 5 second tolerance
-              continue;
-            }
-          }
-        }
-
-        if (Array.isArray(data.lyrics) && data.lyrics.length > 0) {
-          const isWord = data.type === 'Word';
-          const lines = data.lyrics.map((l: any) => {
-            const timeMs = Math.round(l.time || 0);
-            const min = Math.floor(timeMs / 60000);
-            const sec = Math.floor((timeMs % 60000) / 1000);
-            const cs = Math.floor((timeMs % 1000) / 10);
-            const timestamp = `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs).padStart(2, '0')}]`;
-
-            let words;
-            if (isWord && Array.isArray(l.syllabus) && l.syllabus.length > 0) {
-              words = l.syllabus.map((s: any) => ({
-                endMs: Math.round((s.time || 0) + (s.duration || 0)),
-                timeMs: Math.round(s.time || 0),
-                word: s.text || '',
-              }));
-            }
-
-            return {
-              text: l.text || '',
-              timeMs,
-              timestamp,
-              words,
-            };
-          });
-
-          const hasWords = lines.some((l) => l.words && l.words.length > 0);
-          return linesToLrc(lines);
-        }
-
-        let lrcStr: string | null = null;
-        if (data.syncedLyrics && typeof data.syncedLyrics === 'string' && data.syncedLyrics.trim()) {
-          lrcStr = data.syncedLyrics;
-        } else if (data.plainLyrics && typeof data.plainLyrics === 'string') {
-          lrcStr = data.plainLyrics;
-        }
-
-        if (lrcStr && lrcStr.trim()) {
-          const { parseAnyLrc, linesToLrc } = await import('../index');
-          const parsed = parseAnyLrc(lrcStr);
-          if (parsed.lines.length > 0) {
-            return linesToLrc(parsed.lines);
-          }
-          return lrcStr;
+        if (lrc && lrc.trim()) {
+          lastWorkingServer = winner.server;
+          return lrc;
         }
       }
+
       return null;
     } catch (e) {
       return null;
     }
-  },
-
-  clockToMs(value: null | string | undefined): null | number {
-    if (value === undefined || value === null) return null;
-    const v = String(value).trim();
-    if (!v) return null;
-    if (/^[\d.]+ms$/.test(v)) return Math.round(parseFloat(v));
-    if (/^[\d.]+s$/.test(v)) return Math.round(parseFloat(v) * 1000);
-    const parts = v.split(':');
-    let seconds = 0;
-    for (const part of parts) {
-      const n = parseFloat(part);
-      if (!Number.isFinite(n)) return null;
-      seconds = seconds * 60 + n;
-    }
-    return Math.round(seconds * 1000);
   },
 };
 

@@ -172,7 +172,8 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
     const displayLyrics = useMemo(() => {
         if (isLyricsDisabled || !lyrics) return null;
         let activeLyrics = lyrics;
-        if (enableFurigana && furiganaConvertedLyrics) {
+        // Furigana only applies to UNSYNCED (plain text) lyrics
+        if (enableFurigana && furiganaConvertedLyrics && !synced) {
             activeLyrics = { ...lyrics, lyrics: furiganaConvertedLyrics };
         }
         // Echo-Music architecture: Every synced lyric line is word-by-word syncable

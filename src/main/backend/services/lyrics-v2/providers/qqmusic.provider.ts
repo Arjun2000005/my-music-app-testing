@@ -1,17 +1,20 @@
 /**
  * QQ Music Lyrics Provider
  *
- * Current app: src/main/backend/services/lyrics/lyrics.service.ts queryQQMusic()
+ * Reference: src/main/backend/services/lyrics/lyrics.service.ts queryQQMusic()
+ * Feishin-specific provider (not in Echo-Music)
  *
- * Endpoint differences fixed:
+ * Endpoints:
  * - Smartbox search: https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg
  * - Song detail: https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg
  * - Lyrics: https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg
  * - Response parsing: handles base64 encoded lyrics
  */
 
-import type { LyricsProvider, TrackQuery } from '../types';
+import type { TrackQuery } from '../types';
 import { parseAnyLrc, parseTTML, linesToLrc } from '../index';
+
+const MATCH_TOLERANCE_SECS = 5;
 
 export const QQMusicProvider = {
   name: 'QQMusic',
@@ -24,28 +27,31 @@ export const QQMusicProvider = {
     const { title, artist, durationSec } = query;
     if (!title || !artist) return null;
 
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
-
     try {
       const cleanTitle = title.trim();
       const queryStr = `${cleanTitle} ${artist}`.trim();
 
       const smartboxUrl = `https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=${encodeURIComponent(queryStr)}`;
+
+      const controller = new AbortController();
+      if (signal) {
+        signal.addEventListener('abort', () => controller.abort());
+      }
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+
       const smartRes = await fetch(smartboxUrl, {
         headers: {
           Referer: 'https://y.qq.com/',
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
         },
-        signal,
+        signal: controller.signal,
       });
+      clearTimeout(timeoutId);
 
       if (!smartRes.ok) return null;
       const smartJson: any = await smartRes.json();
       const items: any[] = smartJson?.data?.song?.itemlist || [];
-      const mids = items.map((i: any) => i.mid).filter(Boolean);
+      const mids = items.map((i) => i.mid).filter(Boolean);
       if (mids.length === 0) return null;
 
       const detailUrl = `https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?format=json&songmid=${mids.join(',')}`;
@@ -57,10 +63,19 @@ export const QQMusicProvider = {
       if (!detailRes.ok) return null;
       const detailJson: any = await detailRes.json();
       const songs: any[] = detailJson?.data || [];
-      const song = songs.find((s: any) =>
-        durationSec && s.interval && Math.abs(Number(s.interval) - durationSec) <= 5
-      ) || songs[0];
-      const chosenMid = song?.mid || mids[0];
+
+      let chosenMid: string | null = null;
+      if (durationSec && durationSec > 0) {
+        const validSongs = songs.filter((s) =>
+          s.interval && Math.abs(Number(s.interval) - durationSec) <= MATCH_TOLERANCE_SECS
+        );
+        if (validSongs.length > 0) {
+          chosenMid = validSongs[0]?.mid || null;
+        }
+      }
+      if (!chosenMid) {
+        chosenMid = songs[0]?.mid || mids[0];
+      }
       if (!chosenMid) return null;
 
       const lyricUrl = `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${chosenMid}&format=json&nobase64=1`;
@@ -82,13 +97,11 @@ export const QQMusicProvider = {
         }
       }
 
-      const { parseAnyLrc, linesToLrc } = await import('../index');
       const parsed = rawLyric.includes('<tt')
         ? parseTTML(rawLyric)
         : parseAnyLrc(rawLyric);
 
       if (parsed && parsed.lines.length > 0) {
-        const { linesToLrc } = await import('../index');
         return linesToLrc(parsed.lines);
       }
       return null;

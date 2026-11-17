@@ -1,14 +1,14 @@
 /**
  * Genius Lyrics Provider
  *
- * Current app: src/main/backend/services/lyrics/lyrics.service.ts queryGeniusResult()
+ * Reference: src/main/backend/services/lyrics/lyrics.service.ts queryGeniusResult()
+ * Feishin-specific provider (not in Echo-Music)
  *
- * Endpoint differences fixed:
- * - Search: https://genius.com/api/search/song?q={query}&per_page=5
- * - Lyrics page scraping from song URL
+ * Search: https://genius.com/api/search/song?q={query}&per_page=5
+ * Lyrics page scraping from song URL
  */
 
-import type { LyricsProvider, TrackQuery } from '../types';
+import type { TrackQuery } from '../types';
 
 export const GeniusProvider = {
   name: 'Genius',
@@ -20,11 +20,6 @@ export const GeniusProvider = {
   async getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<string | null> {
     const { title, artist } = query;
     if (!title || !artist) return null;
-
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
 
     try {
       const searchQuery = `${artist} ${title}`.trim();
