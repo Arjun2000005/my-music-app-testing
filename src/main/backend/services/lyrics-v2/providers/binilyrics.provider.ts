@@ -1,173 +1,200 @@
-/**
- * BiniLyrics Provider
- *
- * Reference: src/main/backend/services/lyrics/lyrics.service.ts queryBiniLyrics()
- * Feishin-specific provider (not in Echo-Music)
- *
- * Endpoint: https://lyrics-api.binimum.org/
- * Supports ISRC lookup and search by track/artist/duration
- * Response: TTML -> LRC conversion
- */
+import type {
+    LyricsProvider,
+    NormalizedTrackQuery,
+    ProviderResult,
+    ProviderSearchHit,
+} from '../types';
 
-import type { TrackQuery } from '../types';
-import { parseTTML as parseTtml, linesToLrc } from '../index';
+import { fetchJson, fetchText } from '../http';
+import { normalizeCompareString } from '../normalize';
+import { parseLrcToLyrics } from '../parsers/lrc.parser';
+import { parseTtmlToLyrics } from '../parsers/ttml.parser';
+import { buildRawCandidate, foundOrNotFound, safeProviderCall } from './candidate-helper';
 
-function norm(s: string): string {
-  return s
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+const BASE_URL = 'https://lyrics-api.binimum.org/';
+
+interface BiniSearchItem {
+    album_name?: string;
+    artist_name?: string;
+    duration?: number;
+    id?: string;
+    isrc?: string;
+    lyricsUrl?: string;
+    timing_type?: string;
+    track_name?: string;
 }
 
-function isArtistMatch(hitArtist: string, wantArtist: string): boolean {
-  if (!hitArtist || !wantArtist) return false;
-  if (hitArtist === wantArtist || hitArtist.includes(wantArtist) || wantArtist.includes(hitArtist)) return true;
-  if ((wantArtist.includes('the weeknd') || wantArtist.includes('weeknd')) && hitArtist.includes('abel tesfaye')) return true;
-  if (wantArtist.includes('abel tesfaye') && (hitArtist.includes('the weeknd') || hitArtist.includes('weeknd'))) return true;
-  return false;
+interface BiniSearchResponse {
+    results?: BiniSearchItem[];
 }
 
-export const BiniLyricsProvider = {
-  name: 'BiniLyrics',
-
-  isEnabled(): boolean {
-    return true;
-  },
-
-  async getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<string | null> {
-    const { title, artist, durationSec, isrc } = query;
-    if (!title || !artist) return null;
-
-    try {
-      let durSec = durationSec;
-      if (durSec && durSec > 10000) {
-        durSec = Math.round(durSec / 1000);
-      }
-
-      const cleanTitleCore = title.replace(/[(（].*?[)）]/g, '').trim();
-      const cleanTitleStandard = title.replace(/[(\[].*?[)\]]/g, '').trim();
-      const cleanArtist = artist.trim();
-
-      const searchQueries: { artist: string; title: string }[] = isrc
-        ? [{ artist: cleanArtist, title: cleanTitleCore }]
-        : [
-            { artist: cleanArtist, title: cleanTitleCore },
-            ...(cleanTitleCore !== cleanTitleStandard
-              ? [{ artist: cleanArtist, title: cleanTitleStandard }]
-              : []),
-            { artist: cleanArtist, title: title },
-          ];
-
-      for (const q of searchQueries) {
-        const url = new URL('https://lyrics-api.binimum.org/');
-        if (isrc) {
-          url.searchParams.set('isrc', isrc);
-        } else {
-          url.searchParams.set('track', q.title);
-          if (q.artist) url.searchParams.set('artist', q.artist);
-          if (durSec) url.searchParams.set('duration', Math.round(durSec).toString());
-        }
-
-        const controller = new AbortController();
-        if (signal) {
-          signal.addEventListener('abort', () => controller.abort());
-        }
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
-
-        const res = await fetch(url.toString(), {
-          headers: {
-            Accept: 'application/json, text/plain, */*',
-            'User-Agent': 'Feishin/1.0',
-          },
-          redirect: 'follow',
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-
-        if (!res.ok) continue;
-        const data: any = await res.json();
-        const items: any[] = Array.isArray(data) ? data : data?.results || [];
-        if (items.length === 0) continue;
-
-        const targetTitle = norm(q.title);
-        const targetArtist = norm(q.artist);
-
-        const currentDuration = durationSec;
-        const hasDurationMatch = currentDuration && currentDuration > 0
-          ? items.some((h) => h.duration && Math.abs(h.duration - currentDuration) <= 8)
-          : false;
-
-        let bestHit: any = null;
-        let bestScore = -999;
-
-        for (const hit of items) {
-          let score = 0;
-          const hitTitle = norm(hit.track_name || '');
-          const hitArtist = norm(hit.artist_name || '');
-
-          if (hitTitle === targetTitle) score += 40;
-          else if (hitTitle.startsWith(targetTitle) || targetTitle.startsWith(hitTitle)) score += 20;
-          else if (hitTitle.includes(targetTitle) || targetTitle.includes(hitTitle)) score += 10;
-          else score -= 20;
-
-          if (isArtistMatch(hitArtist, targetArtist)) score += 25;
-
-          if (durationSec && hit.duration) {
-            const diff = Math.abs(hit.duration - durationSec);
-            if (diff <= 3) score += 50;
-            else if (diff <= 6) score += 30;
-            else if (diff <= 10) score += 10;
-            else if (diff > 15) score -= hasDurationMatch ? 120 : 50;
-          }
-
-          if (hit.timing_type === 'word') score += 15;
-          else if (hit.timing_type === 'line') score += 5;
-          else if (hit.timing_type === 'none') score -= 10;
-
-          const hasNonLatin = (str: string) => /[^\x00-\x7F]/.test(str);
-          if (hasNonLatin(hit.track_name || '') || hasNonLatin(hit.artist_name || '')) {
-            score += 20;
-          }
-
-          if (score > bestScore) {
-            bestScore = score;
-            bestHit = hit;
-          }
-        }
-
-        const ttmlUrl = bestHit?.lyricsUrl || bestHit?.ttml_url || bestHit?.url;
-        if (!bestHit || bestScore < 0 || !ttmlUrl) continue;
-
-        const ttmlCtrl = new AbortController();
-        if (signal) {
-          signal.addEventListener('abort', () => ttmlCtrl.abort());
-        }
-        const ttmlTimeoutId = setTimeout(() => ttmlCtrl.abort(), 5000);
-
-        const ttmlRes = await fetch(ttmlUrl, { signal: ttmlCtrl.signal });
-        clearTimeout(ttmlTimeoutId);
-
-        if (!ttmlRes.ok) continue;
-        const ttml = await ttmlRes.text();
-        if (!ttml || !ttml.includes('<tt')) continue;
-
-        const parsed = parseTtml(ttml);
-        if (parsed && parsed.lines.length > 0) {
-          if (durationSec && durationSec > 45) {
-            const lastLineSec = parsed.lines[parsed.lines.length - 1].timeMs / 1000;
-            if (lastLineSec < durationSec * 0.4 && parsed.lines.length < 20) {
-              continue;
-            }
-          }
-          return linesToLrc(parsed.lines);
-        }
-      }
-    } catch (e) {
-      return null;
+function pickBestBiniResult(
+    items: BiniSearchItem[],
+    q: NormalizedTrackQuery,
+): BiniSearchItem | null {
+    if (!items.length) return null;
+    if (q.isrc) {
+        const isrcMatch = items.find(
+            (r) => r.isrc && r.isrc.trim().toUpperCase() === q.isrc!.trim().toUpperCase(),
+        );
+        if (isrcMatch?.lyricsUrl) return isrcMatch;
     }
-    return null;
-  },
-};
 
-export default BiniLyricsProvider;
+    const qTitle = normalizeCompareString(q.searchTitle || q.title);
+    const qArtist = normalizeCompareString(q.searchArtist || q.primaryArtist);
+    const targetSec = q.durationMs ? q.durationMs / 1000 : undefined;
+
+    let best: BiniSearchItem | null = null;
+    let bestScore = -1;
+
+    for (const item of items) {
+        if (!item.lyricsUrl) continue;
+        let score = 0;
+        const titleNorm = normalizeCompareString(item.track_name || '');
+        const artistNorm = normalizeCompareString(item.artist_name || '');
+
+        if (titleNorm && qTitle && titleNorm === qTitle) score += 50;
+        else if (titleNorm && qTitle && (titleNorm.includes(qTitle) || qTitle.includes(titleNorm)))
+            score += 25;
+
+        if (artistNorm && qArtist && artistNorm === qArtist) score += 40;
+        else if (
+            artistNorm &&
+            qArtist &&
+            (artistNorm.includes(qArtist) || qArtist.includes(artistNorm))
+        )
+            score += 20;
+
+        if (targetSec && item.duration) {
+            const diff = Math.abs(item.duration - targetSec);
+            if (diff <= 2) score += 20;
+            else if (diff <= 5) score += 10;
+            else if (diff <= 10) score += 2;
+            else continue;
+        }
+
+        if ((item.timing_type || '').toLowerCase() === 'word') score += 5;
+
+        if (score > bestScore) {
+            bestScore = score;
+            best = item;
+        }
+    }
+
+    return best ?? items.find((i) => Boolean(i.lyricsUrl)) ?? null;
+}
+
+export const BiniLyricsProvider: LyricsProvider = {
+    capabilities: {
+        maxSync: 'word',
+        needsDuration: false,
+        needsIsrc: false,
+        supportsSearch: true,
+    },
+    async fetch(q: NormalizedTrackQuery, signal: AbortSignal, ctx): Promise<ProviderResult> {
+        return safeProviderCall(async () => {
+            const urls: URL[] = [];
+            if (q.isrc) {
+                const u = new URL(BASE_URL);
+                u.searchParams.set('isrc', q.isrc);
+                urls.push(u);
+            }
+            const metaUrl = new URL(BASE_URL);
+            metaUrl.searchParams.set('track', q.searchTitle || q.title);
+            if (q.searchArtist || q.primaryArtist) {
+                metaUrl.searchParams.set('artist', q.searchArtist || q.primaryArtist);
+            }
+            if (q.durationMs) {
+                metaUrl.searchParams.set('duration', String(Math.round(q.durationMs / 1000)));
+            }
+            urls.push(metaUrl);
+
+            let hit: BiniSearchItem | null = null;
+            for (const u of urls) {
+                const { data } = await fetchJson<BiniSearchResponse>(u, {
+                    logger: ctx?.logger,
+                    signal,
+                    timeoutMs: 4500,
+                });
+                const results = data?.results ?? [];
+                hit = pickBestBiniResult(results, q);
+                if (hit?.lyricsUrl) break;
+            }
+
+            if (!hit?.lyricsUrl) return { kind: 'not_found' };
+
+            const rawRes = await fetchText(hit.lyricsUrl, {
+                headers: { Accept: 'application/ttml+xml, text/xml, text/plain, */*' },
+                signal,
+                timeoutMs: 4500,
+            });
+
+            if (rawRes.status === 404 || rawRes.status === 403 || rawRes.status === 401) {
+                return { kind: 'not_found' };
+            }
+            if (rawRes.status >= 500) {
+                return { kind: 'error', reason: `HTTP ${rawRes.status}`, retryable: true };
+            }
+
+            const body = rawRes.body.trim();
+            if (!body) return { kind: 'not_found' };
+
+            const lyrics = /<(?:tt|body)\b/i.test(body)
+                ? parseTtmlToLyrics(body, this.id)
+                : parseLrcToLyrics(body, { provider: this.id });
+
+            if (!lyrics) return { kind: 'not_found' };
+
+            return foundOrNotFound(
+                buildRawCandidate({
+                    lyrics,
+                    matched: {
+                        artists: hit.artist_name ? [hit.artist_name] : q.artists,
+                        durationMs: hit.duration ? Math.round(hit.duration * 1000) : undefined,
+                        isrc: hit.isrc,
+                        title: hit.track_name || q.title,
+                    },
+                    provider: this.id,
+                    query: q,
+                    trust: this.trust,
+                }),
+            );
+        });
+    },
+    id: 'BiniLyrics',
+    name: 'BiniLyrics (Apple Music)',
+
+    async search(q: NormalizedTrackQuery, signal: AbortSignal, ctx): Promise<ProviderSearchHit[]> {
+        try {
+            const url = new URL(BASE_URL);
+            url.searchParams.set('track', q.searchTitle || q.title);
+            if (q.searchArtist || q.primaryArtist) {
+                url.searchParams.set('artist', q.searchArtist || q.primaryArtist);
+            }
+            if (q.durationMs) {
+                url.searchParams.set('duration', String(Math.round(q.durationMs / 1000)));
+            }
+            const { data } = await fetchJson<BiniSearchResponse>(url, {
+                logger: ctx?.logger,
+                signal,
+                timeoutMs: 4500,
+            });
+            return (data?.results ?? [])
+                .filter((r) => r.lyricsUrl && r.track_name)
+                .map((r) => ({
+                    album: r.album_name,
+                    artists: r.artist_name ? [r.artist_name] : [],
+                    durationMs: r.duration ? Math.round(r.duration * 1000) : undefined,
+                    id: r.lyricsUrl!,
+                    isrc: r.isrc,
+                    provider: this.id,
+                    syncLevel: r.timing_type === 'word' ? 'word' : 'line',
+                    title: r.track_name!,
+                }));
+        } catch {
+            return [];
+        }
+    },
+
+    trust: 'verified',
+};

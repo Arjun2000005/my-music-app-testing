@@ -1,0 +1,420 @@
+import type { Line, Lyrics, LyricsEntry, SyncLevel, Word, WordUnit } from '../types';
+
+export const DEFAULT_GAP_THRESHOLD_MS = 5000;
+const FLAT_TOLERANCE_MS = 20;
+
+const PLACEHOLDER_PATTERNS: RegExp[] = [
+    /^lyrics?\s+(?:not|un)\s*available\.?$/i,
+    /^no\s+lyrics?\s+(?:found|available)\.?$/i,
+    /^we\s+are\s+not\s+authorized\s+to\s+show\s+these\s+lyrics\.?$/i,
+    /^these\s+lyrics\s+are\s+waiting\s+for\s+review\.?$/i,
+    /^this\s+is\s+an?\s+instrumental\.?$/i,
+    /^instrumental\s+track(?:\s+without\s+lyrics)?\.?$/i,
+    /^暂无歌词$/,
+    /^纯音乐[，,]?\s*请欣赏$/,
+    /^невозможно\s+нагуглить\s+слова\s+этого\s+трека\.?$/i,
+];
+
+const INSTRUMENTAL_PATTERNS: RegExp[] = [
+    /^instrumental\b/i,
+    /^\[?instrumental\]?$/i,
+    /^纯音乐[，,]?\s*请欣赏$/,
+    /^this\s+song\s+is\s+an\s+instrumental\.?$/i,
+];
+
+const CREDIT_LINE_PATTERNS: RegExp[] = [
+    /^(?:作词|作詞|作曲|编曲|編曲|制作人|製作人|混音|录音|錄音|母带|吉他|贝斯|鼓|弦乐|和声|出品|发行|监制|统筹)\s*[:：]/,
+    /^(?:词|曲|词曲)\s*[:：]/,
+    /^(?:lyrics|lyricist|composed|composer|arranged|arranger|produced|producer|written|mixed|mastered)\s+by\s*[:：]/i,
+    /^ti\s*:\s*/i,
+    /^ar\s*:\s*/i,
+    /^al\s*:\s*/i,
+    /^by\s*:\s*/i,
+    /^op\s*\/\s*sp\s*[:：]/i,
+];
+
+const DUET_PREFIX_RE = /^v(\d+)\s*:\s*/i;
+const BG_INLINE_RE = /\[bg\s*:\s*([^\]]+)\]/gi;
+const TRAILING_PARENS_BG_RE = /^(.+?)\s*\(([^()]{2,80})\)\s*$/;
+
+export function buildLyricsModel(params: {
+    attribution?: string;
+    gapThresholdMs?: number;
+    insertGaps?: boolean;
+    isInstrumental?: boolean;
+    language?: string;
+    lines: Line[];
+    plainText?: string;
+    provider: string;
+    stripLeadingCredits?: boolean;
+    syncLevelHint?: SyncLevel;
+}): Lyrics {
+    if (params.isInstrumental) {
+        return {
+            attribution: params.attribution,
+            fetchedAt: Date.now(),
+            isInstrumental: true,
+            language: params.language,
+            lines: [],
+            plainText: '',
+            provider: params.provider,
+            syncLevel: 'plain',
+        };
+    }
+
+    const { lines, syncLevel } = normalizeLines(params.lines, {
+        gapThresholdMs: params.gapThresholdMs,
+        insertGaps: params.insertGaps,
+        stripLeadingCredits: params.stripLeadingCredits,
+        syncLevelHint: params.syncLevelHint,
+    });
+
+    const plainText =
+        params.plainText?.trim() ||
+        lines
+            .filter((l) => !l.isGap && l.text.trim())
+            .map((l) => l.text.trim())
+            .join('\n');
+
+    return {
+        attribution: params.attribution,
+        fetchedAt: Date.now(),
+        isInstrumental: false,
+        language: params.language,
+        lines,
+        plainText,
+        provider: params.provider,
+        syncLevel,
+    };
+}
+
+export function extractVoiceAndBgFromText(rawText: string): {
+    agent?: string;
+    bgText?: string;
+    text: string;
+} {
+    let text = rawText.replace(/\r/g, '').trim();
+    let agent: string | undefined;
+
+    const duetMatch = text.match(DUET_PREFIX_RE);
+    if (duetMatch) {
+        agent = `v${duetMatch[1]}`;
+        text = text.slice(duetMatch[0].length).trim();
+    }
+
+    const bgParts: string[] = [];
+    text = text
+        .replace(BG_INLINE_RE, (_m, inner: string) => {
+            const cleaned = inner.trim();
+            if (cleaned) bgParts.push(cleaned);
+            return '';
+        })
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+
+    if (!bgParts.length) {
+        const trailingMatch = text.match(TRAILING_PARENS_BG_RE);
+        if (trailingMatch) {
+            const main = trailingMatch[1].trim();
+            const paren = trailingMatch[2].trim();
+            // Treat trailing parentheticals as backing vocal hints unless clearly repeat notation
+            if (main.length >= 3 && !/^(?:x?\d+|repeat|chorus|verse)$/i.test(paren)) {
+                text = main;
+                bgParts.push(paren);
+            }
+        }
+    }
+
+    return {
+        agent,
+        bgText: bgParts.length ? bgParts.join(' ') : undefined,
+        text,
+    };
+}
+
+export function hasUsableLyrics(
+    lines: Pick<Line, 'isGap' | 'text'>[],
+    plainText?: string,
+    isInstrumental?: boolean,
+): boolean {
+    if (isInstrumental) return true;
+    const contentLines = lines.filter((l) => !l.isGap && l.text.trim().length > 0);
+    if (contentLines.length === 0) {
+        const cleanPlain = (plainText || '').trim();
+        if (!cleanPlain) return false;
+        if (isPlaceholderText(cleanPlain)) return false;
+        return /[a-z0-9\p{L}\p{N}]/iu.test(cleanPlain);
+    }
+
+    const nonMetadata = contentLines.filter((l) => !isMetadataCreditLine(l.text));
+    if (nonMetadata.length === 0) return false;
+
+    const nonPlaceholder = nonMetadata.filter((l) => !isPlaceholderText(l.text));
+    if (nonPlaceholder.length === 0) return false;
+
+    const totalChars = nonPlaceholder.reduce((sum, l) => sum + l.text.trim().length, 0);
+    return totalChars >= 2;
+}
+
+export function internalLyricsToEntries(lyrics: Lyrics): LyricsEntry[] {
+    return lyrics.lines
+        .filter((l) => !l.isGap)
+        .map((l) => ({
+            agent: l.agent,
+            bgText: l.bgText,
+            bgWords: l.bgWords?.map(wordToWordUnit),
+            endTimeMs: l.endMs,
+            isBackground: l.background,
+            isGap: l.isGap,
+            romanization: l.romanization,
+            side: l.side,
+            text: l.text,
+            timeMs: l.startMs,
+            translation: l.translation,
+            words: l.words?.map(wordToWordUnit),
+        }));
+}
+
+export function isFlatTimestamps(lines: Pick<Line, 'isGap' | 'startMs' | 'text'>[]): boolean {
+    const nonEmpty = lines.filter((l) => !l.isGap && l.text.trim().length > 0);
+    if (nonEmpty.length < 3) return false;
+    const min = Math.min(...nonEmpty.map((l) => l.startMs));
+    const max = Math.max(...nonEmpty.map((l) => l.startMs));
+    return max - min <= FLAT_TOLERANCE_MS;
+}
+
+export function isMetadataCreditLine(text: string): boolean {
+    const clean = text.trim();
+    if (!clean) return true;
+    return CREDIT_LINE_PATTERNS.some((re) => re.test(clean));
+}
+
+export function isPlaceholderText(text: string): boolean {
+    const clean = text.replace(/\s+/g, ' ').trim();
+    if (!clean) return false;
+    return PLACEHOLDER_PATTERNS.some((re) => re.test(clean));
+}
+
+export function looksInstrumentalText(text: string): boolean {
+    const clean = text.replace(/\s+/g, ' ').trim();
+    if (!clean) return false;
+    return INSTRUMENTAL_PATTERNS.some((re) => re.test(clean));
+}
+
+export function lyricsEntriesToInternalLines(entries: LyricsEntry[]): Line[] {
+    return entries.map((e) => ({
+        agent: e.agent,
+        background: e.isBackground,
+        bgText: e.bgText,
+        bgWords: e.bgWords?.map(wordUnitToWord),
+        endMs: e.endTimeMs ?? 0,
+        isGap: e.isGap,
+        romanization: e.romanization,
+        side: e.side,
+        startMs: e.timeMs,
+        text: e.text,
+        translation: e.translation,
+        words: e.words?.map(wordUnitToWord),
+    }));
+}
+
+export function normalizeLines(
+    rawLines: Line[],
+    opts: {
+        gapThresholdMs?: number;
+        insertGaps?: boolean;
+        stripLeadingCredits?: boolean;
+        syncLevelHint?: SyncLevel;
+    } = {},
+): { lines: Line[]; syncLevel: SyncLevel } {
+    const gapThresholdMs = opts.gapThresholdMs ?? DEFAULT_GAP_THRESHOLD_MS;
+    const stripCredits = opts.stripLeadingCredits ?? true;
+
+    const prepared: Line[] = [];
+    for (const item of rawLines) {
+        if (!item) continue;
+        if (item.isGap) {
+            prepared.push({ ...item, text: '' });
+            continue;
+        }
+
+        const cleanText = (item.text || '').replace(/\s+/g, ' ').trim();
+        if (!cleanText && !item.bgText?.trim()) continue;
+
+        prepared.push({
+            ...item,
+            endMs: Number.isFinite(item.endMs) ? Math.max(0, Math.round(item.endMs)) : 0,
+            startMs: Number.isFinite(item.startMs) ? Math.max(0, Math.round(item.startMs)) : 0,
+            text: cleanText,
+        });
+    }
+
+    if (stripCredits) {
+        // Strip leading and trailing credit headers while keeping real body intact
+        let start = 0;
+        while (start < prepared.length && isMetadataCreditLine(prepared[start].text)) {
+            start++;
+        }
+        let end = prepared.length;
+        while (end > start && isMetadataCreditLine(prepared[end - 1].text)) {
+            end--;
+        }
+        prepared.splice(end);
+        prepared.splice(0, start);
+    }
+
+    if (!prepared.length) {
+        return { lines: [], syncLevel: opts.syncLevelHint ?? 'plain' };
+    }
+
+    const sorted = prepared.sort((a, b) => a.startMs - b.startMs);
+
+    // Deduplicate identical consecutive lines at identical timestamps (preserving distinct translations)
+    const deduped: Line[] = [];
+    for (const line of sorted) {
+        const prev = deduped[deduped.length - 1];
+        if (
+            prev &&
+            !prev.isGap &&
+            !line.isGap &&
+            prev.startMs === line.startMs &&
+            prev.text === line.text &&
+            !line.background
+        ) {
+            if (line.translation && !prev.translation) prev.translation = line.translation;
+            if (line.romanization && !prev.romanization) prev.romanization = line.romanization;
+            if (line.words?.length && !prev.words?.length) prev.words = line.words;
+            continue;
+        }
+        deduped.push(line);
+    }
+
+    let resolvedSync: SyncLevel = opts.syncLevelHint ?? 'plain';
+    const hasWordLevel = deduped.some((l) => (l.words?.length ?? 0) > 0);
+    const hasAnyNonZeroSync = hasWordLevel || deduped.some((l) => !l.isGap && l.startMs > 0);
+
+    if (opts.syncLevelHint === undefined && hasAnyNonZeroSync && !isFlatTimestamps(deduped)) {
+        resolvedSync = hasWordLevel ? 'word' : 'line';
+    } else if (resolvedSync !== 'plain' && (!hasAnyNonZeroSync || isFlatTimestamps(deduped))) {
+        resolvedSync = 'plain';
+    }
+
+    // Fill endMs monotonically and normalize word spans
+    for (let i = 0; i < deduped.length; i++) {
+        const line = deduped[i];
+        const next = deduped[i + 1];
+        if (i > 0 && line.startMs < deduped[i - 1].startMs) {
+            line.startMs = deduped[i - 1].startMs;
+        }
+        if (line.endMs <= line.startMs) {
+            const wordLastEnd = line.words?.length ? line.words[line.words.length - 1].endMs : 0;
+            if (wordLastEnd > line.startMs) {
+                line.endMs = wordLastEnd;
+            } else if (next && next.startMs > line.startMs) {
+                line.endMs = next.startMs;
+            } else {
+                line.endMs = line.startMs + 3000;
+            }
+        }
+        line.words = normalizeWords(line.words, line.startMs, line.endMs);
+        line.bgWords = normalizeWords(line.bgWords, line.startMs, line.endMs);
+    }
+
+    // Duet side assignment when multiple distinct agents appear
+    const agents = Array.from(new Set(deduped.map((l) => l.agent).filter(Boolean)));
+    if (agents.length > 1) {
+        const firstAgent = agents[0];
+        for (const line of deduped) {
+            if (!line.side && line.agent) {
+                line.side = line.agent === firstAgent ? 'start' : 'end';
+            }
+        }
+    }
+
+    if (resolvedSync === 'plain' || opts.insertGaps === false) {
+        return { lines: deduped.filter((l) => !l.isGap), syncLevel: resolvedSync };
+    }
+
+    // Insert gap markers for long instrumental breaks (>= gapThresholdMs)
+    const withGaps: Line[] = [];
+    for (let i = 0; i < deduped.length; i++) {
+        const cur = deduped[i];
+        if (cur.isGap) continue;
+        if (i === 0 && cur.startMs >= gapThresholdMs) {
+            withGaps.push({
+                endMs: cur.startMs,
+                isGap: true,
+                startMs: 0,
+                text: '',
+            });
+        }
+        withGaps.push(cur);
+        const next = deduped[i + 1];
+        if (next && !next.isGap) {
+            const gapStart = Math.max(cur.endMs, cur.startMs);
+            const gapLen = next.startMs - gapStart;
+            if (gapLen >= gapThresholdMs) {
+                withGaps.push({
+                    endMs: next.startMs,
+                    isGap: true,
+                    startMs: gapStart,
+                    text: '',
+                });
+            }
+        }
+    }
+
+    return { lines: withGaps, syncLevel: resolvedSync };
+}
+
+export function wordToWordUnit(w: Word): WordUnit {
+    return {
+        end: w.endMs / 1000,
+        isBg: w.isBg,
+        start: w.startMs / 1000,
+        text: w.text,
+    };
+}
+
+export function wordUnitToWord(w: WordUnit): Word {
+    return {
+        endMs: Math.round(w.end * 1000),
+        isBg: w.isBg,
+        startMs: Math.round(w.start * 1000),
+        text: w.text,
+    };
+}
+
+function normalizeWords(
+    words: undefined | Word[],
+    lineStartMs: number,
+    lineEndMs: number,
+): undefined | Word[] {
+    if (!words?.length) return undefined;
+    const cleaned = words
+        .filter((w) => w && typeof w.text === 'string' && w.text.length > 0)
+        .map((w) => ({
+            ...w,
+            endMs: Number.isFinite(w.endMs) ? Math.max(0, Math.round(w.endMs)) : 0,
+            startMs: Number.isFinite(w.startMs) ? Math.max(0, Math.round(w.startMs)) : lineStartMs,
+        }))
+        .sort((a, b) => a.startMs - b.startMs);
+
+    if (!cleaned.length) return undefined;
+
+    for (let i = 0; i < cleaned.length; i++) {
+        const cur = cleaned[i];
+        const next = cleaned[i + 1];
+        if (i > 0 && cur.startMs < cleaned[i - 1].startMs) {
+            cur.startMs = cleaned[i - 1].startMs;
+        }
+        if (cur.endMs <= cur.startMs) {
+            cur.endMs = next
+                ? Math.max(cur.startMs + 80, next.startMs)
+                : Math.max(cur.startMs + 250, lineEndMs);
+        }
+        if (cur.endMs < cur.startMs) cur.endMs = cur.startMs;
+    }
+
+    return cleaned;
+}

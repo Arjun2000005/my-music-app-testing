@@ -1,208 +1,256 @@
-/**
- * Lyrics Provider Registry
- *
- * Matches Echo-Music's LyricsProviderRegistry behavior:
- * - Maps provider names to provider instances
- * - Manages provider order (Echo-Music compatible default)
- * - Chooses providers based on outcomes (SYNCED/UNSYNCED/FAILED)
- * - Handles enable/disable via settings
- */
+import type { ProviderHealthTracker } from './health';
+import type { LyricsEngineSettings, LyricsProvider, NormalizedTrackQuery } from './types';
 
-import type { LyricsProvider, ProviderChoice } from './types';
-import { ProviderOutcome } from './types';
-import { store } from '../../../features/core/settings';
+import {
+    BetterLyricsProvider,
+    BetterLyricsQQProvider,
+    BiniLyricsProvider,
+    GeniusProvider,
+    KuGouProvider,
+    LocalFileProvider,
+    LrcLibProvider,
+    LyricsOvhProvider,
+    NetEaseProvider,
+    PaxsenixProvider,
+    QQMusicProvider,
+    SimpMusicProvider,
+    SpicyLyricsProvider,
+    UnisonProvider,
+    YouLyPlusProvider,
+    YouTubeProvider,
+    YouTubeSubtitleProvider,
+} from './providers';
 
-/**
- * Mapping from classic LyricSource to lyrics-v2 provider names
- */
-export const PROVIDER_NAME_MAP: Record<string, string> = {
-    'BetterLyrics': 'BetterLyrics',
-    'BetterLyricsQQ': 'BetterLyricsQQ',
-    'BiniLyrics': 'BiniLyrics',
-    'Genius': 'Genius',
-    'KuGou': 'KuGou',
-    'lrclib.net': 'Lrclib',
-    'LyricsOvh': 'LyricsOvh',
-    'NetEase': 'NetEase',
-    'Paxsenix': 'Paxsenix',
-    'QQMusic': 'QQMusic',
-    'SimpMusic': 'SimpMusic',
-    'SpicyLyrics': 'SpicyLyrics',
-    'Unison': 'Unison',
-    'YouLyPlus': 'YouLyPlus',
-    'YouTubeMusic': 'YouTubeMusic',
-    'YouTubeSubtitle': 'YouTubeSubtitle',
-};
-
-/**
- * Default provider order - Echo-Music compatible
- * Syllable/word-synced capable providers first, then line-synced, then plain
- */
 export const DEFAULT_PROVIDER_ORDER: string[] = [
-    // Echo-Music providers (syllable/word-synced capable)
-    'BetterLyrics',
-    'Unison',
+    'LocalFile',
+    'BiniLyrics',
     'YouLyPlus',
-    'Lrclib',
+    'BetterLyrics',
+    'BetterLyricsQQ',
+    'SpicyLyrics',
     'Paxsenix',
+    'lrclib.net',
     'KuGou',
-    // Current-only providers added
     'NetEase',
     'QQMusic',
-    'BiniLyrics',
-    'SpicyLyrics',
-    'SimpMusic',
-    'BetterLyricsQQ',
-    // Line-synced capable
-    'YouTubeMusic',
-    // Plain text only
+    'Unison',
     'LyricsOvh',
+    'YouTubeMusic',
     'YouTubeSubtitle',
     'Genius',
+    'SimpMusic',
 ];
 
-/**
- * Provider registry - maps provider names to instances
- */
-export class ProviderRegistry {
-    private allProviderNames: string[] = [];
-    private providerMap: Map<string, LyricsProvider> = new Map();
+// Fragile/blocked scrapers are kept off by default per Reference Architecture section 8
+export const DEFAULT_ENABLED_PROVIDERS: Set<string> = new Set([
+    'BetterLyrics',
+    'BetterLyricsQQ',
+    'BiniLyrics',
+    'KuGou',
+    'LocalFile',
+    'lrclib.net',
+    'LyricsOvh',
+    'NetEase',
+    'Paxsenix',
+    'QQMusic',
+    'SpicyLyrics',
+    'Unison',
+    'YouLyPlus',
+    'YouTubeMusic',
+    'YouTubeSubtitle',
+]);
 
-    constructor(private providers: LyricsProvider[]) {
-        this.initialize();
+const ALIAS_TO_ID: Record<string, string> = {
+    betterlyrics: 'BetterLyrics',
+    betterlyricsqq: 'BetterLyricsQQ',
+    binilyrics: 'BiniLyrics',
+    genius: 'Genius',
+    kugou: 'KuGou',
+    local: 'LocalFile',
+    localfile: 'LocalFile',
+    lrclib: 'lrclib.net',
+    'lrclib.net': 'lrclib.net',
+    lrclibnet: 'lrclib.net',
+    'lyrics.ovh': 'LyricsOvh',
+    lyricsovh: 'LyricsOvh',
+    lyricsplus: 'YouLyPlus',
+    netease: 'NetEase',
+    paxsenix: 'Paxsenix',
+    qqmusic: 'QQMusic',
+    simpmusic: 'SimpMusic',
+    spicylyrics: 'SpicyLyrics',
+    unison: 'Unison',
+    youlyplus: 'YouLyPlus',
+    youtube: 'YouTubeMusic',
+    youtubemusic: 'YouTubeMusic',
+    youtubesubtitle: 'YouTubeSubtitle',
+};
+
+export class ProviderRegistry {
+    private providers = new Map<string, LyricsProvider>();
+    private settings: LyricsEngineSettings = {};
+
+    constructor(settings: LyricsEngineSettings = {}) {
+        this.settings = { ...settings };
     }
 
-    /**
-     * Choose the best provider based on outcomes and order
-     * Matches Echo-Music's selectProvider semantics
-     */
-    chooseProvider(order: string[], outcomes: Map<string, ProviderOutcome>): ProviderChoice {
-        for (const name of order) {
-            const outcome = outcomes.get(name);
+    public getAllProviders(): LyricsProvider[] {
+        return Array.from(this.providers.values());
+    }
 
-            if (outcome === undefined || outcome === null) {
-                return { type: 'pending' };
+    public getEnabledOrder(): string[] {
+        const disabled = new Set((this.settings.disabledProviders ?? []).map(canonicalProviderId));
+
+        let order: string[];
+        if (this.settings.enabledProviders?.length) {
+            const explicit = this.settings.enabledProviders.map(canonicalProviderId);
+            // Keep LocalFile automatically eligible if registered unless explicitly disabled
+            if (
+                !explicit.includes('LocalFile') &&
+                this.providers.has('LocalFile') &&
+                !disabled.has('LocalFile')
+            ) {
+                order = ['LocalFile', ...explicit];
+            } else {
+                order = explicit;
             }
+        } else {
+            const baseOrder = this.settings.providerOrder?.length
+                ? this.settings.providerOrder.map(canonicalProviderId)
+                : [
+                      ...DEFAULT_PROVIDER_ORDER,
+                      ...Array.from(this.providers.keys()).filter(
+                          (id) => !DEFAULT_PROVIDER_ORDER.includes(id),
+                      ),
+                  ];
+            order = baseOrder.filter((id) => {
+                if (DEFAULT_PROVIDER_ORDER.includes(id)) {
+                    return (
+                        DEFAULT_ENABLED_PROVIDERS.has(id) ||
+                        !this.providers.get(id)?.capabilities.isFragileScraper
+                    );
+                }
+                return !this.providers.get(id)?.capabilities.isFragileScraper;
+            });
+        }
 
-            if (outcome === ProviderOutcome.FAILED) {
+        const deduped: string[] = [];
+        const seen = new Set<string>();
+        for (const id of order) {
+            if (seen.has(id) || disabled.has(id) || !this.providers.has(id)) continue;
+            seen.add(id);
+            deduped.push(id);
+        }
+        return deduped;
+    }
+
+    public getProvider(id: string): LyricsProvider | undefined {
+        return this.providers.get(id) ?? this.providers.get(canonicalProviderId(id));
+    }
+
+    public getSettings(): LyricsEngineSettings {
+        return { ...this.settings };
+    }
+
+    public planForQuery(
+        q: NormalizedTrackQuery,
+        opts: {
+            health?: ProviderHealthTracker;
+            now?: number;
+            preferredProvider?: null | string;
+        } = {},
+    ): LyricsProvider[] {
+        const now = opts.now ?? Date.now();
+        if (this.settings.localOnly) {
+            const local = this.providers.get('LocalFile');
+            if (!local || !q.filePath) return [];
+            return [local];
+        }
+
+        const enabledOrder = this.getEnabledOrder();
+        const planned: LyricsProvider[] = [];
+
+        for (const id of enabledOrder) {
+            const p = this.providers.get(id);
+            if (!p) continue;
+            const caps = p.capabilities;
+
+            if (caps.needsLocalFile && !q.filePath) continue;
+            if (caps.needsDuration && !q.durationMs) continue;
+            if (caps.needsIsrc && !q.isrc) continue;
+            if (caps.needsVideoId && !q.videoId) continue;
+            if (
+                caps.requiresApiKey &&
+                ((id === 'SpicyLyrics' && !this.settings.spicyLyricsApiKey?.trim()) ||
+                    (id === 'Paxsenix' && !this.settings.paxsenixApiKey?.trim()))
+            ) {
                 continue;
             }
+            if (opts.health && !opts.health.canAttempt(p.id, now)) continue;
 
-            if (outcome === ProviderOutcome.SYNCED || outcome === ProviderOutcome.UNSYNCED) {
-                return { name, type: 'selected' };
+            planned.push(p);
+        }
+
+        // Put LocalFile always first when present; honor preferredProvider right after LocalFile
+        const preferredId = opts.preferredProvider
+            ? canonicalProviderId(opts.preferredProvider)
+            : null;
+        planned.sort((a, b) => {
+            if (a.id === 'LocalFile') return -1;
+            if (b.id === 'LocalFile') return 1;
+            if (preferredId) {
+                if (a.id === preferredId) return -1;
+                if (b.id === preferredId) return 1;
             }
-        }
+            return enabledOrder.indexOf(a.id) - enabledOrder.indexOf(b.id);
+        });
 
-        return { type: 'none' };
+        return planned;
     }
 
-    /**
-     * Deserialize provider order from storage
-     */
-    deserializeProviderOrder(orderString: string): string[] {
-        if (!orderString.trim()) return this.getDefaultOrder();
-        return orderString
-            .split(',')
-            .map((s) => s.trim())
-            .filter((s) => this.allProviderNames.includes(s))
-            .filter((value, index, self) => self.indexOf(value) === index);
+    public register(provider: LyricsProvider): void {
+        this.providers.set(provider.id, provider);
     }
 
-    /**
-     * Get all provider names
-     */
-    getAllProviderNames(): string[] {
-        return [...this.allProviderNames];
+    public registerAll(list: LyricsProvider[]): void {
+        for (const p of list) this.register(p);
     }
 
-    /**
-     * Get the default provider order
-     */
-    getDefaultOrder(): string[] {
-        return [...this.allProviderNames];
+    public unregister(id: string): void {
+        this.providers.delete(canonicalProviderId(id));
     }
 
-    /**
-     * Get enabled providers in order based on user's saved settings
-     */
-    getOrderedProviders(savedOrder?: string): [string, LyricsProvider][] {
-        // Read from settings if not provided
-        let orderString = savedOrder;
-        if (!orderString) {
-            try {
-                const saved = store.get('lyrics', []);
-                orderString = Array.isArray(saved) ? saved.join(',') : '';
-            } catch {
-                orderString = '';
-            }
-        }
-
-        const orderedNames = this.orderedProviderNames(orderString ? (Array.isArray(savedOrder) ? savedOrder.join(',') : orderString) : '');
-
-        return orderedNames
-            .map((name) => [name, this.providerMap.get(name)] as [string, LyricsProvider | undefined])
-            .filter(([, provider]) => provider !== null && provider !== undefined && provider.isEnabled()) as [string, LyricsProvider][];
-    }
-
-    /**
-     * Get enabled providers in order using classic LyricSource names from settings
-     */
-    getOrderedProvidersFromSettings(): [string, LyricsProvider][] {
-        try {
-            const saved = store.get('lyrics', []) as string[];
-            if (Array.isArray(saved)) {
-                // Map classic names to lyrics-v2 provider names
-                const mapped = saved.map((s) => PROVIDER_NAME_MAP[s] || s).filter((s) => this.providerMap.has(s));
-                return mapped
-                    .map((name) => [name, this.providerMap.get(name)!] as [string, LyricsProvider])
-                    .filter(([, provider]) => provider !== null && provider !== undefined && provider.isEnabled()) as [string, LyricsProvider][];
-            }
-        } catch {
-            return this.getOrderedProviders();
-        }
-        return this.getOrderedProviders();
-    }
-
-    /**
-     * Get provider by name
-     */
-    getProviderByName(name: string): LyricsProvider | null {
-        return this.providerMap.get(name) || null;
-    }
-
-    /**
-     * Get ordered provider names based on saved preference
-     */
-    orderedProviderNames(savedOrder: string): string[] {
-        if (!savedOrder.trim()) return this.getDefaultOrder();
-
-        const saved = savedOrder
-            .split(',')
-            .map((s) => s.trim())
-            .filter((s) => this.allProviderNames.includes(s))
-            .filter((value, index, self) => self.indexOf(value) === index);
-
-        return [...saved, ...this.getDefaultOrder().filter((n) => !saved.includes(n))];
-    }
-
-    /**
-     * Serialize provider order for storage
-     */
-    serializeProviderOrder(providers: string[]): string {
-        return providers.filter((n) => this.allProviderNames.includes(n)).join(',');
-    }
-
-    private initialize() {
-        for (const provider of this.providers) {
-            this.providerMap.set(provider.name, provider);
-        }
-        this.allProviderNames = Array.from(this.providerMap.keys());
+    public updateSettings(settings: LyricsEngineSettings): void {
+        this.settings = { ...this.settings, ...settings };
     }
 }
 
-/**
- * Create default empty registry for use before providers are initialized
- */
-export function createEmptyRegistry(): ProviderRegistry {
-    return new ProviderRegistry([]);
+export function canonicalProviderId(name: string): string {
+    const trimmed = name.trim();
+    const clean = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return ALIAS_TO_ID[clean] ?? ALIAS_TO_ID[trimmed.toLowerCase()] ?? trimmed;
+}
+
+export function createDefaultRegistry(settings: LyricsEngineSettings = {}): ProviderRegistry {
+    const registry = new ProviderRegistry(settings);
+    registry.registerAll([
+        LocalFileProvider,
+        BiniLyricsProvider,
+        YouLyPlusProvider,
+        BetterLyricsProvider,
+        BetterLyricsQQProvider,
+        SpicyLyricsProvider,
+        LrcLibProvider,
+        KuGouProvider,
+        NetEaseProvider,
+        QQMusicProvider,
+        UnisonProvider,
+        LyricsOvhProvider,
+        YouTubeProvider,
+        YouTubeSubtitleProvider,
+        GeniusProvider,
+        SimpMusicProvider,
+        PaxsenixProvider,
+    ]);
+    return registry;
 }

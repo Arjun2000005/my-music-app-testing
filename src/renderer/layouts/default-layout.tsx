@@ -7,6 +7,7 @@ import { ContextMenuController } from '/@/renderer/features/context-menu/context
 import { MainContent } from '/@/renderer/layouts/default-layout/main-content';
 import { PlayerBar } from '/@/renderer/layouts/default-layout/player-bar';
 import { WindowBar } from '/@/renderer/layouts/window-bar';
+import { useFullScreenPlayerStore } from '/@/renderer/store';
 import { useSettingsStore, useWindowBarStyle } from '/@/renderer/store/settings.store';
 import { Platform, PlayerType } from '/@/shared/types/types';
 
@@ -24,19 +25,24 @@ interface DefaultLayoutProps {
 
 export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
     const windowBarStyle = useWindowBarStyle();
+    const isLyricsFullScreen = useFullScreenPlayerStore(
+        (state) => !shell && state.expanded && state.activeTab === 'lyrics',
+    );
+    const chromeHiddenClass = isLyricsFullScreen ? styles.chromeHidden : undefined;
 
     return (
         <>
             <div
                 className={clsx(styles.layout, {
+                    [styles.lyricsFullscreen]: isLyricsFullScreen,
                     [styles.macos]: windowBarStyle === Platform.MACOS,
                     [styles.windows]: windowBarStyle === Platform.WINDOWS,
                 })}
                 id="default-layout"
             >
-                <WindowBar />
+                <WindowBar className={chromeHiddenClass} />
                 <MainContent shell={shell} />
-                <PlayerBar />
+                <PlayerBar className={chromeHiddenClass} />
             </div>
             <ContextMenuController.Root />
         </>

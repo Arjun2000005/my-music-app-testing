@@ -33,7 +33,6 @@ import { Text } from '/@/shared/components/text/text';
 import { useDebouncedValue } from '/@/shared/hooks/use-debounced-value';
 import { useForm } from '/@/shared/hooks/use-form';
 import {
-    FullLyricsMetadata,
     InternetProviderLyricSearchResponse,
     LyricSource,
     LyricsOverride,
@@ -197,16 +196,8 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
 
     const handleExport = () => {
         if (selectedResult && previewData) {
-            const lyricsMetadata: FullLyricsMetadata = {
-                artist: selectedResult.artist,
-                lyrics: previewData,
-                name: selectedResult.name,
-                offsetMs: null,
-                remote: true,
-                source: selectedResult.source,
-            };
-            const synced = Array.isArray(previewData);
-            openLyricsExportModal({ lyrics: lyricsMetadata, offsetMs: delayMs, synced });
+            const synced = Array.isArray(previewData.lyrics);
+            openLyricsExportModal({ lyrics: previewData, offsetMs: delayMs, synced });
         }
     };
 
@@ -288,13 +279,13 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
                             {isPreviewLoading ? (
                                 <Spinner container />
                             ) : previewData ? (
-                                Array.isArray(previewData) ? (
-                                    lyricsHasWordCues(previewData) ? (
+                                Array.isArray(previewData.lyrics) ? (
+                                    lyricsHasWordCues(previewData.lyrics) ? (
                                         <SynchronizedKaraokeLyrics
                                             preview
                                             {...({
                                                 artist: selectedResult.artist,
-                                                lyrics: previewData,
+                                                lyrics: previewData.lyrics,
                                                 name: selectedResult.name,
                                                 remote: true,
                                                 source: selectedResult.source,
@@ -305,7 +296,7 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
                                             preview
                                             {...({
                                                 artist: selectedResult.artist,
-                                                lyrics: previewData,
+                                                lyrics: previewData.lyrics,
                                                 name: selectedResult.name,
                                                 remote: true,
                                                 source: selectedResult.source,
@@ -317,7 +308,10 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
                                         preview
                                         {...({
                                             artist: selectedResult.artist,
-                                            lyrics: previewData,
+                                            lyrics:
+                                                typeof previewData.lyrics === 'string'
+                                                    ? previewData.lyrics
+                                                    : '',
                                             name: selectedResult.name,
                                             remote: true,
                                             source: selectedResult.source,

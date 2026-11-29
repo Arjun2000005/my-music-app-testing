@@ -141,7 +141,7 @@ const MacOsControls = ({ controls, title }: WindowBarControlsProps) => {
     );
 };
 
-export const WindowBar = () => {
+export const WindowBar = ({ className }: { className?: string }) => {
     const { t } = useTranslation();
     const { windowBarStyle } = useWindowSettings();
     const windowBarTrackinfo = useWindowBarTrackinfo();
@@ -223,10 +223,16 @@ export const WindowBar = () => {
 
     if (windowBarStyle === Platform.WEB || windowBarStyle === Platform.LINUX) {
         return (
-            <div className={styles.windowBar}>
+            <div className={clsx(styles.windowBar, className)}>
                 <div className={styles.windowsContainer} style={{ padding: '0 1rem' }}>
                     <div className={styles.playerStatusContainer}>
-                        <img alt="" height={16} src={appIcon} style={{ flexShrink: 0 }} width={16} />
+                        <img
+                            alt=""
+                            height={16}
+                            src={appIcon}
+                            style={{ flexShrink: 0 }}
+                            width={16}
+                        />
                         <Text className={styles.playerStatusText} overflow="hidden" size="sm">
                             {title}
                         </Text>
@@ -241,7 +247,7 @@ export const WindowBar = () => {
     }
 
     return (
-        <div className={styles.windowBar}>
+        <div className={clsx(styles.windowBar, className)}>
             {windowBarStyle === Platform.WINDOWS && (
                 <WindowsControls
                     controls={{ handleClose, handleMaximize, handleMinimize }}

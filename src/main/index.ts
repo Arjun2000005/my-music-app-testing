@@ -683,6 +683,10 @@ async function createWindow(first = true): Promise<void> {
         ...windowBounds,
     });
 
+    let autoFullScreenFromRenderer = false;
+    let wasMaximizedBeforeAutoFs = false;
+    let kioskFallbackTimer: null | ReturnType<typeof setTimeout> = null;
+
     electronLocalShortcut.register(mainWindow, 'Ctrl+Shift+I', () => {
         mainWindow?.webContents.openDevTools();
     });
@@ -697,6 +701,70 @@ async function createWindow(first = true): Promise<void> {
 
     ipcMain.on('window-unmaximize', () => {
         mainWindow?.unmaximize();
+    });
+
+    ipcMain.on('window-set-fullscreen', (_event, fullScreen: boolean) => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+            return;
+        }
+        if (kioskFallbackTimer !== null) {
+            clearTimeout(kioskFallbackTimer);
+            kioskFallbackTimer = null;
+        }
+        const nextFullScreen = Boolean(fullScreen);
+        if (nextFullScreen) {
+            if (!mainWindow.isFullScreen() && !mainWindow.isKiosk()) {
+                autoFullScreenFromRenderer = true;
+                wasMaximizedBeforeAutoFs = mainWindow.isMaximized();
+                if (!mainWindow.isFullScreenable()) {
+                    mainWindow.setFullScreenable(true);
+                }
+                // On Linux XWayland/Wayland, unmaximize first so GNOME/Mutter honors fullscreen above panels
+                if (isLinux() && wasMaximizedBeforeAutoFs) {
+                    mainWindow.unmaximize();
+                }
+                mainWindow.setFullScreen(true);
+                if (isLinux()) {
+                    kioskFallbackTimer = setTimeout(() => {
+                        kioskFallbackTimer = null;
+                        if (
+                            autoFullScreenFromRenderer &&
+                            mainWindow &&
+                            !mainWindow.isDestroyed() &&
+                            !mainWindow.isFullScreen()
+                        ) {
+                            mainWindow.setKiosk(true);
+                        }
+                    }, 150);
+                }
+            }
+        } else {
+            autoFullScreenFromRenderer = false;
+            if (mainWindow.isKiosk()) {
+                mainWindow.setKiosk(false);
+            }
+            if (mainWindow.isFullScreen()) {
+                mainWindow.setFullScreen(false);
+            }
+            if (isLinux() && wasMaximizedBeforeAutoFs) {
+                wasMaximizedBeforeAutoFs = false;
+                setImmediate(() => {
+                    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMaximized()) {
+                        mainWindow.maximize();
+                    }
+                });
+            } else {
+                wasMaximizedBeforeAutoFs = false;
+            }
+        }
+    });
+
+    ipcMain.handle('window-is-fullscreen', () => {
+        return Boolean(
+            mainWindow &&
+            !mainWindow.isDestroyed() &&
+            (mainWindow.isFullScreen() || mainWindow.isKiosk()),
+        );
     });
 
     ipcMain.on('window-minimize', () => {
@@ -803,10 +871,23 @@ async function createWindow(first = true): Promise<void> {
         }
     });
 
+    mainWindow.on('leave-full-screen', () => {
+        autoFullScreenFromRenderer = false;
+        wasMaximizedBeforeAutoFs = false;
+    });
+
     mainWindow.on('closed', () => {
         log.info('Main window closed');
+        if (kioskFallbackTimer !== null) {
+            clearTimeout(kioskFallbackTimer);
+            kioskFallbackTimer = null;
+        }
         ipcMain.removeHandler('window-clear-cache');
+        ipcMain.removeHandler('window-is-fullscreen');
+        ipcMain.removeAllListeners('window-set-fullscreen');
         ipcMain.removeHandler('app-check-for-updates');
+        autoFullScreenFromRenderer = false;
+        wasMaximizedBeforeAutoFs = false;
         mainWindow = null;
     });
 
@@ -818,7 +899,13 @@ async function createWindow(first = true): Promise<void> {
                 clampWindowBoundsToDisplay(bounds, screen.getDisplayMatching(bounds).workArea),
             );
             store.set('maximized', mainWindow.isMaximized());
-            store.set('fullscreen', mainWindow.isFullScreen());
+            // Do not persist transient fullscreen entered automatically by the lyrics overlay
+            store.set(
+                'fullscreen',
+                autoFullScreenFromRenderer
+                    ? false
+                    : mainWindow.isFullScreen() || mainWindow.isKiosk(),
+            );
         }
 
         if (!exitFromTray && store.get('window_exit_to_tray')) {

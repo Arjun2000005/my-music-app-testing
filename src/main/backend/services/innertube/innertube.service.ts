@@ -14,6 +14,16 @@ import {
     type YouTubeClientConfig,
 } from './clients';
 
+export class InnerTubeHttpError extends Error {
+    public readonly status: number;
+
+    constructor(message: string, status: number) {
+        super(message);
+        this.name = 'InnerTubeHttpError';
+        this.status = status;
+    }
+}
+
 export class InnerTubeService {
     private locale = { gl: 'US', hl: 'en' };
     private visitorData: null | string = null;
@@ -27,13 +37,14 @@ export class InnerTubeService {
         params?: string,
         continuation?: string,
         client: YouTubeClientConfig = CLIENTS.WEB_REMIX,
+        signal?: AbortSignal,
     ): Promise<any> {
         const body: Record<string, any> = {};
         if (browseId) body.browseId = browseId;
         if (params) body.params = params;
         if (continuation) body.continuation = continuation;
 
-        return this.request('browse', client, body);
+        return this.request('browse', client, body, {}, signal);
     }
 
     /**
@@ -44,8 +55,9 @@ export class InnerTubeService {
     async getPlainLyrics(
         browseId: string,
         params?: string,
+        signal?: AbortSignal,
     ): Promise<null | { footer?: string; text: string }> {
-        const response = await this.browse(browseId, params, undefined, CLIENTS.WEB_REMIX);
+        const response = await this.browse(browseId, params, undefined, CLIENTS.WEB_REMIX, signal);
         if (isYouTubeMusicSignedOut(response)) {
             throw new Error('YouTube Music signed out - plain lyrics unavailable');
         }
@@ -63,53 +75,66 @@ export class InnerTubeService {
      * Returns timed lyrics with cueRange.startTimeMilliseconds.
      * Mirrors limusic's lyrics_timed endpoint.
      */
-    async getTimedLyrics(browseId: string, params?: string): Promise<LyricsLine[]> {
-        const response = await this.browse(browseId, params, undefined, CLIENTS.IOS_MUSIC);
+    async getTimedLyrics(
+        browseId: string,
+        params?: string,
+        signal?: AbortSignal,
+    ): Promise<LyricsLine[]> {
+        const response = await this.browse(browseId, params, undefined, CLIENTS.IOS_MUSIC, signal);
         if (isYouTubeMusicSignedOut(response)) {
             throw new Error('YouTube Music signed out - timed lyrics unavailable');
         }
         return parseYouTubeMusicTimedLyrics(response);
     }
 
-    async getTranscript(videoId: string): Promise<any> {
+    async getTranscript(videoId: string, signal?: AbortSignal): Promise<any> {
         const params = Buffer.from(`\n\x0b${videoId}`).toString('base64');
         return this.request(
             'get_transcript',
             CLIENTS.WEB_REMIX,
             { params },
             { key: 'AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX3' },
+            signal,
         );
     }
 
-    async next(videoId?: string, playlistId?: string, continuation?: string): Promise<any> {
+    async next(
+        videoId?: string,
+        playlistId?: string,
+        continuation?: string,
+        signal?: AbortSignal,
+    ): Promise<any> {
         const body: Record<string, any> = {};
         if (videoId) body.videoId = videoId;
         if (playlistId) body.playlistId = playlistId;
         if (continuation) body.continuation = continuation;
 
-        return this.request('next', CLIENTS.WEB_REMIX, body);
+        return this.request('next', CLIENTS.WEB_REMIX, body, {}, signal);
     }
 
     async player(
         videoId: string,
         client: YouTubeClientConfig = CLIENTS.VISIONOS,
         playlistId?: string,
+        signal?: AbortSignal,
     ): Promise<any> {
         if (!this.visitorData) {
-            await this.refreshVisitorData();
+            await this.refreshVisitorData(signal);
         }
 
         const body: Record<string, any> = {
+            contentCheckOk: true,
+            racyCheckOk: true,
             videoId,
         };
         if (playlistId) body.playlistId = playlistId;
 
-        return this.request('player', client, body);
+        return this.request('player', client, body, {}, signal);
     }
 
-    async refreshVisitorData(): Promise<null | string> {
+    async refreshVisitorData(signal?: AbortSignal): Promise<null | string> {
         try {
-            const res = await fetch('https://music.youtube.com/sw.js_data');
+            const res = await fetch('https://music.youtube.com/sw.js_data', { signal });
             const text = await res.text();
             const regex = /Cg[a-zA-Z0-9_-]{18,}/;
             const match = text.match(regex);
@@ -128,6 +153,7 @@ export class InnerTubeService {
         client: YouTubeClientConfig,
         body: Record<string, any> = {},
         params: Record<string, boolean | number | string | undefined> = {},
+        signal?: AbortSignal,
     ): Promise<T> {
         const url = new URL(`${API_URL_YOUTUBE_MUSIC}/${endpoint}`);
         for (const [k, v] of Object.entries(params)) {
@@ -161,12 +187,14 @@ export class InnerTubeService {
             body: JSON.stringify(payload),
             headers,
             method: 'POST',
+            signal,
         });
 
         if (!response.ok) {
             const errorText = await response.text();
-            throw new Error(
+            throw new InnerTubeHttpError(
                 `InnerTube request to ${endpoint} failed (${response.status}): ${errorText.slice(0, 200)}`,
+                response.status,
             );
         }
 

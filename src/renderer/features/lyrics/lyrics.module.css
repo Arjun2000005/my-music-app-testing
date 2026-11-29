@@ -64,6 +64,10 @@
     }
 }
 
+.scroll-container-canvas {
+    mask-image: none;
+}
+
 .settings-icon {
     z-index: 100;
     opacity: 0;

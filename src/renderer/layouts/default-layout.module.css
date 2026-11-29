@@ -21,3 +21,13 @@
     grid-template-rows: 44px calc(100vh - 134px) 90px;
     grid-template-rows: 44px calc(100dvh - 134px) 90px;
 }
+
+.layout.lyrics-fullscreen {
+    grid-template-areas: 'main-content';
+    grid-template-rows: 100vh;
+    grid-template-rows: 100dvh;
+}
+
+.layout.lyrics-fullscreen .chrome-hidden {
+    display: none;
+}

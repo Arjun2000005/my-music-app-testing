@@ -1,2 +1,38 @@
-export { parseAnyLrc, parseStandardLrc, parseEnhancedLrc, linesToLrc, hasSyncedLyrics } from './lrc.parser';
-export { parseTtml as parseTTML, ttmlToLrc } from './ttml.parser';
+export { exportLyricsFromModel } from './export';
+export {
+    extractQrcLyricContent,
+    findCurrentLineIndex,
+    formatEnhancedTagMs,
+    formatTimeMs,
+    hasSyncedLyrics,
+    linesToLrc,
+    parseAnyLrc,
+    parseEnhancedLrc,
+    parseKaraokeLrcToLyrics,
+    parseLrcToLyrics,
+    parseStandardLrc,
+} from './lrc.parser';
+export {
+    buildLyricsModel,
+    hasUsableLyrics,
+    internalLyricsToEntries,
+    isFlatTimestamps,
+    isMetadataCreditLine,
+    isPlaceholderText,
+    looksInstrumentalText,
+    lyricsEntriesToInternalLines,
+    normalizeLines,
+} from './model-utils';
+export {
+    parseKpoeToLyrics,
+    parseRichSyncJsonToLyrics,
+    parseSpicyLyricsToLyrics,
+} from './richsync.parser';
+export {
+    decodeXmlEntities,
+    parseTtml,
+    parseTTML,
+    parseTtmlTimestampMs,
+    parseTtmlToLyrics,
+    ttmlToLrc,
+} from './ttml.parser';

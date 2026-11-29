@@ -12,29 +12,11 @@ import {
     Song,
     StructuredLyric,
 } from '/@/shared/types/domain-types';
-
-export interface EchoArtist {
-    id: string | null;
-    name: string;
-}
+import { ECHO_SERVER_ID, resolveSongVideoId } from '/@/shared/utils/youtube-video-id';
 
 export interface EchoAlbum {
-    id: string | null;
+    id: null | string;
     name: string;
-}
-
-export interface EchoSongItem {
-    album?: EchoAlbum | null;
-    artists: EchoArtist[];
-    duration?: null | number;
-    durationText?: null | string;
-    explicit: boolean;
-    id: string;
-    isVideoSong?: boolean;
-    shareLink?: string;
-    thumbnail: null | string;
-    title: string;
-    type?: 'song';
 }
 
 export interface EchoAlbumItem {
@@ -52,15 +34,9 @@ export interface EchoAlbumItem {
     year?: null | number;
 }
 
-export interface EchoPlaylistItem {
-    author?: EchoArtist | null;
-    id: string;
-    isEditable?: boolean;
-    shareLink?: string;
-    songCountText?: null | string;
-    thumbnail?: null | string;
-    title: string;
-    type?: 'playlist';
+export interface EchoArtist {
+    id: null | string;
+    name: string;
 }
 
 export interface EchoArtistItem {
@@ -73,7 +49,13 @@ export interface EchoArtistItem {
     type?: 'artist';
 }
 
-export type EchoYTItem = EchoSongItem | EchoAlbumItem | EchoPlaylistItem | EchoArtistItem;
+export interface EchoArtistPageData {
+    artist: EchoArtistItem;
+    description?: null | string;
+    monthlyListenerCount?: null | string;
+    sections: EchoArtistSection[];
+    subscriberCountText?: null | string;
+}
 
 export interface EchoArtistSection {
     items: EchoYTItem[];
@@ -92,29 +74,20 @@ export interface EchoArtistSection {
         | 'videos';
 }
 
-export interface EchoArtistPageData {
-    artist: EchoArtistItem;
-    description?: null | string;
-    monthlyListenerCount?: null | string;
-    sections: EchoArtistSection[];
-    subscriberCountText?: null | string;
-}
-
-export interface EchoLyricsWord {
-    endMs?: number;
-    timeMs: number;
-    word: string;
-}
-
 export interface EchoLyricsLine {
+    endMs?: number;
+    isGap?: boolean;
+    offsetMs?: number;
+    startMs?: number;
     text: string;
-    timeMs: number;
-    timestamp: string;
+    timeMs?: number;
+    timestamp?: string;
     words?: EchoLyricsWord[];
 }
 
 export interface EchoLyricsResult {
     attempts?: Record<string, string>;
+    offsetMs?: number;
     plainLyrics?: null | string;
     rawLrc?: null | string;
     source: string;
@@ -123,9 +96,45 @@ export interface EchoLyricsResult {
     wordSynced?: boolean;
 }
 
+export interface EchoLyricsWord {
+    endMs?: number;
+    startMs?: number;
+    text?: string;
+    timeMs?: number;
+    word?: string;
+}
+
+export interface EchoPlaylistItem {
+    author?: EchoArtist | null;
+    id: string;
+    isEditable?: boolean;
+    shareLink?: string;
+    songCountText?: null | string;
+    thumbnail?: null | string;
+    title: string;
+    type?: 'playlist';
+}
+
+export interface EchoSongItem {
+    album?: EchoAlbum | null;
+    artists: EchoArtist[];
+    duration?: null | number;
+    durationText?: null | string;
+    explicit: boolean;
+    id: string;
+    isVideoSong?: boolean;
+    shareLink?: string;
+    thumbnail: null | string;
+    title: string;
+    type?: 'song';
+    videoId?: null | string;
+}
+
+export type EchoYTItem = EchoAlbumItem | EchoArtistItem | EchoPlaylistItem | EchoSongItem;
+
 export const SERVER_ID_ECHO = 'echo-music';
 
-export const upgradeThumbnailUrl = (url: string | null | undefined): string => {
+export const upgradeThumbnailUrl = (url: null | string | undefined): string => {
     if (!url || typeof url !== 'string') return '';
     let upgraded = url.trim();
     if (!upgraded) return '';
@@ -274,6 +283,12 @@ export const mapEchoSongToFeishinSong = (song: EchoSongItem, index = 0): Song =>
         updatedAt: new Date().toISOString(),
         userFavorite: isSongFavorite(song.id),
         userRating: null,
+        videoId: resolveSongVideoId({
+            _serverId: ECHO_SERVER_ID,
+            id: song.id,
+            shareLink: song.shareLink,
+            videoId: song.videoId,
+        }),
         year: null,
     };
 };
@@ -432,35 +447,42 @@ export const mapEchoLyricsToStructuredLyrics = (
                 kind: 'main',
                 lang: 'en',
                 lyrics: result.syncedLyrics.map((line, index) => {
+                    const lineStartMs = line.startMs ?? line.timeMs ?? 0;
+                    const normalizedWords = (line.words ?? [])
+                        .map((w, wIdx, arr) => {
+                            const wStart = w.startMs ?? w.timeMs ?? lineStartMs;
+                            const nextStart = arr[wIdx + 1]?.startMs ?? arr[wIdx + 1]?.timeMs;
+                            const wEnd = w.endMs ?? nextStart ?? wStart + 300;
+                            const wText = w.word ?? w.text ?? '';
+                            return {
+                                endMs: wEnd,
+                                startMs: wStart,
+                                text: wText,
+                            };
+                        })
+                        .filter((w) => w.text.length > 0);
+
                     const cueLines =
-                        line.words && line.words.length > 0
+                        normalizedWords.length > 0
                             ? [
                                   {
-                                      endMs:
-                                          line.words[line.words.length - 1].endMs ??
-                                          line.words[line.words.length - 1].timeMs + 300,
+                                      endMs: normalizedWords[normalizedWords.length - 1].endMs,
                                       index,
-                                      startMs: line.timeMs,
+                                      startMs: lineStartMs,
                                       value: line.text,
-                                      words: line.words.map((w, wIdx) => ({
-                                          endMs:
-                                              w.endMs ??
-                                              (line.words![wIdx + 1]?.timeMs ?? w.timeMs + 300),
-                                          startMs: w.timeMs,
-                                          text: w.word,
-                                      })),
+                                      words: normalizedWords,
                                   },
                               ]
                             : undefined;
 
                     return {
                         cueLines,
-                        startMs: line.timeMs,
+                        startMs: lineStartMs,
                         text: line.text,
                     };
                 }),
                 name: songTitle,
-                offsetMs: 0,
+                offsetMs: result.offsetMs ?? 0,
                 remote: false,
                 source: result.source || 'Echo Lyrics',
                 synced: true,

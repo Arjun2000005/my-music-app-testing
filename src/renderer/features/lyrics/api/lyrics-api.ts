@@ -10,37 +10,32 @@ import {
 import { queryClient, QueryHookArgs } from '/@/renderer/lib/react-query';
 import { getServerById, useSettingsStore } from '/@/renderer/store';
 import { hasFeature } from '/@/shared/api/utils';
-
-/**
- * Format milliseconds to LRC timestamp (e.g., 123456 -> 02:03.45)
- */
-function formatTimeMs(timeMs: number): string {
-    const totalSec = Math.floor(timeMs / 1000);
-    const min = Math.floor(totalSec / 60);
-    const sec = totalSec % 60;
-    const ms = Math.floor((timeMs % 1000) / 10);
-    return `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(ms).padStart(2, '0')}]`;
-}
 import {
     FullLyricsMetadata,
     InternetProviderLyricSearchResponse,
     LyricGetQuery,
+    LyricsAlternateMetadata,
     LyricSearchQuery,
+    LyricSource,
     LyricsOverride,
     LyricsQuery,
+    LyricsResponse,
     QueueSong,
     Song,
     StructuredLyric,
+    SynchronizedLyricLine,
 } from '/@/shared/types/domain-types';
-import { LyricSource } from '/@/shared/types/domain-types';
-import { LyricsResponse } from '/@/shared/types/domain-types';
 import { ServerFeature } from '/@/shared/types/features-types';
+import { resolveSongVideoId } from '/@/shared/utils/youtube-video-id';
 
 const lyricsIpc = isElectron() ? window.api.lyrics : null;
 
+// Monotonic request token guard against rapid skipping races
+let latestAutoRequestToken = 0;
+
 export type LyricsQueryResult = {
     local: FullLyricsMetadata | null | StructuredLyric[];
-    overrideData: LyricsResponse | null;
+    overrideData: FullLyricsMetadata | null;
     overrideSelection: LyricsOverride | null;
     remoteAuto: FullLyricsMetadata | null;
     selected: FullLyricsMetadata | null | StructuredLyric;
@@ -50,8 +45,53 @@ export type LyricsQueryResult = {
     suppressRemoteAuto: boolean;
 };
 
-export const formatLyrics = parseLrcToSynchronizedLyrics;
-export const formatLyricsForDisplay = parseLrcToSynchronizedLyrics;
+export function alternateToMetadata(
+    alt: LyricsAlternateMetadata,
+    base: {
+        attempts?: Record<string, string>;
+        offsetMs?: null | number;
+        song: QueueSong | Song;
+        trackKey?: string;
+    },
+): FullLyricsMetadata {
+    const syncLevel = alt.lyrics.syncLevel;
+    const isSynced = syncLevel !== 'plain';
+    const isWord = syncLevel === 'word' || syncLevel === 'syllable';
+    const syncedLines = isSynced
+        ? normalizeUiSyncedLines(
+              alt.lyrics.lines.map((l) => ({
+                  ...l,
+                  isBackground: l.background,
+                  timeMs: l.startMs,
+              })),
+          )
+        : undefined;
+    const plain =
+        alt.lyrics.plainText ||
+        alt.lyrics.lines
+            .filter((l) => !l.isGap)
+            .map((l) => l.text)
+            .join('\n');
+
+    return {
+        artist: base.song.artistName || base.song.artists?.map((a) => a.name).join(', ') || '',
+        attempts: base.attempts ?? {},
+        id: base.song.id?.toString() || base.trackKey || 'v2',
+        isInstrumental: alt.lyrics.isInstrumental,
+        lyrics: syncedLines && syncedLines.length > 0 ? syncedLines : plain,
+        name: base.song.name || '',
+        offsetMs: base.offsetMs ?? null,
+        rawLrc: plain,
+        remote: alt.provider !== 'LocalFile',
+        score: alt.score,
+        source: alt.provider,
+        synced: Boolean(syncedLines && syncedLines.length > 0),
+        syncedLyrics: syncedLines,
+        syncLevel,
+        trackKey: base.trackKey,
+        wordSynced: isWord,
+    };
+}
 
 export function computeSelectedFromResult(
     result: Pick<
@@ -60,30 +100,39 @@ export function computeSelectedFromResult(
     >,
     preferLocalLyrics: boolean,
     selectedStructuredIndex: number,
-): {
-    selected: FullLyricsMetadata | null | StructuredLyric;
-    selectedSynced: boolean;
-} {
+): { selected: FullLyricsMetadata | null | StructuredLyric; selectedSynced: boolean } {
     const { local, overrideData, overrideSelection, remoteAuto, selectedOffsetMs } = result;
 
-    // Override takes precedence over local and remote lyrics in all scenarios if available
+    // 1. User manually searched and picked an explicit override / provider
     if (overrideSelection && overrideData) {
+        const syncedOverride =
+            Boolean(overrideData.synced) ||
+            Array.isArray(overrideData.lyrics) ||
+            Boolean(overrideData.syncedLyrics?.length);
         const overrideLyrics: FullLyricsMetadata = {
-            artist: overrideSelection.artist,
-            attempts: (overrideData as any)?.attempts ?? {},
-            lyrics: overrideData,
-            name: overrideSelection.name,
-            offsetMs: selectedOffsetMs,
-            remote: overrideSelection.remote ?? true,
-            source: overrideSelection.source,
+            ...overrideData,
+            artist: overrideData.artist || overrideSelection.artist,
+            name: overrideData.name || overrideSelection.name,
+            offsetMs: selectedOffsetMs ?? overrideData.offsetMs ?? null,
+            remote: overrideSelection.remote ?? overrideData.remote,
+            source: overrideData.source || overrideSelection.source,
         };
+
         return {
             selected: overrideLyrics,
-            selectedSynced: Array.isArray(overrideData),
+            selectedSynced: syncedOverride,
         };
     }
 
-    // If setting is set to prefer local lyrics, return the local lyrics if available
+    // 2. LocalFile top-priority remoteAuto always wins over server tags
+    if (remoteAuto?.source === 'LocalFile') {
+        return {
+            selected: remoteAuto,
+            selectedSynced: Boolean(remoteAuto.synced || remoteAuto.syncedLyrics?.length),
+        };
+    }
+
+    // 3. Server library embedded lyrics when preferLocalLyrics is enabled
     if (preferLocalLyrics && hasLocalLyrics(local)) {
         if (Array.isArray(local) && local.length > 0) {
             const item = local[Math.min(selectedStructuredIndex, local.length - 1)];
@@ -95,28 +144,34 @@ export function computeSelectedFromResult(
         }
     }
 
-    // If remote lyrics are automatically fetched and available, return the remote auto lyrics
+    // 4. Engine remoteAuto
     if (remoteAuto) {
         return {
             selected: remoteAuto,
-            selectedSynced: remoteAuto.synced || !!remoteAuto.syncedLyrics,
+            selectedSynced: Boolean(
+                remoteAuto.synced ||
+                Array.isArray(remoteAuto.lyrics) ||
+                remoteAuto.syncedLyrics?.length,
+            ),
         };
     }
 
-    // Otherwise, we just return the local lyrics if available, using structured lyrics if available
+    // 5. Fallback local server library lyrics
     if (Array.isArray(local) && local.length > 0) {
         const item = local[Math.min(selectedStructuredIndex, local.length - 1)];
-        // Derive synced state from timestamps if not explicitly set
-        const isSynced = item.synced || !!item.startMs || !!(item as any).cueLines;
+        const isSynced =
+            item.synced ||
+            (Array.isArray(item.lyrics) && item.lyrics.length > 0 && 'startMs' in item.lyrics[0]);
         return { selected: item, selectedSynced: isSynced };
     }
 
     if (local != null && !Array.isArray(local) && 'lyrics' in local && local.lyrics) {
-        // Handle FullLyricsMetadata with string lyrics
-        return { selected: local, selectedSynced: Array.isArray((local as any).syncedLyrics) };
+        return {
+            selected: local,
+            selectedSynced: Boolean(local.synced || Array.isArray(local.lyrics)),
+        };
     }
 
-    // If no lyrics are available, return null
     return { selected: null, selectedSynced: false };
 }
 
@@ -128,23 +183,25 @@ export async function fetchLocalLyrics(params: {
     const { serverId, signal, song } = params;
 
     const server = getServerById(serverId);
-    if (!server) throw new Error('Server not found');
-
     if (hasFeature(server, ServerFeature.LYRICS_MULTIPLE_STRUCTURED)) {
         const subsonicLyrics = await api.controller
             .getStructuredLyrics({
                 apiClientProps: { serverId, signal },
                 query: { songId: song.id },
             })
-            .catch(console.error);
-        if (subsonicLyrics?.length) return subsonicLyrics;
+            .catch(() => null);
+
+        if (subsonicLyrics?.length) {
+            return subsonicLyrics;
+        }
     } else if (hasFeature(server, ServerFeature.LYRICS_SINGLE_STRUCTURED)) {
         const jfLyrics = await api.controller
             .getLyrics({
                 apiClientProps: { serverId, signal },
                 query: { songId: song.id },
             })
-            .catch((err) => console.error(err));
+            .catch(() => null);
+
         if (jfLyrics) {
             return {
                 artist: song.artists?.[0]?.name,
@@ -170,36 +227,38 @@ export async function fetchLyricsFromSource(
     song: QueueSong | Song,
     source: LyricSource,
 ): Promise<FullLyricsMetadata | null> {
-    const artistName =
-        song.artistName ||
-        song.artists?.map((a) => a.name).join(', ') ||
-        (song as any).artist ||
-        '';
-    const albumName =
-        (typeof song.album === 'string' ? song.album : (song as any).album?.name) ||
-        (song as any).albumName ||
-        undefined;
-    const albumArtist = song.albumArtistName || undefined;
-    const songName = song.name || '';
-    const duration = song.duration
-        ? Math.round(song.duration > 10000 ? song.duration / 1000 : song.duration)
-        : undefined;
-    const filePath = (song as any).filePath || (song as any).file_path || (song as any).path;
-    const isrc = (song as any).isrc;
+    if (!lyricsIpc) return null;
+    const query = songToV2Query(song);
 
-    // Build the remote song ID with all metadata
+    if (lyricsIpc.getByProviderV2) {
+        const res = await lyricsIpc.getByProviderV2({
+            artist: query.artist,
+            durationSec: query.durationSec,
+            filePath: query.filePath,
+            id: query.id,
+            isrc: query.isrc,
+            providerName: source,
+            saveAsPreference: true,
+            title: query.title,
+            videoId: query.videoId,
+        });
+        if (res) {
+            return v2PayloadToMetadata(res, song);
+        }
+    }
+
     const remoteSongId = JSON.stringify({
-        album: albumName,
-        albumArtist,
-        artist: artistName,
-        duration,
-        filePath,
-        id: song.id?.toString(),
-        isrc,
-        title: songName,
+        album: query.album,
+        albumArtist: query.albumArtist,
+        artist: query.artist,
+        duration: query.durationSec ? Math.round(query.durationSec) : undefined,
+        id: query.id,
+        isrc: query.isrc,
+        title: query.title,
+        videoId: query.videoId,
     });
 
-    const result = await lyricsIpc?.getRemoteLyricsByRemoteId({
+    const result = await lyricsIpc.getRemoteLyricsByRemoteId({
         remoteSongId,
         remoteSource: source,
         song,
@@ -214,92 +273,54 @@ export async function fetchLyricsFromSource(
     return null;
 }
 
-export async function fetchRemoteLyricsAuto(song: QueueSong): Promise<FullLyricsMetadata | null> {
+export async function fetchRemoteLyricsAuto(
+    song: QueueSong,
+    opts?: { bypassCache?: boolean; signal?: AbortSignal },
+): Promise<FullLyricsMetadata | null> {
     const { fetch } = useSettingsStore.getState().lyrics;
-    if (!fetch) return null;
+    if (!fetch || !lyricsIpc) return null;
 
-    const lyricsIpcV2 = isElectron() ? window.api.lyrics : null;
-    if (!lyricsIpcV2) return null;
-
+    const token = ++latestAutoRequestToken;
     const query = {
-        album: typeof song.album === 'string' ? song.album : (song as any).album?.name,
-        artist: song.artistName || song.artists?.map((a) => a.name).join(', ') || '',
-        durationSec: song.duration
-            ? song.duration > 10000
-                ? song.duration / 1000
-                : song.duration
-            : undefined,
-        id: song.id?.toString(),
-        isrc: (song as any).isrc,
-        title: song.name,
-        videoId: (song as any).videoId,
+        ...songToV2Query(song),
+        bypassCache: opts?.bypassCache,
     };
 
-    const remoteLyricsResult: any = await lyricsIpcV2?.getLyricsV2(query);
+    const remoteLyricsResult = await lyricsIpc.getLyricsV2(query);
 
-    if (remoteLyricsResult && (remoteLyricsResult.lyrics || remoteLyricsResult.syncedLyrics)) {
-        // Handle syncedLyrics from v2 engine - convert timeMs to startMs format expected by UI
-        let syncedLyricsForUI: any = remoteLyricsResult.syncedLyrics;
-        let lyricsText: string;
-
-        if (syncedLyricsForUI && syncedLyricsForUI.length > 0) {
-            // Normalize syncedLyrics to use startMs instead of timeMs
-            syncedLyricsForUI = syncedLyricsForUI.map((l: any) => ({
-                ...l,
-                startMs: l.startMs ?? l.timeMs,
-                text: l.text ?? l.lyrics ?? '',
-                cueLines: l.cueLines,
-                words: l.words,
-            })).filter((l: any) => l.text?.trim());
-
-            lyricsText = syncedLyricsForUI.map((l: any) => `${l.timestamp || formatTimeMs(l.startMs)}${l.text}`).join('\n');
-        } else {
-            lyricsText = remoteLyricsResult.rawLrc || remoteLyricsResult.lyrics || '';
-        }
-
-        // For synced lyrics, return the array as 'lyrics' so UI can render properly
-            const returnLyrics: string | typeof syncedLyricsForUI =
-                (remoteLyricsResult.synced && syncedLyricsForUI) ? syncedLyricsForUI : lyricsText;
-
-            return {
-                artist: query.artist,
-                attempts: remoteLyricsResult.attempts ?? {},
-                id: song.id?.toString() || 'v2',
-                lyrics: returnLyrics,
-                name: song.name,
-                remote: true,
-                source: remoteLyricsResult.provider,
-                synced: remoteLyricsResult.synced,
-                syncedLyrics: syncedLyricsForUI,
-                wordSynced: remoteLyricsResult.wordSynced,
-            };
-        }
+    // Discard stale responses when user rapidly skipped tracks
+    if (opts?.signal?.aborted || token !== latestAutoRequestToken) {
         return null;
+    }
+
+    return v2PayloadToMetadata(remoteLyricsResult, song);
 }
 
-// Classic engine - search and fetch-by-id stay on the Classic path
-// until the new engine has an equivalent fetch-by-id capability.
-// Only the automatic lyrics fetch uses lyrics-v2.
 export async function fetchRemoteLyricsById(params: {
     remoteSongId: string;
     remoteSource: LyricSource;
     song?: QueueSong | Song;
 }): Promise<FullLyricsMetadata | null> {
-    // The new engine doesn't have a fetch-by-id equivalent yet,
-    // so always use the classic path for fetch-by-id
+    if (!lyricsIpc) return null;
+
     const artistName =
         params.song?.artistName ||
         params.song?.artists?.map((a) => a.name).join(', ') ||
-        (params.song as any)?.artist ||
+        (params.song as { artist?: string })?.artist ||
         '';
-    const albumName = params.song?.album || (params.song as any)?.albumName || undefined;
+    const albumName =
+        (typeof params.song?.album === 'string'
+            ? params.song.album
+            : (params.song as { albumName?: string })?.albumName) || undefined;
     const albumArtist = params.song?.albumArtistName || undefined;
     const songName = params.song?.name || '';
     const duration = params.song?.duration
         ? Math.round(
-              params.song.duration > 10000 ? params.song.duration / 1000 : params.song.duration,
+              params.song.duration > 10_000 ? params.song.duration / 1000 : params.song.duration,
           )
         : undefined;
+
+    const videoId = resolveSongVideoId(params.song as Song & { shareLink?: string });
 
     const idToSend =
         params.remoteSongId && !params.remoteSongId.startsWith('{')
@@ -310,14 +331,24 @@ export async function fetchRemoteLyricsById(params: {
                   duration,
                   id: params.remoteSongId,
                   title: songName,
+                  videoId,
               })
             : params.remoteSongId;
 
-    const result = await lyricsIpc?.getRemoteLyricsByRemoteId({
+    const result = await lyricsIpc.getRemoteLyricsByRemoteId({
         ...params,
         remoteSongId: idToSend,
     } as any);
+
     if (result) {
+        if ((result as any).syncedLyrics?.length || (result as any).synced) {
+            return v2PayloadToMetadata(result, {
+                artistName,
+                artists: params.song?.artists ?? [],
+                id: params.song?.id ?? params.remoteSongId,
+                name: result.name || songName,
+            });
+        }
         return {
             ...result,
             lyrics: formatLyrics(result.lyrics),
@@ -334,6 +365,10 @@ export function getDisplayOffset(
     local: FullLyricsMetadata | null | StructuredLyric[],
     defaultOffsetMs = 0,
 ): number {
+    if (storedOffsetMs != null) {
+        return storedOffsetMs;
+    }
+
     if (selected && 'offsetMs' in selected && selected.offsetMs != null) {
         return selected.offsetMs;
     }
@@ -345,7 +380,7 @@ export function getDisplayOffset(
         }
     }
 
-    return storedOffsetMs ?? defaultOffsetMs;
+    return defaultOffsetMs;
 }
 
 export function hasLocalLyrics(local: FullLyricsMetadata | null | StructuredLyric[]): boolean {
@@ -353,6 +388,166 @@ export function hasLocalLyrics(local: FullLyricsMetadata | null | StructuredLyri
         (Array.isArray(local) && local.length > 0) ||
         (local != null && !Array.isArray(local) && 'lyrics' in local && Boolean(local.lyrics))
     );
+}
+
+export function prefetchQueueLyrics(nextSongs: QueueSong[]): void {
+    if (!lyricsIpc?.prefetchLyricsV2 || !nextSongs.length) return;
+    if (!useSettingsStore.getState().lyrics.fetch) return;
+    const queries = nextSongs.slice(0, 2).map((s) => songToV2Query(s));
+    void lyricsIpc.prefetchLyricsV2(queries);
+}
+
+export function songToV2Query(song: QueueSong | Song) {
+    const rawSong = song as QueueSong & {
+        albumName?: string;
+        artist?: string;
+        file_path?: string;
+        filePath?: string;
+        isrc?: string;
+        path?: null | string;
+        videoId?: string;
+    };
+
+    const artist =
+        song.artistName || song.artists?.map((a) => a.name).join(', ') || rawSong.artist || '';
+    const album =
+        (typeof song.album === 'string'
+            ? song.album
+            : (rawSong.album as { name?: string })?.name) ||
+        rawSong.albumName ||
+        undefined;
+    const rawDur = song.duration;
+    const durationSec = rawDur ? (rawDur > 10_000 ? rawDur / 1000 : rawDur) : undefined;
+
+    return {
+        album,
+        albumArtist: song.albumArtistName || undefined,
+        artist,
+        artists: song.artists?.length ? song.artists.map((a) => a.name) : artist ? [artist] : [],
+        durationMs: rawDur
+            ? rawDur > 10_000
+                ? Math.round(rawDur)
+                : Math.round(rawDur * 1000)
+            : undefined,
+        durationSec,
+        filePath: rawSong.filePath || rawSong.file_path || rawSong.path || undefined,
+        id: song.id?.toString(),
+        isrc: rawSong.isrc || undefined,
+        title: song.name || '',
+        videoId: resolveSongVideoId(rawSong),
+    };
+}
+
+export function v2PayloadToMetadata(
+    payload: any,
+    song: Pick<QueueSong, 'artistName' | 'artists' | 'id' | 'name'>,
+): FullLyricsMetadata | null {
+    if (!payload) return null;
+
+    if (payload.isInstrumental || payload.kind === 'instrumental') {
+        return {
+            alternates: payload.alternates,
+            artist: song.artistName || song.artists?.map((a) => a.name).join(', ') || '',
+            attempts: payload.attempts ?? {},
+            id: song.id?.toString() || payload.trackKey || 'v2',
+            isInstrumental: true,
+            lyrics: '',
+            name: song.name || '',
+            offsetMs: typeof payload.offsetMs === 'number' ? payload.offsetMs : null,
+            remote: true,
+            score: payload.score ?? null,
+            source: payload.provider || 'none',
+            synced: false,
+            syncLevel: payload.syncLevel ?? 'plain',
+            trackKey: payload.trackKey,
+            wordSynced: false,
+        };
+    }
+
+    if (!payload.lyrics && !payload.syncedLyrics?.length && !payload.plainLyrics) {
+        return null;
+    }
+
+    const syncedLines =
+        payload.synced && Array.isArray(payload.syncedLyrics) && payload.syncedLyrics.length > 0
+            ? normalizeUiSyncedLines(payload.syncedLyrics)
+            : undefined;
+
+    const rawText =
+        payload.rawLrc ||
+        payload.lyrics ||
+        payload.plainLyrics ||
+        (syncedLines
+            ? syncedLines.map((l) => `${formatTimeMs(l.startMs)}${l.text}`).join('\n')
+            : '');
+
+    const returnLyrics: LyricsResponse =
+        payload.synced && syncedLines && syncedLines.length > 0 ? syncedLines : rawText;
+
+    return {
+        alternates: payload.alternates,
+        artist: song.artistName || song.artists?.map((a) => a.name).join(', ') || '',
+        attempts: payload.attempts ?? {},
+        id: song.id?.toString() || payload.trackKey || 'v2',
+        isInstrumental: false,
+        lyrics: returnLyrics,
+        name: song.name || '',
+        offsetMs: typeof payload.offsetMs === 'number' ? payload.offsetMs : null,
+        rawLrc: rawText,
+        remote: payload.provider !== 'LocalFile',
+        score: payload.score ?? null,
+        source: payload.provider || 'none',
+        synced: Boolean(payload.synced && syncedLines && syncedLines.length > 0),
+        syncedLyrics: syncedLines,
+        syncLevel:
+            payload.syncLevel ?? (payload.wordSynced ? 'word' : payload.synced ? 'line' : 'plain'),
+        trackKey: payload.trackKey,
+        wordSynced: Boolean(payload.wordSynced),
+    };
+}
+
+function formatTimeMs(timeMs: number): string {
+    const totalSec = Math.floor(timeMs / 1000);
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    const ms = Math.floor((timeMs % 1000) / 10);
+    return `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(ms).padStart(2, '0')}]`;
+}
+
+function normalizeUiSyncedLines(rawLines: any[]): SynchronizedLyricLine[] {
+    return rawLines
+        .filter(
+            (l) =>
+                !l.isGap && typeof (l.text ?? l.lyrics) === 'string' && (l.text ?? l.lyrics).trim(),
+        )
+        .map((l, idx) => {
+            const startMs = l.startMs ?? l.timeMs ?? 0;
+            const cueLines =
+                l.cueLines ??
+                (Array.isArray(l.words) && l.words.length > 0
+                    ? [
+                          {
+                              agentId: l.agent,
+                              endMs: l.endMs ?? l.words[l.words.length - 1]?.endMs ?? startMs + 300,
+                              index: idx,
+                              startMs,
+                              value: l.text ?? l.lyrics ?? '',
+                              words: l.words.map((w: any) => ({
+                                  endMs: w.endMs ?? (w.startMs ?? w.timeMs ?? startMs) + 300,
+                                  startMs: w.startMs ?? w.timeMs ?? startMs,
+                                  text: w.text ?? w.word ?? '',
+                              })),
+                          },
+                      ]
+                    : undefined);
+
+            return {
+                ...l,
+                cueLines,
+                startMs,
+                text: l.text ?? l.lyrics ?? '',
+            };
+        });
 }
 
 const emptyResult = (): LyricsQueryResult => ({
@@ -392,13 +587,13 @@ export const lyricsQueries = {
                 const prev = queryClient.getQueryData<LyricsQueryResult>(lyricsKey);
                 const overrideSelection = prev?.overrideSelection ?? null;
                 const suppressRemoteAuto = prev?.suppressRemoteAuto ?? false;
-                const selectedOffsetMs = prev?.selectedOffsetMs ?? null;
+                let selectedOffsetMs = prev?.selectedOffsetMs ?? null;
                 const preferLocalLyrics = useSettingsStore.getState().lyrics.preferLocalLyrics;
 
                 const remoteAutoPromise =
                     suppressRemoteAuto || !useSettingsStore.getState().lyrics.fetch
                         ? null
-                        : fetchRemoteLyricsAuto(song);
+                        : fetchRemoteLyricsAuto(song, { signal });
 
                 const overrideDataPromise = overrideSelection
                     ? fetchRemoteLyricsById({
@@ -424,8 +619,8 @@ export const lyricsQueries = {
                         if (remoteAutoPromise) {
                             void remoteAutoPromise.then((fetchedRemoteAuto) => {
                                 if (signal.aborted || !fetchedRemoteAuto) return;
-                                queryClient.setQueryData<LyricsQueryResult>(lyricsKey, (prev) =>
-                                    prev ? { ...prev, remoteAuto: fetchedRemoteAuto } : prev,
+                                queryClient.setQueryData<LyricsQueryResult>(lyricsKey, (p) =>
+                                    p ? { ...p, remoteAuto: fetchedRemoteAuto } : p,
                                 );
                             });
                         }
@@ -441,6 +636,10 @@ export const lyricsQueries = {
                         remoteAutoPromise,
                         overrideDataPromise,
                     ]);
+                }
+
+                if (selectedOffsetMs == null && remoteAuto?.offsetMs != null) {
+                    selectedOffsetMs = remoteAuto.offsetMs;
                 }
 
                 const selectedStructuredIndex =
@@ -493,7 +692,7 @@ export const lyricsQueries = {
                 return fetchRemoteLyricsById({
                     remoteSongId: q.remoteSongId,
                     remoteSource: q.remoteSource as LyricSource,
-                    song: q.song as QueueSong | Song | undefined,
+                    song: q.song,
                 });
             },
             queryKey: queryKeys.songs.lyricsByRemoteId(args.query),
@@ -502,3 +701,18 @@ export const lyricsQueries = {
         });
     },
 };
+
+function formatLyrics(lyrics: LyricsResponse | string): LyricsResponse {
+    if (Array.isArray(lyrics)) {
+        return lyrics;
+    }
+
+    if (typeof lyrics === 'string') {
+        const synced = parseLrcToSynchronizedLyrics(lyrics);
+        if (synced.length > 0) {
+            return synced;
+        }
+    }
+
+    return lyrics;
+}

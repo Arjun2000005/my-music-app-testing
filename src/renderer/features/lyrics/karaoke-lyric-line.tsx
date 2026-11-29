@@ -100,19 +100,20 @@ const renderWordSpans = (
     }
 
     const splitWords =
-        isOverlay || cueLine.words.some((word) => hasFuriganaHtml(word.text))
+        isOverlay || cueLine.words.some((word) => hasFuriganaHtml(word.text ?? ''))
             ? cueLine.words
             : splitWordCues(cueLine.words);
     let wordCounter = 0;
 
     return splitWords.map((word) => {
+        const wordText = word.text ?? '';
         const durationMs = word.endMs - word.startMs;
         const durationSec = durationMs / 1000;
         const timeSec = word.startMs / 1000;
-        const isRtl = testRtl(word.text);
+        const isRtl = testRtl(wordText);
         const isZeroDuration = durationMs <= 0;
-        const hasFurigana = !isOverlay && hasFuriganaHtml(word.text);
-        const sanitizedHtml = sanitize(word.text);
+        const hasFurigana = !isOverlay && hasFuriganaHtml(wordText);
+        const sanitizedHtml = sanitize(wordText);
         const currentWordIndex = wordCounter;
         wordCounter += 1;
 

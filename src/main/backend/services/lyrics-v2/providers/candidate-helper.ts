@@ -1,0 +1,91 @@
+import type {
+    Candidate,
+    Lyrics,
+    NormalizedTrackQuery,
+    ProviderResult,
+    ProviderTrust,
+} from '../types';
+
+import { InnerTubeHttpError } from '../../innertube/innertube.service';
+import { classifyProviderError, ProviderHttpError } from '../http';
+import { hasUsableLyrics } from '../parsers/model-utils';
+
+export function buildRawCandidate(params: {
+    lyrics: Lyrics;
+    matched?: {
+        artists?: string[];
+        durationMs?: number;
+        isrc?: string;
+        title?: string;
+    };
+    provider: string;
+    query: NormalizedTrackQuery;
+    topPriority?: boolean;
+    trust: ProviderTrust;
+}): Candidate {
+    return {
+        lyrics: params.lyrics,
+        matched: {
+            artists: params.matched?.artists?.length
+                ? params.matched.artists
+                : params.query.artists,
+            durationMs: params.matched?.durationMs,
+            isrc: params.matched?.isrc ?? params.query.isrc,
+            title: params.matched?.title || params.query.title,
+        },
+        provider: params.provider,
+        provisional: params.trust === 'provisional',
+        score: {
+            artistSim: 0,
+            content: 0,
+            match: 0,
+            reasons: [],
+            source: 0,
+            sync: 0,
+            titleSim: 0,
+            total: 0,
+        },
+        topPriority: params.topPriority,
+    };
+}
+
+export function foundOrNotFound(candidate: Candidate | null): ProviderResult {
+    if (!candidate) return { kind: 'not_found' };
+    if (
+        !hasUsableLyrics(
+            candidate.lyrics.lines,
+            candidate.lyrics.plainText,
+            candidate.lyrics.isInstrumental,
+        )
+    ) {
+        return { kind: 'not_found' };
+    }
+    return { candidate, kind: 'found' };
+}
+
+export async function safeProviderCall(fn: () => Promise<ProviderResult>): Promise<ProviderResult> {
+    try {
+        return await fn();
+    } catch (err) {
+        if (err instanceof ProviderHttpError && (err.status === 404 || err.status === 400)) {
+            return { kind: 'not_found' };
+        }
+        if (err instanceof InnerTubeHttpError) {
+            if (err.status === 404 || err.status === 400) {
+                return { kind: 'not_found' };
+            }
+            if (err.status === 429 || err.status >= 500) {
+                return {
+                    kind: 'error',
+                    reason: err.message,
+                    retryable: true,
+                };
+            }
+        }
+        const axiosStatus = (err as { response?: { status?: number } })?.response?.status;
+        if (axiosStatus === 404 || axiosStatus === 400) {
+            return { kind: 'not_found' };
+        }
+        return classifyProviderError(err);
+    }
+}

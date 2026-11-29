@@ -1,184 +1,150 @@
-/**
- * YouLyPlus Provider
- *
- * Echo-Music reference: /home/arjun/Documents/Projects/Reference For MyMusic/Echo-Music/youlyplus/src/main/kotlin/com/music/youlyplus/YouLyPlus.kt
- * Matches Echo-Music's YouLyPlus implementation
- *
- * Multi-mirror racing against KPoe API mirrors.
- * Remembers the last working server for fast path on repeated fetches.
- */
+import type { Lyrics, LyricsProvider, NormalizedTrackQuery, ProviderResult } from '../types';
 
-import type { TrackQuery } from '../types';
+import { fetchJson } from '../http';
+import { parseLrcToLyrics } from '../parsers/lrc.parser';
+import { hasUsableLyrics } from '../parsers/model-utils';
+import { type KpoeResponse, parseKpoeToLyrics } from '../parsers/richsync.parser';
+import { buildRawCandidate, foundOrNotFound, safeProviderCall } from './candidate-helper';
 
-interface YouLyPlusResponse {
-  metadata?: {
-    totalDuration?: string;
-  };
-  type?: string;
-  syncedLyrics?: string;
-  plainLyrics?: string;
-  lyrics?: Array<{
-    time?: number;
-    text?: string;
-    syllabus?: Array<{
-      time?: number;
-      duration?: number;
-      text?: string;
-      isBackground?: boolean;
-    }>;
-  }>;
+const HEALTHY_SERVERS = ['https://lyricsplus.binimum.org', 'https://lyricsplus.prjktla.my.id'];
+
+let lastWorkingServer: null | string = null;
+
+function parseDurationMs(totalDuration: number | string | undefined): number | undefined {
+    const num = Number(totalDuration);
+    if (!Number.isFinite(num) || num <= 0) return undefined;
+    // KPOE APIs occasionally return ms (> 1000) or seconds (< 1000)
+    return num > 1800 ? Math.round(num) : Math.round(num * 1000);
 }
 
-
-function formatTime(timeMs: number, isSyllable: boolean = false): string {
-  const minutes = Math.floor(timeMs / 60000);
-  const seconds = Math.floor((timeMs / 1000) % 60);
-  const millis = timeMs % 1000;
-  const prefix = isSyllable ? '<' : '[';
-  const suffix = isSyllable ? '>' : ']';
-  return `${prefix}${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}${suffix}`;
-}
-
-function convertToLrc(lyrics: YouLyPlusResponse['lyrics']): string | null {
-  if (!lyrics || lyrics.length === 0) return null;
-
-  return lyrics
-    .map((item) => {
-      const lineTime = item.time || 0;
-      const isBg = item.syllabus?.some((s) => s.isBackground === true) === true;
-      const lineTimestamp = formatTime(lineTime);
-      const bgMarker = isBg ? '{bg}' : '';
-
-      const syllabus = item.syllabus;
-      if (syllabus && syllabus.length > 0) {
-        let sb = `${lineTimestamp}${bgMarker}`;
-        let word = '';
-        let wordTime = 0;
-
-        const flushWord = () => {
-          const wordText = word.trim();
-          if (wordText) {
-            sb += formatTime(wordTime, true) + wordText + ' ';
-          }
-          word = '';
-        };
-
-        for (const syl of syllabus) {
-          const text = syl.text || '';
-          if (text.startsWith(' ')) flushWord();
-          if (!word) wordTime = syl.time || 0;
-          word += text;
-          if (text.endsWith(' ')) flushWord();
-        }
-        flushWord();
-        return sb.trim();
-      } else {
-        return `${lineTimestamp}${bgMarker}${item.text || ''}`;
-      }
-    })
-    .join('\n');
-}
-
-function fetchFromServer(
-  server: string,
-  title: string,
-  artist: string,
-  durationSec: number | undefined,
-  album: string | undefined,
-  videoId: string | undefined,
-  signal: AbortSignal | undefined
-): Promise<YouLyPlusResponse | null> {
-  return new Promise((resolve) => {
-    const controller = new AbortController();
-    if (signal) {
-      signal.addEventListener('abort', () => controller.abort());
-    }
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-
+async function queryMirror(
+    server: string,
+    q: NormalizedTrackQuery,
+    signal: AbortSignal,
+): Promise<null | {
+    durationMs?: number;
+    lyrics: Lyrics;
+    matchedArtist?: string;
+    matchedTitle?: string;
+}> {
     const url = new URL(`${server.replace(/\/+$/, '')}/v2/lyrics/get`);
-    url.searchParams.set('title', title);
-    url.searchParams.set('artist', artist);
-    if (durationSec) url.searchParams.set('duration', Math.round(durationSec).toString());
-    if (album) url.searchParams.set('album', album);
-    if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) url.searchParams.set('id', videoId);
-
-    fetch(url.toString(), {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        clearTimeout(timeoutId);
-        if (!res.ok) return resolve(null);
-        const data = await res.json();
-        return resolve(data);
-      })
-      .catch(() => {
-        clearTimeout(timeoutId);
-        resolve(null);
-      });
-  });
-}
-
-let lastWorkingServer: string | null = null;
-
-const BASE_SERVERS = [
-  'https://lyricsplus.prjktla.my.id',
-  'https://lyricsplus.atomix.one',
-  'https://lyricsplus.binimum.org',
-  'https://lyricsplus.prjktla.workers.dev',
-  'https://lyricsplus-seven.vercel.app',
-  'https://lyrics-plus-backend.vercel.app',
-  'http://127.0.0.1:8080',
-];
-
-function getServers(): string[] {
-  const lws = lastWorkingServer;
-  if (!lws) return BASE_SERVERS;
-  return [lws, ...BASE_SERVERS.filter((s) => s !== lws)];
-}
-
-export const YouLyPlusProvider = {
-  name: 'YouLyPlus',
-
-  isEnabled(): boolean {
-    return true;
-  },
-
-  async getLyrics(query: TrackQuery, signal?: AbortSignal): Promise<string | null> {
-    const { title, artist, durationSec, album, videoId } = query;
-    if (!title || !artist) return null;
-
-    try {
-      const servers = getServers();
-      const jobs = servers.map((server) => ({
-        server,
-        promise: fetchFromServer(server, title, artist, durationSec, album ?? undefined, videoId ?? undefined, signal),
-      }));
-
-      // Poll until one server returns a usable result
-      const remaining = [...jobs];
-      while (remaining.length > 0) {
-        // Wait for the first to complete
-        const winner = await Promise.race(remaining.map((j) => j.promise.then((r) => ({ ...j, result: r }))));
-        const idx = remaining.findIndex((j) => j.server === winner.server);
-        if (idx >= 0) remaining.splice(idx, 1);
-
-        const lrc =
-          winner.result?.syncedLyrics?.trim() ||
-          (winner.result?.lyrics && convertToLrc(winner.result.lyrics)) ||
-          winner.result?.plainLyrics?.trim();
-
-        if (lrc && lrc.trim()) {
-          lastWorkingServer = winner.server;
-          return lrc;
-        }
-      }
-
-      return null;
-    } catch (e) {
-      return null;
+    url.searchParams.set('title', q.searchTitle || q.title);
+    if (q.searchArtist || q.primaryArtist) {
+        url.searchParams.set('artist', q.searchArtist || q.primaryArtist);
     }
-  },
-};
+    if (q.searchAlbum || q.album) {
+        url.searchParams.set('album', q.searchAlbum || q.album!);
+    }
+    if (q.durationMs) {
+        url.searchParams.set('duration', String(Math.round(q.durationMs / 1000)));
+    }
+    if (q.isrc) {
+        url.searchParams.set('isrc', q.isrc);
+    }
 
-export default YouLyPlusProvider;
+    const { data } = await fetchJson<KpoeResponse>(url, { signal, timeoutMs: 4500 });
+    if (!data) return null;
+
+    const totalDurMs = parseDurationMs(data.metadata?.totalDuration);
+    if (q.durationMs && totalDurMs && Math.abs(q.durationMs - totalDurMs) > 10_000) {
+        return null;
+    }
+
+    let lyrics = parseKpoeToLyrics(data, 'YouLyPlus');
+    if (!lyrics) {
+        const fallbackRaw =
+            typeof data.lyrics === 'string'
+                ? data.lyrics
+                : data.syncedLyrics || data.plainLyrics || '';
+        if (fallbackRaw) {
+            lyrics = parseLrcToLyrics(fallbackRaw, {
+                attribution: data.metadata?.source,
+                language: data.metadata?.language,
+                provider: 'YouLyPlus',
+            });
+        }
+    }
+
+    if (!lyrics || !hasUsableLyrics(lyrics.lines, lyrics.plainText, lyrics.isInstrumental)) {
+        return null;
+    }
+
+    return {
+        durationMs: totalDurMs,
+        lyrics,
+        matchedArtist: data.metadata?.artist,
+        matchedTitle: data.metadata?.title,
+    };
+}
+
+export const YouLyPlusProvider: LyricsProvider = {
+    capabilities: {
+        maxSync: 'word',
+        needsDuration: false,
+        needsIsrc: false,
+    },
+    async fetch(q: NormalizedTrackQuery, signal: AbortSignal, ctx): Promise<ProviderResult> {
+        return safeProviderCall(async () => {
+            const mirrors = [...HEALTHY_SERVERS];
+            if (ctx?.customYouLyPlusUrl?.trim()) {
+                mirrors.unshift(ctx.customYouLyPlusUrl.trim());
+            }
+            if (lastWorkingServer && mirrors.includes(lastWorkingServer)) {
+                mirrors.sort((a, b) =>
+                    a === lastWorkingServer ? -1 : b === lastWorkingServer ? 1 : 0,
+                );
+            }
+
+            const raceCtrl = new AbortController();
+            const onAbort = () => raceCtrl.abort();
+            signal.addEventListener('abort', onAbort, { once: true });
+
+            try {
+                const tasks = mirrors.map(async (server) => {
+                    const hit = await queryMirror(server, q, raceCtrl.signal);
+                    if (!hit) throw new Error('miss');
+                    lastWorkingServer = server;
+                    return hit;
+                });
+
+                try {
+                    const winner = await Promise.any(tasks);
+                    raceCtrl.abort();
+                    return foundOrNotFound(
+                        buildRawCandidate({
+                            lyrics: winner.lyrics,
+                            matched: {
+                                artists: winner.matchedArtist ? [winner.matchedArtist] : q.artists,
+                                durationMs: winner.durationMs,
+                                title: winner.matchedTitle || q.title,
+                            },
+                            provider: this.id,
+                            query: q,
+                            trust: this.trust,
+                        }),
+                    );
+                } catch (aggErr) {
+                    if (signal.aborted) {
+                        return { kind: 'error', reason: 'Aborted', retryable: true };
+                    }
+                    const errors = aggErr instanceof AggregateError ? aggErr.errors : [aggErr];
+                    const allCleanMisses = errors.every(
+                        (e) => e instanceof Error && e.message === 'miss',
+                    );
+                    if (allCleanMisses) return { kind: 'not_found' };
+                    return {
+                        kind: 'error',
+                        reason: 'YouLyPlus mirrors failed',
+                        retryable: true,
+                    };
+                }
+            } finally {
+                signal.removeEventListener('abort', onAbort);
+            }
+        });
+    },
+    id: 'YouLyPlus',
+    name: 'YouLyPlus (KPOE)',
+
+    trust: 'verified',
+};

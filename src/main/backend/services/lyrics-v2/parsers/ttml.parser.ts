@@ -1,295 +1,473 @@
-/**
- * TTML Parser - Parses TTML (Timed Text Markup Language) to synced lyrics
- *
- * Adapted from src/main/backend/services/lyrics/ttml.parser.ts
- * Compatible with Echo-Music's TTMLParser patterns.
- */
+import type { Line, Lyrics, LyricsEntry, LyricsResult, SyncLevel, Word, WordUnit } from '../types';
 
-import type { LyricsEntry, WordTimestamp } from '../types';
+import { formatEnhancedTagMs, formatTimeMs } from './lrc.parser';
+import { buildLyricsModel, wordToWordUnit } from './model-utils';
 
-// interface IntermediateUnit { ... } - removed, unused
+interface AuxTextMap {
+    romanizations: Map<string, string>;
+    translations: Map<string, string>;
+}
 
 interface XmlNode {
-    attrs?: Record<string, string>;
-    children?: XmlNode[];
-    name?: string;
-    text?: string;
-    type: 'element' | 'text';
+    attrs: Record<string, string>;
+    children: Array<string | XmlNode>;
+    tag: string;
 }
 
-/**
- * Convert time string (e.g., "1:23.45" or "00:01:23.450") to milliseconds
- */
-export function clockToMs(value: null | string | undefined): null | number {
-    if (value === undefined || value === null) return null;
-    const v = String(value).trim();
-    if (!v) return null;
-    if (/^[\d.]+ms$/.test(v)) return Math.round(parseFloat(v));
-    if (/^[\d.]+s$/.test(v)) return Math.round(parseFloat(v) * 1000);
-    const parts = v.split(':');
-    let seconds = 0;
-    for (const part of parts) {
-        const n = parseFloat(part);
-        if (!Number.isFinite(n)) return null;
-        seconds = seconds * 60 + n;
+export function decodeXmlEntities(text: string): string {
+    return text
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+        .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+        .replace(/&amp;/g, '&');
+}
+
+// Legacy compatibility exports for existing unit tests and callers
+export function parseTtml(ttml: string): LyricsEntry[] {
+    const model = parseTtmlToLyrics(ttml, 'ttml');
+    if (!model) return [];
+    return model.lines
+        .filter((l) => !l.isGap)
+        .map((l) => {
+            const words: undefined | WordUnit[] = l.words?.map(wordToWordUnit);
+            return {
+                agent: l.agent,
+                bgText: l.bgText,
+                bgWords: l.bgWords?.map(wordToWordUnit),
+                endTimeMs: l.endMs,
+                isBackground: l.background,
+                romanization: l.romanization,
+                side: l.side,
+                text: l.text,
+                timeMs: l.startMs,
+                translation: l.translation,
+                words,
+            };
+        });
+}
+
+export function parseTTML(ttml: string): LyricsResult {
+    const lines = parseTtml(ttml);
+    const hasWords = lines.some((l) => (l.words?.length ?? 0) > 0);
+    const hasSync = lines.some((l) => l.timeMs > 0);
+    return {
+        isEnhanced: hasWords,
+        lines,
+        raw: ttml,
+        type: hasWords ? 'word' : hasSync ? 'line' : 'plain',
+    };
+}
+
+export function parseTtmlTimestampMs(ts: string | undefined): number {
+    if (!ts) return -1;
+    const raw = ts.trim();
+    if (!raw) return -1;
+
+    // Metric offsets: 123.45s | 1230ms | 1.5m
+    const msMatch = raw.match(/^(\d+(?:\.\d+)?)ms$/i);
+    if (msMatch) return Math.round(Number(msMatch[1]));
+
+    const sMatch = raw.match(/^(\d+(?:\.\d+)?)s$/i);
+    if (sMatch) return Math.round(Number(sMatch[1]) * 1000);
+
+    const mMatch = raw.match(/^(\d+(?:\.\d+)?)m$/i);
+    if (mMatch) return Math.round(Number(mMatch[1]) * 60_000);
+
+    // Clock formats: HH:MM:SS.fff | MM:SS.fff | SS.fff | MM:SS:FF
+    const parts = raw.split(':');
+    if (parts.length === 3) {
+        const h = Number(parts[0]);
+        const m = Number(parts[1]);
+        const s = Number(parts[2]);
+        if ([h, m, s].every(Number.isFinite)) {
+            return Math.round((h * 3600 + m * 60 + s) * 1000);
+        }
+    } else if (parts.length === 2) {
+        const m = Number(parts[0]);
+        const s = Number(parts[1]);
+        if (Number.isFinite(m) && Number.isFinite(s)) {
+            return Math.round((m * 60 + s) * 1000);
+        }
+    } else if (parts.length === 1) {
+        const s = Number(parts[0]);
+        if (Number.isFinite(s)) return Math.round(s * 1000);
     }
-    return Math.round(seconds * 1000);
+
+    return -1;
 }
 
-/**
- * Convert milliseconds to LRC timestamp format
- */
-export function formatTimeMs(timeMs: number): string {
-    const totalSec = Math.floor(timeMs / 1000);
-    const min = Math.floor(totalSec / 60);
-    const sec = totalSec % 60;
-    const ms = Math.floor((timeMs % 1000) / 10);
-    return `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(ms).padStart(2, '0')}]`;
-}
+export function parseTtmlToLyrics(
+    ttml: string,
+    provider: string,
+    opts: { attribution?: string } = {},
+): Lyrics | null {
+    if (!ttml || typeof ttml !== 'string' || !/<(tt|body|p)\b/i.test(ttml)) {
+        return null;
+    }
 
-/**
- * Parse TTML XML to LyricsEntry array
- */
-export function parseTtml(xml: string): null | { hasWordCues: boolean; lines: LyricsEntry[] } {
-    if (!xml || !/<tt[\s>]/i.test(xml)) return null;
-    const { root } = parseXml(xml);
-    const pElements = findAll(root, 'p');
-    if (pElements.length === 0) return { hasWordCues: false, lines: [] };
+    const root = parseXmlDocument(ttml);
+    if (!root) return null;
 
-    const result: LyricsEntry[] = [];
-    for (const pElement of pElements) {
-        if (pElement.type !== 'element') continue;
-        const begin = (pElement.attrs || {})['begin'];
-        const beginMs = clockToMs(begin);
-        if (!beginMs && begin !== undefined) continue;
-        const children = pElement.children || [];
-        const words: WordTimestamp[] = collectUnits(children, beginMs || 0);
-        const lineText =
-            words.length > 0
-                ? words
-                      .map((w) => w.text)
-                      .join(' ')
-                      .trim()
-                : textContent(pElement).replace(/\s+/g, ' ').trim();
-        if (!lineText) continue;
-        result.push({
-            text: lineText,
-            timeMs: beginMs !== null ? beginMs : Math.round((words[0]?.start || 0) * 1000),
-            words: words.length > 0 ? words : undefined,
+    const timingAttr = (root.attrs['itunes:timing'] || root.attrs['timing'] || '').toLowerCase();
+    const language = root.attrs['xml:lang'] || root.attrs.lang || undefined;
+    const auxMaps = extractHeadAuxMaps(root);
+
+    const paragraphs = findAllNodes(root, (n) => localTagName(n.tag) === 'p');
+    if (!paragraphs.length) return null;
+
+    const lines: Line[] = [];
+    for (const p of paragraphs) {
+        const beginMs = parseTtmlTimestampMs(p.attrs.begin);
+        const endMs = parseTtmlTimestampMs(p.attrs.end);
+        const key = p.attrs['itunes:key'] || p.attrs.key;
+        const agent = p.attrs['ttm:agent'] || p.attrs.agent;
+
+        const units = collectParagraphUnits(
+            p.children,
+            beginMs >= 0 ? beginMs : 0,
+            endMs >= 0 ? endMs : beginMs >= 0 ? beginMs : 0,
+            false,
+        );
+
+        let mainText = units.mainText;
+        let mainWords = units.mainWords;
+        const bgText = units.inlineBgText || undefined;
+        let bgWords = units.bgWords.length ? units.bgWords : undefined;
+
+        if (!mainText && !bgText) continue;
+
+        const effectiveStartMs =
+            beginMs >= 0 ? beginMs : (mainWords[0]?.startMs ?? bgWords?.[0]?.startMs ?? 0);
+        const effectiveEndMs =
+            endMs >= 0
+                ? endMs
+                : (mainWords[mainWords.length - 1]?.endMs ??
+                  bgWords?.[bgWords.length - 1]?.endMs ??
+                  0);
+
+        if (
+            mainWords.length &&
+            hasSquashedWordTimings(effectiveStartMs, effectiveEndMs, mainWords)
+        ) {
+            mainWords = [];
+            bgWords = undefined;
+        }
+
+        // Handle background-only paragraphs cleanly
+        let isBackgroundLine = false;
+        if (!mainText && bgText) {
+            mainText = bgText;
+            isBackgroundLine = true;
+            if (!mainWords.length && bgWords?.length) {
+                mainWords = bgWords;
+            }
+        }
+
+        const translation =
+            (key && auxMaps.translations.get(key)) || units.inlineTranslation || undefined;
+        const romanization =
+            (key && auxMaps.romanizations.get(key)) || units.inlineRomanization || undefined;
+
+        lines.push({
+            agent: agent || undefined,
+            background: isBackgroundLine || undefined,
+            bgText: isBackgroundLine ? undefined : bgText,
+            bgWords: isBackgroundLine ? undefined : bgWords,
+            endMs: effectiveEndMs,
+            romanization,
+            startMs: effectiveStartMs,
+            text: mainText,
+            translation,
+            words: mainWords.length ? mainWords : undefined,
         });
     }
-    result.sort((a, b) => a.timeMs - b.timeMs);
-    return { hasWordCues: result.some((l) => l.words && l.words.length > 0), lines: result };
+
+    if (!lines.length) return null;
+
+    const anyTimed = lines.some((l) => l.startMs > 0 || (l.words?.length ?? 0) > 0);
+    const anyWords = lines.some((l) => (l.words?.length ?? 0) > 0);
+    let syncHint: SyncLevel = 'plain';
+    if (anyWords) {
+        syncHint = timingAttr === 'syllable' ? 'syllable' : 'word';
+    } else if (anyTimed) {
+        syncHint = 'line';
+    }
+
+    return buildLyricsModel({
+        attribution: opts.attribution,
+        language,
+        lines,
+        provider,
+        stripLeadingCredits: false,
+        syncLevelHint: syncHint,
+    });
 }
 
-/**
- * Convert parsed TTML lines to LRC format
- */
-export function ttmlToLrc(
-    lines: { text: string; timeMs: number; words?: WordTimestamp[] }[],
-): string {
-    return lines
+export function ttmlToLrc(ttml: string): string {
+    const entries = parseTtml(ttml);
+    if (!entries.length) return '';
+    return entries
         .map((line) => {
-            const { text, timeMs, words } = line;
-            const min = Math.floor(timeMs / 60000);
-            const sec = Math.floor((timeMs % 60000) / 1000);
-            const cs = Math.floor((timeMs % 1000) / 10);
-            let lrc = `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(cs).padStart(2, '0')}]`;
-            if (words && words.length > 0) {
-                const wordsData = words
-                    .map((w) => `${w.text}:${w.start}:${w.end / 1000}`)
-                    .join('|');
-                lrc += `\n<${wordsData}>`;
+            const prefix = `${formatTimeMs(line.timeMs)}${line.isBackground ? '{bg}' : ''}`;
+            if (line.words?.length) {
+                const body = line.words
+                    .map((w) => `${formatEnhancedTagMs(Math.round(w.start * 1000))}${w.text}`)
+                    .join('');
+                return `${prefix}${body}`;
             }
-            lrc += text;
-            return lrc;
+            return `${prefix}${line.text}`;
         })
         .join('\n');
 }
 
-/**
- * Collect word timing units from XML children
- */
-function collectUnits(nodes: XmlNode[], parentTimeMs: number): WordTimestamp[] {
-    const result: WordTimestamp[] = [];
-    for (const child of nodes) {
-        if (child.type === 'text') {
-            // Handle whitespace between elements
-            if (/^\s+$/.test(child.text || '')) {
-                // Not needed since WordTimestamp doesn't have space property
+function collectParagraphUnits(
+    children: Array<string | XmlNode>,
+    parentStartMs: number,
+    parentEndMs: number,
+    parentIsBg: boolean,
+): {
+    bgWords: Word[];
+    inlineBgText: string;
+    inlineRomanization: string;
+    inlineTranslation: string;
+    mainText: string;
+    mainWords: Word[];
+} {
+    const mainWords: Word[] = [];
+    const bgWords: Word[] = [];
+    let mainText = '';
+    let inlineBgText = '';
+    let inlineTranslation = '';
+    let inlineRomanization = '';
+
+    for (const child of children) {
+        if (typeof child === 'string') {
+            const hasSpace = /\s/.test(child);
+            const trimmed = child.replace(/\s+/g, ' ');
+            if (!trimmed.trim()) {
+                if (hasSpace) {
+                    if (parentIsBg) {
+                        if (bgWords.length && !/\s$/.test(bgWords[bgWords.length - 1].text)) {
+                            bgWords[bgWords.length - 1].text += ' ';
+                        }
+                        if (inlineBgText && !/\s$/.test(inlineBgText)) inlineBgText += ' ';
+                    } else {
+                        if (mainWords.length && !/\s$/.test(mainWords[mainWords.length - 1].text)) {
+                            mainWords[mainWords.length - 1].text += ' ';
+                        }
+                        if (mainText && !/\s$/.test(mainText)) mainText += ' ';
+                    }
+                }
+                continue;
+            }
+            if (parentIsBg) {
+                inlineBgText += trimmed;
+            } else {
+                mainText += trimmed;
             }
             continue;
         }
-        if (child.type !== 'element') continue;
-        const begin = (child.attrs || {})['begin'];
-        const timeMs = begin !== undefined ? clockToMs(begin) : parentTimeMs;
-        if (timeMs !== null && !hasTimedDescendant(child)) {
-            const raw = textContent(child);
-            const core = raw.trim();
-            if (!core) continue;
-            const endAttr = (child.attrs || {})['end'];
-            const endMs = endAttr ? clockToMs(endAttr) : timeMs + 300;
-            result.push({
-                end: (endMs !== null ? endMs : timeMs + 300) / 1000,
-                start: (timeMs !== null ? timeMs : parentTimeMs) / 1000,
-                text: core,
-            });
+
+        const role = (child.attrs['ttm:role'] || child.attrs['role'] || '').toLowerCase();
+        if (role === 'x-translation') {
+            const t = getPlainNodeText(child).replace(/\s+/g, ' ').trim();
+            if (t) inlineTranslation += (inlineTranslation ? ' ' : '') + t;
             continue;
         }
-        collectUnits(child.children || [], parentTimeMs);
+        if (role === 'x-roman' || role === 'x-transliteration') {
+            const r = getPlainNodeText(child).replace(/\s+/g, ' ').trim();
+            if (r) inlineRomanization += (inlineRomanization ? ' ' : '') + r;
+            continue;
+        }
+
+        const isBgNode = parentIsBg || role === 'x-bg';
+        const spanBegin = parseTtmlTimestampMs(child.attrs.begin);
+        const spanEnd = parseTtmlTimestampMs(child.attrs.end);
+        const beginMs = spanBegin >= 0 ? spanBegin : parentStartMs;
+        const endMs = spanEnd >= 0 ? spanEnd : parentEndMs;
+
+        // Leaf timed word/syllable span vs nested container span
+        const hasChildElements = child.children.some((c) => typeof c !== 'string');
+        if (hasChildElements) {
+            const nested = collectParagraphUnits(child.children, beginMs, endMs, isBgNode);
+            mainWords.push(...nested.mainWords);
+            bgWords.push(...nested.bgWords);
+            if (nested.mainText) mainText += nested.mainText;
+            if (nested.inlineBgText)
+                inlineBgText +=
+                    (inlineBgText && !/\s$/.test(inlineBgText) ? ' ' : '') + nested.inlineBgText;
+            if (nested.inlineTranslation)
+                inlineTranslation += (inlineTranslation ? ' ' : '') + nested.inlineTranslation;
+            if (nested.inlineRomanization)
+                inlineRomanization += (inlineRomanization ? ' ' : '') + nested.inlineRomanization;
+            continue;
+        }
+
+        const txt = getPlainNodeText(child);
+        if (!txt) continue;
+
+        if (isBgNode) {
+            inlineBgText += txt;
+            if (spanBegin >= 0 && beginMs >= 0) {
+                bgWords.push({
+                    endMs: Math.max(beginMs, endMs >= 0 ? endMs : beginMs + 250),
+                    isBg: true,
+                    startMs: beginMs,
+                    text: txt,
+                });
+            }
+        } else {
+            mainText += txt;
+            if (spanBegin >= 0 && beginMs >= 0) {
+                mainWords.push({
+                    endMs: Math.max(beginMs, endMs >= 0 ? endMs : beginMs + 250),
+                    startMs: beginMs,
+                    text: txt,
+                });
+            }
+        }
     }
-    return result;
+
+    return {
+        bgWords,
+        inlineBgText: inlineBgText.replace(/\s+/g, ' ').trim(),
+        inlineRomanization: inlineRomanization.trim(),
+        inlineTranslation: inlineTranslation.trim(),
+        mainText: mainText.replace(/\s+/g, ' ').trim(),
+        mainWords,
+    };
 }
 
-/**
- * Decode HTML entities in text
- */
-function decodeEntities(text: string): string {
-    if (!text || text.indexOf('&') === -1) return text;
-    return text
-        .replace(/&#x([0-9a-fA-F]+);/g, (match, body) => {
-            const code = parseInt(body, 16);
-            if (!Number.isFinite(code)) return match;
-            try {
-                return String.fromCodePoint(code);
-            } catch {
-                return match;
+function extractHeadAuxMaps(root: XmlNode): AuxTextMap {
+    const translations = new Map<string, string>();
+    const romanizations = new Map<string, string>();
+
+    const translationNodes = findAllNodes(root, (n) => localTagName(n.tag) === 'translation');
+    for (const trGroup of translationNodes) {
+        for (const textNode of findAllNodes(trGroup, (n) => localTagName(n.tag) === 'text')) {
+            const key = textNode.attrs['for'] || textNode.attrs['itunes:key'];
+            const txt = getPlainNodeText(textNode).replace(/\s+/g, ' ').trim();
+            if (key && txt && !translations.has(key)) {
+                translations.set(key, txt);
             }
-        })
-        .replace(/&#(\d+);/g, (match, body) => {
-            const code = parseInt(body, 10);
-            if (!Number.isFinite(code)) return match;
-            try {
-                return String.fromCodePoint(code);
-            } catch {
-                return match;
+        }
+    }
+
+    const translitNodes = findAllNodes(root, (n) => localTagName(n.tag) === 'transliteration');
+    for (const trGroup of translitNodes) {
+        for (const textNode of findAllNodes(trGroup, (n) => localTagName(n.tag) === 'text')) {
+            const key = textNode.attrs['for'] || textNode.attrs['itunes:key'];
+            const txt = getPlainNodeText(textNode).replace(/\s+/g, ' ').trim();
+            if (key && txt && !romanizations.has(key)) {
+                romanizations.set(key, txt);
             }
-        })
-        .replace(/&apos;/g, "'")
-        .replace(/"/g, '"')
-        .replace(/</g, '<')
-        .replace(/>/g, '>')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/&/g, '&');
+        }
+    }
+
+    return { romanizations, translations };
 }
 
-/**
- * Find all elements with given local name
- */
-function findAll(node: XmlNode, name: string): XmlNode[] {
-    const out: XmlNode[] = [];
-    function walk(n: XmlNode) {
-        if (n.type === 'element' && localName(n.name) === name) out.push(n);
-        for (const c of n.children || []) walk(c);
+function findAllNodes(
+    node: XmlNode,
+    predicate: (n: XmlNode) => boolean,
+    acc: XmlNode[] = [],
+): XmlNode[] {
+    if (predicate(node)) acc.push(node);
+    for (const child of node.children) {
+        if (typeof child !== 'string') findAllNodes(child, predicate, acc);
     }
-    walk(node);
+    return acc;
+}
+
+function getPlainNodeText(node: XmlNode): string {
+    let out = '';
+    for (const child of node.children) {
+        if (typeof child === 'string') {
+            out += child;
+        } else {
+            out += getPlainNodeText(child);
+        }
+    }
     return out;
 }
 
-function hasTimedDescendant(node: XmlNode): boolean {
-    for (const child of node.children || []) {
-        if (child.type !== 'element') continue;
-        if ((child.attrs || {})['begin'] !== undefined) return true;
-        if (hasTimedDescendant(child)) return true;
+function hasSquashedWordTimings(lineStartMs: number, lineEndMs: number, words: Word[]): boolean {
+    const dur = lineEndMs - lineStartMs;
+    if (dur < 2000 || words.length < 4) return false;
+    const tiny = words.filter(
+        (w) => w.endMs - w.startMs <= 15 && w.startMs - lineStartMs <= 150,
+    ).length;
+    return tiny / words.length >= 0.75;
+}
+
+function localTagName(tag: string): string {
+    const idx = tag.indexOf(':');
+    return (idx >= 0 ? tag.slice(idx + 1) : tag).toLowerCase();
+}
+
+function parseAttributes(attrString: string): Record<string, string> {
+    const attrs: Record<string, string> = {};
+    const re = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m: null | RegExpExecArray;
+    while ((m = re.exec(attrString)) !== null) {
+        const key = m[1];
+        const val = decodeXmlEntities(m[2] ?? m[3] ?? '');
+        attrs[key] = val;
     }
-    return false;
+    return attrs;
 }
 
-function localName(name?: string): string {
-    if (!name) return '';
-    const idx = name.indexOf(':');
-    return idx === -1 ? name : name.slice(idx + 1);
-}
+function parseXmlDocument(xml: string): null | XmlNode {
+    const cleaned = xml
+        .replace(/<\?xml[\s\S]*?\?>/gi, '')
+        .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+        .replace(/<!--[\s\S]*?-->/g, '');
 
-/**
- * Parse XML string to XmlNode tree
- */
-function parseXml(src: string): { root: XmlNode; stack: XmlNode[] } {
-    const root: XmlNode = { attrs: {}, children: [], name: '#document', type: 'element' };
+    const root: XmlNode = { attrs: {}, children: [], tag: '__root__' };
     const stack: XmlNode[] = [root];
-    let i = 0;
-    const len = src.length;
 
-    const pushText = (text: string) => {
-        if (!text) return;
-        const parent = stack[stack.length - 1];
-        parent.children?.push({ text: decodeEntities(text), type: 'text' });
-    };
+    const tokenRe =
+        /<(\/?)([a-zA-Z_][\w:.-]*)((?:\s+[^>"']*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/g;
+    let m: null | RegExpExecArray;
 
-    while (i < len) {
-        const lt = src.indexOf('<', i);
-        if (lt === -1) {
-            pushText(src.slice(i));
-            break;
-        }
-        if (lt > i) pushText(src.slice(i, lt));
-
-        if (src.startsWith('<!--', lt)) {
-            const end = src.indexOf('-->', lt + 4);
-            i = end === -1 ? len : end + 3;
-            continue;
-        }
-        if (src.startsWith('<![CDATA[', lt)) {
-            const end = src.indexOf(']]>', lt + 9);
-            const text = src.slice(lt + 9, end === -1 ? len : end);
-            stack[stack.length - 1].children?.push({ text, type: 'text' });
-            i = end === -1 ? len : end + 3;
-            continue;
-        }
-        if (src.startsWith('<?', lt) || src.startsWith('<!', lt)) {
-            const end = src.indexOf('>', lt + 2);
-            i = end === -1 ? len : end + 1;
+    while ((m = tokenRe.exec(cleaned)) !== null) {
+        if (m[5] !== undefined) {
+            const text = decodeXmlEntities(m[5]);
+            stack[stack.length - 1].children.push(text);
             continue;
         }
 
-        let j = lt + 1;
-        let quote: null | string = null;
-        while (j < len) {
-            const ch = src[j];
-            if (quote) {
-                if (ch === quote) quote = null;
-            } else if (ch === '"' || ch === "'") {
-                quote = ch;
-            } else if (ch === '>') {
-                break;
-            }
-            j++;
-        }
-        const raw = src.slice(lt + 1, j);
-        i = j + 1;
+        const isClosing = m[1] === '/';
+        const tag = m[2];
+        const attrRaw = m[3] || '';
+        const isSelfClosing = m[4] === '/';
 
-        if (raw[0] === '/') {
-            const name = raw.slice(1).trim();
-            for (let k = stack.length - 1; k > 0; k--) {
-                if (stack[k].name === name) {
-                    stack.length = k;
+        if (isClosing) {
+            for (let i = stack.length - 1; i > 0; i--) {
+                if (stack[i].tag === tag) {
+                    stack.length = i;
                     break;
                 }
             }
             continue;
         }
 
-        const selfClosing = raw.endsWith('/');
-        const body = selfClosing ? raw.slice(0, -1) : raw;
-        const nameMatch = body.match(/^\s*([^\s/>]+)/);
-        if (!nameMatch) continue;
-
-        const attrs: Record<string, string> = {};
-        const re = /([^\s="/]+)\s*=\s*("([^"]*)"|'([^']*)')/g;
-        let m: null | RegExpExecArray;
-        while ((m = re.exec(body)) !== null) {
-            attrs[m[1]] = m[3] !== undefined ? m[3] : m[4];
+        const node: XmlNode = {
+            attrs: parseAttributes(attrRaw),
+            children: [],
+            tag,
+        };
+        stack[stack.length - 1].children.push(node);
+        if (!isSelfClosing) {
+            stack.push(node);
         }
-
-        const node: XmlNode = { attrs, children: [], name: nameMatch[1], type: 'element' };
-        stack[stack.length - 1].children!.push(node);
-        if (!selfClosing) stack.push(node);
     }
-    return { root, stack };
-}
 
-function textContent(node: XmlNode): string {
-    if (!node) return '';
-    if (node.type === 'text') return node.text || '';
-    return (node.children || []).map(textContent).join('');
+    const ttNode = root.children.find(
+        (c): c is XmlNode => typeof c !== 'string' && c.tag.toLowerCase().endsWith('tt'),
+    );
+    return ttNode ?? root;
 }

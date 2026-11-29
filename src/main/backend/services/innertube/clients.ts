@@ -19,6 +19,16 @@ export const REFERER_YOUTUBE_MUSIC = 'https://music.youtube.com/';
 export const API_URL_YOUTUBE_MUSIC = 'https://music.youtube.com/youtubei/v1';
 
 export const CLIENTS = {
+    ANDROID: {
+        androidSdkVersion: '34',
+        clientId: '3',
+        clientName: 'ANDROID',
+        clientVersion: '20.10.38',
+        osName: 'Android',
+        osVersion: '14',
+        userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
+    } as YouTubeClientConfig,
+
     ANDROID_VR_1_65_10: {
         androidSdkVersion: '32',
         clientId: '28',

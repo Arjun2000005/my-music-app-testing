@@ -11,7 +11,10 @@ export type SplitWordCue = SyncedWordCue & {
     isWrapAfter?: boolean;
 };
 
-const shouldSplit = (text: string): boolean => {
+const shouldSplit = (text?: string): boolean => {
+    if (typeof text !== 'string' || !text) {
+        return false;
+    }
     const core = text.replace(TRAILING_WS_RE, '');
     if (core.length <= SEGMENT_LENGTH_THRESHOLD) {
         return false;
@@ -65,22 +68,28 @@ const segment = (text: string): string[] => {
 };
 
 export const splitWordCue = (word: SyncedWordCue): SplitWordCue[] => {
-    if (!shouldSplit(word.text)) {
-        return [{ ...word, isWrapAfter: false }];
+    const text = typeof word?.text === 'string' ? word.text : '';
+    const safeWord: SyncedWordCue = {
+        endMs: word?.endMs ?? 0,
+        startMs: word?.startMs ?? 0,
+        text,
+    };
+    if (!shouldSplit(text)) {
+        return [{ ...safeWord, isWrapAfter: false }];
     }
 
-    const segments = segment(word.text);
+    const segments = segment(text);
     if (segments.length <= 1) {
-        return [{ ...word, isWrapAfter: false }];
+        return [{ ...safeWord, isWrapAfter: false }];
     }
 
-    const duration = word.endMs - word.startMs;
+    const duration = safeWord.endMs - safeWord.startMs;
     const perDuration = duration / segments.length;
 
     return segments.map((seg, index) => ({
-        endMs: word.startMs + (index + 1) * perDuration,
+        endMs: safeWord.startMs + (index + 1) * perDuration,
         isWrapAfter: index < segments.length - 1,
-        startMs: word.startMs + index * perDuration,
+        startMs: safeWord.startMs + index * perDuration,
         text: seg,
     }));
 };

@@ -97,12 +97,8 @@ export const EchoSearchView = () => {
                 favs = favs.filter((f) => f.id !== song.id);
             } else {
                 favs.push({
-                    album: song.album?.name || null,
-                    artists: song.artists?.map((a) => a.name).join(', ') || 'Unknown Artist',
-                    duration: song.duration || null,
-                    id: song.id,
-                    thumbnail: song.thumbnail,
-                    title: song.title,
+                    ...mapEchoSongToFeishinSong(song),
+                    userFavorite: true,
                 });
             }
             localStorage.setItem('echo_user_favorites', JSON.stringify(favs));

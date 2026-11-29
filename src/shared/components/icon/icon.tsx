@@ -6,6 +6,7 @@ import {
     forwardRef,
     ImgHTMLAttributes,
     memo,
+    type SVGProps,
     useMemo,
 } from 'react';
 import { IconBaseProps } from 'react-icons';
@@ -232,6 +233,50 @@ const LastfmLogoIcon = forwardRef<HTMLImageElement, LogoImgProps>(
     ),
 );
 
+type SvgGlyphProps = SVGProps<SVGSVGElement> & { size?: number | string };
+
+const LinerPreviousIcon = forwardRef<SVGSVGElement, SvgGlyphProps>(
+    ({ className, size = 22, ...props }, ref) => (
+        <svg
+            aria-hidden="true"
+            className={className}
+            fill="none"
+            height={size}
+            ref={ref}
+            viewBox="0 0 24 24"
+            width={size}
+            {...props}
+        >
+            <rect fill="currentColor" height="16" rx="1.375" width="2.75" x="2.25" y="4" />
+            <path
+                d="M7.88 9.86C6.15 10.8 6.15 13.2 7.88 14.14L18.02 19.64C19.7 20.55 21.75 19.36 21.75 17.48V6.52C21.75 4.64 19.7 3.45 18.02 4.36L7.88 9.86Z"
+                fill="currentColor"
+            />
+        </svg>
+    ),
+);
+
+const LinerNextIcon = forwardRef<SVGSVGElement, SvgGlyphProps>(
+    ({ className, size = 22, ...props }, ref) => (
+        <svg
+            aria-hidden="true"
+            className={className}
+            fill="none"
+            height={size}
+            ref={ref}
+            viewBox="0 0 24 24"
+            width={size}
+            {...props}
+        >
+            <path
+                d="M16.12 9.86C17.85 10.8 17.85 13.2 16.12 14.14L5.98 19.64C4.3 20.55 2.25 19.36 2.25 17.48V6.52C2.25 4.64 4.3 3.45 5.98 4.36L16.12 9.86Z"
+                fill="currentColor"
+            />
+            <rect fill="currentColor" height="16" rx="1.375" width="2.75" x="19" y="4" />
+        </svg>
+    ),
+);
+
 export const AppIcon = {
     add: LuPlus,
     album: LuDisc3,
@@ -314,6 +359,8 @@ export const AppIcon = {
     layoutPanelRight: LuPanelRight,
     layoutTable: LuTable,
     library: LuLibrary,
+    linerNext: LinerNextIcon,
+    linerPrevious: LinerPreviousIcon,
     list: LuList,
     listInfinite: LuInfinity,
     listPaginated: LuArrowRightToLine,

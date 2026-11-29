@@ -38,6 +38,7 @@ import {
     StructuredLyric,
 } from '/@/shared/types/domain-types';
 import { ServerFeature } from '/@/shared/types/features-types';
+import { resolveSongVideoId } from '/@/shared/utils/youtube-video-id';
 
 const ECHO_API_BASE =
     typeof window !== 'undefined' && !isElectron() && window.location?.origin
@@ -50,8 +51,7 @@ const STORAGE_PREFIX_PLAYLIST_SONGS = 'echo_playlist_songs_';
 
 function getStoredFavorites(): Song[] {
     try {
-        const raw = localStorage.getItem(STORAGE_KEY_FAVORITES);
-        return raw ? JSON.parse(raw) : [];
+        return hydrateStoredEchoSongs(localStorage.getItem(STORAGE_KEY_FAVORITES));
     } catch {
         return [];
     }
@@ -72,11 +72,76 @@ function getStoredPlaylists(): Playlist[] {
 
 function getStoredPlaylistSongs(playlistId: string): Song[] {
     try {
-        const raw = localStorage.getItem(`${STORAGE_PREFIX_PLAYLIST_SONGS}${playlistId}`);
-        return raw ? JSON.parse(raw) : [];
+        return hydrateStoredEchoSongs(
+            localStorage.getItem(`${STORAGE_PREFIX_PLAYLIST_SONGS}${playlistId}`),
+        );
     } catch {
         return [];
     }
+}
+
+function hydrateStoredEchoSong(item: unknown): null | Song {
+    if (!item || typeof item !== 'object') return null;
+    const raw = item as Record<string, unknown>;
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    if (!id) return null;
+
+    if (typeof raw.name === 'string' && Array.isArray(raw.artists)) {
+        const song = raw as unknown as Song & { shareLink?: string };
+        return {
+            ...song,
+            _serverId: song._serverId || SERVER_ID_ECHO,
+            videoId: resolveSongVideoId({
+                _serverId: song._serverId || SERVER_ID_ECHO,
+                id: song.id,
+                shareLink: song.shareLink,
+                videoId: song.videoId,
+            }),
+        };
+    }
+
+    const artistNames =
+        typeof raw.artists === 'string'
+            ? raw.artists
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+            : [];
+
+    const albumObj =
+        typeof raw.album === 'object' &&
+        raw.album !== null &&
+        'name' in raw.album &&
+        typeof (raw.album as { name?: unknown }).name === 'string'
+            ? {
+                  id:
+                      'id' in raw.album && typeof (raw.album as { id?: unknown }).id === 'string'
+                          ? (raw.album as { id: string }).id
+                          : null,
+                  name: (raw.album as { name: string }).name,
+              }
+            : typeof raw.album === 'string' && raw.album
+              ? { id: null, name: raw.album }
+              : null;
+
+    return mapEchoSongToFeishinSong({
+        album: albumObj,
+        artists: artistNames.map((name) => ({ id: null, name })),
+        duration: typeof raw.duration === 'number' ? raw.duration : null,
+        explicit: Boolean(raw.explicit),
+        id,
+        shareLink: typeof raw.shareLink === 'string' ? raw.shareLink : undefined,
+        thumbnail: typeof raw.thumbnail === 'string' ? raw.thumbnail : null,
+        title: typeof raw.title === 'string' ? raw.title : '',
+        videoId: typeof raw.videoId === 'string' ? raw.videoId : undefined,
+    });
+}
+
+function hydrateStoredEchoSongs(rawJson: null | string): Song[] {
+    if (!rawJson) return [];
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(hydrateStoredEchoSong).filter((song): song is Song => Boolean(song));
 }
 
 function saveStoredFavorites(songs: Song[]): void {
@@ -1032,7 +1097,12 @@ export const EchoController: InternalControllerEndpoint = {
                     ? song.albumArtists.map((a) => a.name).join(', ')
                     : '') ||
                 undefined;
-            const isYouTubeId = query.songId && /^[a-zA-Z0-9_-]{11}$/.test(query.songId);
+            const videoId = resolveSongVideoId({
+                _serverId: SERVER_ID_ECHO,
+                id: song?.id || query.songId,
+                shareLink: (song as (Song & { shareLink?: string }) | undefined)?.shareLink,
+                videoId: song?.videoId,
+            });
             const res = await axios.get(`${ECHO_API_BASE}/lyrics`, {
                 params: {
                     album: albumName,
@@ -1041,7 +1111,7 @@ export const EchoController: InternalControllerEndpoint = {
                     duration: durationSec,
                     sources: configuredSources?.length ? configuredSources.join(',') : undefined,
                     title: song?.name || '',
-                    videoId: isYouTubeId ? query.songId : undefined,
+                    videoId,
                 },
             });
             return res.data.rawLrc || res.data.plainLyrics || '';
@@ -1534,7 +1604,12 @@ export const EchoController: InternalControllerEndpoint = {
                     ? song.albumArtists.map((a) => a.name).join(', ')
                     : '') ||
                 undefined;
-            const isYouTubeId = query.songId && /^[a-zA-Z0-9_-]{11}$/.test(query.songId);
+            const videoId = resolveSongVideoId({
+                _serverId: SERVER_ID_ECHO,
+                id: song?.id || query.songId,
+                shareLink: (song as (Song & { shareLink?: string }) | undefined)?.shareLink,
+                videoId: song?.videoId,
+            });
             const res = await axios.get(`${ECHO_API_BASE}/lyrics`, {
                 params: {
                     album: albumName,
@@ -1543,7 +1618,7 @@ export const EchoController: InternalControllerEndpoint = {
                     duration: durationSec,
                     sources: configuredSources?.length ? configuredSources.join(',') : undefined,
                     title: song?.name || '',
-                    videoId: isYouTubeId ? query.songId : undefined,
+                    videoId,
                 },
             });
             return mapEchoLyricsToStructuredLyrics(

@@ -540,7 +540,7 @@ export class LyricsService {
             );
             if (!song?.FileHash) return null;
 
-            const lrcDecoded = await this.queryKuGouByHash(song.FileHash, duration);
+            const lrcDecoded = await this.queryKuGouByHash(song.FileHash);
             if (!lrcDecoded) return null;
             const parsed = parseAnyLrc(lrcDecoded);
 
@@ -1807,7 +1807,6 @@ export class LyricsService {
         videoId?: string,
         nextData?: any,
         enabledSources?: string[],
-        filePath?: string,
         isrc?: string,
         album?: string,
         albumArtist?: string,
@@ -2119,14 +2118,24 @@ export class LyricsService {
         album?: string,
         albumArtist?: string,
     ): Promise<LyricsResult> {
+        // 1. Check local lyrics first.
+        if (filePath) {
+            const localLyrics = await this.queryLocalFile(filePath);
+
+            if (localLyrics) {
+                return this.postProcessLyrics(localLyrics);
+            }
+        }
+
         let resolvedTitle = title.trim();
         let resolvedArtist = artist.trim();
         let nextData: any = null;
 
-        // Resolve missing metadata from YouTube Music if videoId is provided
+        // 2. Resolve missing metadata from YouTube Music if videoId is provided.
         if ((!resolvedTitle || !resolvedArtist) && videoId) {
             try {
                 nextData = await innertubeService.next(videoId);
+
                 const item =
                     nextData?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
                         ?.watchNextTabbedResultsRenderer?.tabs?.[0]?.tabRenderer?.content
@@ -2137,23 +2146,26 @@ export class LyricsService {
                     if (!resolvedTitle) {
                         resolvedTitle = item.title?.runs?.[0]?.text || '';
                     }
+
                     if (!resolvedArtist) {
                         resolvedArtist = item.longBylineText?.runs?.[0]?.text || '';
                     }
                 }
             } catch {
-                // Continue with whatever info we have
+                // Continue with whatever metadata is available.
             }
         }
 
+        // 3. Clean metadata.
         const cleaned = MetadataCleaner.clean(resolvedTitle, resolvedArtist);
         const searchTitle = cleaned.cleanTitle || resolvedTitle;
         const searchArtist = cleaned.primaryArtist || resolvedArtist;
+
         const cleanAlbumArtist = albumArtist
             ? MetadataCleaner.clean('', albumArtist).cleanArtist || albumArtist
             : undefined;
 
-        // Concurrently race providers matching Lokal dual-tier priority
+        // 4. Search internet providers.
         const res = await this.fetchFirstSyncedLyrics(
             searchTitle,
             searchArtist,
@@ -2161,18 +2173,17 @@ export class LyricsService {
             videoId,
             nextData,
             enabledSources,
-            filePath,
             isrc,
             album,
             cleanAlbumArtist || albumArtist,
         );
 
+        // 5. Retry with album artist if the first search fails.
         if (
             (!res || (!res.synced && !res.plainLyrics)) &&
             cleanAlbumArtist &&
             cleanAlbumArtist.toLowerCase() !== searchArtist.toLowerCase()
         ) {
-            // Fallback retry using album artist as primary artist if first search yielded nothing
             const fallbackRes = await this.fetchFirstSyncedLyrics(
                 searchTitle,
                 cleanAlbumArtist,
@@ -2180,11 +2191,11 @@ export class LyricsService {
                 videoId,
                 nextData,
                 enabledSources,
-                filePath,
                 isrc,
                 album,
                 searchArtist,
             );
+
             if (fallbackRes && (fallbackRes.synced || fallbackRes.plainLyrics)) {
                 return fallbackRes;
             }

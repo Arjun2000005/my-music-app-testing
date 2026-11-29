@@ -1,11 +1,6 @@
 import clsx from 'clsx';
 import { motion, Variants } from 'motion/react';
-import {
-    memo,
-    ReactNode,
-    useLayoutEffect,
-    useRef,
-} from 'react';
+import { memo, ReactNode, useLayoutEffect, useRef } from 'react';
 import { useLocation } from 'react-router';
 
 import styles from './full-screen-player.module.css';
@@ -44,7 +39,7 @@ const containerVariants: Variants = {
     open: (custom) => {
         const { background, dynamicBackground } = custom;
         return {
-            backgroundColor: dynamicBackground ? 'transparent' : (background || mainBackground),
+            backgroundColor: dynamicBackground ? 'transparent' : background || mainBackground,
             transition: {
                 delay: 0.1,
                 duration: 0.5,
@@ -61,54 +56,48 @@ interface PlayerContainerProps {
     opacity: number;
 }
 
-const PlayerContainer = memo(
-    ({ children, dynamicBackground, opacity }: PlayerContainerProps) => {
-        const currentSong = usePlayerSong();
-        const isRadioActive = useIsRadioActive();
-        const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
+const PlayerContainer = memo(({ children, dynamicBackground, opacity }: PlayerContainerProps) => {
+    const currentSong = usePlayerSong();
+    const isRadioActive = useIsRadioActive();
+    const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
 
-        const imageId = isRadioActive ? currentRadioStationArt?.imageId : currentSong?.imageId;
-        const currentImageUrl = isRadioActive
-            ? currentRadioStationArt?.imageUrl
-            : currentSong?.imageUrl;
+    const imageId = isRadioActive ? currentRadioStationArt?.imageId : currentSong?.imageId;
+    const currentImageUrl = isRadioActive
+        ? currentRadioStationArt?.imageUrl
+        : currentSong?.imageUrl;
 
-        const imageUrl = useItemImageUrl({
-            id: imageId || undefined,
-            imageUrl: currentImageUrl,
-            itemType: LibraryItem.SONG,
-            type: 'itemCard',
-        });
-        const { background } = useFastAverageColor({
-            algorithm: 'dominant',
-            src: imageUrl,
-            srcLoaded: true,
-        });
+    const imageUrl = useItemImageUrl({
+        id: imageId || undefined,
+        imageUrl: currentImageUrl,
+        itemType: LibraryItem.SONG,
+        type: 'itemCard',
+    });
+    const { background } = useFastAverageColor({
+        algorithm: 'dominant',
+        src: imageUrl,
+        srcLoaded: true,
+    });
 
-        return (
-            <motion.div
-                animate="open"
-                className={styles.container}
-                custom={{ background, dynamicBackground }}
-                exit="closed"
-                initial="closed"
-                transition={{ duration: 2 }}
-                variants={containerVariants}
-            >
-                <AppleMusicBackground
-                    dynamicBackground={dynamicBackground}
-                    opacity={opacity}
-                />
-                {children}
-            </motion.div>
-        );
-    },
-);
+    return (
+        <motion.div
+            animate="open"
+            className={styles.container}
+            custom={{ background, dynamicBackground }}
+            exit="closed"
+            initial="closed"
+            transition={{ duration: 2 }}
+            variants={containerVariants}
+        >
+            <AppleMusicBackground dynamicBackground={dynamicBackground} opacity={opacity} />
+            {children}
+        </motion.div>
+    );
+});
 
 PlayerContainer.displayName = 'PlayerContainer';
 
 export const FullScreenPlayer = () => {
-    const { activeTab, dynamicBackground, opacity } =
-        useFullScreenPlayerStore();
+    const { activeTab, dynamicBackground, opacity } = useFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
     const hasActiveModule =
         activeTab === 'queue' ||
@@ -134,10 +123,7 @@ export const FullScreenPlayer = () => {
     }, [location, setStore]);
 
     return (
-        <PlayerContainer
-            dynamicBackground={effectiveDynamicBackground}
-            opacity={opacity}
-        >
+        <PlayerContainer dynamicBackground={effectiveDynamicBackground} opacity={opacity}>
             <Group
                 className="full-screen-player-controls-container"
                 gap="sm"
@@ -157,7 +143,7 @@ export const FullScreenPlayer = () => {
                         [styles.imageColumnFull]: !hasActiveModule,
                     })}
                 >
-                    <FullScreenPlayerImage />
+                    <FullScreenPlayerImage layout={hasActiveModule ? 'vertical' : 'horizontal'} />
                 </div>
                 <FullScreenPlayerQueue />
             </div>

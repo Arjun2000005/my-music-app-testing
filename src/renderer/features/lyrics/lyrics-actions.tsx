@@ -10,6 +10,7 @@ import { openLyricSearchModal } from '/@/renderer/features/lyrics/components/lyr
 import { useLyricsSettings, usePlayerSong } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Button } from '/@/shared/components/button/button';
+import { Divider } from '/@/shared/components/divider/divider';
 import { DropdownMenu } from '/@/shared/components/dropdown-menu/dropdown-menu';
 import { Group } from '/@/shared/components/group/group';
 import { AppIcon, Icon } from '/@/shared/components/icon/icon';
@@ -20,7 +21,13 @@ import { Stack } from '/@/shared/components/stack/stack';
 import { Switch } from '/@/shared/components/switch/switch';
 import { Text } from '/@/shared/components/text/text';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
-import { LyricsKind, LyricSource, LyricsOverride } from '/@/shared/types/domain-types';
+import {
+    LyricsAlternateMetadata,
+    LyricsKind,
+    LyricSource,
+    LyricsOverride,
+    LyricsScoreReasonMetadata,
+} from '/@/shared/types/domain-types';
 
 export type OverlayLayerToggle = {
     key: string;
@@ -29,24 +36,30 @@ export type OverlayLayerToggle = {
 };
 
 const SOURCE_PICKER_ITEMS: { id: LyricSource; label: string }[] = [
+    { id: LyricSource.LOCAL, label: 'Local File' },
     { id: LyricSource.BINILYRICS, label: 'BiniLyrics' },
-    { id: LyricSource.SPICYLYRICS, label: 'Spicy Lyrics' },
+    { id: LyricSource.YOULYPLUS, label: 'LyricsPlus' },
     { id: LyricSource.BETTER_LYRICS, label: 'BetterLyrics' },
     { id: LyricSource.BETTER_LYRICS_QQ, label: 'BetterLyrics Portato' },
-    { id: LyricSource.YOULYPLUS, label: 'LyricsPlus' },
-    { id: LyricSource.UNISON, label: 'Unison' },
+    { id: LyricSource.PAXSENIX, label: 'Paxsenix' },
+    { id: LyricSource.SPICYLYRICS, label: 'Spicy Lyrics' },
     { id: LyricSource.LRCLIB, label: 'LRCLIB' },
+    { id: LyricSource.KUGOU, label: 'KuGou' },
     { id: LyricSource.NETEASE, label: 'NetEase' },
     { id: LyricSource.QQ_MUSIC, label: 'QQ Music' },
-    { id: LyricSource.KUGOU, label: 'KuGou' },
+    { id: LyricSource.UNISON, label: 'Unison' },
     { id: LyricSource.LYRICS_OVH, label: 'lyrics.ovh' },
+    { id: LyricSource.YOUTUBE_MUSIC, label: 'YouTube Music' },
+    { id: LyricSource.YOUTUBE_SUBTITLE, label: 'YouTube Subtitle' },
 ];
 
 interface LyricsActionsProps {
+    alternates?: LyricsAlternateMetadata[];
     attempts?: Record<string, string>;
     currentSource?: string;
     hasLyrics: boolean;
     index: number;
+    isInstrumental?: boolean;
     isKaraoke?: boolean;
     languages: { label: string; value: string }[];
     offsetMs: number;
@@ -59,9 +72,11 @@ interface LyricsActionsProps {
     onTranslateLyric?: () => void;
     onUpdateOffset: (offsetMs: number) => void;
     overlayLayers?: OverlayLayerToggle[];
+    selectedScore?: LyricsScoreReasonMetadata | null;
     setIndex: (idx: number) => void;
     settingsKey?: string;
     synced?: boolean;
+    syncLevel?: string;
     visibleOverlayKeys?: Set<string>;
 }
 
@@ -88,11 +103,28 @@ const getOverlayTooltip = (
     return `${action} ${layer.label}`;
 };
 
+function formatSyncTag(syncLevel?: string): string {
+    switch (syncLevel) {
+        case 'line':
+            return 'Line';
+        case 'plain':
+            return 'Plain';
+        case 'syllable':
+            return 'Syllable';
+        case 'word':
+            return 'Word';
+        default:
+            return '';
+    }
+}
+
 export const LyricsActions = ({
+    alternates = [],
     attempts,
     currentSource,
     hasLyrics,
     index,
+    isInstrumental,
     isKaraoke,
     languages,
     offsetMs,
@@ -105,8 +137,10 @@ export const LyricsActions = ({
     onTranslateLyric,
     onUpdateOffset,
     overlayLayers = [],
+    selectedScore,
     setIndex,
     synced,
+    syncLevel,
     visibleOverlayKeys = new Set(),
 }: LyricsActionsProps) => {
     const { t } = useTranslation();
@@ -120,7 +154,6 @@ export const LyricsActions = ({
     const isActionsDisabled = !currentSong;
     const isDesktop = isElectron();
 
-    // Fetch search results for all providers to show status in dropdown
     const [searchTrigger, setSearchTrigger] = useState(0);
     const searchQuery = useMemo(() => {
         if (!currentSong) return null;
@@ -141,10 +174,25 @@ export const LyricsActions = ({
         }),
     );
 
-    // Combine attempts from original lyrics with search results for dropdown status
+    const alternateByProvider = useMemo(() => {
+        const map = new Map<string, LyricsAlternateMetadata>();
+        for (const alt of alternates) {
+            map.set(alt.provider.toLowerCase(), alt);
+            map.set(alt.provider.toLowerCase().replace(/[^a-z0-9]/g, ''), alt);
+        }
+        return map;
+    }, [alternates]);
+
     const getProviderStatus = useCallback(
         (source: { id: LyricSource; label: string }) => {
-            // First check original attempts
+            const alt =
+                alternateByProvider.get(source.id.toLowerCase()) ||
+                alternateByProvider.get(source.label.toLowerCase());
+            if (alt) {
+                const syncTag = formatSyncTag(alt.lyrics.syncLevel) || 'Found';
+                return alt.score?.total ? `${syncTag} · ${Math.round(alt.score.total)}` : syncTag;
+            }
+
             const cleanKey = source.id.toLowerCase().replace(/[^a-z0-9]/g, '');
             const cleanLabel = source.label.toLowerCase().replace(/[^a-z0-9]/g, '');
             const rawStatus =
@@ -159,7 +207,6 @@ export const LyricsActions = ({
                 return rawStatus;
             }
 
-            // Then check search results
             if (searchResults?.[source.id]?.length) {
                 const result = searchResults[source.id][0];
                 if (result.isSync === true) return 'line';
@@ -168,8 +215,9 @@ export const LyricsActions = ({
 
             return null;
         },
-        [attempts, searchResults],
+        [alternateByProvider, attempts, searchResults],
     );
+
     const hasServerTranslationLayer = overlayLayers.some((layer) => layer.kind === 'translation');
     const hasMultipleLanguages = languages.length > 1;
 
@@ -217,7 +265,7 @@ export const LyricsActions = ({
                 <ActionIcon
                     aria-label={languageTooltip}
                     disabled={isActionsDisabled}
-                    icon="metadata"
+                    icon="languages"
                     iconProps={{ size: 'lg' }}
                     size="sm"
                     tooltip={{
@@ -230,9 +278,9 @@ export const LyricsActions = ({
             <DropdownMenu.Dropdown>
                 {languages.map((language) => (
                     <DropdownMenu.Item
-                        isSelected={language.value === index.toString()}
+                        isSelected={index.toString() === language.value}
                         key={language.value}
-                        onClick={() => setIndex(parseInt(language.value, 10))}
+                        onClick={() => setIndex(Number(language.value))}
                     >
                         {language.label}
                     </DropdownMenu.Item>
@@ -243,30 +291,31 @@ export const LyricsActions = ({
 
     const overlayToggleIcons = quickOverlayLayers.map((layer) => {
         const isActive = visibleOverlayKeys.has(layer.key);
-        const icon = OVERLAY_KIND_ICONS[layer.kind] ?? 'list';
+        const iconName = OVERLAY_KIND_ICONS[layer.kind] ?? 'list';
+        const tooltipLabel = getOverlayTooltip(layer, t, isActive);
 
-        return onToggleOverlayLayer ? (
+        return (
             <ActionIcon
-                aria-label={getOverlayTooltip(layer, t, isActive)}
+                aria-label={tooltipLabel}
                 className={isActive ? styles.overlayToggleActive : undefined}
                 disabled={isActionsDisabled}
-                icon={icon}
+                icon={iconName}
                 iconProps={isActive ? { color: 'primary', size: 'lg' } : { size: 'lg' }}
                 key={layer.key}
-                onClick={() => onToggleOverlayLayer(layer.key)}
+                onClick={() => onToggleOverlayLayer?.(layer.key)}
                 size="sm"
                 tooltip={{
-                    label: getOverlayTooltip(layer, t, isActive),
+                    label: tooltipLabel,
                     openDelay: 0,
                 }}
                 variant="subtle"
             />
-        ) : null;
+        );
     });
 
     const extraLayersPopover =
-        extraOverlayLayers.length > 0 && onToggleOverlayLayer ? (
-            <Popover position="top" withArrow>
+        extraOverlayLayers.length > 0 ? (
+            <Popover position="top">
                 <Popover.Target>
                     <ActionIcon
                         aria-label={t('page.fullscreenPlayer.lyricLayers')}
@@ -299,7 +348,7 @@ export const LyricsActions = ({
                                 <Switch
                                     aria-label={layer.label}
                                     checked={visibleOverlayKeys.has(layer.key)}
-                                    onChange={() => onToggleOverlayLayer(layer.key)}
+                                    onChange={() => onToggleOverlayLayer?.(layer.key)}
                                 />
                             </div>
                         ))}
@@ -318,8 +367,93 @@ export const LyricsActions = ({
         return matched ? matched.label : currentSource;
     }, [currentSource, t]);
 
+    const whyResultPopover =
+        isDesktop && (selectedScore || (attempts && Object.keys(attempts).length > 0)) ? (
+            <Popover position="top">
+                <Popover.Target>
+                    <ActionIcon
+                        aria-label={t('Why this result', { defaultValue: 'Why this result' })}
+                        disabled={isActionsDisabled}
+                        icon="info"
+                        iconProps={{ size: 'md' }}
+                        size="sm"
+                        tooltip={{
+                            label: t('Why this result', { defaultValue: 'Why this result' }),
+                            openDelay: 0,
+                        }}
+                        variant="subtle"
+                    />
+                </Popover.Target>
+                <Popover.Dropdown maw={340} miw={260} onClick={(e) => e.stopPropagation()} p="sm">
+                    <Stack gap="xs">
+                        <Group justify="space-between">
+                            <Text fw={600} size="sm">
+                                {currentSourceLabel}
+                            </Text>
+                            <Text isMuted size="xs">
+                                {isInstrumental
+                                    ? 'Instrumental'
+                                    : formatSyncTag(syncLevel) || (synced ? 'Line' : 'Plain')}
+                                {selectedScore ? ` - ${selectedScore.total}/100` : ''}
+                            </Text>
+                        </Group>
+                        {selectedScore ? (
+                            <>
+                                <Group gap="xs">
+                                    <Text isMuted size="xs">
+                                        Match {selectedScore.match ?? 0}/40
+                                    </Text>
+                                    <Text isMuted size="xs">
+                                        Sync {selectedScore.sync ?? 0}/35
+                                    </Text>
+                                    <Text isMuted size="xs">
+                                        Content {selectedScore.content ?? 0}/15
+                                    </Text>
+                                    <Text isMuted size="xs">
+                                        Source {selectedScore.source ?? 0}/10
+                                    </Text>
+                                </Group>
+                                {selectedScore.reasons?.length ? (
+                                    <Stack gap={2}>
+                                        {selectedScore.reasons.map((reason, idx) => (
+                                            <Text key={idx} size="xs">
+                                                - {reason}
+                                            </Text>
+                                        ))}
+                                    </Stack>
+                                ) : null}
+                            </>
+                        ) : null}
+                        {attempts && Object.keys(attempts).length > 0 ? (
+                            <>
+                                <Divider />
+                                <Text fw={600} isMuted size="xs">
+                                    Providers checked
+                                </Text>
+                                <Stack gap={2}>
+                                    {Object.entries(attempts).map(([prov, status]) => (
+                                        <Group justify="space-between" key={prov}>
+                                            <Text size="xs">{prov}</Text>
+                                            <Text isMuted size="xs">
+                                                {status}
+                                            </Text>
+                                        </Group>
+                                    ))}
+                                </Stack>
+                            </>
+                        ) : null}
+                    </Stack>
+                </Popover.Dropdown>
+            </Popover>
+        ) : null;
+
     const sourcePickerDropdown = (
-        <DropdownMenu position="top">
+        <DropdownMenu
+            onOpen={() => {
+                if (searchQuery) setSearchTrigger((n) => n + 1);
+            }}
+            position="top"
+        >
             <DropdownMenu.Target>
                 <Button
                     className={styles.sourcePickerButton}
@@ -331,13 +465,7 @@ export const LyricsActions = ({
                     {currentSourceLabel}
                 </Button>
             </DropdownMenu.Target>
-            <DropdownMenu.Dropdown
-                maw={280}
-                miw={230}
-                onOpen={() => {
-                    if (searchQuery) setSearchTrigger((t) => t + 1);
-                }}
-            >
+            <DropdownMenu.Dropdown maw={290} miw={240}>
                 <DropdownMenu.Label>
                     {t('Try another source', { defaultValue: 'TRY ANOTHER SOURCE' })}
                 </DropdownMenu.Label>
@@ -347,14 +475,23 @@ export const LyricsActions = ({
                         : '';
                     const cleanKey = source.id.toLowerCase().replace(/[^a-z0-9]/g, '');
                     const cleanLabel = source.label.toLowerCase().replace(/[^a-z0-9]/g, '');
-                    const isSelected =
+                    const isSelected = Boolean(
                         cleanCurrent &&
                         (cleanKey === cleanCurrent ||
                             cleanLabel === cleanCurrent ||
                             source.id.toLowerCase() === currentSource!.toLowerCase() ||
-                            source.label.toLowerCase() === currentSource!.toLowerCase());
+                            source.label.toLowerCase() === currentSource!.toLowerCase()),
+                    );
 
                     const rawStatus = getProviderStatus(source);
+                    const isMiss =
+                        rawStatus === 'miss' ||
+                        rawStatus === 'Not found' ||
+                        rawStatus === 'Cancelled' ||
+                        rawStatus === 'Error: Request timeout' ||
+                        rawStatus === 'Request timeout' ||
+                        (typeof rawStatus === 'string' && rawStatus.startsWith('Error'));
+
                     let statusText =
                         rawStatus === 'syllable'
                             ? 'Syllable'
@@ -364,23 +501,26 @@ export const LyricsActions = ({
                                 ? 'Plain'
                                 : rawStatus === 'miss'
                                   ? 'Not found'
-                                  : '';
+                                  : rawStatus === 'Error: Request timeout' ||
+                                      rawStatus === 'Request timeout'
+                                    ? 'Timed out'
+                                    : rawStatus || '';
 
-                    // For currently selected source, use actual lyrics quality
-                    if (isSelected) {
-                        if (isKaraoke) {
-                            statusText = 'Syllable';
+                    if (isSelected && !rawStatus?.includes('·')) {
+                        if (isInstrumental) {
+                            statusText = 'Instrumental';
+                        } else if (isKaraoke) {
+                            statusText = 'Word';
                         } else if (synced) {
                             statusText = 'Line';
                         }
                     }
 
-                    // Show spinner while searching for this provider
                     const isSearching = searchTrigger > 0 && !searchResults && !rawStatus;
 
                     return (
                         <DropdownMenu.Item
-                            isSelected={Boolean(isSelected)}
+                            isSelected={isSelected}
                             key={source.id}
                             leftSection={
                                 isSelected ? (
@@ -396,9 +536,7 @@ export const LyricsActions = ({
                                 ) : statusText ? (
                                     <span
                                         className={
-                                            rawStatus === 'miss'
-                                                ? styles.sourceStatusMiss
-                                                : styles.sourceStatus
+                                            isMiss ? styles.sourceStatusMiss : styles.sourceStatus
                                         }
                                     >
                                         {statusText}
@@ -447,6 +585,7 @@ export const LyricsActions = ({
                             {t('form.lyricsExport.export')}
                         </Button>
                     ) : null}
+                    {whyResultPopover}
                     {languageMenu}
                     {overlayToggleIcons}
                     {extraLayersPopover}

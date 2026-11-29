@@ -1,53 +1,145 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { LyricsOrchestrator } from '../../src/main/backend/services/lyrics-v2/orchestrator';
-import { parseAnyLrc } from '../../src/main/backend/services/lyrics-v2/parsers/lrc.parser';
-import type { ProviderRegistry } from '../../src/main/backend/services/lyrics-v2/registry';
+import type {
+    LyricsProvider,
+    NormalizedTrackQuery,
+    ProviderResult,
+    ProviderTrust,
+    SyncLevel,
+} from '../../src/main/backend/services/lyrics-v2/types';
 
-// Inline fixtures so this file does not depend on fixture paths.
-const ENHANCED = '[00:01.00]<00:01.00>Hello <00:01.50>world\n[00:05.00]<00:05.00>Second <00:05.50>line';
+import { LyricsOrchestrator } from '../../src/main/backend/services/lyrics-v2/orchestrator';
+import {
+    parseAnyLrc,
+    parseLrcToLyrics,
+} from '../../src/main/backend/services/lyrics-v2/parsers/lrc.parser';
+import { ProviderRegistry } from '../../src/main/backend/services/lyrics-v2/registry';
+
+const ENHANCED =
+    '[00:01.00]<00:01.00>Hello <00:01.50>world\n[00:05.00]<00:05.00>Second <00:05.50>line';
 const LINE = '[00:01.00]Hello\n[00:05.00]World';
 const PLAIN = 'Just some words\nand some more words';
 
 const QUERY = { artist: 'Artist', durationSec: 200, id: 't1', title: 'Song' };
 
-interface FakeProvider {
+interface FakeProvider extends LyricsProvider {
     aborted: boolean;
     calls: number;
-    getLyrics: (q: unknown, signal?: AbortSignal) => Promise<string>;
-    isEnabled: () => boolean;
-    name: string;
-    chooseProvider: (order: string[], outcomes: Map<string, ProviderOutcome>) => { type: 'selected' | 'none' | 'pending'; name?: string };
 }
 
-// lyrics: string = resolves after delayMs, null = rejects after delayMs, 'never' = hangs
-function fake(name: string, lyrics: null | string, delayMs: number, enabled = true): FakeProvider {
-    const p: FakeProvider = {
+function makeFakeProvider(opts: {
+    delayMs?: number;
+    id: string;
+    matched?: { artists?: string[]; durationMs?: number; title?: string };
+    outcome: 'error' | 'found' | 'hang' | 'not_found';
+    rawLyrics?: string;
+    retryAfterMs?: number;
+    topPriority?: boolean;
+    trust?: ProviderTrust;
+}): FakeProvider {
+    const trust = opts.trust ?? 'verified';
+    const provider: FakeProvider = {
         aborted: false,
         calls: 0,
-        getLyrics: (_q, signal) => {
-            p.calls++;
-            return new Promise<string>((res, rej) => {
-                signal?.addEventListener('abort', () => {
-                    p.aborted = true;
-                    rej(new Error('aborted'));
-                });
-                if (lyrics === 'never') return;
-                setTimeout(() => (lyrics === null ? rej(new Error('fail')) : res(lyrics)), delayMs);
+        capabilities: {
+            maxSync: opts.rawLyrics?.includes('<00:')
+                ? 'word'
+                : opts.rawLyrics?.includes('[00:')
+                  ? 'line'
+                  : 'plain',
+            needsDuration: false,
+            needsIsrc: false,
+        },
+        fetch(q: NormalizedTrackQuery, signal: AbortSignal): Promise<ProviderResult> {
+            provider.calls++;
+            return new Promise<ProviderResult>((resolve) => {
+                const onAbort = () => {
+                    provider.aborted = true;
+                    resolve({ kind: 'error', reason: 'Aborted', retryable: true });
+                };
+                if (signal.aborted) {
+                    onAbort();
+                    return;
+                }
+                signal.addEventListener('abort', onAbort, { once: true });
+
+                if (opts.outcome === 'hang') return;
+
+                setTimeout(() => {
+                    signal.removeEventListener('abort', onAbort);
+                    if (opts.outcome === 'not_found') {
+                        resolve({ kind: 'not_found' });
+                        return;
+                    }
+                    if (opts.outcome === 'error') {
+                        resolve({
+                            kind: 'error',
+                            reason: 'Simulated error',
+                            retryable: true,
+                            retryAfterMs: opts.retryAfterMs,
+                        });
+                        return;
+                    }
+
+                    const raw = opts.rawLyrics ?? LINE;
+                    const lyrics = parseLrcToLyrics(raw, {
+                        provider: opts.id,
+                        syncLevelHint: raw.includes('<00:')
+                            ? ('word' as SyncLevel)
+                            : raw.includes('[00:')
+                              ? ('line' as SyncLevel)
+                              : ('plain' as SyncLevel),
+                    });
+
+                    resolve({
+                        candidate: {
+                            lyrics,
+                            matched: {
+                                artists: opts.matched?.artists ?? q.artists,
+                                durationMs: opts.matched?.durationMs ?? q.durationMs,
+                                title: opts.matched?.title ?? q.title,
+                            },
+                            provider: opts.id,
+                            provisional: trust === 'provisional',
+                            score: {
+                                artistSim: 1,
+                                content: 15,
+                                match: 40,
+                                reasons: [],
+                                source: 10,
+                                sync: 20,
+                                titleSim: 1,
+                                total: 85,
+                            },
+                            topPriority: opts.topPriority,
+                        },
+                        kind: 'found',
+                    });
+                }, opts.delayMs ?? 0);
             });
         },
-        isEnabled: () => enabled,
-        name,
+        id: opts.id,
+        name: opts.id,
+        trust,
     };
-    return p;
+    return provider;
 }
 
-const hang = (name: string) => fake(name, 'never', 0);
-
-function makeOrch(providers: FakeProvider[]) {
+function makeOrch(
+    providers: LyricsProvider[],
+    timing?: {
+        hardDeadlineMs?: number;
+        providerTimeoutMs?: number;
+        softDeadlineMs?: number;
+        staggerMs?: number;
+    },
+) {
+    const registry = new ProviderRegistry();
+    registry.registerAll(providers);
     return new LyricsOrchestrator({
-        getOrderedProvidersFromSettings: () => providers.map((p) => [p.name, p]),
-    } as unknown as ProviderRegistry);
+        registry,
+        ...timing,
+    });
 }
 
 function track<T>(p: Promise<T>) {
@@ -67,125 +159,264 @@ describe('orchestrator behavior', () => {
         expect(parseAnyLrc(ENHANCED).isEnhanced).toBe(true);
     });
 
-    it('fast word-synced wins and aborts the others', async () => {
-        const a = fake('A', ENHANCED, 10);
-        const b = fake('B', LINE, 3000);
-        const r = track(makeOrch([a, b]).getLyrics(QUERY));
+    it('word-synced candidate with match >= 0.9 returns immediately and cancels later staggered providers', async () => {
+        const a = makeFakeProvider({ delayMs: 20, id: 'A', outcome: 'found', rawLyrics: ENHANCED });
+        const b = makeFakeProvider({ delayMs: 50, id: 'B', outcome: 'found', rawLyrics: LINE });
+        const orch = makeOrch([a, b], { staggerMs: 300 });
+
+        const r = track(orch.getLyricsState(QUERY));
+        await vi.advanceTimersByTimeAsync(25);
+        expect(r.done).toBe(true);
+        expect(r.value?.kind).toBe('ready');
+        if (r.value?.kind === 'ready') {
+            expect(r.value.selectedProvider).toBe('A');
+            expect(r.value.lyrics.syncLevel).toBe('word');
+        }
+        // B was staggered at 300ms and cancelled before even starting
+        expect(b.calls).toBe(0);
+    });
+
+    it('top-priority candidate wins immediately over equal or faster sources', async () => {
+        const top = makeFakeProvider({
+            delayMs: 10,
+            id: 'Top',
+            outcome: 'found',
+            rawLyrics: PLAIN,
+            topPriority: true,
+        });
+        const slowWord = makeFakeProvider({
+            delayMs: 1000,
+            id: 'SlowWord',
+            outcome: 'found',
+            rawLyrics: ENHANCED,
+        });
+        const orch = makeOrch([top, slowWord], { staggerMs: 300 });
+
+        const r = track(orch.getLyricsState(QUERY));
+        await vi.advanceTimersByTimeAsync(15);
+        expect(r.done).toBe(true);
+        expect(r.value?.kind).toBe('ready');
+        if (r.value?.kind === 'ready') {
+            expect(r.value.selectedProvider).toBe('Top');
+            expect(r.value.selectedCandidate.topPriority).toBe(true);
+        }
+    });
+
+    it('staggers parallel provider starts by 300ms each', async () => {
+        const p0 = makeFakeProvider({ delayMs: 2000, id: 'P0', outcome: 'not_found' });
+        const p1 = makeFakeProvider({ delayMs: 2000, id: 'P1', outcome: 'not_found' });
+        const p2 = makeFakeProvider({ delayMs: 2000, id: 'P2', outcome: 'not_found' });
+        const orch = makeOrch([p0, p1, p2], { staggerMs: 300 });
+
+        void orch.getLyricsState(QUERY);
+        await vi.advanceTimersByTimeAsync(10);
+        expect([p0.calls, p1.calls, p2.calls]).toEqual([1, 0, 0]);
+
+        await vi.advanceTimersByTimeAsync(300);
+        expect([p0.calls, p1.calls, p2.calls]).toEqual([1, 1, 0]);
+
+        await vi.advanceTimersByTimeAsync(300);
+        expect([p0.calls, p1.calls, p2.calls]).toEqual([1, 1, 1]);
+    });
+
+    it('5s per-provider timeout aborts hanging provider and selects passing fallback', async () => {
+        const hanger = makeFakeProvider({ id: 'Hang', outcome: 'hang' });
+        const line = makeFakeProvider({
+            delayMs: 50,
+            id: 'Line',
+            outcome: 'found',
+            rawLyrics: LINE,
+        });
+        const orch = makeOrch([hanger, line], {
+            hardDeadlineMs: 8000,
+            providerTimeoutMs: 5000,
+            softDeadlineMs: 2500,
+            staggerMs: 300,
+        });
+
+        const r = track(orch.getLyricsState(QUERY));
+        await vi.advanceTimersByTimeAsync(2550);
+        expect(r.done).toBe(true);
+        expect(r.value?.kind).toBe('ready');
+        if (r.value?.kind === 'ready') {
+            expect(r.value.selectedProvider).toBe('Line');
+        }
+
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(hanger.aborted).toBe(true);
+    });
+
+    it('soft deadline (2.5s) returns best candidate so far and emits background upgrade when word arrives before hard deadline', async () => {
+        const fastLine = makeFakeProvider({
+            delayMs: 100,
+            id: 'FastLine',
+            outcome: 'found',
+            rawLyrics: LINE,
+        });
+        const slowWord = makeFakeProvider({
+            delayMs: 3500,
+            id: 'SlowWord',
+            outcome: 'found',
+            rawLyrics: ENHANCED,
+        });
+        const orch = makeOrch([fastLine, slowWord], {
+            hardDeadlineMs: 8000,
+            providerTimeoutMs: 5000,
+            softDeadlineMs: 2500,
+            staggerMs: 300,
+        });
+
+        const upgrades: string[] = [];
+        orch.onBackgroundUpgrade((_key, state) => {
+            if (state.kind === 'ready') upgrades.push(state.selectedProvider);
+        });
+
+        const r = track(orch.getLyricsState(QUERY));
+        await vi.advanceTimersByTimeAsync(2490);
+        expect(r.done).toBe(false);
+
         await vi.advanceTimersByTimeAsync(20);
         expect(r.done).toBe(true);
-        expect(r.value?.provider).toBe('A');
-        expect(r.value?.wordSynced).toBe(true);
-        expect(b.aborted).toBe(true);
+        if (r.value?.kind === 'ready') {
+            expect(r.value.selectedProvider).toBe('FastLine');
+        }
+
+        // SlowWord finishes at 300ms stagger + 3500ms = 3800ms -> emits upgrade cleanly
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(upgrades).toContain('SlowWord');
+
+        // Subsequent cache lookup now serves SlowWord with alternates intact
+        const cached = await orch.getLyricsState(QUERY);
+        expect(cached.kind).toBe('ready');
+        if (cached.kind === 'ready') {
+            expect(cached.selectedProvider).toBe('SlowWord');
+            expect(cached.alternates.map((a) => a.provider)).toContain('FastLine');
+        }
     });
 
-    it('slow synced result is awaited', async () => {
-        const r = track(makeOrch([fake('A', LINE, 3000)]).getLyrics(QUERY));
-        await vi.advanceTimersByTimeAsync(2999);
-        expect(r.done).toBe(false);
-        await vi.advanceTimersByTimeAsync(1);
+    it('hard deadline (8s) stops waiting when no candidate resolved and classifies timeout as retryable error (not miss)', async () => {
+        const h1 = makeFakeProvider({ id: 'H1', outcome: 'hang' });
+        const h2 = makeFakeProvider({ id: 'H2', outcome: 'hang' });
+        const orch = makeOrch([h1, h2], {
+            hardDeadlineMs: 8000,
+            providerTimeoutMs: 5000,
+            softDeadlineMs: 2500,
+            staggerMs: 300,
+        });
+
+        const r = track(orch.getLyricsState(QUERY));
+        await vi.advanceTimersByTimeAsync(5350);
         expect(r.done).toBe(true);
-        expect(r.value?.synced).toBe(true);
+        expect(r.value?.kind).toBe('error');
+        if (r.value?.kind === 'error') {
+            expect(r.value.retryable).toBe(true);
+        }
+        expect(h1.aborted).toBe(true);
+        expect(h2.aborted).toBe(true);
     });
 
-    it('failing provider is skipped', async () => {
-        const r = track(makeOrch([fake('F', null, 10), fake('L', LINE, 100)]).getLyrics(QUERY));
-        await vi.advanceTimersByTimeAsync(2000);
-        expect(r.value?.provider).toBe('L');
+    it('caches miss (24h) ONLY when every planned provider cleanly answered not_found', async () => {
+        const a = makeFakeProvider({ delayMs: 10, id: 'A', outcome: 'not_found' });
+        const b = makeFakeProvider({ delayMs: 10, id: 'B', outcome: 'not_found' });
+        const orch = makeOrch([a, b], { staggerMs: 50 });
+
+        const r1 = await (async () => {
+            const p = orch.getLyricsState(QUERY);
+            await vi.advanceTimersByTimeAsync(100);
+            return p;
+        })();
+        expect(r1.kind).toBe('not_found');
+
+        const r2 = await orch.getLyricsState(QUERY);
+        expect(r2.kind).toBe('not_found');
+        if (r2.kind === 'not_found') {
+            expect(r2.fromCache).toBe(true);
+        }
+        expect(a.calls).toBe(1);
+        expect(b.calls).toBe(1);
     });
 
-    it('unsynced-only returns plain text', async () => {
-        const r = track(makeOrch([fake('P', PLAIN, 10), fake('F', null, 20)]).getLyrics(QUERY));
+    it('does NOT cache a 24h miss when one provider errored (caches error for 5m only)', async () => {
+        const a = makeFakeProvider({ delayMs: 10, id: 'A', outcome: 'not_found' });
+        const b = makeFakeProvider({ delayMs: 10, id: 'B', outcome: 'error' });
+        const orch = makeOrch([a, b], { staggerMs: 50 });
+
+        const p1 = orch.getLyricsState(QUERY);
         await vi.advanceTimersByTimeAsync(100);
-        expect(r.done).toBe(true);
-        expect(r.value?.synced).toBe(false);
-        expect(r.value?.plainLyrics).toContain('Just some words');
-    });
+        const r1 = await p1;
+        expect(r1.kind).toBe('error');
 
-    it('all providers fail: resolves with an empty result and does not hang', async () => {
-        const r = track(makeOrch([fake('A', null, 10), fake('B', null, 20)]).getLyrics(QUERY));
+        // Within 5m backoff error is returned; after 6m it retries instead of sticking 24h
+        await vi.advanceTimersByTimeAsync(6 * 60 * 1000);
+        const p2 = orch.getLyricsState(QUERY);
         await vi.advanceTimersByTimeAsync(100);
-        expect(r.done).toBe(true);
-        expect(r.value?.provider).toBe('none');
+        await p2;
+        expect(a.calls).toBe(2);
     });
 
-    it('a disabled provider is not called and does not block the result', async () => {
-        const off = fake('Off', LINE, 10, false);
-        const on = fake('On', LINE, 10);
-        const r = track(makeOrch([off, on]).getLyrics(QUERY));
-        await vi.advanceTimersByTimeAsync(2000);
-        expect(off.calls).toBe(0);
-        expect(r.value?.provider).toBe('On');
+    it('verified beats provisional at equal sync level, while provisional wins when strictly higher sync', async () => {
+        const provLine = makeFakeProvider({
+            delayMs: 10,
+            id: 'ProvLine',
+            outcome: 'found',
+            rawLyrics: LINE,
+            trust: 'provisional',
+        });
+        const verLine = makeFakeProvider({
+            delayMs: 30,
+            id: 'VerLine',
+            outcome: 'found',
+            rawLyrics: LINE,
+            trust: 'verified',
+        });
+
+        const orch1 = makeOrch([provLine, verLine], { staggerMs: 10 });
+        const p1 = orch1.getLyricsState(QUERY);
+        await vi.advanceTimersByTimeAsync(100);
+        const r1 = await p1;
+        expect(r1.kind).toBe('ready');
+        if (r1.kind === 'ready') expect(r1.selectedProvider).toBe('VerLine');
+
+        const provWord = makeFakeProvider({
+            delayMs: 10,
+            id: 'ProvWord',
+            outcome: 'found',
+            rawLyrics: ENHANCED,
+            trust: 'provisional',
+        });
+        const verLine2 = makeFakeProvider({
+            delayMs: 10,
+            id: 'VerLine2',
+            outcome: 'found',
+            rawLyrics: LINE,
+            trust: 'verified',
+        });
+        const orch2 = makeOrch([provWord, verLine2], { staggerMs: 10 });
+        const p2 = orch2.getLyricsState(QUERY);
+        await vi.advanceTimersByTimeAsync(100);
+        const r2 = await p2;
+        expect(r2.kind).toBe('ready');
+        if (r2.kind === 'ready') expect(r2.selectedProvider).toBe('ProvWord');
     });
 
-    it('5s timeout: a hanging provider is cut off and aborted', async () => {
-        const h = hang('H');
-        const r = track(makeOrch([h]).getLyrics(QUERY));
-        await vi.advanceTimersByTimeAsync(4999);
-        expect(r.done).toBe(false);
-        await vi.advanceTimersByTimeAsync(2);
-        expect(r.done).toBe(true);
-        expect(r.value?.provider).toBe('none');
-        expect(h.aborted).toBe(true);
-    });
+    it('single-flight deduplication shares one live fetch across concurrent callers even on abort', async () => {
+        const p = makeFakeProvider({ delayMs: 200, id: 'A', outcome: 'found', rawLyrics: LINE });
+        const orch = makeOrch([p], { staggerMs: 0 });
 
-    it('line-synced then word-synced within the 1s grace period: word wins', async () => {
-        const r = track(makeOrch([fake('L', LINE, 100), fake('W', ENHANCED, 600)]).getLyrics(QUERY));
-        await vi.advanceTimersByTimeAsync(700);
-        expect(r.done).toBe(true);
-        expect(r.value?.provider).toBe('W');
-        expect(r.value?.wordSynced).toBe(true);
-    });
+        const ac1 = new AbortController();
+        const r1 = track(orch.getLyricsState(QUERY, { signal: ac1.signal }));
+        const r2 = track(orch.getLyricsState(QUERY));
 
-    it('word-synced after the grace period is ignored', async () => {
-        const w = fake('W', ENHANCED, 2000);
-        const r = track(makeOrch([fake('L', LINE, 100), w]).getLyrics(QUERY));
-        await vi.advanceTimersByTimeAsync(1101);
-        expect(r.done).toBe(true);
-        expect(r.value?.provider).toBe('L');
-        expect(w.aborted).toBe(true);
-    });
-
-    it('line-synced at 0.5s with others taking 4s returns at about 1.5s', async () => {
-        const slow = fake('Slow', ENHANCED, 4000);
-        const r = track(makeOrch([fake('L', LINE, 500), slow, hang('H')]).getLyrics(QUERY));
-        await vi.advanceTimersByTimeAsync(1499);
-        expect(r.done).toBe(false);
-        await vi.advanceTimersByTimeAsync(2);
-        expect(r.done).toBe(true);
-        expect(r.value?.provider).toBe('L');
-        expect(slow.aborted).toBe(true);
-    });
-
-    it('dedup: two concurrent callers cause one provider call', async () => {
-        const p = fake('A', LINE, 100);
-        const orch = makeOrch([p]);
-        const r1 = track(orch.getLyrics(QUERY, 'caller-1'));
         await vi.advanceTimersByTimeAsync(50);
-        const r2 = track(orch.getLyrics(QUERY, 'caller-2'));
-        await vi.advanceTimersByTimeAsync(2000);
-        expect(p.calls).toBe(1);
-        expect(r1.value?.provider).toBe('A');
-        expect(r2.value?.provider).toBe('A');
-    });
+        ac1.abort();
+        await vi.advanceTimersByTimeAsync(200);
 
-    it('a caller joining late still gets the result (callers never abort the fetch)', async () => {
-        const p = fake('A', LINE, 500);
-        const orch = makeOrch([p]);
-        void orch.getLyrics(QUERY, 'first'); // first caller walks away and ignores the result
-        await vi.advanceTimersByTimeAsync(300);
-        const r2 = track(orch.getLyrics(QUERY, 'second'));
-        await vi.advanceTimersByTimeAsync(1000);
+        expect(p.calls).toBe(1);
         expect(p.aborted).toBe(false);
-        expect(r2.value?.provider).toBe('A');
-    });
-
-    it('second request for the same song is served from the cache', async () => {
-        const p = fake('A', LINE, 10);
-        const orch = makeOrch([p]);
-        const r1 = track(orch.getLyrics(QUERY));
-        await vi.advanceTimersByTimeAsync(2000);
+        expect(r2.done).toBe(true);
+        if (r2.value?.kind === 'ready') {
+            expect(r2.value.selectedProvider).toBe('A');
+        }
         expect(r1.done).toBe(true);
-        await orch.getLyrics(QUERY);
-        expect(p.calls).toBe(1);
     });
 });

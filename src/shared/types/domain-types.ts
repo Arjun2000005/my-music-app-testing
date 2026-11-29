@@ -459,6 +459,7 @@ export type Song = {
     updatedAt: string;
     userFavorite: boolean;
     userRating: null | number;
+    videoId?: string;
     year: null | number;
 };
 
@@ -1390,11 +1391,22 @@ export type FavoriteSongListQuery = {
 export type FavoriteSongListResponse = BasePaginatedResponse<Song[]>;
 
 export type FullLyricsMetadata = Omit<InternetProviderLyricResponse, 'id' | 'lyrics' | 'source'> & {
+    agents?: LyricAgent[];
+    alternates?: LyricsAlternateMetadata[];
     attempts?: Record<string, string>;
+    id?: string;
+    isInstrumental?: boolean;
     lyrics: LyricsResponse;
     offsetMs?: null | number;
+    rawLrc?: string;
     remote: boolean;
+    score?: LyricsScoreReasonMetadata | null;
     source: string;
+    synced?: boolean;
+    syncedLyrics?: SynchronizedLyrics;
+    syncLevel?: 'line' | 'plain' | 'syllable' | 'word';
+    trackKey?: string;
+    wordSynced?: boolean;
 };
 
 export type GetScanStatusArgs = BaseEndpointArgs;
@@ -1428,6 +1440,34 @@ export type LyricAgent = {
 
 export type LyricOverride = Omit<InternetProviderLyricResponse, 'lyrics'>;
 
+export type LyricsAlternateMetadata = {
+    lyrics: {
+        attribution?: string;
+        isInstrumental: boolean;
+        language?: string;
+        lines: Array<{
+            agent?: string;
+            background?: boolean;
+            bgText?: string;
+            endMs: number;
+            isGap?: boolean;
+            romanization?: string;
+            side?: 'end' | 'start';
+            startMs: number;
+            text: string;
+            translation?: string;
+            words?: Array<{ endMs: number; isBg?: boolean; startMs: number; text: string }>;
+        }>;
+        plainText?: string;
+        provider: string;
+        syncLevel: 'line' | 'plain' | 'syllable' | 'word';
+    };
+    provider: string;
+    provisional?: boolean;
+    score: LyricsScoreReasonMetadata;
+    topPriority?: boolean;
+};
+
 export type LyricsArgs = BaseEndpointArgs & {
     query: LyricsQuery;
 };
@@ -1439,6 +1479,17 @@ export type LyricsQuery = {
 };
 
 export type LyricsResponse = string | SynchronizedLyrics;
+
+export type LyricsScoreReasonMetadata = {
+    artistSim?: number;
+    content?: number;
+    match?: number;
+    reasons: string[];
+    source?: number;
+    sync?: number;
+    titleSim?: number;
+    total: number;
+};
 
 export type RandomSongListArgs = BaseEndpointArgs & {
     query: RandomSongListQuery;

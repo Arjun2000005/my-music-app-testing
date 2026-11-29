@@ -1,0 +1,408 @@
+import { cleanSearchTitle, normalizeCompareString, splitArtists } from './normalize';
+import { hasUsableLyrics } from './parsers/model-utils';
+import {
+    type Candidate,
+    type CandidateScore,
+    type NormalizedTrackQuery,
+    type ProviderTrust,
+    SYNC_LEVEL_RANK,
+    type SyncLevel,
+} from './types';
+
+export const HARD_GATE_MIN_TITLE_SIM = 0.8;
+export const HARD_GATE_MIN_ARTIST_SIM = 0.8;
+export const HARD_GATE_MAX_DURATION_DIFF_MS = 10_000;
+
+const VERSION_TAG_WORDS = [
+    'remix',
+    'live',
+    'acoustic',
+    'instrumental',
+    'karaoke',
+    'sped up',
+    'slowed',
+];
+
+export interface GateAndScoreContext {
+    providerOrderCount?: number;
+    providerOrderIndex?: number;
+    providerSuccessRate?: number;
+    trust?: ProviderTrust;
+}
+
+export interface GateCheckResult {
+    pass: boolean;
+    reasons: string[];
+    score: CandidateScore;
+}
+
+/**
+ * Pure ranking comparator:
+ * 1. topPriority always wins (e.g., local file)
+ * 2. Higher sync level wins (word > syllable > line > plain)
+ * 3. Within equal sync level, verified beats provisional (provisional can win only
+ *    when no verified provider has an equal or better sync level)
+ * 4. Higher total score wins
+ * 5. User order tie-break (score.source)
+ */
+export function compareCandidates(a: Candidate, b: Candidate): number {
+    if (Boolean(a.topPriority) !== Boolean(b.topPriority)) {
+        return a.topPriority ? -1 : 1;
+    }
+
+    const syncDiff = SYNC_LEVEL_RANK[b.lyrics.syncLevel] - SYNC_LEVEL_RANK[a.lyrics.syncLevel];
+    if (syncDiff !== 0) return syncDiff;
+
+    if (Boolean(a.provisional) !== Boolean(b.provisional)) {
+        return a.provisional ? 1 : -1;
+    }
+
+    const totalDiff = b.score.total - a.score.total;
+    if (Math.abs(totalDiff) > 0.01) return totalDiff;
+
+    return b.score.source - a.score.source;
+}
+
+export function computeArtistSimilarity(
+    query: NormalizedTrackQuery,
+    matchedArtists: string[],
+): number {
+    if (!query.artists.length && !query.primaryArtist) return 1;
+    const expandedMatched = splitArtists(matchedArtists);
+    if (!expandedMatched.length) return 0;
+
+    const queryJoined = query.artists.join(' ');
+    const matchedJoined = expandedMatched.join(' ');
+    let best = stringSimilarity(queryJoined, matchedJoined);
+
+    for (const qArtist of query.artists) {
+        for (const mArtist of expandedMatched) {
+            const sim = stringSimilarity(qArtist, mArtist);
+            if (sim > best) best = sim;
+        }
+    }
+
+    // If single primary artist matches one of multiple credits, preserve high pass (~0.88)
+    const primarySim = Math.max(
+        ...expandedMatched.map((m) => stringSimilarity(query.primaryArtist, m)),
+    );
+    return Math.min(1, Math.max(best, primarySim * 0.95));
+}
+
+export function computeTitleSimilarity(query: NormalizedTrackQuery, matchedTitle: string): number {
+    const cleanMatched = cleanSearchTitle(matchedTitle);
+    const rawSim = stringSimilarity(query.title, matchedTitle);
+    const cleanSim = stringSimilarity(query.searchTitle, cleanMatched);
+    const crossSim = Math.max(
+        stringSimilarity(query.searchTitle, matchedTitle),
+        stringSimilarity(query.title, cleanMatched),
+    );
+    const penalty = versionMismatchPenalty(query.title, matchedTitle);
+    return Math.max(0, Math.min(1, Math.max(rawSim, cleanSim, crossSim) - penalty));
+}
+
+export function evaluateCandidate(
+    query: NormalizedTrackQuery,
+    candidate: Candidate,
+    ctx: GateAndScoreContext = {},
+): GateCheckResult {
+    const reasons: string[] = [];
+
+    if (
+        !hasUsableLyrics(
+            candidate.lyrics.lines,
+            candidate.lyrics.plainText,
+            candidate.lyrics.isInstrumental,
+        )
+    ) {
+        return {
+            pass: false,
+            reasons: ['Rejected: unusable, empty, metadata-only, or placeholder lyrics'],
+            score: {
+                artistSim: 0,
+                content: 0,
+                match: 0,
+                reasons: ['Rejected: unusable lyrics'],
+                source: 0,
+                sync: 0,
+                titleSim: 0,
+                total: 0,
+            },
+        };
+    }
+
+    const isTopPriority = candidate.topPriority === true;
+    const exactIdMatch = Boolean(
+        query.isrc &&
+        candidate.matched.isrc &&
+        query.isrc.trim().toUpperCase() === candidate.matched.isrc.trim().toUpperCase(),
+    );
+
+    const matchedTitle = candidate.matched.title || query.title;
+    const matchedArtists = candidate.matched.artists?.length
+        ? candidate.matched.artists
+        : query.artists;
+
+    const titleSim =
+        isTopPriority || exactIdMatch ? 1 : computeTitleSimilarity(query, matchedTitle);
+    const artistSim =
+        isTopPriority || exactIdMatch ? 1 : computeArtistSimilarity(query, matchedArtists);
+
+    // Hard gates (skipped for topPriority local files and exact ISRC-verified matches)
+    if (!isTopPriority && !exactIdMatch) {
+        if (titleSim < HARD_GATE_MIN_TITLE_SIM) {
+            reasons.push(
+                `Rejected: title similarity ${titleSim.toFixed(2)} < ${HARD_GATE_MIN_TITLE_SIM}`,
+            );
+            return {
+                pass: false,
+                reasons,
+                score: {
+                    artistSim,
+                    content: 0,
+                    match: 0,
+                    reasons,
+                    source: 0,
+                    sync: 0,
+                    titleSim,
+                    total: 0,
+                },
+            };
+        }
+        if (artistSim < HARD_GATE_MIN_ARTIST_SIM) {
+            reasons.push(
+                `Rejected: artist similarity ${artistSim.toFixed(2)} < ${HARD_GATE_MIN_ARTIST_SIM}`,
+            );
+            return {
+                pass: false,
+                reasons,
+                score: {
+                    artistSim,
+                    content: 0,
+                    match: 0,
+                    reasons,
+                    source: 0,
+                    sync: 0,
+                    titleSim,
+                    total: 0,
+                },
+            };
+        }
+        if (
+            query.durationMs &&
+            candidate.matched.durationMs &&
+            Math.abs(query.durationMs - candidate.matched.durationMs) >
+                HARD_GATE_MAX_DURATION_DIFF_MS
+        ) {
+            const diffSec =
+                Math.round(Math.abs(query.durationMs - candidate.matched.durationMs) / 100) / 10;
+            reasons.push(`Rejected: duration delta ${diffSec}s > 10s`);
+            return {
+                pass: false,
+                reasons,
+                score: {
+                    artistSim,
+                    content: 0,
+                    match: 0,
+                    reasons,
+                    source: 0,
+                    sync: 0,
+                    titleSim,
+                    total: 0,
+                },
+            };
+        }
+    }
+
+    // 1. Match score (0..40): title 15 + artist 15 + duration 10
+    const titlePts = round1(titleSim * 15);
+    const artistPts = round1(artistSim * 15);
+    let durationPts = 6; // neutral when matched duration unavailable
+    if (query.durationMs && candidate.matched.durationMs) {
+        const diffMs = Math.abs(query.durationMs - candidate.matched.durationMs);
+        if (diffMs <= 2000) {
+            durationPts = 10;
+            reasons.push(`Duration within ${(diffMs / 1000).toFixed(1)}s (+10)`);
+        } else {
+            durationPts = round1(Math.max(0, 10 * (1 - (diffMs - 2000) / 8000)));
+            reasons.push(`Duration delta ${(diffMs / 1000).toFixed(1)}s (+${durationPts})`);
+        }
+    } else if (isTopPriority) {
+        durationPts = 10;
+    }
+
+    if (isTopPriority) {
+        reasons.push('Local source top priority');
+    } else if (exactIdMatch) {
+        reasons.push('Exact ISRC match (+40)');
+    } else {
+        reasons.push(`Title match ${Math.round(titleSim * 100)}% (+${titlePts})`);
+        reasons.push(`Artist match ${Math.round(artistSim * 100)}% (+${artistPts})`);
+    }
+
+    const match = round1(Math.min(40, titlePts + artistPts + durationPts));
+
+    // 2. Sync score (0..35)
+    const sync = syncScorePoints(candidate.lyrics.syncLevel, candidate.lyrics.isInstrumental);
+    reasons.push(
+        candidate.lyrics.isInstrumental
+            ? `Instrumental marker (+${sync})`
+            : `Sync level ${candidate.lyrics.syncLevel} (+${sync})`,
+    );
+
+    // 3. Content score (0..15)
+    let content = 15;
+    if (!candidate.lyrics.isInstrumental) {
+        const sungLines = candidate.lyrics.lines.filter(
+            (l) => !l.isGap && l.text.trim().length > 0,
+        );
+        if (
+            query.durationMs &&
+            query.durationMs >= 90_000 &&
+            sungLines.length > 0 &&
+            sungLines.length < 4
+        ) {
+            content -= 8;
+            reasons.push(`Sparse lines (${sungLines.length}) for track length (-8)`);
+        }
+
+        if (sungLines.length >= 4) {
+            const counts = new Map<string, number>();
+            let allCapsLines = 0;
+            let asciiLetterLines = 0;
+            for (const l of sungLines) {
+                const norm = l.text.trim().toLowerCase();
+                counts.set(norm, (counts.get(norm) ?? 0) + 1);
+                if (/[a-zA-Z]/.test(l.text)) {
+                    asciiLetterLines++;
+                    if (l.text === l.text.toUpperCase()) allCapsLines++;
+                }
+            }
+            const maxRepeat = Math.max(...counts.values());
+            if (maxRepeat / sungLines.length > 0.75) {
+                content -= 6;
+                reasons.push('High repetition ratio (-6)');
+            }
+            if (asciiLetterLines >= 4 && allCapsLines / asciiLetterLines > 0.75) {
+                content -= 4;
+                reasons.push('Mostly all-caps text (-4)');
+            }
+        }
+    }
+    content = Math.max(0, content);
+
+    // 4. Source score (0..10): trust (verified 5 vs provisional 2) + health (0..3) + user order (0..2)
+    const trust = ctx.trust ?? (candidate.provisional ? 'provisional' : 'verified');
+    const trustPts = trust === 'verified' ? 5 : 2;
+    const rate = ctx.providerSuccessRate ?? 0.7;
+    const healthPts = round1(Math.max(0, Math.min(3, rate * 3)));
+    const orderCount = Math.max(1, ctx.providerOrderCount ?? 10);
+    const orderIdx = Math.max(
+        0,
+        Math.min(orderCount - 1, ctx.providerOrderIndex ?? orderCount - 1),
+    );
+    const orderPts = orderCount === 1 ? 2 : round1(2 * (1 - orderIdx / (orderCount - 1)));
+    const source = round1(Math.min(10, trustPts + healthPts + orderPts));
+    reasons.push(`Source ${trust} (+${source})`);
+
+    const total = round1(Math.min(100, match + sync + content + source));
+
+    return {
+        pass: true,
+        reasons,
+        score: {
+            artistSim,
+            content,
+            match,
+            reasons,
+            source,
+            sync,
+            titleSim,
+            total,
+        },
+    };
+}
+
+export function sortCandidates(candidates: Candidate[]): Candidate[] {
+    return [...candidates].sort(compareCandidates);
+}
+
+export function stringSimilarity(rawA: string, rawB: string): number {
+    const a = normalizeCompareString(rawA);
+    const b = normalizeCompareString(rawB);
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+
+    const maxLen = Math.max(a.length, b.length);
+    const lev = 1 - levenshteinDistance(a, b) / maxLen;
+
+    // Token overlap protects against word reordering (e.g. "Artist - Title" / "Featured")
+    const tokA = new Set(a.split(' ').filter(Boolean));
+    const tokB = new Set(b.split(' ').filter(Boolean));
+    let inter = 0;
+    for (const t of tokA) {
+        if (tokB.has(t)) inter++;
+    }
+    const jaccard = inter / Math.max(1, tokA.size + tokB.size - inter);
+
+    // Strip common leading "the " mismatch carefully without allowing short false matches
+    const aNoThe = a.replace(/^the\s+/, '');
+    const bNoThe = b.replace(/^the\s+/, '');
+    const noTheExact = aNoThe && aNoThe === bNoThe ? 0.96 : 0;
+
+    return Math.max(lev, jaccard, noTheExact);
+}
+
+function levenshteinDistance(a: string, b: string): number {
+    const la = a.length;
+    const lb = b.length;
+    if (la === 0) return lb;
+    if (lb === 0) return la;
+
+    let prev = new Array<number>(lb + 1);
+    let curr = new Array<number>(lb + 1);
+    for (let j = 0; j <= lb; j++) prev[j] = j;
+
+    for (let i = 1; i <= la; i++) {
+        curr[0] = i;
+        const ca = a.charCodeAt(i - 1);
+        for (let j = 1; j <= lb; j++) {
+            const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+            curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        }
+        const tmp = prev;
+        prev = curr;
+        curr = tmp;
+    }
+    return prev[lb];
+}
+
+function round1(n: number): number {
+    return Math.round(n * 10) / 10;
+}
+
+function syncScorePoints(syncLevel: SyncLevel, isInstrumental: boolean): number {
+    if (isInstrumental) return 20;
+    switch (syncLevel) {
+        case 'line':
+            return 20;
+        case 'syllable':
+            return 30;
+        case 'word':
+            return 35;
+        default:
+            return 5;
+    }
+}
+
+function versionMismatchPenalty(queryTitle: string, matchedTitle: string): number {
+    const qLower = queryTitle.toLowerCase();
+    const mLower = matchedTitle.toLowerCase();
+    for (const tag of VERSION_TAG_WORDS) {
+        const re = new RegExp(`\\b${tag}\\b`, 'i');
+        if (re.test(qLower) !== re.test(mLower)) {
+            return 0.15;
+        }
+    }
+    return 0;
+}

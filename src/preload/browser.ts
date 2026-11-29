@@ -16,6 +16,14 @@ const unmaximize = () => {
     ipcRenderer.send('window-unmaximize');
 };
 
+const isFullScreen = (): Promise<boolean> => {
+    return ipcRenderer.invoke('window-is-fullscreen');
+};
+
+const setFullScreen = (fullScreen: boolean) => {
+    ipcRenderer.send('window-set-fullscreen', fullScreen);
+};
+
 const quit = () => {
     ipcRenderer.send('window-quit');
 };
@@ -32,9 +40,11 @@ export const browser = {
     clearCache,
     devtools,
     exit,
+    isFullScreen,
     maximize,
     minimize,
     quit,
+    setFullScreen,
     unmaximize,
 };
 

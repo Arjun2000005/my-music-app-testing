@@ -228,6 +228,8 @@ export interface SongDetailsResult {
     duration?: null | number;
     formats: AudioStreamFormat[];
     id: string;
+    playabilityReason?: string;
+    playabilityStatus?: string;
     streamUrl?: string; // Direct /api/stream/:id proxy URL
     thumbnail: string;
     title: string;

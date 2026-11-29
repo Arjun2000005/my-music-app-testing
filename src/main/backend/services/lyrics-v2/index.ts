@@ -1,30 +1,11 @@
-/**
- * Lyrics v2 - New Architecture Entry Point
- */
-
+export * from './cache';
+export * from './health';
+export * from './http';
+export * from './normalize';
 export * from './orchestrator';
-export {
-    findCurrentLineIndex,
-    formatTimeMs,
-    hasSyncedLyrics,
-    isEnhancedLrc,
-    linesToLrc,
-    lrcMux,
-    parseAnyLrc,
-    parseEnhancedLrc,
-    parseStandardLrc,
-} from './parsers/lrc.parser';
-export {
-    clockToMs,
-    parseTtml,
-    parseTtml as parseTTML,
-    formatTimeMs as ttmlFormatTimeMs,
-    ttmlToLrc,
-} from './parsers/ttml.parser';
-
-export * from './registry';
-export { ProviderOutcome } from './types';
-
-export * from './types';
-
+export * from './parsers';
 export * from './providers';
+export * from './registry';
+export * from './scoring';
+export * from './shared-engine';
+export * from './types';

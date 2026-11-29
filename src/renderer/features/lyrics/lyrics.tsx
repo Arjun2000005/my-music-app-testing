@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
+import isElectron from 'is-electron';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,11 +12,15 @@ import { eventEmitter } from '/@/renderer/events/event-emitter';
 import { PlayerLyricsFetchedEventPayload } from '/@/renderer/events/events';
 import { translateLyrics } from '/@/renderer/features/lyrics/api/lyric-translate';
 import {
+    alternateToMetadata,
     computeSelectedFromResult,
     fetchLyricsFromSource,
     getDisplayOffset,
     lyricsQueries,
     type LyricsQueryResult,
+    prefetchQueueLyrics,
+    songToV2Query,
+    v2PayloadToMetadata,
 } from '/@/renderer/features/lyrics/api/lyrics-api';
 import {
     formatStructuredLyricLabel,
@@ -25,6 +30,7 @@ import {
     lyricsHasWordCues,
     synthesizeWordCuesForSyncedLyrics,
 } from '/@/renderer/features/lyrics/api/lyrics-utils';
+import { CanvasLyricsView } from '/@/renderer/features/lyrics/canvas/canvas-lyrics-view';
 import { openLyricsExportModal } from '/@/renderer/features/lyrics/components/lyrics-export-form';
 import {
     useFuriganaLyrics,
@@ -32,11 +38,7 @@ import {
     useSyncedRomajiLyrics,
 } from '/@/renderer/features/lyrics/hooks/use-furigana-lyrics';
 import { LyricsActions } from '/@/renderer/features/lyrics/lyrics-actions';
-import { SynchronizedKaraokeLyrics } from '/@/renderer/features/lyrics/synchronized-karaoke-lyrics';
-import {
-    SynchronizedLyrics,
-    SynchronizedLyricsProps,
-} from '/@/renderer/features/lyrics/synchronized-lyrics';
+import { SynchronizedLyricsProps } from '/@/renderer/features/lyrics/synchronized-lyrics';
 import {
     UnsynchronizedLyrics,
     UnsynchronizedLyricsProps,
@@ -46,7 +48,7 @@ import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/
 import { useIsRadioActive } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { ComponentErrorBoundary } from '/@/renderer/features/shared/components/component-error-boundary';
 import { queryClient } from '/@/renderer/lib/react-query';
-import { useLyricsSettings, usePlayerSong } from '/@/renderer/store';
+import { useLyricsSettings, usePlayerSong, usePlayerStore } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Center } from '/@/shared/components/center/center';
 import { Group } from '/@/shared/components/group/group';
@@ -287,6 +289,17 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
         shouldGenerateSyncedRomaji,
     );
 
+    // Detect true word/syllable sync before line-level word synthesis fills fallback cues
+    const isRealWordSynced = useMemo(() => {
+        if (!synced || !lyrics || !('lyrics' in lyrics) || !Array.isArray(lyrics.lyrics)) {
+            return false;
+        }
+        if ('wordSynced' in lyrics && typeof lyrics.wordSynced === 'boolean') {
+            return lyrics.wordSynced;
+        }
+        return lyricsHasWordCues(lyrics.lyrics);
+    }, [lyrics, synced]);
+
     // Syllable / word karaoke when word cues are available from TTML / enhanced LRC
     const isKaraoke = useMemo(() => {
         return Boolean(rawSyncedLyrics && lyricsHasWordCues(rawSyncedLyrics));
@@ -356,25 +369,91 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
         return undefined;
     }, [displayLyrics]);
 
+    const selectedScore = useMemo(() => {
+        if (displayLyrics && 'score' in displayLyrics) {
+            return displayLyrics.score ?? null;
+        }
+        return null;
+    }, [displayLyrics]);
+
+    const alternates = useMemo(() => {
+        if (data?.remoteAuto?.alternates?.length) {
+            return data.remoteAuto.alternates;
+        }
+        if (displayLyrics && 'alternates' in displayLyrics && displayLyrics.alternates?.length) {
+            return displayLyrics.alternates;
+        }
+        return [];
+    }, [data, displayLyrics]);
+
+    const syncLevel = useMemo(() => {
+        if (displayLyrics && 'syncLevel' in displayLyrics) {
+            return displayLyrics.syncLevel;
+        }
+        return undefined;
+    }, [displayLyrics]);
+
+    const isInstrumental = useMemo(() => {
+        return Boolean(
+            displayLyrics && 'isInstrumental' in displayLyrics && displayLyrics.isInstrumental,
+        );
+    }, [displayLyrics]);
+
     const handlePickSource = useCallback(
         async (sourceId: string) => {
             if (!currentSong || !lyricsKey) return;
-            // Set override selection and fetch lyrics from the selected source
-            // Don't use handleOnSearchOverride here as it invalidates the query which would overwrite our manual cache update
+
+            const cachedAlt = alternates.find(
+                (a) => a.provider.toLowerCase() === sourceId.toLowerCase(),
+            );
+            const v2Ipc = isElectron() ? window.api.lyrics : null;
+
+            // Instant switch when candidate is already cached in alternates
+            if (cachedAlt) {
+                const pickedMeta = alternateToMetadata(cachedAlt, {
+                    attempts,
+                    offsetMs: data?.selectedOffsetMs ?? currentOffsetMs,
+                    song: currentSong,
+                    trackKey: data?.remoteAuto?.trackKey,
+                });
+                pickedMeta.alternates = alternates;
+
+                queryClient.setQueryData<LyricsQueryResult>(lyricsKey, (prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              overrideData: pickedMeta,
+                              overrideSelection: {
+                                  artist: currentSong.artistName || '',
+                                  id: currentSong.id,
+                                  name: currentSong.name || '',
+                                  remote: sourceId !== 'LocalFile',
+                                  source: sourceId as LyricSource,
+                              },
+                          }
+                        : prev,
+                );
+
+                void v2Ipc?.pickProviderV2?.({
+                    provider: sourceId,
+                    query: songToV2Query(currentSong),
+                });
+                return;
+            }
+
             try {
                 const result = await fetchLyricsFromSource(currentSong, sourceId as LyricSource);
                 if (result) {
-                    // Update the query cache with the fetched lyrics and override selection
                     queryClient.setQueryData<LyricsQueryResult>(lyricsKey, (prev) =>
                         prev
                             ? {
                                   ...prev,
-                                  overrideData: result.lyrics,
+                                  overrideData: result,
                                   overrideSelection: {
                                       artist: currentSong.artistName || '',
                                       id: currentSong.id,
                                       name: currentSong.name || '',
-                                      remote: true,
+                                      remote: sourceId !== 'LocalFile',
                                       source: sourceId as LyricSource,
                                   },
                               }
@@ -385,20 +464,45 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                 console.error(`Failed to fetch lyrics from ${sourceId}:`, error);
             }
         },
-        [currentSong, lyricsKey],
+        [
+            alternates,
+            attempts,
+            currentOffsetMs,
+            currentSong,
+            data?.remoteAuto?.trackKey,
+            data?.selectedOffsetMs,
+            lyricsKey,
+        ],
     );
 
     const handleRefreshSources = useCallback(() => {
         if (!lyricsKey) return;
+        if (currentSong && isElectron()) {
+            void window.api.lyrics.clearCacheV2?.(songToV2Query(currentSong));
+        }
         queryClient.setQueryData<LyricsQueryResult>(lyricsKey, (prev) =>
-            prev ? { ...prev, overrideSelection: null } : prev,
+            prev
+                ? {
+                      ...prev,
+                      overrideData: null,
+                      overrideSelection: null,
+                      suppressRemoteAuto: false,
+                  }
+                : prev,
         );
         queryClient.invalidateQueries({ queryKey: lyricsKey });
-    }, [lyricsKey]);
+    }, [currentSong, lyricsKey]);
 
     const handleUpdateOffset = useCallback(
         (offsetMs: number) => {
             if (!currentSong || !lyricsKey) return;
+
+            if (isElectron()) {
+                void window.api.lyrics.setOffsetV2?.({
+                    offsetMs,
+                    queryOrKey: songToV2Query(currentSong),
+                });
+            }
 
             queryClient.setQueryData<LyricsQueryResult>(lyricsKey, (prev) => {
                 if (!prev) return prev;
@@ -518,6 +622,54 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
     );
 
     useEffect(() => {
+        if (!isElectron() || !currentSong || !lyricsKey) return undefined;
+
+        const unsubscribe = window.api.lyrics.onBackgroundUpgradeV2?.(({ payload, trackKey }) => {
+            const activeTrackKey = data?.remoteAuto?.trackKey;
+            if (activeTrackKey && trackKey !== activeTrackKey) return;
+
+            const upgraded = v2PayloadToMetadata(payload, currentSong);
+            if (!upgraded) return;
+
+            queryClient.setQueryData<LyricsQueryResult>(lyricsKey, (prev) => {
+                if (!prev || prev.overrideSelection) return prev;
+                if (prev.remoteAuto?.trackKey && prev.remoteAuto.trackKey !== trackKey) return prev;
+                const { selected: nextSelected, selectedSynced: nextSynced } =
+                    computeSelectedFromResult(
+                        { ...prev, remoteAuto: upgraded },
+                        preferLocalLyrics,
+                        prev.selectedStructuredIndex,
+                    );
+                return {
+                    ...prev,
+                    remoteAuto: upgraded,
+                    selected: nextSelected,
+                    selectedSynced: nextSynced,
+                };
+            });
+        });
+
+        return () => {
+            unsubscribe?.();
+        };
+    }, [currentSong, data?.remoteAuto?.trackKey, lyricsKey, preferLocalLyrics]);
+
+    useEffect(() => {
+        if (isLoading || isRefetching || !currentSong || isLyricsDisabled) return;
+
+        const state = usePlayerStore.getState();
+        const queue = state.getQueue?.();
+        if (!queue?.items?.length) return;
+        const currentIdx = queue.items.findIndex((s) => s.id === currentSong.id);
+        if (currentIdx >= 0) {
+            const upcoming = queue.items.slice(currentIdx + 1, currentIdx + 3);
+            if (upcoming.length > 0) {
+                prefetchQueueLyrics(upcoming);
+            }
+        }
+    }, [currentSong, isLoading, isLyricsDisabled, isRefetching]);
+
+    useEffect(() => {
         if (displayLyrics && !translatedLyrics && enableAutoTranslation) {
             fetchTranslation();
         }
@@ -609,22 +761,47 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                                     </Group>
                                 </motion.div>
                             </Center>
+                        ) : isInstrumental ? (
+                            <motion.div
+                                animate={{ opacity: 1 }}
+                                className={clsx(
+                                    styles.scrollContainer,
+                                    styles.scrollContainerCanvas,
+                                )}
+                                initial={{ opacity: 0 }}
+                                transition={{ duration: 0.5 }}
+                            >
+                                <CanvasLyricsView
+                                    artist={currentSong?.artistName || ''}
+                                    isRealWordSynced={false}
+                                    lyrics={[
+                                        {
+                                            isGap: true,
+                                            startMs: 0,
+                                            text: '',
+                                        },
+                                    ]}
+                                    name={currentSong?.name || ''}
+                                    offsetMs={displayOffsetMs}
+                                    settingsKey={settingsKey}
+                                />
+                            </motion.div>
                         ) : (
                             <motion.div
                                 animate={{ opacity: 1 }}
-                                className={styles.scrollContainer}
+                                className={clsx(
+                                    styles.scrollContainer,
+                                    synced && syncedLyricsProps && styles.scrollContainerCanvas,
+                                )}
                                 initial={{ opacity: 0 }}
                                 transition={{ duration: 0.5 }}
                             >
                                 {synced && syncedLyricsProps ? (
-                                    isKaraoke ? (
-                                        <SynchronizedKaraokeLyrics
-                                            {...syncedLyricsProps}
-                                            agents={selectedAgents}
-                                        />
-                                    ) : (
-                                        <SynchronizedLyrics {...syncedLyricsProps} />
-                                    )
+                                    <CanvasLyricsView
+                                        {...syncedLyricsProps}
+                                        agents={selectedAgents}
+                                        isRealWordSynced={isRealWordSynced}
+                                    />
                                 ) : (
                                     <UnsynchronizedLyrics
                                         {...(displayLyrics as Omit<
@@ -655,11 +832,12 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                     })}
                 >
                     <LyricsActions
+                        alternates={alternates}
                         attempts={attempts}
                         currentSource={currentSource}
-                        fetchLyricsFromSource={fetchLyricsFromSource}
-                        hasLyrics={!!displayLyrics}
+                        hasLyrics={!!displayLyrics && !isInstrumental}
                         index={indexToUse}
+                        isInstrumental={isInstrumental}
                         isKaraoke={isKaraoke}
                         languages={languages}
                         offsetMs={displayOffsetMs}
@@ -676,9 +854,11 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                         }
                         onUpdateOffset={handleUpdateOffset}
                         overlayLayers={overlayLayerToggles}
+                        selectedScore={selectedScore}
                         setIndex={setIndex}
                         settingsKey={settingsKey}
                         synced={synced}
+                        syncLevel={syncLevel}
                         visibleOverlayKeys={visibleOverlayKeys}
                     />
                 </div>

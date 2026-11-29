@@ -1,5 +1,5 @@
 import isElectron from 'is-electron';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useAppTracker } from '/@/renderer/features/analytics/hooks/use-app-tracker';
@@ -12,6 +12,8 @@ import { MobileLayout } from '/@/renderer/layouts/mobile-layout/mobile-layout';
 import { AppRoute } from '/@/renderer/router/routes';
 import {
     useCommandPaletteState,
+    useFullScreenPlayerStore,
+    useFullScreenPlayerStoreActions,
     useLayoutHotkeyBindings,
     useSettingsStoreActions,
     useZoomFactor,
@@ -37,13 +39,107 @@ export const ResponsiveLayout = ({ shell }: ResponsiveLayoutProps) => {
     return (
         <>
             <ResponsiveLayoutBase shell={shell} />
+            <LyricsFullScreenSync shell={shell} />
             <LayoutHotkeys />
             <GarbageCollection />
         </>
     );
 };
 
+const browser = isElectron() ? window.api.browser : null;
 const localSettings = isElectron() ? window.api.localSettings : null;
+const hasWindowFullScreenApi = Boolean(
+    browser &&
+    typeof browser.isFullScreen === 'function' &&
+    typeof browser.setFullScreen === 'function',
+);
+
+const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
+    const isLyricsFullScreen = useFullScreenPlayerStore(
+        (state) => !shell && state.expanded && state.activeTab === 'lyrics',
+    );
+    const { setStore } = useFullScreenPlayerStoreActions();
+    const enteredOsFullScreenRef = useRef(false);
+    const enteredWebFullScreenRef = useRef(false);
+
+    useEffect(() => {
+        if (hasWindowFullScreenApi && browser) {
+            let cancelled = false;
+
+            const syncOsFullScreen = async () => {
+                if (isLyricsFullScreen) {
+                    const alreadyFullScreen = await browser.isFullScreen().catch(() => false);
+                    if (cancelled) return;
+                    if (!alreadyFullScreen) {
+                        enteredOsFullScreenRef.current = true;
+                        browser.setFullScreen(true);
+                    }
+                } else if (enteredOsFullScreenRef.current) {
+                    enteredOsFullScreenRef.current = false;
+                    browser.setFullScreen(false);
+                }
+            };
+
+            void syncOsFullScreen();
+
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        if (isLyricsFullScreen) {
+            if (!document.fullscreenElement) {
+                enteredWebFullScreenRef.current = true;
+                document.documentElement.requestFullscreen?.().catch(() => {
+                    enteredWebFullScreenRef.current = false;
+                });
+            }
+        } else if (enteredWebFullScreenRef.current && document.fullscreenElement) {
+            enteredWebFullScreenRef.current = false;
+            document.exitFullscreen?.().catch(() => {});
+        }
+
+        return undefined;
+    }, [isLyricsFullScreen]);
+
+    useEffect(() => {
+        if (hasWindowFullScreenApi) return undefined;
+
+        const handleWebFullScreenChange = () => {
+            if (enteredWebFullScreenRef.current && !document.fullscreenElement) {
+                enteredWebFullScreenRef.current = false;
+                const { activeTab, expanded } = useFullScreenPlayerStore.getState();
+                if (expanded && activeTab === 'lyrics') {
+                    setStore({ expanded: false });
+                }
+            }
+        };
+
+        document.addEventListener('fullscreenchange', handleWebFullScreenChange);
+        return () => {
+            document.removeEventListener('fullscreenchange', handleWebFullScreenChange);
+        };
+    }, [setStore]);
+
+    useEffect(() => {
+        return () => {
+            if (hasWindowFullScreenApi && browser && enteredOsFullScreenRef.current) {
+                enteredOsFullScreenRef.current = false;
+                browser.setFullScreen(false);
+            }
+            if (
+                !hasWindowFullScreenApi &&
+                enteredWebFullScreenRef.current &&
+                document.fullscreenElement
+            ) {
+                enteredWebFullScreenRef.current = false;
+                document.exitFullscreen?.().catch(() => {});
+            }
+        };
+    }, []);
+
+    return null;
+};
 
 const LayoutHotkeys = () => {
     const navigate = useNavigate();
