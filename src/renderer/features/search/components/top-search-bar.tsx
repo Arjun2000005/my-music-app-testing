@@ -15,6 +15,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import styles from './top-search-bar.module.css';
 
+import { prefetchEchoArtistPage, useEchoArtistCover } from '/@/renderer/api/echo/echo-controller';
 import {
     EchoSongItem,
     mapEchoSongToFeishinSong,
@@ -131,7 +132,7 @@ export const TopSearchBar = () => {
                 setQueries([]);
                 setRecommendedItems([]);
             }
-        }, 200);
+        }, 120);
 
         return () => clearTimeout(timer);
     }, [query]);
@@ -268,29 +269,18 @@ export const TopSearchBar = () => {
 
     return (
         <div className={styles.barWrapper}>
-            <div className={styles.navButtonGroup}>
-                <button
-                    aria-label={t('common.back', 'Back')}
-                    className={styles.navButton}
-                    onClick={() => navigate(-1)}
-                    title={t('common.back', 'Back')}
-                    type="button"
-                >
-                    <Icon icon="arrowLeft" size="sm" />
-                </button>
-                <button
-                    aria-label={t('common.forward', 'Forward')}
-                    className={styles.navButton}
-                    onClick={() => navigate(1)}
-                    title={t('common.forward', 'Forward')}
-                    type="button"
-                >
-                    <Icon icon="arrowRight" size="sm" />
-                </button>
-            </div>
+            <button
+                aria-label={t('common.back', 'Back')}
+                className={styles.navButton}
+                onClick={() => navigate(-1)}
+                title={t('common.back', 'Back')}
+                type="button"
+            >
+                <Icon icon="arrowLeft" size="sm" />
+            </button>
 
             <div className={styles.container} ref={containerRef}>
-                <form className={styles.container} onSubmit={handleSubmit} role="search">
+                <form className={styles.searchForm} onSubmit={handleSubmit} role="search">
                     <div className={styles.searchWrapper}>
                         <span className={styles.iconWrapper}>
                             <Icon icon="search" size="sm" />
@@ -337,59 +327,15 @@ export const TopSearchBar = () => {
                                                 {t('page.search.topResults', 'Top Matches')}
                                             </span>
                                         </div>
-                                        {recommendedItems.map((item, idx) => {
-                                            const isSelected = selectedIndex === idx;
-                                            const isArtist = item.type === 'artist';
-                                            const thumb =
-                                                upgradeThumbnailUrl(item.thumbnail) ||
-                                                item.thumbnail ||
-                                                (item.id
-                                                    ? `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`
-                                                    : '');
-
-                                            return (
-                                                <div
-                                                    className={`${styles.suggestionItem} ${isSelected ? styles.suggestionItemActive : ''}`}
-                                                    key={`item-${item.id || idx}`}
-                                                    onClick={() => handleSelectItem(item)}
-                                                    role="button"
-                                                    tabIndex={0}
-                                                >
-                                                    {thumb ? (
-                                                        <img
-                                                            alt=""
-                                                            className={`${styles.itemImage} ${isArtist ? styles.itemImageArtist : ''}`}
-                                                            src={thumb}
-                                                        />
-                                                    ) : (
-                                                        <div
-                                                            className={`${styles.itemImage} ${isArtist ? styles.itemImageArtist : ''}`}
-                                                            style={{
-                                                                alignItems: 'center',
-                                                                display: 'flex',
-                                                                justifyContent: 'center',
-                                                            }}
-                                                        >
-                                                            <Icon
-                                                                icon={isArtist ? 'user' : 'disc'}
-                                                                size="sm"
-                                                            />
-                                                        </div>
-                                                    )}
-                                                    <div className={styles.itemInfo}>
-                                                        <div className={styles.itemTitle}>
-                                                            {item.title}
-                                                        </div>
-                                                        <div className={styles.itemSubtitle}>
-                                                            {getItemSubtitle(item)}
-                                                        </div>
-                                                    </div>
-                                                    <span className={styles.typeBadge}>
-                                                        {item.type || 'Result'}
-                                                    </span>
-                                                </div>
-                                            );
-                                        })}
+                                        {recommendedItems.map((item, idx) => (
+                                            <SuggestedRecommendationRow
+                                                getSubtitle={getItemSubtitle}
+                                                isSelected={selectedIndex === idx}
+                                                item={item}
+                                                key={`item-${item.id || idx}`}
+                                                onSelect={handleSelectItem}
+                                            />
+                                        ))}
                                     </>
                                 )}
 
@@ -515,6 +461,72 @@ export const TopSearchBar = () => {
                     </div>
                 )}
             </div>
+
+            <button
+                aria-label={t('common.forward', 'Forward')}
+                className={styles.navButton}
+                onClick={() => navigate(1)}
+                title={t('common.forward', 'Forward')}
+                type="button"
+            >
+                <Icon icon="arrowRight" size="sm" />
+            </button>
+        </div>
+    );
+};
+
+interface SuggestedRecommendationRowProps {
+    getSubtitle: (item: any) => string;
+    isSelected: boolean;
+    item: any;
+    onSelect: (item: any) => void;
+}
+
+const SuggestedRecommendationRow = ({
+    getSubtitle,
+    isSelected,
+    item,
+    onSelect,
+}: SuggestedRecommendationRowProps) => {
+    const isArtist = item.type === 'artist';
+    const artistCover = useEchoArtistCover(isArtist ? item : null);
+    const thumb = isArtist
+        ? artistCover
+        : upgradeThumbnailUrl(item.thumbnail) ||
+          item.thumbnail ||
+          (item.id ? `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg` : '');
+
+    return (
+        <div
+            className={`${styles.suggestionItem} ${isSelected ? styles.suggestionItemActive : ''}`}
+            onClick={() => onSelect(item)}
+            onMouseEnter={() => isArtist && prefetchEchoArtistPage(item.id, item.title)}
+            role="button"
+            tabIndex={0}
+        >
+            {thumb ? (
+                <img
+                    alt=""
+                    className={`${styles.itemImage} ${isArtist ? styles.itemImageArtist : ''}`}
+                    src={thumb}
+                />
+            ) : (
+                <div
+                    className={`${styles.itemImage} ${isArtist ? styles.itemImageArtist : ''}`}
+                    style={{
+                        alignItems: 'center',
+                        display: 'flex',
+                        justifyContent: 'center',
+                    }}
+                >
+                    <Icon icon={isArtist ? 'user' : 'disc'} size="sm" />
+                </div>
+            )}
+            <div className={styles.itemInfo}>
+                <div className={styles.itemTitle}>{item.title}</div>
+                <div className={styles.itemSubtitle}>{getSubtitle(item)}</div>
+            </div>
+            <span className={styles.typeBadge}>{item.type || 'Result'}</span>
         </div>
     );
 };

@@ -22,11 +22,13 @@ interface Logger {
     debug: LogFn;
     error: LogFn;
     info: LogFn;
+    isDebugEnabled: () => boolean;
     updateLogLevel: (level: LogLevel) => void;
     warn: LogFn;
 }
 
-const DEFAULT_LOG_LEVEL: LogLevel = process.env.NODE_ENV === 'production' ? 'info' : 'debug';
+const DEFAULT_LOG_LEVEL: LogLevel = 'info';
+const LOG_LEVEL_MIGRATED_KEY = 'log_level_default_migrated_v1';
 const PROCESS_LABEL = '[renderer]';
 const PROCESS_WIDTH = 10;
 const LEVEL_WIDTH = 5;
@@ -111,29 +113,41 @@ export const normalizeLogLevel = (value: null | string | undefined): LogLevel =>
 
 // Debounce configuration
 const DEBOUNCE_INTERVAL = 200; // milliseconds
-const DEBOUNCE_MAP = new Map<string, { count: number; lastLog: number }>();
+const DEBOUNCE_MAP = new Map<
+    string,
+    { count: number; lastLog: number; level: LogSeverity; message: string; meta: any }
+>();
+let flushTimer: null | ReturnType<typeof setTimeout> = null;
 
-// Periodically flush the debounce map
-setInterval(() => {
-    const now = Date.now();
-    for (const [key, value] of DEBOUNCE_MAP.entries()) {
-        if (now - value.lastLog >= DEBOUNCE_INTERVAL) {
-            const [level, message, meta] = JSON.parse(key) as [LogSeverity, string, any];
-            const messageStr = message ? String(message) : '';
-            const logStr = formatLogLine(level, messageStr, value.count);
-
-            if (meta !== undefined && meta !== null) {
-                console.log(logStr, meta);
-            } else {
-                console.log(logStr);
-            }
-
-            forwardToElectronLog(level, messageStr, meta, value.count);
-
-            DEBOUNCE_MAP.delete(key);
-        }
+const scheduleFlush = () => {
+    if (flushTimer !== null || DEBOUNCE_MAP.size === 0) {
+        return;
     }
-}, DEBOUNCE_INTERVAL);
+
+    flushTimer = setTimeout(() => {
+        flushTimer = null;
+        const now = Date.now();
+
+        for (const [key, entry] of DEBOUNCE_MAP.entries()) {
+            if (now - entry.lastLog >= DEBOUNCE_INTERVAL) {
+                const logStr = formatLogLine(entry.level, entry.message, entry.count);
+
+                if (entry.meta !== undefined && entry.meta !== null) {
+                    console.log(logStr, entry.meta);
+                } else {
+                    console.log(logStr);
+                }
+
+                forwardToElectronLog(entry.level, entry.message, entry.meta, entry.count);
+                DEBOUNCE_MAP.delete(key);
+            }
+        }
+
+        if (DEBOUNCE_MAP.size > 0) {
+            scheduleFlush();
+        }
+    }, DEBOUNCE_INTERVAL);
+};
 
 class ConsoleLogger implements Logger {
     debug: LogFn = NO_OP;
@@ -143,10 +157,15 @@ class ConsoleLogger implements Logger {
     warn: LogFn = NO_OP;
 
     constructor() {
-        const level = normalizeLogLevel(localStorage.getItem('log_level'));
-        if (localStorage.getItem('log_level') !== level) {
-            localStorage.setItem('log_level', level);
+        let stored = typeof localStorage !== 'undefined' ? localStorage.getItem('log_level') : null;
+        if (typeof localStorage !== 'undefined' && !localStorage.getItem(LOG_LEVEL_MIGRATED_KEY)) {
+            if (stored === 'debug') {
+                localStorage.removeItem('log_level');
+                stored = null;
+            }
+            localStorage.setItem(LOG_LEVEL_MIGRATED_KEY, '1');
         }
+        const level = normalizeLogLevel(stored);
 
         this.initializeLoggers(level);
         syncLogLevelToMain(level);
@@ -157,19 +176,31 @@ class ConsoleLogger implements Logger {
         };
     }
 
+    isDebugEnabled: () => boolean = () => this.debug !== NO_OP;
+
     private initializeLoggers(level: LogLevel) {
         const withDebounce = (logLevel: LogSeverity): LogFn => {
             return (message?: any, meta?: any) => {
-                const key = JSON.stringify([logLevel, message, meta]);
+                const messageStr = message !== undefined && message !== null ? String(message) : '';
+                const key = `${logLevel}\0${messageStr}`;
                 const now = Date.now();
                 const existing = DEBOUNCE_MAP.get(key);
 
                 if (existing) {
                     existing.count++;
                     existing.lastLog = now;
+                    existing.meta = meta;
                 } else {
-                    DEBOUNCE_MAP.set(key, { count: 1, lastLog: now });
+                    DEBOUNCE_MAP.set(key, {
+                        count: 1,
+                        lastLog: now,
+                        level: logLevel,
+                        message: messageStr,
+                        meta,
+                    });
                 }
+
+                scheduleFlush();
             };
         };
 

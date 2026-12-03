@@ -40,6 +40,7 @@ const TOP_PIN_MAX_MS = 8000;
 
 export interface CanvasLyricsViewProps extends Partial<Omit<FullLyricsMetadata, 'lyrics'>> {
     agents?: LyricAgent[];
+    compact?: boolean;
     extraOverlayLyrics?: SynchronizedLyricsData[];
     isRealWordSynced?: boolean;
     lyrics: (SynchronizedLyricLine & { isGap?: boolean })[];
@@ -77,6 +78,7 @@ function snapStage(
 export const CanvasLyricsView = ({
     agents,
     artist,
+    compact = false,
     extraOverlayLyrics,
     isRealWordSynced = false,
     lyrics,
@@ -243,12 +245,12 @@ export const CanvasLyricsView = ({
         updateSize();
         const resizeObserver = new ResizeObserver(updateSize);
         resizeObserver.observe(host);
-        const snapInterval = window.setInterval(updateSize, 250);
+        window.addEventListener('resize', updateSize, { passive: true });
 
         return () => {
             clearFreeTimer();
             clearPinTimer();
-            window.clearInterval(snapInterval);
+            window.removeEventListener('resize', updateSize);
             resizeObserver.disconnect();
             reducedMotionQuery?.removeEventListener?.('change', onMotionChange);
             renderer.dispose();
@@ -351,7 +353,8 @@ export const CanvasLyricsView = ({
         }
     };
 
-    const showHeaderMeta = !preview && (lyricsSettings.showProvider || lyricsSettings.showMatch);
+    const showHeaderMeta =
+        !preview && !compact && (lyricsSettings.showProvider || lyricsSettings.showMatch);
     const headerMetaText = [
         lyricsSettings.showProvider && source ? source : null,
         lyricsSettings.showMatch && name ? `${name}${artist ? ` - ${artist}` : ''}` : null,

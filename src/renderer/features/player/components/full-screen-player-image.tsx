@@ -20,6 +20,10 @@ import { useTranslation } from 'react-i18next';
 import styles from './full-screen-player-image.module.css';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
+import {
+    MotionCover,
+    useMotionCoverEnabled,
+} from '/@/renderer/components/motion-cover/motion-cover';
 import { JoinedArtists } from '/@/renderer/features/albums/components/joined-artists';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
@@ -112,12 +116,12 @@ const PlayPauseMorphIcon = ({ playing }: { playing: boolean }) => (
         animate={{ x: playing ? 0 : 1 }}
         aria-hidden="true"
         fill="currentColor"
-        height={30}
+        height={42}
         initial={false}
         stroke="none"
         transition={PLAY_PAUSE_SPRING}
         viewBox="0 0 24 24"
-        width={30}
+        width={42}
     >
         <motion.path
             animate={{ d: playing ? PAUSE_LEFT_PATH : PLAY_LEFT_PATH }}
@@ -210,7 +214,7 @@ const LikeMorphIcon = ({ liked }: { liked: boolean }) => (
     </motion.svg>
 );
 
-const ScrollableText = memo(({ className, text }: { className?: string; text: string }) => {
+export const ScrollableText = memo(({ className, text }: { className?: string; text: string }) => {
     const outerRef = useRef<HTMLSpanElement | null>(null);
     const innerRef = useRef<HTMLSpanElement | null>(null);
     const [delta, setDelta] = useState(0);
@@ -284,8 +288,10 @@ ScrollableText.displayName = 'ScrollableText';
 interface CoverImageLayerProps {
     alt: string;
     explicitBlurred: boolean;
+    fallbackSrcs?: string[];
+    imageClassName?: string;
     onLoadingStateChange?: (loaded: boolean) => void;
-    placeholderIcon: 'itemAlbum' | 'radio';
+    placeholderIcon: 'emptyArtistImage' | 'itemAlbum' | 'radio';
     src: string;
     useContainFit: boolean;
 }
@@ -293,12 +299,15 @@ interface CoverImageLayerProps {
 const CoverImageLayer = ({
     alt,
     explicitBlurred,
+    fallbackSrcs,
+    imageClassName,
     onLoadingStateChange,
     placeholderIcon,
     src,
     useContainFit,
 }: CoverImageLayerProps) => {
     const [resolvedSrc, setResolvedSrc] = useState(src);
+    const [fallbackIndex, setFallbackIndex] = useState(0);
     const [hasError, setHasError] = useState(!src);
 
     if (!resolvedSrc || hasError) {
@@ -312,7 +321,7 @@ const CoverImageLayer = ({
     return (
         <img
             alt={alt}
-            className={clsx(styles.coverImage, 'full-screen-player-image', {
+            className={clsx(styles.coverImage, imageClassName, {
                 [styles.censored]: explicitBlurred,
             })}
             decoding="async"
@@ -325,12 +334,28 @@ const CoverImageLayer = ({
                     setResolvedSrc(
                         resolvedSrc.replace(/maxresdefault\.jpg|sddefault\.jpg/, 'hqdefault.jpg'),
                     );
-                } else {
-                    setHasError(true);
-                    onLoadingStateChange?.(false);
+                    return;
                 }
+
+                const candidates = fallbackSrcs || [];
+                let nextIdx = fallbackIndex;
+                while (
+                    nextIdx < candidates.length &&
+                    (!candidates[nextIdx] || candidates[nextIdx] === resolvedSrc)
+                ) {
+                    nextIdx += 1;
+                }
+                if (nextIdx < candidates.length) {
+                    setFallbackIndex(nextIdx + 1);
+                    setResolvedSrc(candidates[nextIdx]);
+                    return;
+                }
+
+                setHasError(true);
+                onLoadingStateChange?.(false);
             }}
             onLoad={() => onLoadingStateChange?.(true)}
+            referrerPolicy="no-referrer"
             src={resolvedSrc}
             style={{
                 objectFit: useContainFit ? 'contain' : 'cover',
@@ -338,6 +363,162 @@ const CoverImageLayer = ({
         />
     );
 };
+
+export interface FramedCoverArtProps {
+    alt: string;
+    className?: string;
+    coverKey: string;
+    enableBlurTransition?: boolean;
+    explicitBlurred?: boolean;
+    fallbackSrcs?: string[];
+    imageClassName?: string;
+    keepPreviousWhileLoading?: boolean;
+    motionCover?: {
+        album?: null | string;
+        artist?: null | string;
+        enabled: boolean;
+        title?: null | string;
+    };
+    onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
+    placeholderIcon?: 'emptyArtistImage' | 'itemAlbum' | 'radio';
+    shape?: 'circle' | 'rounded';
+    src: string;
+    useContainFit?: boolean;
+}
+
+const getCoverEntityId = (coverKey: string): string => {
+    const sepIndex = coverKey.indexOf(':');
+    return sepIndex === -1 ? coverKey : coverKey.slice(0, sepIndex);
+};
+
+export const FramedCoverArt = memo(
+    ({
+        alt,
+        className,
+        coverKey,
+        enableBlurTransition = true,
+        explicitBlurred = false,
+        fallbackSrcs,
+        imageClassName,
+        keepPreviousWhileLoading = false,
+        motionCover,
+        onContextMenu,
+        placeholderIcon = 'itemAlbum',
+        shape = 'rounded',
+        src,
+        useContainFit = false,
+    }: FramedCoverArtProps) => {
+        const [loadedKey, setLoadedKey] = useState<null | string>(null);
+        const [displayState, setDisplayState] = useState({ alt, coverKey, src });
+
+        useEffect(() => {
+            if (!keepPreviousWhileLoading) {
+                setDisplayState({ alt, coverKey, src });
+                return;
+            }
+
+            if (!src) {
+                setDisplayState({ alt, coverKey, src: '' });
+                return;
+            }
+
+            const sameEntity =
+                getCoverEntityId(coverKey) === getCoverEntityId(displayState.coverKey);
+            if (!displayState.src || !sameEntity) {
+                setDisplayState({ alt, coverKey, src });
+                return;
+            }
+
+            if (src === displayState.src && coverKey === displayState.coverKey) {
+                return;
+            }
+
+            // Preload upgraded cover (e.g. YouTube -> Spotify portrait) in memory so the visible
+            // portrait stays rendered instead of flashing empty while the higher-res image downloads.
+            let cancelled = false;
+            const preload = new Image();
+            preload.decoding = 'async';
+            preload.referrerPolicy = 'no-referrer';
+            preload.onload = () => {
+                if (!cancelled) {
+                    setDisplayState({ alt, coverKey, src });
+                }
+            };
+            preload.onerror = () => {
+                // Keep the currently visible fallback portrait if the upgraded CDN URL fails
+            };
+            preload.src = src;
+
+            return () => {
+                cancelled = true;
+            };
+        }, [alt, coverKey, displayState.coverKey, displayState.src, keepPreviousWhileLoading, src]);
+
+        const activeAlt = keepPreviousWhileLoading ? displayState.alt : alt;
+        const activeKey = keepPreviousWhileLoading ? displayState.coverKey : coverKey;
+        const activeSrc = keepPreviousWhileLoading ? displayState.src : src;
+        const isCoverLoading = Boolean(activeSrc) && loadedKey !== activeKey;
+
+        return (
+            <div
+                className={clsx(
+                    styles.coverFrame,
+                    shape === 'circle' && styles.coverFrameCircle,
+                    isCoverLoading && styles.coverFrameLoading,
+                    className,
+                )}
+                onContextMenu={onContextMenu}
+            >
+                <AnimatePresence initial={false}>
+                    <motion.div
+                        animate={
+                            enableBlurTransition
+                                ? { filter: 'blur(0px)', opacity: 1 }
+                                : { opacity: 1 }
+                        }
+                        className={styles.coverMotionLayer}
+                        exit={
+                            enableBlurTransition
+                                ? { filter: 'blur(8px)', opacity: 0 }
+                                : { opacity: 0 }
+                        }
+                        initial={
+                            enableBlurTransition
+                                ? { filter: 'blur(8px)', opacity: 0 }
+                                : { opacity: 0 }
+                        }
+                        key={activeKey}
+                        transition={{ duration: 0.2, ease: 'easeOut' }}
+                    >
+                        <CoverImageLayer
+                            alt={activeAlt}
+                            explicitBlurred={explicitBlurred}
+                            fallbackSrcs={fallbackSrcs}
+                            imageClassName={imageClassName}
+                            key={activeSrc || 'empty'}
+                            onLoadingStateChange={(loaded) => {
+                                setLoadedKey(loaded ? activeKey : null);
+                            }}
+                            placeholderIcon={placeholderIcon}
+                            src={activeSrc}
+                            useContainFit={useContainFit}
+                        />
+                        {motionCover?.enabled && (
+                            <MotionCover
+                                album={motionCover.album}
+                                artist={motionCover.artist}
+                                enabled={motionCover.enabled}
+                                title={motionCover.title}
+                            />
+                        )}
+                    </motion.div>
+                </AnimatePresence>
+            </div>
+        );
+    },
+);
+
+FramedCoverArt.displayName = 'FramedCoverArt';
 
 interface FullscreenCoverArtProps {
     onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
@@ -350,6 +531,7 @@ const FullscreenCoverArt = memo(({ onContextMenu }: FullscreenCoverArtProps) => 
     const { blurExplicitImages } = useGeneralSettings();
     const nativeAspectRatio = useNativeAspectRatio();
     const useImageAspectRatio = useFullScreenPlayerStore((state) => state.useImageAspectRatio);
+    const [motionCoversEnabled] = useMotionCoverEnabled();
 
     const songImageUrl = useItemImageUrl({
         id: currentSong?.imageId || undefined,
@@ -371,45 +553,32 @@ const FullscreenCoverArt = memo(({ onContextMenu }: FullscreenCoverArtProps) => 
     const coverKey = isRadioActive
         ? `radio-${currentStationArt?.imageId || activeUrl || 'empty'}`
         : currentSong?._uniqueId || activeUrl || 'empty';
-    const [loadedKey, setLoadedKey] = useState<null | string>(null);
-    const isCoverLoading = Boolean(activeUrl) && loadedKey !== coverKey;
 
     const explicitBlurred =
         !isRadioActive &&
         Boolean(blurExplicitImages && currentSong?.explicitStatus === ExplicitStatus.EXPLICIT);
 
     return (
-        <div
-            className={clsx(styles.coverFrame, isCoverLoading && styles.coverFrameLoading)}
+        <FramedCoverArt
+            alt={isRadioActive ? stationName || 'Radio' : currentSong?.name || 'Cover art'}
+            coverKey={coverKey}
+            explicitBlurred={explicitBlurred}
+            imageClassName="full-screen-player-image"
+            motionCover={
+                !isRadioActive && !explicitBlurred && currentSong
+                    ? {
+                          album: currentSong.album,
+                          artist: currentSong.artistName,
+                          enabled: motionCoversEnabled,
+                          title: currentSong.name,
+                      }
+                    : undefined
+            }
             onContextMenu={onContextMenu}
-        >
-            <AnimatePresence initial={false}>
-                <motion.div
-                    animate={{ filter: 'blur(0px)', opacity: 1 }}
-                    className={styles.coverMotionLayer}
-                    exit={{ filter: 'blur(8px)', opacity: 0 }}
-                    initial={{ filter: 'blur(8px)', opacity: 0 }}
-                    key={coverKey}
-                    transition={{ duration: 0.2, ease: 'easeOut' }}
-                >
-                    <CoverImageLayer
-                        alt={
-                            isRadioActive
-                                ? stationName || 'Radio'
-                                : currentSong?.name || 'Cover art'
-                        }
-                        explicitBlurred={explicitBlurred}
-                        key={activeUrl || 'empty'}
-                        onLoadingStateChange={(loaded) => {
-                            setLoadedKey(loaded ? coverKey : null);
-                        }}
-                        placeholderIcon={isRadioActive ? 'radio' : 'itemAlbum'}
-                        src={activeUrl}
-                        useContainFit={Boolean(nativeAspectRatio || useImageAspectRatio)}
-                    />
-                </motion.div>
-            </AnimatePresence>
-        </div>
+            placeholderIcon={isRadioActive ? 'radio' : 'itemAlbum'}
+            src={activeUrl}
+            useContainFit={Boolean(nativeAspectRatio || useImageAspectRatio)}
+        />
     );
 });
 
@@ -654,6 +823,8 @@ const FullscreenTimeline = memo(() => {
         let smoothSec = targetSec;
         let lastFramePerf = targetPerf;
         let rafId = 0;
+        let lastFormattedElapsedSec = -1;
+        let lastFormattedRemSec = -1;
         let lastElapsedStr = '';
         let lastRemStr = '';
         let lastAriaSec = -1;
@@ -666,18 +837,25 @@ const FullscreenTimeline = memo(() => {
                 fillRef.current.style.transform = `translate3d(${pct - 100}%, 0, 0)`;
             }
 
-            const nextElapsed = formatDuration(posSec * 1000 || 0);
-            if (elapsedTextRef.current && nextElapsed !== lastElapsedStr) {
-                lastElapsedStr = nextElapsed;
-                elapsedTextRef.current.textContent = nextElapsed;
+            const wholeSec = Math.floor(posSec);
+            if (elapsedTextRef.current && wholeSec !== lastFormattedElapsedSec) {
+                lastFormattedElapsedSec = wholeSec;
+                const nextElapsed = formatDuration(wholeSec * 1000 || 0);
+                if (nextElapsed !== lastElapsedStr) {
+                    lastElapsedStr = nextElapsed;
+                    elapsedTextRef.current.textContent = nextElapsed;
+                }
             }
 
             if (showTimeRemainingRef.current && remainingTextRef.current) {
-                const rem = Math.max(0, durationSec - posSec);
-                const nextRem = `-${formatDuration(rem * 1000 || 0)}`;
-                if (nextRem !== lastRemStr) {
-                    lastRemStr = nextRem;
-                    remainingTextRef.current.textContent = nextRem;
+                const remWholeSec = Math.floor(Math.max(0, durationSec - posSec));
+                if (remWholeSec !== lastFormattedRemSec) {
+                    lastFormattedRemSec = remWholeSec;
+                    const nextRem = `-${formatDuration(remWholeSec * 1000 || 0)}`;
+                    if (nextRem !== lastRemStr) {
+                        lastRemStr = nextRem;
+                        remainingTextRef.current.textContent = nextRem;
+                    }
                 }
             }
 
@@ -983,7 +1161,7 @@ const FullscreenTransportControls = memo(() => {
                     }}
                     type="button"
                 >
-                    <Icon icon="mediaShuffle" size={22} />
+                    <Icon icon="mediaShuffle" size={30} />
                 </button>
             </Tooltip>
 
@@ -998,7 +1176,7 @@ const FullscreenTransportControls = memo(() => {
                     }}
                     type="button"
                 >
-                    <Icon icon="linerPrevious" size={22} />
+                    <Icon icon="linerPrevious" size={30} />
                 </button>
             </Tooltip>
 
@@ -1027,7 +1205,7 @@ const FullscreenTransportControls = memo(() => {
                     }}
                     type="button"
                 >
-                    <Icon icon="linerNext" size={22} />
+                    <Icon icon="linerNext" size={30} />
                 </button>
             </Tooltip>
 
@@ -1049,7 +1227,7 @@ const FullscreenTransportControls = memo(() => {
                 >
                     <Icon
                         icon={repeat === PlayerRepeat.ONE ? 'mediaRepeatOne' : 'mediaRepeat'}
-                        size={23}
+                        size={31}
                     />
                 </button>
             </Tooltip>

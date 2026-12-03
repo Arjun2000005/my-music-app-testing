@@ -1,5 +1,7 @@
 import type { Line, Lyrics, LyricsEntry, SyncLevel, Word, WordUnit } from '../types';
 
+import { cleanSearchTitle, normalizeCompareString, splitArtists } from '../normalize';
+
 export const DEFAULT_GAP_THRESHOLD_MS = 5000;
 const FLAT_TOLERANCE_MS = 20;
 
@@ -23,15 +25,24 @@ const INSTRUMENTAL_PATTERNS: RegExp[] = [
 ];
 
 const CREDIT_LINE_PATTERNS: RegExp[] = [
-    /^(?:作词|作詞|作曲|编曲|編曲|制作人|製作人|混音|录音|錄音|母带|吉他|贝斯|鼓|弦乐|和声|出品|发行|监制|统筹)\s*[:：]/,
+    /^(?:作词|作詞|作曲|编曲|編曲|制作人|製作人|制作|製作|混音|录音|錄音|母带|吉他|贝斯|鼓|弦乐|和声|出品|发行|监制|统筹|演唱)\s*[:：]/,
     /^(?:词|曲|词曲)\s*[:：]/,
-    /^(?:lyrics|lyricist|composed|composer|arranged|arranger|produced|producer|written|mixed|mastered)\s+by\s*[:：]/i,
+    /^(?:lyrics|lyricist|words|music|composed|composer|arranged|arranger|produced|producer|written|mixed|mastered|engineered|recorded|vocals|performed)\s+by\s*[:：]/i,
     /^ti\s*:\s*/i,
     /^ar\s*:\s*/i,
     /^al\s*:\s*/i,
     /^by\s*:\s*/i,
     /^op\s*\/\s*sp\s*[:：]/i,
 ];
+
+const HAS_DASH_SEPARATOR_RE = /\s+[-–—]\s+/;
+const BANNER_NOISE_RE =
+    /\b(?:explicit|clean|bonus\s+track|extended\s+mix|remix|remastered?|version)\b\)?/gi;
+
+export interface TrackHeaderMeta {
+    artists?: string[];
+    title?: string;
+}
 
 const DUET_PREFIX_RE = /^v(\d+)\s*:\s*/i;
 const BG_INLINE_RE = /\[bg\s*:\s*([^\]]+)\]/gi;
@@ -222,6 +233,7 @@ export function normalizeLines(
     rawLines: Line[],
     opts: {
         gapThresholdMs?: number;
+        headerMeta?: TrackHeaderMeta;
         insertGaps?: boolean;
         stripLeadingCredits?: boolean;
         syncLevelHint?: SyncLevel;
@@ -232,14 +244,14 @@ export function normalizeLines(
 
     const prepared: Line[] = [];
     for (const item of rawLines) {
-        if (!item) continue;
-        if (item.isGap) {
-            prepared.push({ ...item, text: '' });
+        if (!item || item.isGap) {
             continue;
         }
 
         const cleanText = (item.text || '').replace(/\s+/g, ' ').trim();
-        if (!cleanText && !item.bgText?.trim()) continue;
+        if (!cleanText && !item.bgText?.trim()) {
+            continue;
+        }
 
         prepared.push({
             ...item,
@@ -250,10 +262,26 @@ export function normalizeLines(
     }
 
     if (stripCredits) {
-        // Strip leading and trailing credit headers while keeping real body intact
+        // Strip leading title-artist banners, credit headers, and trailing credits
         let start = 0;
-        while (start < prepared.length && isMetadataCreditLine(prepared[start].text)) {
-            start++;
+        let sawHeaderStrip = false;
+        while (start < prepared.length) {
+            const cur = prepared[start];
+            if (isMetadataCreditLine(cur.text)) {
+                start++;
+                continue;
+            }
+            const next = prepared[start + 1];
+            if (
+                !sawHeaderStrip &&
+                next &&
+                isLeadingHeaderBanner(cur.text, next.text, opts.headerMeta)
+            ) {
+                sawHeaderStrip = true;
+                start++;
+                continue;
+            }
+            break;
         }
         let end = prepared.length;
         while (end > start && isMetadataCreditLine(prepared[end - 1].text)) {
@@ -367,6 +395,60 @@ export function normalizeLines(
     return { lines: withGaps, syncLevel: resolvedSync };
 }
 
+export function stripCandidateLeadingMetadata(
+    lyrics: Lyrics,
+    meta?: TrackHeaderMeta,
+    provider?: string,
+): Lyrics {
+    if (lyrics.isInstrumental || provider === 'LocalFile' || !lyrics.lines.length) {
+        return lyrics;
+    }
+
+    let first: Line | undefined;
+    let second: Line | undefined;
+    for (const line of lyrics.lines) {
+        if (line.isGap || !line.text?.trim()) {
+            continue;
+        }
+        if (!first) {
+            first = line;
+        } else {
+            second = line;
+            break;
+        }
+    }
+
+    if (!first) {
+        return lyrics;
+    }
+
+    const hasLeadingHeader =
+        isMetadataCreditLine(first.text) ||
+        (second !== undefined && isLeadingHeaderBanner(first.text, second.text, meta));
+    if (!hasLeadingHeader) {
+        return lyrics;
+    }
+
+    const { lines, syncLevel } = normalizeLines(lyrics.lines, {
+        headerMeta: meta,
+        insertGaps: lyrics.syncLevel !== 'plain',
+        stripLeadingCredits: true,
+        syncLevelHint: lyrics.syncLevel,
+    });
+
+    const plainText = lines
+        .filter((l) => !l.isGap && l.text.trim())
+        .map((l) => l.text.trim())
+        .join('\n');
+
+    return {
+        ...lyrics,
+        lines,
+        plainText,
+        syncLevel,
+    };
+}
+
 export function wordToWordUnit(w: Word): WordUnit {
     return {
         end: w.endMs / 1000,
@@ -383,6 +465,71 @@ export function wordUnitToWord(w: WordUnit): Word {
         startMs: Math.round(w.start * 1000),
         text: w.text,
     };
+}
+
+function isLeadingHeaderBanner(
+    firstText: string,
+    nextText: string,
+    meta?: TrackHeaderMeta,
+): boolean {
+    if (HAS_DASH_SEPARATOR_RE.test(firstText) && isMetadataCreditLine(nextText)) {
+        return true;
+    }
+    return matchesTrackTitleArtist(firstText, meta);
+}
+
+function matchesTrackTitleArtist(text: string, meta?: TrackHeaderMeta): boolean {
+    if (!meta?.title || !meta.artists?.length) {
+        return false;
+    }
+    const metaTitleNorm = normalizeBannerTitle(meta.title);
+    if (!metaTitleNorm) {
+        return false;
+    }
+
+    const metaArtists = splitArtists(meta.artists)
+        .map((a) => normalizeCompareString(a))
+        .filter((a) => a.length >= 2);
+    if (!metaArtists.length) {
+        return false;
+    }
+
+    const separatorRe = new RegExp(HAS_DASH_SEPARATOR_RE.source, 'g');
+    for (const match of text.matchAll(separatorRe)) {
+        const idx = match.index;
+        if (idx === undefined) {
+            continue;
+        }
+        const left = text.slice(0, idx).trim();
+        const right = text.slice(idx + match[0].length).trim();
+        if (!left || !right) {
+            continue;
+        }
+
+        const leftNorm = normalizeBannerTitle(left);
+        const titleMatch =
+            leftNorm === metaTitleNorm ||
+            (metaTitleNorm.length >= 3 &&
+                leftNorm.length >= 3 &&
+                (leftNorm.startsWith(metaTitleNorm) || metaTitleNorm.startsWith(leftNorm)));
+        if (!titleMatch) {
+            continue;
+        }
+
+        const rightNorm = normalizeCompareString(right);
+        if (!rightNorm) {
+            continue;
+        }
+        if (metaArtists.some((a) => rightNorm.includes(a) || a.includes(rightNorm))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function normalizeBannerTitle(raw: string): string {
+    return normalizeCompareString(cleanSearchTitle(raw).replace(BANNER_NOISE_RE, ' '));
 }
 
 function normalizeWords(

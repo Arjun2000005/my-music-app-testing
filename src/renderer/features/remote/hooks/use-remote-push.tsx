@@ -1,4 +1,5 @@
 import isElectron from 'is-electron';
+import { useRef } from 'react';
 
 import { getItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
@@ -16,10 +17,12 @@ const remote = isElectron() ? window.api.remote : null;
 export const useRemotePush = () => {
     const remoteSettings = useRemoteSettings();
     const isRemoteEnabled = remoteSettings.enabled;
+    const lastSentPositionSecRef = useRef(-1);
 
     usePlayerEvents(
         {
             onCurrentSongChange: (properties) => {
+                lastSentPositionSecRef.current = -1;
                 if (!isRemoteEnabled || !remote) {
                     return;
                 }
@@ -52,6 +55,11 @@ export const useRemotePush = () => {
                     return;
                 }
 
+                const wholeSec = Math.floor(properties.timestamp);
+                if (wholeSec === lastSentPositionSecRef.current) {
+                    return;
+                }
+                lastSentPositionSecRef.current = wholeSec;
                 logger.debug('Update position sent', { timestamp: properties.timestamp });
                 remote.updatePosition(properties.timestamp);
             },

@@ -1,5 +1,6 @@
 import type { UpdateCheckResult } from 'electron-updater';
 
+import './sentry';
 import { is } from '@electron-toolkit/utils';
 import {
     app,
@@ -22,12 +23,15 @@ import {
 } from 'electron';
 import electronLocalShortcut from 'electron-localshortcut';
 import { AppImageUpdater, autoUpdater, MacUpdater, NsisUpdater } from 'electron-updater';
-import { access, constants } from 'fs';
+import { access, constants, createReadStream, existsSync } from 'fs';
+import { stat as fsStat } from 'fs/promises';
+import { Readable } from 'node:stream';
 import path, { join } from 'path';
 import semver from 'semver';
 
 import packageJson from '../../package.json';
 import { startBackendServer, stopBackendServer } from './backend/server';
+import { getMotionCoverFilePath } from './features/core/artwork/motion-cover';
 import { disableMediaKeys, enableMediaKeys } from './features/core/player/media-keys';
 import { shutdownServer } from './features/core/remote';
 import { store } from './features/core/settings';
@@ -344,6 +348,17 @@ function createGithubUpdaterInstance(
 
 protocol.registerSchemesAsPrivileged([
     { privileges: { bypassCSP: true, corsEnabled: true }, scheme: 'feishin' },
+    {
+        privileges: {
+            bypassCSP: true,
+            corsEnabled: true,
+            secure: true,
+            standard: true,
+            stream: true,
+            supportFetchAPI: true,
+        },
+        scheme: 'feishin-media',
+    },
 ]);
 
 process.on('uncaughtException', (error: any) => {
@@ -402,6 +417,15 @@ if (isDevelopment) {
         electronDebug.default();
     });
 }
+
+const DEVTOOLS_EXTENSION_IDS = new Set([
+    'fmkadmapgofadopljbjfkapdkoienihi',
+    'lmhkpmbekcpmknklioeibfkpmmfibljd',
+]);
+
+const shouldInstallDevToolsExtensions =
+    isDevelopment &&
+    (process.env.ELECTRON_DEVTOOLS === 'true' || Boolean(process.env.UPGRADE_EXTENSIONS));
 
 const installExtensions = async () => {
     import('electron-devtools-installer').then((installer) => {
@@ -492,6 +516,20 @@ const updateMainMenu = () => {
     if (!menuBuilder || !mainWindow) return;
 
     menuBuilder.updateMenu(getMainMenuState());
+};
+
+const pendingDownloadUrls = new Set<string>();
+
+const resolveUniqueDownloadPath = (directory: string, rawFilename: string): string => {
+    const baseFilename = path.basename(rawFilename || 'download') || 'download';
+    const parsed = path.parse(baseFilename);
+    let candidate = path.join(directory, baseFilename);
+    let suffix = 1;
+    while (existsSync(candidate) && suffix < 1000) {
+        candidate = path.join(directory, `${parsed.name} (${suffix})${parsed.ext}`);
+        suffix += 1;
+    }
+    return candidate;
 };
 
 export const sendToastToRenderer = ({
@@ -615,7 +653,7 @@ const validateUrl = (url: string): boolean => {
 };
 
 async function createWindow(first = true): Promise<void> {
-    if (isDevelopment) {
+    if (shouldInstallDevToolsExtensions) {
         await installExtensions().catch((error) => log.error(error));
     }
 
@@ -661,6 +699,7 @@ async function createWindow(first = true): Promise<void> {
     // Create the browser window.
     mainWindow = new BrowserWindow({
         autoHideMenuBar: true,
+        backgroundColor: store.get('theme') === 'light' ? '#ffffff' : '#000000',
         frame: false,
         icon: isWindows() ? getAssetPath('icons/icon.ico') : getAssetPath('icons/icon.png'),
         minHeight: 120,
@@ -815,8 +854,27 @@ async function createWindow(first = true): Promise<void> {
         disableMediaKeys();
     });
 
-    ipcMain.on('download-url', (_event, url: string) => {
-        mainWindow?.webContents.downloadURL(url);
+    ipcMain.on('download-url', (event, url: string) => {
+        if (typeof url !== 'string' || !validateUrl(url)) {
+            log.warn('Rejected invalid download URL', { url });
+            sendToastToRenderer({
+                message: 'Invalid download URL',
+                type: 'error',
+            });
+            return;
+        }
+
+        const targetWindow = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+        if (!targetWindow || targetWindow.isDestroyed()) {
+            log.warn('Cannot start download without active window', { url });
+            return;
+        }
+
+        if (pendingDownloadUrls.size > 100) {
+            pendingDownloadUrls.clear();
+        }
+        pendingDownloadUrls.add(url);
+        targetWindow.webContents.downloadURL(url);
     });
 
     const globalMediaKeysEnabled = store.get('global_media_hotkeys', true) as boolean;
@@ -1016,6 +1074,19 @@ if (shouldDisableMediaFeatures) {
 if (chromiumDisabledFeatures.length > 0) {
     app.commandLine.appendSwitch('disable-features', chromiumDisabledFeatures.join(','));
 }
+
+const existingEnabledFeatures = app.commandLine
+    .getSwitchValue('enable-features')
+    .split(',')
+    .filter(Boolean);
+const chromiumEnabledFeatures = [
+    ...new Set([
+        'EarlyEstablishGpuChannel',
+        'EstablishGpuChannelAsync',
+        ...existingEnabledFeatures,
+    ]),
+];
+app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','));
 
 // https://github.com/electron/electron/issues/46538#issuecomment-2808806722
 app.commandLine.appendSwitch('gtk-version', '3');
@@ -1276,6 +1347,85 @@ if (!singleInstance) {
                 });
             });
 
+            protocol.handle('feishin-media', async (request) => {
+                try {
+                    const parsed = new URL(request.url);
+                    if (parsed.hostname !== 'motion-cover') {
+                        return new Response(null, { status: 404 });
+                    }
+                    const filename = parsed.pathname.replace(/^\/+/, '');
+                    const filePath = getMotionCoverFilePath(filename);
+                    if (!filePath) {
+                        return new Response(null, { status: 404 });
+                    }
+
+                    const fileStat = await fsStat(filePath);
+                    const totalSize = fileStat.size;
+                    const rangeHeader = request.headers.get('range');
+
+                    const baseHeaders: Record<string, string> = {
+                        'Accept-Ranges': 'bytes',
+                        'Cache-Control': 'public, max-age=31536000, immutable',
+                        'Content-Type': 'video/mp4',
+                    };
+
+                    if (rangeHeader) {
+                        const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/);
+                        if (!match) {
+                            return new Response(null, {
+                                headers: { 'Content-Range': `bytes */${totalSize}` },
+                                status: 416,
+                            });
+                        }
+                        const start = match[1] ? Number(match[1]) : 0;
+                        const end = match[2]
+                            ? Math.min(Number(match[2]), totalSize - 1)
+                            : totalSize - 1;
+                        if (
+                            Number.isNaN(start) ||
+                            Number.isNaN(end) ||
+                            start > end ||
+                            start >= totalSize
+                        ) {
+                            return new Response(null, {
+                                headers: { 'Content-Range': `bytes */${totalSize}` },
+                                status: 416,
+                            });
+                        }
+
+                        const headers = {
+                            ...baseHeaders,
+                            'Content-Length': String(end - start + 1),
+                            'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+                        };
+
+                        if (request.method === 'HEAD') {
+                            return new Response(null, { headers, status: 206 });
+                        }
+
+                        const stream = Readable.toWeb(
+                            createReadStream(filePath, { end, start }),
+                        ) as unknown as BodyInit;
+                        return new Response(stream, { headers, status: 206 });
+                    }
+
+                    const headers = {
+                        ...baseHeaders,
+                        'Content-Length': String(totalSize),
+                    };
+                    if (request.method === 'HEAD') {
+                        return new Response(null, { headers, status: 200 });
+                    }
+
+                    const stream = Readable.toWeb(
+                        createReadStream(filePath),
+                    ) as unknown as BodyInit;
+                    return new Response(stream, { headers, status: 200 });
+                } catch {
+                    return new Response(null, { status: 500 });
+                }
+            });
+
             // Chromium 43 enforces Local Network Access: a request from the file:// renderer
             // to a private address needs this permission, which is denied without a handler,
             // so a server on a LAN address cannot be reached at all (jeffvli/feishin#2430).
@@ -1292,14 +1442,73 @@ if (!singleInstance) {
                 callback(ALLOWED_PERMISSIONS.has(permission)),
             );
 
-            session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-                callback({
-                    responseHeaders: {
-                        ...details.responseHeaders,
-                        'Content-Security-Policy': [
-                            "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' https://umami.jeffvli.org; style-src 'self' 'unsafe-inline'; media-src 'self' http: https: data: blob:; img-src 'self' http: https: data: blob:; connect-src 'self' http: https: ws: wss:; default-src 'self';",
-                        ],
-                    },
+            if (!shouldInstallDevToolsExtensions) {
+                for (const extension of session.defaultSession.extensions.getAllExtensions()) {
+                    if (DEVTOOLS_EXTENSION_IDS.has(extension.id)) {
+                        session.defaultSession.extensions.removeExtension(extension.id);
+                    }
+                }
+            }
+
+            session.defaultSession.webRequest.onHeadersReceived(
+                { types: ['mainFrame', 'subFrame'], urls: ['<all_urls>'] },
+                (details, callback) => {
+                    callback({
+                        responseHeaders: {
+                            ...details.responseHeaders,
+                            'Content-Security-Policy': [
+                                "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' https://umami.jeffvli.org; style-src 'self' 'unsafe-inline'; media-src 'self' feishin-media: http: https: data: blob:; img-src 'self' http: https: data: blob:; connect-src 'self' http: https: ws: wss:; default-src 'self';",
+                            ],
+                        },
+                    });
+                },
+            );
+
+            session.defaultSession.on('will-download', (_event, item) => {
+                const urlChain = item.getURLChain();
+                const matchedUrl =
+                    urlChain.find((u) => pendingDownloadUrls.has(u)) ||
+                    (pendingDownloadUrls.has(item.getURL()) ? item.getURL() : undefined);
+
+                if (!matchedUrl) {
+                    return;
+                }
+                pendingDownloadUrls.delete(matchedUrl);
+
+                if (item.getMimeType() === 'application/json') {
+                    const failedName = path.basename(item.getFilename() || 'song');
+                    item.cancel();
+                    log.error('Rejected JSON error response during download', {
+                        filename: failedName,
+                        url: matchedUrl,
+                    });
+                    sendToastToRenderer({
+                        message: `Download failed: ${failedName}`,
+                        type: 'error',
+                    });
+                    return;
+                }
+
+                const downloadsDir = app.getPath('downloads');
+                const filename = path.basename(item.getFilename() || 'track.m4a');
+                const savePath = resolveUniqueDownloadPath(downloadsDir, filename);
+                item.setSavePath(savePath);
+
+                item.once('done', (_doneEvent, state) => {
+                    const savedFilename = path.basename(savePath);
+                    if (state === 'completed') {
+                        log.info('Download completed', { filename: savedFilename, savePath });
+                        sendToastToRenderer({
+                            message: `Downloaded ${savedFilename}`,
+                            type: 'success',
+                        });
+                    } else if (state !== 'cancelled') {
+                        log.error('Download failed', { filename: savedFilename, savePath, state });
+                        sendToastToRenderer({
+                            message: `Download failed: ${savedFilename}`,
+                            type: 'error',
+                        });
+                    }
                 });
             });
 

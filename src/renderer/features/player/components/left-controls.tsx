@@ -41,10 +41,10 @@ import { LibraryItem } from '/@/shared/types/domain-types';
 export const LeftControls = () => {
     const { t } = useTranslation();
     const { setSideBar } = useAppStoreActions();
-    const {
-        expanded: isFullScreenPlayerExpanded,
-        visualizerExpanded: isFullScreenVisualizerExpanded,
-    } = useFullScreenPlayerStore();
+    const isFullScreenPlayerExpanded = useFullScreenPlayerStore((state) => state.expanded);
+    const isFullScreenVisualizerExpanded = useFullScreenPlayerStore(
+        (state) => state.visualizerExpanded,
+    );
     const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
 
     const { collapsed: sidebarCollapsed, image: sidebarImageShown } = useAppStore(

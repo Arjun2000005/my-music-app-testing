@@ -1,95 +1,162 @@
 import clsx from 'clsx';
-import { forwardRef, Ref } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import styles from './right-sidebar.module.css';
 
+import { Lyrics } from '/@/renderer/features/lyrics/lyrics';
+import { RightSidebarDetails } from '/@/renderer/layouts/default-layout/right-sidebar-details';
 import {
-    SidebarPlayQueue,
-    useSidebarPanels,
-} from '/@/renderer/features/now-playing/components/sidebar-play-queue';
-import { ResizeHandle } from '/@/renderer/features/shared/components/resize-handle';
-import { useAppStore, useSideQueueLayout, useSideQueueType } from '/@/renderer/store';
+    useAppStoreActions,
+    useFullScreenPlayerStore,
+    useSidebarRightExpanded,
+} from '/@/renderer/store';
+import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 
-// const queueDrawerVariants: Variants = {
-//     closed: (windowBarStyle) => ({
-//         height:
-//             windowBarStyle === Platform.WINDOWS || Platform.MACOS
-//                 ? 'calc(100vh - 205px)'
-//                 : 'calc(100vh - 175px)',
-//         position: 'absolute',
-//         right: 0,
-//         top: '75px',
-//         transition: {
-//             duration: 0.4,
-//             ease: 'anticipate',
-//         },
-//         width: '450px',
-//         x: '50vw',
-//     }),
-//     open: (windowBarStyle) => ({
-//         boxShadow: '0px 0px 10px 0px rgba(0, 0, 0, 0.8)',
-//         height:
-//             windowBarStyle === Platform.WINDOWS || Platform.MACOS
-//                 ? 'calc(100vh - 205px)'
-//                 : 'calc(100vh - 175px)',
-//         position: 'absolute',
-//         right: '20px',
-//         top: '75px',
-//         transition: {
-//             damping: 10,
-//             delay: 0,
-//             duration: 0.4,
-//             ease: 'anticipate',
-//             mass: 0.5,
-//         },
-//         width: '450px',
-//         x: 0,
-//         zIndex: 120,
-//     }),
-// };
+type RightSidebarTab = 'details' | 'lyrics';
 
-interface RightSidebarProps {
-    isResizing: boolean;
-    startResizing: (direction: 'left' | 'right' | 'top', mouseEvent?: MouseEvent) => void;
+const RIGHT_SIDEBAR_TAB_STORAGE_KEY = 'feishin-right-sidebar-tab';
+
+const SIDEBAR_TRANSITION = {
+    duration: 0.28,
+    ease: [0.22, 1, 0.36, 1],
+} as const;
+
+const LYRICS_OVERLAY_TRANSITION = {
+    damping: 32,
+    stiffness: 310,
+    type: 'spring' as const,
+};
+
+function readSavedTab(): RightSidebarTab {
+    try {
+        return localStorage.getItem(RIGHT_SIDEBAR_TAB_STORAGE_KEY) === 'lyrics'
+            ? 'lyrics'
+            : 'details';
+    } catch {
+        return 'details';
+    }
 }
 
-export const RightSidebar = forwardRef(
-    (
-        { isResizing: isResizingRight, startResizing }: RightSidebarProps,
-        ref: Ref<HTMLDivElement>,
-    ) => {
-        const rightExpanded = useAppStore((state) => state.sidebar.rightExpanded);
-        const sideQueueType = useSideQueueType();
-        const sideQueueLayout = useSideQueueLayout();
-        const sidebarPanels = useSidebarPanels();
-        const isVerticalLayout = sideQueueLayout === 'vertical';
+export const RightSidebar = () => {
+    const { t } = useTranslation();
+    const rightExpanded = useSidebarRightExpanded();
+    const { setSideBar } = useAppStoreActions();
+    const {
+        expanded: isFullScreenPlayerExpanded,
+        visualizerExpanded: isFullScreenVisualizerExpanded,
+    } = useFullScreenPlayerStore();
+    const [shouldRender, setShouldRender] = useState(!isFullScreenPlayerExpanded);
+    const [activeTab, setActiveTab] = useState<RightSidebarTab>(readSavedTab);
+    const wasExpandedRef = useRef(rightExpanded);
 
-        const showRightSidebar =
-            rightExpanded && sideQueueType === 'sideQueue' && sidebarPanels.length > 0;
+    const handleSelectTab = (tab: RightSidebarTab) => {
+        setActiveTab(tab);
+        try {
+            localStorage.setItem(RIGHT_SIDEBAR_TAB_STORAGE_KEY, tab);
+        } catch {
+            // Ignore storage unavailability
+        }
+    };
 
-        return (
-            <>
-                {showRightSidebar && (
-                    <aside
-                        className={clsx(styles.rightSidebarContainer, {
-                            [styles.verticalLayout]: isVerticalLayout,
-                        })}
-                        id="sidebar-queue"
-                        key="queue-sidebar"
-                    >
-                        <ResizeHandle
-                            isResizing={isResizingRight}
-                            onMouseDown={(e) => {
-                                e.preventDefault();
-                                startResizing(isVerticalLayout ? 'top' : 'right', e.nativeEvent);
-                            }}
-                            placement={isVerticalLayout ? 'top' : 'left'}
-                            ref={ref}
-                        />
-                        <SidebarPlayQueue />
-                    </aside>
-                )}
-            </>
-        );
-    },
-);
+    useEffect(() => {
+        if (!rightExpanded) {
+            return undefined;
+        }
+
+        if (isFullScreenPlayerExpanded || isFullScreenVisualizerExpanded) {
+            setShouldRender(false);
+            return undefined;
+        }
+
+        const timeoutId = setTimeout(() => {
+            setShouldRender(true);
+        }, 500);
+
+        return () => {
+            clearTimeout(timeoutId);
+        };
+    }, [isFullScreenPlayerExpanded, isFullScreenVisualizerExpanded, rightExpanded]);
+
+    const openedFreshToLyrics = !wasExpandedRef.current && rightExpanded && activeTab === 'lyrics';
+
+    useEffect(() => {
+        wasExpandedRef.current = rightExpanded;
+    });
+
+    return (
+        <AnimatePresence initial={false}>
+            {rightExpanded && (
+                <motion.aside
+                    animate={{ opacity: 1, x: 0 }}
+                    className={styles.rightSidebarContainer}
+                    exit={{ opacity: 0, x: '100%' }}
+                    id="sidebar-queue"
+                    initial={{ opacity: 0, x: '100%' }}
+                    key="queue-sidebar"
+                    transition={SIDEBAR_TRANSITION}
+                >
+                    <div className={styles.topNotch} role="tablist">
+                        <div className={styles.notchTabs}>
+                            {(
+                                [
+                                    ['details', t('common.details', 'Details')],
+                                    ['lyrics', t('player.lyrics', 'Lyrics')],
+                                ] as const
+                            ).map(([tabId, label]) => (
+                                <button
+                                    aria-selected={activeTab === tabId}
+                                    className={clsx(styles.notchTab, {
+                                        [styles.notchTabActive]: activeTab === tabId,
+                                    })}
+                                    key={tabId}
+                                    onClick={() => handleSelectTab(tabId)}
+                                    role="tab"
+                                    type="button"
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <ActionIcon
+                        aria-label={t('common.close')}
+                        className={styles.closeButton}
+                        icon="x"
+                        iconProps={{ size: 'sm' }}
+                        onClick={() => setSideBar({ rightExpanded: false })}
+                        size="xs"
+                        tooltip={{ label: t('common.close') }}
+                        variant="subtle"
+                    />
+
+                    <div className={styles.panelBody}>
+                        <RightSidebarDetails isActive={shouldRender && activeTab === 'details'} />
+
+                        <AnimatePresence>
+                            {activeTab === 'lyrics' && (
+                                <motion.div
+                                    animate={{ y: 0 }}
+                                    className={styles.lyricsSection}
+                                    exit={{ y: '100%' }}
+                                    initial={openedFreshToLyrics ? false : { y: '100%' }}
+                                    key="lyrics-overlay"
+                                    transition={LYRICS_OVERLAY_TRANSITION}
+                                >
+                                    {shouldRender && (
+                                        <Lyrics
+                                            fadeOutNoLyricsMessage={false}
+                                            settingsKey="sidebar"
+                                        />
+                                    )}
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+                    </div>
+                </motion.aside>
+            )}
+        </AnimatePresence>
+    );
+};

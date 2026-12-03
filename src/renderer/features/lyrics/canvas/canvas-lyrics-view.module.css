@@ -7,7 +7,8 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    font-family: Inter, system-ui, sans-serif;
+    font-family: Inter, var(--theme-content-font-family), system-ui, sans-serif;
+    isolation: isolate;
 }
 
 .canvas-stage {
@@ -69,7 +70,7 @@
     z-index: 2;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-family: Inter, system-ui, sans-serif;
+    font-family: Inter, var(--theme-content-font-family), system-ui, sans-serif;
     font-size: 12px;
     font-weight: 500;
     color: rgb(255 255 255 / 55%);

@@ -12,6 +12,7 @@ import {
     useThemeSettings,
 } from '/@/renderer/store/settings.store';
 import { createMantineTheme } from '/@/renderer/themes/mantine-theme';
+import { DEFAULT_FALLBACK_FONTS } from '/@/renderer/types/fonts';
 import { getAppTheme } from '/@/shared/themes/app-theme';
 import { AppTheme, AppThemeConfiguration } from '/@/shared/themes/app-theme-types';
 import { FontType } from '/@/shared/types/types';
@@ -50,9 +51,6 @@ export const THEME_DATA = [
     { label: 'Rosé Pine Dawn', type: 'light', value: AppTheme.ROSE_PINE_DAWN },
     { label: 'Zenburn', type: 'dark', value: AppTheme.ZENBURN },
 ];
-
-const DEFAULT_FALLBACK_FONTS =
-    '"Noto Sans JP", "Noto Sans Hebrew", "Noto Sans Tamil", "Noto Sans Devanagari", "Noto Sans Arabic", "Noto Sans", "Nirmala UI", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, Symbola, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
 
 export const useAppTheme = (overrideTheme?: AppTheme) => {
     const accent = useAccent();

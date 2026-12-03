@@ -116,6 +116,90 @@ const OMITTED_CONTROLLER_LOG_ENDPOINTS = new Set<keyof ControllerEndpoint>([
     'getStreamUrl',
 ]);
 
+const summarizeControllerResult = (value: unknown): unknown => {
+    if (value === null || value === undefined || typeof value !== 'object') {
+        return sanitizeValue(value);
+    }
+
+    if (Array.isArray(value)) {
+        return { itemCount: value.length };
+    }
+
+    const record = value as Record<string, unknown>;
+    if (Array.isArray(record.items)) {
+        return {
+            itemCount: record.items.length,
+            totalRecordCount: record.totalRecordCount,
+        };
+    }
+
+    const summary: Record<string, unknown> = {};
+    for (const [key, nested] of Object.entries(record)) {
+        if (SENSITIVE_KEY_PATTERN.test(key)) {
+            summary[key] = '[Redacted]';
+        } else if (Array.isArray(nested)) {
+            summary[key] = `[Array(${nested.length})]`;
+        } else if (nested && typeof nested === 'object') {
+            summary[key] = '[Object]';
+        } else {
+            summary[key] = sanitizeValue(nested);
+        }
+    }
+    return summary;
+};
+
+const wrapControllerLogging = <Fn>(
+    controllerFn: (...args: unknown[]) => unknown,
+    endpoint: string,
+    serverType: string,
+    fixedServerId?: string,
+): Fn => {
+    return ((...args: unknown[]) => {
+        if (!logger.isDebugEnabled()) {
+            return controllerFn(...args);
+        }
+
+        const started = performance.now();
+        const serverId =
+            fixedServerId ??
+            (args[0] as undefined | { apiClientProps?: { serverId?: string } })?.apiClientProps
+                ?.serverId;
+
+        const logResult = (error?: unknown, value?: unknown) => {
+            logger.debug(`Controller ${endpoint}${error != null ? ' failed' : ''}`, {
+                args: sanitizeControllerArgs(endpoint, args),
+                durationMs: Math.round(performance.now() - started),
+                serverId,
+                serverType,
+                ...(error != null
+                    ? { error: error instanceof Error ? error.message : String(error) }
+                    : { result: summarizeControllerResult(value) }),
+            });
+        };
+
+        try {
+            const result = controllerFn(...args);
+            if (result instanceof Promise) {
+                return result.then(
+                    (value: unknown) => {
+                        logResult(undefined, value);
+                        return value;
+                    },
+                    (error: unknown) => {
+                        logResult(error);
+                        throw error;
+                    },
+                );
+            }
+            logResult(undefined, result);
+            return result;
+        } catch (error) {
+            logResult(error);
+            throw error;
+        }
+    }) as unknown as Fn;
+};
+
 const apiController = <K extends keyof ControllerEndpoint>(
     endpoint: K,
     type?: ServerType,
@@ -130,43 +214,12 @@ const apiController = <K extends keyof ControllerEndpoint>(
             return controllerFn;
         }
 
-        return ((...args: unknown[]) => {
-            const started = performance.now();
-            const serverId = SERVER_ID_ECHO;
-
-            const logResult = (error?: unknown, value?: unknown) => {
-                logger.debug(`Controller ${String(endpoint)}${error != null ? ' failed' : ''}`, {
-                    args: sanitizeControllerArgs(String(endpoint), args),
-                    durationMs: Math.round(performance.now() - started),
-                    serverId,
-                    serverType: 'echo',
-                    ...(error != null
-                        ? { error: error instanceof Error ? error.message : String(error) }
-                        : { result: sanitizeValue(value) }),
-                });
-            };
-
-            try {
-                const result = controllerFn(...args);
-                if (result instanceof Promise) {
-                    return result.then(
-                        (value: unknown) => {
-                            logResult(undefined, value);
-                            return value;
-                        },
-                        (error: unknown) => {
-                            logResult(error);
-                            throw error;
-                        },
-                    );
-                }
-                logResult(undefined, result);
-                return result;
-            } catch (error) {
-                logResult(error);
-                throw error;
-            }
-        }) as NonNullable<InternalControllerEndpoint[K]>;
+        return wrapControllerLogging<NonNullable<InternalControllerEndpoint[K]>>(
+            controllerFn,
+            String(endpoint),
+            'echo',
+            SERVER_ID_ECHO,
+        );
     }
 
     const serverType = type || currentServer?.type;
@@ -216,44 +269,11 @@ const apiController = <K extends keyof ControllerEndpoint>(
         return controllerFn;
     }
 
-    return ((...args: unknown[]) => {
-        const started = performance.now();
-        const serverId = (args[0] as undefined | { apiClientProps?: { serverId?: string } })
-            ?.apiClientProps?.serverId;
-
-        const logResult = (error?: unknown, value?: unknown) => {
-            logger.debug(`Controller ${String(endpoint)}${error != null ? ' failed' : ''}`, {
-                args: sanitizeControllerArgs(String(endpoint), args),
-                durationMs: Math.round(performance.now() - started),
-                serverId,
-                serverType,
-                ...(error != null
-                    ? { error: error instanceof Error ? error.message : String(error) }
-                    : { result: sanitizeValue(value) }),
-            });
-        };
-
-        try {
-            const result = (controllerFn as (...a: unknown[]) => unknown)(...args);
-            if (result instanceof Promise) {
-                return result.then(
-                    (value) => {
-                        logResult(undefined, value);
-                        return value;
-                    },
-                    (error) => {
-                        logResult(error);
-                        throw error;
-                    },
-                );
-            }
-            logResult(undefined, result);
-            return result;
-        } catch (error) {
-            logResult(error);
-            throw error;
-        }
-    }) as NonNullable<InternalControllerEndpoint[K]>;
+    return wrapControllerLogging<NonNullable<InternalControllerEndpoint[K]>>(
+        controllerFn as (...a: unknown[]) => unknown,
+        String(endpoint),
+        serverType,
+    );
 };
 
 const getPathReplaceSettings = () => {

@@ -1,6 +1,8 @@
 import type { LyricLineModel, LyricsTypography, LyricToken } from './types';
 
-export const INTER_FONT_FAMILY = '"Inter", system-ui, sans-serif';
+import { DEFAULT_FALLBACK_FONTS } from '../../../types/fonts';
+
+export const INTER_FONT_FAMILY = `"Inter", ${DEFAULT_FALLBACK_FONTS}`;
 
 export const BACKGROUND_SCALE = 0.75;
 export const SUBTITLE_SCALE = 0.8;

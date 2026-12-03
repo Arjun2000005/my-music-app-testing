@@ -26,6 +26,7 @@ const BaseNativeScrollArea = forwardRef(
     ) => {
         const { windowBarStyle } = useWindowSettings();
         const containerRef = useRef<HTMLDivElement | null>(null);
+        const viewportRef = useRef<HTMLDivElement | null>(null);
 
         const scrollHandler = useThrottledCallback((e: Event) => {
             if (noHeader || !pageHeaderProps) {
@@ -71,8 +72,14 @@ const BaseNativeScrollArea = forwardRef(
         const hasPageHeader = Boolean(!noHeader && pageHeaderProps);
 
         useEffect(() => {
-            if (containerRef.current) {
-                initialize(containerRef.current as HTMLDivElement);
+            if (containerRef.current && viewportRef.current) {
+                initialize({
+                    elements: {
+                        content: viewportRef.current,
+                        viewport: viewportRef.current,
+                    },
+                    target: containerRef.current,
+                });
                 if (hasPageHeader) {
                     containerRef.current.setAttribute('data-scrolled', 'false');
                 }
@@ -92,8 +99,15 @@ const BaseNativeScrollArea = forwardRef(
                         {...pageHeaderProps}
                     />
                 )}
-                <div className={styles.scrollArea} ref={mergedRef} {...props}>
-                    {children}
+                <div
+                    className={styles.scrollArea}
+                    data-overlayscrollbars-initialize=""
+                    ref={mergedRef}
+                    {...props}
+                >
+                    <div data-overlayscrollbars-contents="" ref={viewportRef}>
+                        {children}
+                    </div>
                 </div>
             </>
         );

@@ -5,7 +5,7 @@ import styles from './mobile-fullscreen-player.module.css';
 
 import { PlayerbarSeekSlider } from '/@/renderer/features/player/components/playerbar-seek-slider';
 import { useIsRadioActive } from '/@/renderer/features/radio/hooks/use-radio-player';
-import { usePlayerTimestamp } from '/@/renderer/store';
+import { usePlayerWholeSeconds } from '/@/renderer/store';
 import { PlayerbarSliderType, usePlayerbarSlider } from '/@/renderer/store/settings.store';
 import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Text } from '/@/shared/components/text/text';
@@ -24,16 +24,16 @@ interface MobileFullscreenPlayerProgressProps {
 
 export const MobileFullscreenPlayerProgress = memo(
     ({ currentSong }: MobileFullscreenPlayerProgressProps) => {
-        const currentTime = usePlayerTimestamp();
+        const currentSeconds = usePlayerWholeSeconds();
         const playerbarSlider = usePlayerbarSlider();
         const songDuration = currentSong?.duration
             ? currentSong.duration > 1000
                 ? currentSong.duration / 1000
                 : currentSong.duration
             : 0;
-        const remainingSeconds = Math.max(0, songDuration - currentTime);
+        const remainingSeconds = Math.max(0, Math.floor(songDuration) - currentSeconds);
         const formattedRemaining = `-${formatDuration(remainingSeconds * 1000 || 0)}`;
-        const formattedTime = formatDuration(currentTime * 1000 || 0);
+        const formattedTime = formatDuration(currentSeconds * 1000 || 0);
 
         const isRadioActive = useIsRadioActive();
         const isWaveform = playerbarSlider?.type === PlayerbarSliderType.WAVEFORM;

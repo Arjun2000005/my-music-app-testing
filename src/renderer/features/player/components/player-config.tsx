@@ -21,14 +21,10 @@ import {
     usePlayerStatus,
 } from '/@/renderer/store';
 import {
-    useCombinedLyricsAndVisualizer,
     useMicrotonalPitchControls,
     usePlaybackSettings,
     useSettingsStore,
     useSettingsStoreActions,
-    useShowLyricsInSidebar,
-    useShowQueueInSidebar,
-    useShowVisualizerInSidebar,
 } from '/@/renderer/store/settings.store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Button } from '/@/shared/components/button/button';
@@ -47,10 +43,6 @@ const ipc = isElectron() ? window.api.ipc : null;
 export const PlayerConfig = () => {
     const { t } = useTranslation();
     const preservePitch = useSettingsStore((state) => state.playback.preservePitch);
-    const showLyricsInSidebar = useShowLyricsInSidebar();
-    const showQueueInSidebar = useShowQueueInSidebar();
-    const showVisualizerInSidebar = useShowVisualizerInSidebar();
-    const combinedLyricsAndVisualizer = useCombinedLyricsAndVisualizer();
     const { transitionType } = usePlayerProperties();
 
     const playbackSettings = usePlaybackSettings();
@@ -128,83 +120,6 @@ export const PlayerConfig = () => {
         [preservePitch, setPreservePitch, t],
     );
 
-    const sidebarOptions = useMemo(
-        () => [
-            {
-                component: (
-                    <ListConfigBooleanControl
-                        onChange={(value) => {
-                            setSettings({
-                                general: {
-                                    showQueueInSidebar: value,
-                                },
-                            });
-                        }}
-                        value={showQueueInSidebar}
-                    />
-                ),
-                id: 'showQueueInSidebar',
-                label: t('setting.showQueueInSidebar'),
-            },
-            {
-                component: (
-                    <ListConfigBooleanControl
-                        onChange={(value) => {
-                            setSettings({
-                                general: {
-                                    showLyricsInSidebar: value,
-                                },
-                            });
-                        }}
-                        value={showLyricsInSidebar}
-                    />
-                ),
-                id: 'showLyricsInSidebar',
-                label: t('setting.showLyricsInSidebar'),
-            },
-            {
-                component: (
-                    <ListConfigBooleanControl
-                        onChange={(value) => {
-                            setSettings({
-                                general: {
-                                    showVisualizerInSidebar: value,
-                                },
-                            });
-                        }}
-                        value={showVisualizerInSidebar}
-                    />
-                ),
-                id: 'showVisualizerInSidebar',
-                label: t('setting.showVisualizerInSidebar'),
-            },
-            {
-                component: (
-                    <ListConfigBooleanControl
-                        onChange={(value) => {
-                            setSettings({
-                                general: {
-                                    combinedLyricsAndVisualizer: value,
-                                },
-                            });
-                        }}
-                        value={combinedLyricsAndVisualizer}
-                    />
-                ),
-                id: 'combinedLyricsAndVisualizer',
-                label: t('setting.combinedLyricsAndVisualizer'),
-            },
-        ],
-        [
-            combinedLyricsAndVisualizer,
-            setSettings,
-            showLyricsInSidebar,
-            showQueueInSidebar,
-            showVisualizerInSidebar,
-            t,
-        ],
-    );
-
     return (
         <Popover position="top" withArrow>
             <Popover.Target>
@@ -232,9 +147,6 @@ export const PlayerConfig = () => {
                     </Paper>
                     <Paper p="md" radius="md">
                         <ListConfigTable options={playbackOptions} />
-                    </Paper>
-                    <Paper p="md" radius="md">
-                        <ListConfigTable options={sidebarOptions} />
                     </Paper>
                 </Stack>
             </Popover.Dropdown>

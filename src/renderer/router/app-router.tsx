@@ -44,6 +44,10 @@ const AlbumArtistDetailRoute = lazy(
     () => import('/@/renderer/features/artists/routes/album-artist-detail-route'),
 );
 
+const AlbumArtistDetailMoreRoute = lazy(
+    () => import('/@/renderer/features/artists/routes/album-artist-detail-more-route'),
+);
+
 const AlbumArtistDetailTopSongsListRoute = lazy(
     () => import('../features/artists/routes/album-artist-detail-top-songs-list-route'),
 );
@@ -259,6 +263,10 @@ export const AppRouter = () => {
                                                 path={AppRoute.LIBRARY_ARTISTS_DETAIL_DISCOGRAPHY}
                                             />
                                             <Route
+                                                element={<AlbumArtistDetailMoreRoute />}
+                                                path={AppRoute.LIBRARY_ARTISTS_DETAIL_MORE}
+                                            />
+                                            <Route
                                                 element={<SongListRoute />}
                                                 path={AppRoute.LIBRARY_ARTISTS_DETAIL_SONGS}
                                             />
@@ -304,6 +312,12 @@ export const AppRouter = () => {
                                                     element={<AlbumListRoute />}
                                                     path={
                                                         AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL_DISCOGRAPHY
+                                                    }
+                                                />
+                                                <Route
+                                                    element={<AlbumArtistDetailMoreRoute />}
+                                                    path={
+                                                        AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL_MORE
                                                     }
                                                 />
                                                 <Route

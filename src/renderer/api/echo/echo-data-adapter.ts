@@ -42,6 +42,8 @@ export interface EchoArtist {
 export interface EchoArtistItem {
     channelId?: null | string;
     id: string;
+    kawarpThumbnail?: null | string;
+    portraitThumbnail?: null | string;
     shareLink?: string;
     subscriberCountText?: null | string;
     thumbnail?: null | string;
@@ -134,7 +136,12 @@ export type EchoYTItem = EchoAlbumItem | EchoArtistItem | EchoPlaylistItem | Ech
 
 export const SERVER_ID_ECHO = 'echo-music';
 
-export const upgradeThumbnailUrl = (url: null | string | undefined): string => {
+export type ThumbnailVariant = 'artist' | 'banner' | 'square';
+
+export const upgradeThumbnailUrl = (
+    url: null | string | undefined,
+    variant: ThumbnailVariant = 'square',
+): string => {
     if (!url || typeof url !== 'string') return '';
     let upgraded = url.trim();
     if (!upgraded) return '';
@@ -162,7 +169,17 @@ export const upgradeThumbnailUrl = (url: null | string | undefined): string => {
             pathWithoutQuery.includes('/ytc/');
         const baseUrl = pathWithoutQuery.split('=')[0];
 
-        const sizeParam = isAvatarOrChannel ? '=s544-c-k-no' : '=w544-h544-l90-rj';
+        const sizeParam = isAvatarOrChannel
+            ? variant === 'banner'
+                ? '=s1200-c-k-no'
+                : variant === 'artist'
+                  ? '=s800-c-k-no'
+                  : '=s544-c-k-no'
+            : variant === 'banner'
+              ? '=w1600-l90-rj'
+              : variant === 'artist'
+                ? '=w1080-h1080-p-l90-rj'
+                : '=w544-h544-l90-rj';
         return `${baseUrl}${sizeParam}${queryParams}`;
     }
 
@@ -172,7 +189,13 @@ export const upgradeThumbnailUrl = (url: null | string | undefined): string => {
             return upgraded;
         }
         const baseUrl = pathWithoutQuery.split('=')[0];
-        return `${baseUrl}=s544-c-k-no${queryParams}`;
+        const sizeParam =
+            variant === 'banner'
+                ? '=s1200-c-k-no'
+                : variant === 'artist'
+                  ? '=s800-c-k-no'
+                  : '=s544-c-k-no';
+        return `${baseUrl}${sizeParam}${queryParams}`;
     }
 
     // YouTube video thumbnails (ytimg.com)
@@ -189,12 +212,98 @@ export const upgradeThumbnailUrl = (url: null | string | undefined): string => {
     return upgraded;
 };
 
+const echoArtistCoverCache = new Map<string, string>();
+const echoArtistCoverListeners = new Map<string, Set<(url: string) => void>>();
+
+function notifyEchoArtistCoverListeners(key: string, coverUrl: string): void {
+    const listeners = echoArtistCoverListeners.get(key);
+    if (!listeners) return;
+    for (const listener of listeners) {
+        listener(coverUrl);
+    }
+}
+
+export const registerEchoArtistCover = (id?: null | string, coverUrl?: null | string): void => {
+    if (!id || !coverUrl) return;
+    if (echoArtistCoverCache.size > 1500) {
+        echoArtistCoverCache.clear();
+    }
+    const normalizedId = id.startsWith('artist_') ? id.replace(/^artist_/, '') : id;
+    if (echoArtistCoverCache.get(id) !== coverUrl) {
+        echoArtistCoverCache.set(id, coverUrl);
+        notifyEchoArtistCoverListeners(id, coverUrl);
+    }
+    if (normalizedId !== id && echoArtistCoverCache.get(normalizedId) !== coverUrl) {
+        echoArtistCoverCache.set(normalizedId, coverUrl);
+        notifyEchoArtistCoverListeners(normalizedId, coverUrl);
+    }
+};
+
+export const subscribeEchoArtistCover = (
+    id: null | string | undefined,
+    listener: (url: string) => void,
+): (() => void) => {
+    if (!id) return () => {};
+    const normalizedId = id.startsWith('artist_') ? id.replace(/^artist_/, '') : id;
+    let set = echoArtistCoverListeners.get(normalizedId);
+    if (!set) {
+        set = new Set();
+        echoArtistCoverListeners.set(normalizedId, set);
+    }
+    set.add(listener);
+    return () => {
+        set.delete(listener);
+        if (set.size === 0) {
+            echoArtistCoverListeners.delete(normalizedId);
+        }
+    };
+};
+
+export const getEchoArtistCoverOverride = (id?: null | string): null | string => {
+    if (!id) return null;
+    const normalizedId = id.startsWith('artist_') ? id.replace(/^artist_/, '') : id;
+    return echoArtistCoverCache.get(id) || echoArtistCoverCache.get(normalizedId) || null;
+};
+
+export const resolveEchoArtistCover = (
+    artist?: null | {
+        id?: null | string;
+        imageUrl?: null | string;
+        portraitThumbnail?: null | string;
+        thumbnail?: null | string;
+    },
+): string => {
+    if (!artist) return '';
+    const resolved =
+        artist.portraitThumbnail ||
+        getEchoArtistCoverOverride(artist.id) ||
+        upgradeThumbnailUrl(artist.thumbnail || artist.imageUrl, 'artist') ||
+        '';
+    if (artist.id && resolved) {
+        registerEchoArtistCover(artist.id, resolved);
+    }
+    return resolved;
+};
+
+let cachedFavRaw: null | string = null;
+let cachedFavIds: Set<string> = new Set();
+
 export const isSongFavorite = (songId: string): boolean => {
     try {
         const raw = localStorage.getItem('echo_user_favorites');
-        if (!raw) return false;
-        const favs = JSON.parse(raw);
-        return Array.isArray(favs) && favs.some((f: any) => f.id === songId);
+        if (!raw) {
+            cachedFavRaw = null;
+            cachedFavIds = new Set();
+            return false;
+        }
+        if (raw !== cachedFavRaw) {
+            const favs = JSON.parse(raw);
+            cachedFavIds = Array.isArray(favs)
+                ? new Set(favs.map((f: any) => f?.id).filter((id): id is string => Boolean(id)))
+                : new Set();
+            cachedFavRaw = raw;
+        }
+        return cachedFavIds.has(songId);
     } catch {
         return false;
     }
@@ -209,14 +318,17 @@ export const mapEchoSongToFeishinSong = (song: EchoSongItem, index = 0): Song =>
         (song.id ? `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg` : null);
     const artists: RelatedArtist[] = (
         song.artists?.length ? song.artists : [{ id: null, name: artistName }]
-    ).map((a) => ({
-        id: a.id || `artist_${a.name}`,
-        imageId: null,
-        imageUrl: highResThumbnail,
-        name: a.name,
-        userFavorite: false,
-        userRating: null,
-    }));
+    ).map((a) => {
+        const artistId = a.id || `artist_${a.name}`;
+        return {
+            id: artistId,
+            imageId: artistId,
+            imageUrl: getEchoArtistCoverOverride(artistId),
+            name: a.name,
+            userFavorite: false,
+            userRating: null,
+        };
+    });
 
     return {
         _itemType: LibraryItem.SONG,
@@ -298,14 +410,17 @@ export const mapEchoAlbumToFeishinAlbum = (album: EchoAlbumItem): Album => {
     const highResThumbnail = upgradeThumbnailUrl(album.thumbnail) || null;
     const artists: RelatedArtist[] = (
         album.artists?.length ? album.artists : [{ id: null, name: artistName }]
-    ).map((a) => ({
-        id: a.id || `artist_${a.name}`,
-        imageId: null,
-        imageUrl: highResThumbnail,
-        name: a.name,
-        userFavorite: false,
-        userRating: null,
-    }));
+    ).map((a) => {
+        const artistId = a.id || `artist_${a.name}`;
+        return {
+            id: artistId,
+            imageId: artistId,
+            imageUrl: getEchoArtistCoverOverride(artistId),
+            name: a.name,
+            userFavorite: false,
+            userRating: null,
+        };
+    });
 
     return {
         _itemType: LibraryItem.ALBUM,
@@ -359,7 +474,7 @@ export const mapEchoAlbumToFeishinAlbum = (album: EchoAlbumItem): Album => {
 };
 
 export const mapEchoArtistToFeishinAlbumArtist = (artist: EchoArtistItem): AlbumArtist => {
-    const highResThumbnail = upgradeThumbnailUrl(artist.thumbnail) || null;
+    const highResThumbnail = resolveEchoArtistCover(artist) || null;
     return {
         _itemType: LibraryItem.ALBUM_ARTIST,
         _serverId: SERVER_ID_ECHO,

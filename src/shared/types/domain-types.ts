@@ -1878,6 +1878,10 @@ export type InternalControllerEndpoint = {
     getScanStatus: (
         args: ReplaceApiClientProps<GetScanStatusArgs>,
     ) => Promise<GetScanStatusResponse>;
+    // Echo-specific search suggestions endpoint (optional)
+    getSearchSuggestions?: (
+        query: string,
+    ) => Promise<{ queries: string[]; recommendedItems: unknown[] }>;
     getServerInfo: (args: ReplaceApiClientProps<ServerInfoArgs>) => Promise<ServerInfo>;
     getSimilarSongs: (args: ReplaceApiClientProps<SimilarSongsArgs>) => Promise<Song[]>;
     getSongDetail: (args: ReplaceApiClientProps<SongDetailArgs>) => Promise<SongDetailResponse>;

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CustomPlayerbarSlider } from './playerbar-slider';
 
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
-import { usePlayerSong, usePlayerTimestamp } from '/@/renderer/store';
+import { useFullScreenPlayerStore, usePlayerSong, usePlayerTimestamp } from '/@/renderer/store';
 import { setTimestamp } from '/@/renderer/store/timestamp.store';
 
 interface PlayerbarSeekSliderProps {
@@ -17,7 +17,10 @@ const SEEK_RESOLVE_MS = 1000;
 export const PlayerbarSeekSlider = ({ max, min }: PlayerbarSeekSliderProps) => {
     const [isSeeking, setIsSeeking] = useState(false);
     const [seekValue, setSeekValue] = useState(0);
-    const currentTime = usePlayerTimestamp();
+    const isPlayerBarHidden = useFullScreenPlayerStore(
+        (state) => state.expanded && state.activeTab === 'lyrics',
+    );
+    const currentTime = usePlayerTimestamp(!isPlayerBarHidden);
     const { mediaSeekToTimestamp } = usePlayer();
     const currentSong = usePlayerSong();
     const releasedAtRef = useRef<null | number>(null);

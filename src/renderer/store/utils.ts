@@ -68,7 +68,62 @@ function playerStoreQueueKey(storeName: string): string {
     return `${storeName}-queue`;
 }
 
+const PLAYER_STORE_PERSIST_DELAY_MS = 500;
+
 let lastPersistedPlayerQueueRef: QueueData | undefined;
+let playerPersistTimer: null | ReturnType<typeof setTimeout> = null;
+let pendingPlayerPersist: null | { name: string; value: { state: unknown; version?: number } } =
+    null;
+
+export function flushPersistedPlayerStore(): void {
+    if (playerPersistTimer !== null) {
+        clearTimeout(playerPersistTimer);
+        playerPersistTimer = null;
+    }
+    if (pendingPlayerPersist !== null) {
+        const entry = pendingPlayerPersist;
+        pendingPlayerPersist = null;
+        writePlayerStoreNow(entry.name, entry.value);
+    }
+}
+
+function writePlayerStoreNow(name: string, value: { state: unknown; version?: number }): void {
+    const { state: rawState, version } = value;
+    const state = rawState as PlayerStorePersistedSlice;
+    const player = state.player;
+
+    void set(
+        name,
+        JSON.stringify({
+            state: { player },
+            version,
+        }),
+    );
+
+    if (state.queue === undefined) {
+        lastPersistedPlayerQueueRef = undefined;
+        void del(playerStoreQueueKey(name));
+        return;
+    }
+
+    if (state.queue === lastPersistedPlayerQueueRef) {
+        return;
+    }
+
+    const cleaned = cleanQueueForPersistence(state.queue);
+    lastPersistedPlayerQueueRef = state.queue;
+    void set(playerStoreQueueKey(name), JSON.stringify(cleaned));
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    window.addEventListener('pagehide', flushPersistedPlayerStore);
+    window.addEventListener('beforeunload', flushPersistedPlayerStore);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            flushPersistedPlayerStore();
+        }
+    });
+}
 
 export const playerStoreStorage: PersistStorage<unknown> = {
     getItem: async (name) => {
@@ -111,37 +166,24 @@ export const playerStoreStorage: PersistStorage<unknown> = {
     },
 
     removeItem: async (name) => {
+        if (playerPersistTimer !== null) {
+            clearTimeout(playerPersistTimer);
+            playerPersistTimer = null;
+        }
+        pendingPlayerPersist = null;
         lastPersistedPlayerQueueRef = undefined;
         await del(name);
         await del(playerStoreQueueKey(name));
     },
 
-    setItem: async (name, value) => {
-        const { state: rawState, version } = value;
-        const state = rawState as PlayerStorePersistedSlice;
-        const player = state.player;
-
-        await set(
-            name,
-            JSON.stringify({
-                state: { player },
-                version,
-            }),
-        );
-
-        if (state.queue === undefined) {
-            lastPersistedPlayerQueueRef = undefined;
-            await del(playerStoreQueueKey(name));
-            return;
+    setItem: (name, value) => {
+        pendingPlayerPersist = { name, value };
+        if (playerPersistTimer === null) {
+            playerPersistTimer = setTimeout(
+                flushPersistedPlayerStore,
+                PLAYER_STORE_PERSIST_DELAY_MS,
+            );
         }
-
-        if (state.queue === lastPersistedPlayerQueueRef) {
-            return;
-        }
-
-        const cleaned = cleanQueueForPersistence(state.queue);
-        await set(playerStoreQueueKey(name), JSON.stringify(cleaned));
-        lastPersistedPlayerQueueRef = state.queue;
     },
 };
 

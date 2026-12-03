@@ -58,11 +58,16 @@ import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
 import { LyricSource, LyricsOverride } from '/@/shared/types/domain-types';
 
 type LyricsProps = {
+    compact?: boolean;
     fadeOutNoLyricsMessage?: boolean;
     settingsKey?: string;
 };
 
-export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' }: LyricsProps) => {
+export const Lyrics = ({
+    compact = false,
+    fadeOutNoLyricsMessage = true,
+    settingsKey = 'default',
+}: LyricsProps) => {
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
 
@@ -730,19 +735,25 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
         openLyricsSettingsModal(settingsKey);
     };
 
+    if (compact && isLyricsDisabled) {
+        return null;
+    }
+
     return (
         <ComponentErrorBoundary>
-            <div className={styles.lyricsContainer}>
-                <ActionIcon
-                    className={styles.settingsIcon}
-                    icon="settings2"
-                    iconProps={{ size: 'lg' }}
-                    onClick={handleOpenSettings}
-                    pos="absolute"
-                    right={0}
-                    top={0}
-                    variant="subtle"
-                />
+            <div className={clsx(styles.lyricsContainer, compact && styles.lyricsContainerCompact)}>
+                {!compact && (
+                    <ActionIcon
+                        className={styles.settingsIcon}
+                        icon="settings2"
+                        iconProps={{ size: 'lg' }}
+                        onClick={handleOpenSettings}
+                        pos="absolute"
+                        right={0}
+                        top={0}
+                        variant="subtle"
+                    />
+                )}
                 {isLoadingLyrics ? (
                     <Spinner container />
                 ) : (
@@ -773,6 +784,7 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                             >
                                 <CanvasLyricsView
                                     artist={currentSong?.artistName || ''}
+                                    compact={compact}
                                     isRealWordSynced={false}
                                     lyrics={[
                                         {
@@ -800,6 +812,7 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                                     <CanvasLyricsView
                                         {...syncedLyricsProps}
                                         agents={selectedAgents}
+                                        compact={compact}
                                         isRealWordSynced={isRealWordSynced}
                                     />
                                 ) : (
@@ -808,6 +821,7 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                                             UnsynchronizedLyricsProps,
                                             'lyrics'
                                         >)}
+                                        compact={compact}
                                         lyrics={
                                             typeof displayLyrics?.lyrics === 'string'
                                                 ? displayLyrics.lyrics
@@ -826,42 +840,44 @@ export const Lyrics = ({ fadeOutNoLyricsMessage = true, settingsKey = 'default' 
                         )}
                     </AnimatePresence>
                 )}
-                <div
-                    className={clsx(styles.actionsContainer, {
-                        [styles.actionsContainerSidebar]: settingsKey === 'sidebar',
-                    })}
-                >
-                    <LyricsActions
-                        alternates={alternates}
-                        attempts={attempts}
-                        currentSource={currentSource}
-                        hasLyrics={!!displayLyrics && !isInstrumental}
-                        index={indexToUse}
-                        isInstrumental={isInstrumental}
-                        isKaraoke={isKaraoke}
-                        languages={languages}
-                        offsetMs={displayOffsetMs}
-                        onExportLyrics={handleExportLyrics}
-                        onPickSource={handlePickSource}
-                        onRefreshSources={handleRefreshSources}
-                        onRemoveLyric={handleOnRemoveLyric}
-                        onSearchOverride={handleOnSearchOverride}
-                        onToggleOverlayLayer={handleToggleOverlayLayer}
-                        onTranslateLyric={
-                            translationApiProvider && translationApiKey
-                                ? handleOnTranslateLyric
-                                : undefined
-                        }
-                        onUpdateOffset={handleUpdateOffset}
-                        overlayLayers={overlayLayerToggles}
-                        selectedScore={selectedScore}
-                        setIndex={setIndex}
-                        settingsKey={settingsKey}
-                        synced={synced}
-                        syncLevel={syncLevel}
-                        visibleOverlayKeys={visibleOverlayKeys}
-                    />
-                </div>
+                {!compact && (
+                    <div
+                        className={clsx(styles.actionsContainer, {
+                            [styles.actionsContainerSidebar]: settingsKey === 'sidebar',
+                        })}
+                    >
+                        <LyricsActions
+                            alternates={alternates}
+                            attempts={attempts}
+                            currentSource={currentSource}
+                            hasLyrics={!!displayLyrics && !isInstrumental}
+                            index={indexToUse}
+                            isInstrumental={isInstrumental}
+                            isKaraoke={isKaraoke}
+                            languages={languages}
+                            offsetMs={displayOffsetMs}
+                            onExportLyrics={handleExportLyrics}
+                            onPickSource={handlePickSource}
+                            onRefreshSources={handleRefreshSources}
+                            onRemoveLyric={handleOnRemoveLyric}
+                            onSearchOverride={handleOnSearchOverride}
+                            onToggleOverlayLayer={handleToggleOverlayLayer}
+                            onTranslateLyric={
+                                translationApiProvider && translationApiKey
+                                    ? handleOnTranslateLyric
+                                    : undefined
+                            }
+                            onUpdateOffset={handleUpdateOffset}
+                            overlayLayers={overlayLayerToggles}
+                            selectedScore={selectedScore}
+                            setIndex={setIndex}
+                            settingsKey={settingsKey}
+                            synced={synced}
+                            syncLevel={syncLevel}
+                            visibleOverlayKeys={visibleOverlayKeys}
+                        />
+                    </div>
+                )}
             </div>
         </ComponentErrorBoundary>
     );

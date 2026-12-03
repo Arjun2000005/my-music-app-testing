@@ -1,0 +1,724 @@
+import { Modal as MantineModal } from '@mantine/core';
+import { useQuery } from '@tanstack/react-query';
+import { AnimatePresence, motion } from 'motion/react';
+import React, { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
+import { generatePath, useNavigate } from 'react-router';
+
+import styles from './echo-album-page-view.module.css';
+
+import { fetchEchoAlbumMeta, prefetchEchoArtistPage } from '/@/renderer/api/echo/echo-controller';
+import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
+import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
+import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
+import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import { AppRoute } from '/@/renderer/router/routes';
+import { useFullScreenPlayerStore, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { Center } from '/@/shared/components/center/center';
+import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
+import { Icon } from '/@/shared/components/icon/icon';
+import { Image } from '/@/shared/components/image/image';
+import { Spinner } from '/@/shared/components/spinner/spinner';
+import { TiltedCard } from '/@/shared/components/tilted-card/tilted-card';
+import { useDisclosure } from '/@/shared/hooks/use-disclosure';
+import {
+    Album,
+    ExplicitStatus,
+    LibraryItem,
+    RelatedArtist,
+    Song,
+} from '/@/shared/types/domain-types';
+import { Play, PlayerStatus } from '/@/shared/types/types';
+
+interface EchoAlbumPageViewProps {
+    album?: Album;
+    albumId: string;
+    headerRef?: React.Ref<HTMLDivElement>;
+    isLoading?: boolean;
+}
+
+export const EchoAlbumPageView = ({
+    album,
+    albumId,
+    headerRef,
+    isLoading,
+}: EchoAlbumPageViewProps) => {
+    const { t } = useTranslation();
+    const navigate = useNavigate();
+    const player = usePlayer();
+    const currentSong = usePlayerSong();
+    const playerStatus = usePlayerStatus();
+    const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
+    const isFullScreenActive = useFullScreenPlayerStore(
+        (state) => state.expanded || state.visualizerExpanded,
+    );
+
+    const descriptionRef = useRef<HTMLParagraphElement>(null);
+    const [isDescriptionOverflowing, setIsDescriptionOverflowing] = useState(false);
+    const [descriptionModalOpen, descriptionModalHandlers] = useDisclosure(false);
+    const [coverModalOpen, coverModalHandlers] = useDisclosure(false);
+
+    const { data: albumMeta } = useQuery({
+        enabled: Boolean(album?.name && album.name !== 'Album'),
+        queryFn: () =>
+            fetchEchoAlbumMeta(
+                album?.name,
+                album?.albumArtistName,
+                album?.releaseYear || album?.originalYear,
+            ),
+        queryKey: ['echo-album-meta', albumId, album?.name || '', album?.albumArtistName || ''],
+        staleTime: Infinity,
+    });
+
+    const songs = useMemo(() => album?.songs || [], [album?.songs]);
+    const otherVersions = useMemo(
+        () => (album?.otherVersions || []).filter((item) => item.id !== album?.id),
+        [album?.id, album?.otherVersions],
+    );
+    const releasesForYou = useMemo(
+        () => (album?.releasesForYou || []).filter((item) => item.id !== album?.id),
+        [album?.id, album?.releasesForYou],
+    );
+
+    const discNumbers = useMemo(() => {
+        const discs = new Set<number>();
+        for (const s of songs) {
+            discs.add(s.discNumber || 1);
+        }
+        return discs;
+    }, [songs]);
+    const hasMultipleDiscs = discNumbers.size > 1;
+
+    const descriptionText = album?.comment?.trim() || '';
+
+    useEffect(() => {
+        const el = descriptionRef.current;
+        if (!el) {
+            setIsDescriptionOverflowing(false);
+            return;
+        }
+        const checkOverflow = () => {
+            setIsDescriptionOverflowing(el.scrollHeight > el.clientHeight + 2);
+        };
+        checkOverflow();
+        const observer = new ResizeObserver(checkOverflow);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [descriptionText]);
+
+    const closeCoverModal = coverModalHandlers.close;
+
+    useEffect(() => {
+        if (!coverModalOpen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                closeCoverModal();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [closeCoverModal, coverModalOpen]);
+
+    const handlePlayAlbum = useCallback(() => {
+        if (!songs.length) return;
+        player.addToQueueByData(songs, Play.NOW, songs[0].id);
+    }, [player, songs]);
+
+    const handlePlayTrack = useCallback(
+        (song: Song) => {
+            if (!songs.length) return;
+            player.addToQueueByData(songs, Play.NOW, song.id);
+        },
+        [player, songs],
+    );
+
+    const handleOpenArtist = useCallback(
+        (artistId?: null | string, artistName?: string) => {
+            if (!artistId && !artistName) return;
+            const targetId = artistId || `artist_${artistName}`;
+            navigate(
+                generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
+                    albumArtistId: targetId,
+                }),
+            );
+        },
+        [navigate],
+    );
+
+    const handleOpenAlbum = useCallback(
+        (targetAlbumId: string) => {
+            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId: targetAlbumId }));
+        },
+        [navigate],
+    );
+
+    const handleAlbumContextMenu = useCallback(
+        (event: React.MouseEvent<HTMLElement>) => {
+            if (!album) return;
+            event.preventDefault();
+            ContextMenuController.call({
+                cmd: { items: [album], type: LibraryItem.ALBUM },
+                event,
+            });
+        },
+        [album],
+    );
+
+    const handleSongContextMenu = useCallback(
+        (event: React.MouseEvent<HTMLElement>, song: Song) => {
+            event.preventDefault();
+            ContextMenuController.call({
+                cmd: { items: [song], type: LibraryItem.SONG },
+                event,
+            });
+        },
+        [],
+    );
+
+    if (isLoading && !album) {
+        return (
+            <div className={styles.container}>
+                <Center py="xl">
+                    <Spinner container />
+                </Center>
+            </div>
+        );
+    }
+
+    const coverUrl = album?.imageUrl || '';
+    const coverHdUrl = (coverUrl && upgradeThumbnailUrl(coverUrl, 'artist')) || coverUrl;
+    const releaseYear = album?.releaseYear || album?.originalYear || null;
+    const genreName = album?.genres?.[0]?.name || albumMeta?.genre || null;
+    const releaseTypeLabel = album?.releaseType || t('entity.album', { count: 1 });
+    const totalDurationMs =
+        album?.duration && album.duration > 0
+            ? album.duration
+            : songs.reduce((sum, s) => sum + (s.duration || 0), 0);
+    const totalDurationText = formatAlbumTotalDuration(totalDurationMs);
+    const releaseDateLong = formatReleaseDateLong(albumMeta?.releaseDate || album?.releaseDate);
+    const trackCountText =
+        songs.length > 0 ? t('entity.trackWithCount', { count: songs.length }) : null;
+    const submetaParts = [
+        genreName || releaseTypeLabel,
+        releaseDateLong || (releaseYear ? String(releaseYear) : null),
+        trackCountText && totalDurationText
+            ? `${trackCountText}, ${totalDurationText}`
+            : trackCountText || totalDurationText || null,
+    ]
+        .filter(Boolean)
+        .join(' · ');
+
+    const albumExplicitStatus =
+        album?.explicitStatus === ExplicitStatus.EXPLICIT ? ExplicitStatus.EXPLICIT : null;
+
+    const heroArtists: RelatedArtist[] = album?.albumArtists?.length
+        ? album.albumArtists
+        : album?.albumArtistName
+          ? [
+                {
+                    id: `artist_${album.albumArtistName}`,
+                    imageId: null,
+                    imageUrl: null,
+                    name: album.albumArtistName,
+                    userFavorite: false,
+                    userRating: null,
+                },
+            ]
+          : [];
+
+    const copyrightText =
+        albumMeta?.copyright ||
+        (album?.recordLabels?.length
+            ? album.recordLabels
+                  .map((label) => `℗${releaseYear ? ` ${releaseYear}` : ''} ${label}`)
+                  .join(' · ')
+            : null);
+
+    return (
+        <div className={styles.container}>
+            {coverUrl && (
+                <div aria-hidden="true" className={styles.heroBackdrop}>
+                    <KawarpBackground
+                        animationSpeed={0.45}
+                        bottomFade
+                        className={styles.heroKawarp}
+                        dynamicBackground
+                        imageUrl={coverUrl}
+                        maxDimension={720}
+                        maxFps={16}
+                        opacity={0.7}
+                        paused={isFullScreenActive}
+                        pauseWhenOffscreen
+                        renderScale={0.65}
+                        showFallback={false}
+                    />
+                </div>
+            )}
+
+            <section className={styles.hero} ref={headerRef}>
+                {album && (
+                    <button
+                        aria-label={t('page.contextMenu.more', 'More options')}
+                        className={styles.heroMoreBtn}
+                        onClick={handleAlbumContextMenu}
+                        type="button"
+                    >
+                        <Icon icon="ellipsisHorizontal" size={18} />
+                    </button>
+                )}
+
+                <div className={styles.heroForeground}>
+                    <button
+                        aria-label={album?.name || 'Album artwork'}
+                        className={styles.heroCoverWrap}
+                        onClick={() => coverUrl && coverModalHandlers.open()}
+                        type="button"
+                    >
+                        <Image
+                            alt={album?.name || 'Album'}
+                            className={styles.heroCoverImg}
+                            containerClassName={styles.heroCoverImg}
+                            src={coverUrl}
+                            unloaderIcon="emptyAlbumImage"
+                        />
+                    </button>
+
+                    <div className={styles.heroInfo}>
+                        <div className={styles.heroTitleRow}>
+                            <h1 className={styles.heroTitle}>{album?.name || 'Album'}</h1>
+                            {albumExplicitStatus && (
+                                <ExplicitIndicator
+                                    className={styles.heroExplicit}
+                                    explicitStatus={albumExplicitStatus}
+                                    size="md"
+                                    withSpace={false}
+                                />
+                            )}
+                        </div>
+
+                        {heroArtists.length > 0 && (
+                            <div className={styles.heroArtists}>
+                                {heroArtists.map((artist, idx) => (
+                                    <Fragment key={`${artist.id}_${idx}`}>
+                                        {idx > 0 && <span>,&nbsp;</span>}
+                                        <button
+                                            className={styles.heroArtistLink}
+                                            onClick={() => handleOpenArtist(artist.id, artist.name)}
+                                            onMouseEnter={() =>
+                                                prefetchEchoArtistPage(artist.id, artist.name)
+                                            }
+                                            type="button"
+                                        >
+                                            {artist.name}
+                                        </button>
+                                    </Fragment>
+                                ))}
+                            </div>
+                        )}
+
+                        {submetaParts && <div className={styles.heroSubmeta}>{submetaParts}</div>}
+
+                        {descriptionText && (
+                            <div className={styles.heroDescriptionWrap}>
+                                <p
+                                    className={`${styles.heroDescription} ${
+                                        isDescriptionOverflowing
+                                            ? styles.heroDescriptionClickable
+                                            : ''
+                                    }`}
+                                    onClick={() => {
+                                        if (isDescriptionOverflowing) {
+                                            descriptionModalHandlers.open();
+                                        }
+                                    }}
+                                    ref={descriptionRef}
+                                >
+                                    {descriptionText}
+                                </p>
+                                {isDescriptionOverflowing && (
+                                    <div className={styles.heroDescriptionMoreRow}>
+                                        <button
+                                            className={styles.heroDescriptionMore}
+                                            onClick={descriptionModalHandlers.open}
+                                            type="button"
+                                        >
+                                            MORE
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <div className={styles.heroActions}>
+                            <button
+                                className={styles.playPillBtn}
+                                disabled={songs.length === 0}
+                                onClick={handlePlayAlbum}
+                                type="button"
+                            >
+                                <Icon icon="mediaPlay" size={14} />
+                                <span>{t('player.play', 'Play')}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            {songs.length > 0 && (
+                <section className={styles.tracksSection}>
+                    <div className={styles.trackList}>
+                        {songs.map((song, idx) => {
+                            const discNum = song.discNumber || 1;
+                            const prevDisc = idx > 0 ? songs[idx - 1].discNumber || 1 : -1;
+                            const showDiscHeader = hasMultipleDiscs && discNum !== prevDisc;
+                            const subtitleArtists = getTrackSubtitleArtists(song, album);
+
+                            return (
+                                <Fragment key={`${song.id}_${idx}`}>
+                                    {showDiscHeader && (
+                                        <div className={styles.discHeader}>
+                                            {t('common.disc', 'Disc')} {discNum}
+                                            {song.discSubtitle ? ` - ${song.discSubtitle}` : ''}
+                                        </div>
+                                    )}
+                                    <AlbumTrackRow
+                                        displayNumber={song.trackNumber || idx + 1}
+                                        isPlaybackPaused={isPlaybackPaused}
+                                        isPlaying={currentSong?.id === song.id}
+                                        onContextMenu={(e) => handleSongContextMenu(e, song)}
+                                        onOpenArtist={handleOpenArtist}
+                                        onPlay={() => handlePlayTrack(song)}
+                                        song={song}
+                                        subtitleArtists={subtitleArtists}
+                                    />
+                                </Fragment>
+                            );
+                        })}
+                    </div>
+                </section>
+            )}
+
+            {copyrightText && (
+                <footer className={styles.footerMeta}>
+                    <div>{copyrightText}</div>
+                </footer>
+            )}
+
+            {otherVersions.length > 0 && (
+                <EchoAlbumCarousel
+                    items={otherVersions}
+                    onSelectAlbum={handleOpenAlbum}
+                    title={t('page.albumDetail.otherVersions', 'Other Versions')}
+                />
+            )}
+
+            {releasesForYou.length > 0 && (
+                <EchoAlbumCarousel
+                    items={releasesForYou}
+                    onSelectAlbum={handleOpenAlbum}
+                    title={t('page.albumDetail.releasesForYou', 'More Releases')}
+                />
+            )}
+
+            <MantineModal
+                centered
+                classNames={{
+                    body: styles.descriptionModalBodyWrap,
+                    content: styles.descriptionModalContent,
+                    overlay: styles.descriptionModalOverlay,
+                }}
+                onClose={descriptionModalHandlers.close}
+                opened={descriptionModalOpen}
+                overlayProps={{ backgroundOpacity: 0.72, blur: 14 }}
+                padding={0}
+                size="min(90vw, 620px)"
+                withCloseButton={false}
+            >
+                <div className={styles.descriptionModalHeader}>
+                    <div className={styles.descriptionModalIdentity}>
+                        {coverUrl && (
+                            <img
+                                alt={album?.name || 'Album'}
+                                className={styles.descriptionModalCover}
+                                src={coverUrl}
+                            />
+                        )}
+                        <div className={styles.descriptionModalMeta}>
+                            <h2 className={styles.descriptionModalTitle}>
+                                {album?.name || 'About'}
+                            </h2>
+                            {album?.albumArtistName && (
+                                <div className={styles.descriptionModalArtist}>
+                                    {album.albumArtistName}
+                                </div>
+                            )}
+                            {submetaParts && (
+                                <div className={styles.descriptionModalSubmeta}>{submetaParts}</div>
+                            )}
+                        </div>
+                    </div>
+                    <button
+                        aria-label="Close"
+                        className={styles.descriptionModalClose}
+                        onClick={descriptionModalHandlers.close}
+                        type="button"
+                    >
+                        <Icon icon="x" size={16} />
+                    </button>
+                </div>
+                <div className={styles.descriptionModalScroll}>
+                    <p className={styles.descriptionModalText}>{descriptionText}</p>
+                </div>
+            </MantineModal>
+
+            {typeof document !== 'undefined' &&
+                createPortal(
+                    <AnimatePresence>
+                        {coverModalOpen && coverHdUrl && (
+                            <motion.div
+                                animate={{ opacity: 1 }}
+                                className={styles.coverLightboxBackdrop}
+                                exit={{ opacity: 0 }}
+                                initial={{ opacity: 0 }}
+                                onClick={coverModalHandlers.close}
+                                transition={{ duration: 0.2 }}
+                            >
+                                <motion.div
+                                    animate={{ opacity: 1, scale: 1 }}
+                                    exit={{ opacity: 0, scale: 0.94 }}
+                                    initial={{ opacity: 0, scale: 0.92 }}
+                                    transition={{ damping: 26, stiffness: 260, type: 'spring' }}
+                                >
+                                    <TiltedCard
+                                        altText={album?.name || 'Album'}
+                                        imageSrc={coverHdUrl}
+                                        onClick={(e) => e.stopPropagation()}
+                                    />
+                                </motion.div>
+                            </motion.div>
+                        )}
+                    </AnimatePresence>,
+                    document.body,
+                )}
+        </div>
+    );
+};
+
+interface AlbumTrackRowProps {
+    displayNumber: number;
+    isPlaybackPaused: boolean;
+    isPlaying: boolean;
+    onContextMenu: (event: React.MouseEvent<HTMLElement>) => void;
+    onOpenArtist: (artistId?: null | string, artistName?: string) => void;
+    onPlay: () => void;
+    song: Song;
+    subtitleArtists: null | RelatedArtist[];
+}
+
+const AlbumTrackRow = memo(
+    ({
+        displayNumber,
+        isPlaybackPaused,
+        isPlaying,
+        onContextMenu,
+        onOpenArtist,
+        onPlay,
+        song,
+        subtitleArtists,
+    }: AlbumTrackRowProps) => {
+        const durationText = formatSongDuration(song.duration);
+        const explicitStatus =
+            song.explicitStatus === ExplicitStatus.EXPLICIT ? ExplicitStatus.EXPLICIT : null;
+
+        return (
+            <div
+                className={`${styles.trackRow} ${isPlaying ? styles.trackRowActive : ''}`}
+                onClick={onPlay}
+                onContextMenu={onContextMenu}
+            >
+                <div className={styles.trackIndex}>
+                    <span className={styles.trackIndexNumber}>
+                        {isPlaying ? (
+                            <span
+                                aria-hidden="true"
+                                className={`${styles.playingEq} ${
+                                    isPlaybackPaused ? styles.playingEqPaused : ''
+                                }`}
+                            >
+                                <span className={styles.playingEqBar} />
+                                <span className={styles.playingEqBar} />
+                                <span className={styles.playingEqBar} />
+                                <span className={styles.playingEqBar} />
+                            </span>
+                        ) : (
+                            displayNumber
+                        )}
+                    </span>
+                    <span className={styles.trackIndexPlay}>
+                        <Icon
+                            icon={isPlaying && !isPlaybackPaused ? 'mediaPause' : 'mediaPlay'}
+                            size={13}
+                        />
+                    </span>
+                </div>
+                <div className={styles.trackInfo}>
+                    <div className={styles.trackTitleRow}>
+                        <span className={styles.trackTitleText} title={song.name}>
+                            {song.name}
+                        </span>
+                        {explicitStatus && (
+                            <ExplicitIndicator
+                                className={styles.trackExplicit}
+                                explicitStatus={explicitStatus}
+                                size="sm"
+                                withSpace={false}
+                            />
+                        )}
+                    </div>
+                    {subtitleArtists && subtitleArtists.length > 0 && (
+                        <div className={styles.trackArtists}>
+                            {subtitleArtists.map((artist, idx) => (
+                                <Fragment key={`${artist.id}_${idx}`}>
+                                    {idx > 0 && <span>,&nbsp;</span>}
+                                    <button
+                                        className={styles.trackArtistLink}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            onOpenArtist(artist.id, artist.name);
+                                        }}
+                                        onMouseEnter={() =>
+                                            prefetchEchoArtistPage(artist.id, artist.name)
+                                        }
+                                        type="button"
+                                    >
+                                        {artist.name}
+                                    </button>
+                                </Fragment>
+                            ))}
+                        </div>
+                    )}
+                </div>
+                <div className={styles.trackMetaControls}>
+                    {durationText && <span className={styles.trackDuration}>{durationText}</span>}
+                    <button
+                        aria-label="More options"
+                        className={styles.trackActionBtn}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onContextMenu(e);
+                        }}
+                        type="button"
+                    >
+                        <Icon icon="ellipsisHorizontal" size={20} />
+                    </button>
+                </div>
+            </div>
+        );
+    },
+);
+
+AlbumTrackRow.displayName = 'AlbumTrackRow';
+
+interface EchoAlbumCarouselProps {
+    items: Album[];
+    onSelectAlbum: (albumId: string) => void;
+    title: string;
+}
+
+const EchoAlbumCarousel = memo(({ items, onSelectAlbum, title }: EchoAlbumCarouselProps) => {
+    return (
+        <section className={styles.carouselSection}>
+            <h2 className={styles.sectionTitle}>{title}</h2>
+            <div className={styles.carouselRow}>
+                {items.map((item) => (
+                    <div
+                        className={styles.mediaCard}
+                        key={item.id}
+                        onClick={() => onSelectAlbum(item.id)}
+                    >
+                        <div className={styles.mediaCardImageWrap}>
+                            <Image
+                                alt={item.name}
+                                className={styles.mediaCardImage}
+                                containerClassName={styles.mediaCardImage}
+                                src={item.imageUrl || ''}
+                                unloaderIcon="emptyAlbumImage"
+                            />
+                        </div>
+                        <div className={styles.mediaCardInfo}>
+                            <div className={styles.mediaCardTitle} title={item.name}>
+                                {item.name}
+                            </div>
+                            <div className={styles.mediaCardSubtitle}>
+                                {item.releaseYear
+                                    ? String(item.releaseYear)
+                                    : item.albumArtistName || ''}
+                            </div>
+                        </div>
+                    </div>
+                ))}
+            </div>
+        </section>
+    );
+});
+
+EchoAlbumCarousel.displayName = 'EchoAlbumCarousel';
+
+function formatAlbumTotalDuration(durationMs: number): string {
+    if (!durationMs || durationMs <= 0) return '';
+    const totalMinutes = Math.max(1, Math.round(durationMs / 60000));
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    if (hours > 0) {
+        const hourLabel = `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+        return minutes > 0
+            ? `${hourLabel}, ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`
+            : hourLabel;
+    }
+    return `${totalMinutes} ${totalMinutes === 1 ? 'minute' : 'minutes'}`;
+}
+
+function formatReleaseDateLong(isoDate?: null | string): null | string {
+    if (!isoDate) return null;
+    const parsed = new Date(isoDate);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return new Intl.DateTimeFormat('en-US', {
+        day: 'numeric',
+        month: 'long',
+        timeZone: 'UTC',
+        year: 'numeric',
+    }).format(parsed);
+}
+
+function formatSongDuration(durationMs?: null | number): string {
+    if (!durationMs || durationMs <= 0) return '';
+    const totalSec = Math.floor(durationMs / 1000);
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return `${min}:${sec < 10 ? '0' : ''}${sec}`;
+}
+
+function getTrackSubtitleArtists(song: Song, album?: Album): null | RelatedArtist[] {
+    if (!song.artists || song.artists.length === 0) return null;
+
+    const albumArtists = album?.albumArtists || [];
+    if (albumArtists.length === 1 && song.artists.length === 1) {
+        const soleAlbumArtist = albumArtists[0].name?.trim().toLowerCase();
+        const soleSongArtist = song.artists[0].name?.trim().toLowerCase();
+        if (soleAlbumArtist && soleAlbumArtist === soleSongArtist) {
+            return null;
+        }
+    }
+
+    const songNames = song.artists
+        .map((a) => a.name?.trim().toLowerCase())
+        .filter(Boolean)
+        .join(', ');
+    const albumNames = (album?.albumArtistName || '').trim().toLowerCase();
+    if (albumArtists.length <= 1 && song.artists.length === 1 && songNames === albumNames) {
+        return null;
+    }
+
+    return song.artists;
+}

@@ -1,15 +1,18 @@
 /* eslint-disable react/prop-types */
-import { Modal as MantineModal } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import React, { FC, memo, useCallback, useMemo, useState } from 'react';
-import { generatePath, useNavigate } from 'react-router';
+import React, { FC, memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { generatePath, useLocation, useNavigate } from 'react-router';
 
 import styles from './echo-artist-page-view.module.css';
 
 import {
+    applyEchoArtistPortrait,
     artistPageDataCache,
     fetchEchoArtistItems,
     fetchEchoArtistPage,
+    fetchEchoArtistPortrait,
+    prefetchEchoArtistPage,
+    useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
 import {
     EchoAlbumItem,
@@ -17,21 +20,22 @@ import {
     EchoArtistPageData,
     EchoSongItem,
     EchoYTItem,
-    isSongFavorite,
     mapEchoSongToFeishinSong,
     upgradeThumbnailUrl,
 } from '/@/renderer/api/echo/echo-data-adapter';
+import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
+import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
+import { FramedCoverArt } from '/@/renderer/features/player/components/full-screen-player-image';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { AppRoute } from '/@/renderer/router/routes';
-import { usePlayerSong } from '/@/renderer/store';
-import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
-import { Button } from '/@/shared/components/button/button';
+import { useFullScreenPlayerStore, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import { Center } from '/@/shared/components/center/center';
+import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
 import { Spinner } from '/@/shared/components/spinner/spinner';
-import { AlbumArtist, ExplicitStatus } from '/@/shared/types/domain-types';
-import { Play } from '/@/shared/types/types';
+import { AlbumArtist, ExplicitStatus, LibraryItem, Song } from '/@/shared/types/domain-types';
+import { Play, PlayerStatus } from '/@/shared/types/types';
 
 interface EchoArtistPageViewProps {
     artistId: string;
@@ -39,59 +43,125 @@ interface EchoArtistPageViewProps {
     initialArtist?: AlbumArtist | null;
 }
 
+function formatSongDuration(durationMs?: null | number): string {
+    if (!durationMs || durationMs <= 0) return '';
+    const totalSec = Math.floor(durationMs / 1000);
+    const min = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    return `${min}:${sec < 10 ? '0' : ''}${sec}`;
+}
+
+function formatTopSongAlbumLabel(
+    song: Song,
+    albumIds?: Set<string>,
+    singleIds?: Set<string>,
+): string {
+    const albumName = song.album?.trim() || '';
+    if (!albumName) return '';
+    if (/\bSingle\b/i.test(albumName)) return albumName;
+
+    const albumId = song.albumId || '';
+    const isListedSingle = Boolean(albumId && singleIds?.has(albumId) && !albumIds?.has(albumId));
+    const stripParen = (text: string) =>
+        text
+            .replace(/\s*[([][^\])]*[\])]\s*/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+    const isSelfTitledRelease =
+        Boolean(song.name) &&
+        !albumIds?.has(albumId) &&
+        stripParen(albumName) === stripParen(song.name);
+
+    return isListedSingle || isSelfTitledRelease ? `${albumName} - Single` : albumName;
+}
+
 export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
     artistId,
     headerRef,
     initialArtist,
 }) => {
+    const location = useLocation();
     const navigate = useNavigate();
     const player = usePlayer();
     const currentSong = usePlayerSong();
+    const playerStatus = usePlayerStatus();
+    const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
+    const isFullScreenActive = useFullScreenPlayerStore(
+        (state) => state.expanded || state.visualizerExpanded,
+    );
+
+    const cleanArtistId = artistId.startsWith('artist_')
+        ? artistId.replace(/^artist_/, '')
+        : artistId;
 
     // Query the structured Echo Artist Page Data
     const { data: pageData, isLoading } = useQuery<EchoArtistPageData | null>({
-        initialData: () => artistPageDataCache.get(artistId) || null,
+        initialData: () =>
+            artistPageDataCache.get(artistId) || artistPageDataCache.get(cleanArtistId),
         queryFn: () => fetchEchoArtistPage(artistId),
         queryKey: ['echo-artist-page', artistId],
+        staleTime: 1000 * 60 * 5,
+    });
+
+    const needsAsyncPortrait = Boolean(
+        pageData?.artist?.title &&
+        pageData.artist.title !== 'Artist' &&
+        pageData.artist.portraitThumbnail === undefined,
+    );
+    const portraitChannelId = pageData?.artist?.id || artistId;
+    const { data: resolvedPortrait } = useQuery({
+        enabled: needsAsyncPortrait,
+        queryFn: async () => {
+            const portrait = await fetchEchoArtistPortrait(
+                pageData!.artist.title,
+                portraitChannelId,
+            );
+            applyEchoArtistPortrait([artistId, cleanArtistId, portraitChannelId], portrait);
+            return portrait;
+        },
+        queryKey: ['echo-artist-portrait', portraitChannelId, pageData?.artist?.title || ''],
+        staleTime: Infinity,
     });
 
     const artistName = pageData?.artist?.title || initialArtist?.name || 'Artist';
-    const artistThumb =
-        upgradeThumbnailUrl(pageData?.artist?.thumbnail) ||
-        upgradeThumbnailUrl(initialArtist?.imageUrl) ||
-        '';
+    const liveCover = useEchoArtistCover(
+        pageData?.artist ||
+            (initialArtist
+                ? {
+                      id: artistId,
+                      imageUrl: initialArtist.imageUrl,
+                      name: initialArtist.name,
+                  }
+                : null),
+    );
+    const artistPortraitSrc =
+        pageData?.artist?.portraitThumbnail || resolvedPortrait?.portraitThumbnail || liveCover;
+    const artistKawarpSrc =
+        pageData?.artist?.kawarpThumbnail || resolvedPortrait?.kawarpThumbnail || artistPortraitSrc;
+    const artistFallbackSrcs = useMemo(() => {
+        const candidates = [
+            pageData?.artist?.kawarpThumbnail || '',
+            resolvedPortrait?.kawarpThumbnail || '',
+            liveCover,
+            upgradeThumbnailUrl(pageData?.artist?.thumbnail, 'square') || '',
+            pageData?.artist?.thumbnail || '',
+            initialArtist?.imageUrl || '',
+        ];
+        return candidates.filter(
+            (url, idx, arr) =>
+                Boolean(url) && url !== artistPortraitSrc && arr.indexOf(url) === idx,
+        );
+    }, [
+        artistPortraitSrc,
+        initialArtist?.imageUrl,
+        liveCover,
+        pageData?.artist?.kawarpThumbnail,
+        pageData?.artist?.thumbnail,
+        resolvedPortrait?.kawarpThumbnail,
+    ]);
 
-    const [isBioExpanded, setIsBioExpanded] = useState(false);
     const [showAllTopSongs, setShowAllTopSongs] = useState(false);
-
-    // Persistent favorites state (same localStorage pattern as echo-search-view)
-    const [favoritesState, setFavoritesState] = useState<Record<string, boolean>>({});
-    const isArtistFavorite =
-        favoritesState[`artist_${artistId}`] ?? isSongFavorite(`artist_${artistId}`);
-
-    const toggleFavorite = useCallback((id: string, title: string, thumbnail?: null | string) => {
-        try {
-            const raw = localStorage.getItem('echo_user_favorites');
-            let favs: any[] = raw ? JSON.parse(raw) : [];
-            const isFav = favs.some((f) => f.id === id);
-            if (isFav) {
-                favs = favs.filter((f) => f.id !== id);
-            } else {
-                favs.push({ id, thumbnail: thumbnail || null, title });
-            }
-            localStorage.setItem('echo_user_favorites', JSON.stringify(favs));
-            setFavoritesState((prev) => ({ ...prev, [id]: !isFav }));
-        } catch (err) {
-            console.error('Failed to toggle favorite', err);
-        }
-    }, []);
-
-    // Show More Paginated Modal State
-    const [activeMoreSection, setActiveMoreSection] = useState<null | {
-        browseId?: null | string;
-        params?: null | string;
-        title: string;
-    }>(null);
 
     // Deterministic 9 Section Categorization
     const {
@@ -139,33 +209,81 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         };
     }, [pageData?.sections]);
 
-    // Top songs mapped to Feishin songs
+    const { albumIds, singleIds } = useMemo(() => {
+        const albums = new Set<string>();
+        const singles = new Set<string>();
+        for (const item of albumsSection?.items || []) {
+            const itemId = ('browseId' in item && item.browseId) || item.id;
+            if (itemId) albums.add(itemId);
+        }
+        for (const item of singlesSection?.items || []) {
+            const itemId = ('browseId' in item && item.browseId) || item.id;
+            if (itemId) singles.add(itemId);
+        }
+        return { albumIds: albums, singleIds: singles };
+    }, [albumsSection?.items, singlesSection?.items]);
+
+    // Hydrate full Top Songs playlist (provides real durations, albums, and 20+ songs beyond the inline 5)
+    const { data: fullTopSongsData } = useQuery({
+        enabled: Boolean(topSongsSection?.moreBrowseId),
+        queryFn: () =>
+            fetchEchoArtistItems(
+                topSongsSection!.moreBrowseId!,
+                topSongsSection?.moreParams || undefined,
+            ),
+        queryKey: [
+            'echo-artist-top-songs',
+            topSongsSection?.moreBrowseId || '',
+            topSongsSection?.moreParams || '',
+        ],
+        staleTime: 1000 * 60 * 10,
+    });
+
+    // Top songs mapped to Feishin songs (preserving inline rank order while enriching metadata & extending)
     const topFeishinSongs = useMemo(() => {
-        if (!topSongsSection?.items) return [];
-        return topSongsSection.items
-            .filter((item) => item.type === 'song' || item.id)
-            .map((item, idx) => mapEchoSongToFeishinSong(item as EchoSongItem, idx));
-    }, [topSongsSection]);
+        const inlineItems = (topSongsSection?.items || []).filter(
+            (item): item is EchoSongItem => item.type === 'song' || Boolean(item.id),
+        );
+        const playlistItems = (fullTopSongsData?.items || []).filter(
+            (item): item is EchoSongItem => item.type === 'song' || Boolean(item.id),
+        );
 
-    // Action button handlers
-    const handlePlayAll = useCallback(() => {
-        if (topFeishinSongs.length > 0) {
-            player.addToQueueByData(topFeishinSongs, Play.NOW, topFeishinSongs[0]?.id);
+        const playlistById = new Map<string, EchoSongItem>();
+        for (const item of playlistItems) {
+            if (item.id && !playlistById.has(item.id)) {
+                playlistById.set(item.id, item);
+            }
         }
-    }, [player, topFeishinSongs]);
 
-    const handleShuffle = useCallback(() => {
-        if (topFeishinSongs.length > 0) {
-            const shuffled = [...topFeishinSongs].sort(() => Math.random() - 0.5);
-            player.addToQueueByData(shuffled, Play.NOW, shuffled[0]?.id);
-        }
-    }, [player, topFeishinSongs]);
+        const seenIds = new Set<string>();
+        const merged: EchoSongItem[] = [];
 
-    const handleRadio = useCallback(() => {
-        if (topFeishinSongs.length > 0) {
-            player.addToQueueByData(topFeishinSongs, Play.NOW, topFeishinSongs[0]?.id);
+        for (const item of inlineItems) {
+            if (!item.id || seenIds.has(item.id)) continue;
+            seenIds.add(item.id);
+            const enriched = playlistById.get(item.id);
+            merged.push(
+                enriched
+                    ? {
+                          ...item,
+                          album: item.album || enriched.album,
+                          artists: item.artists?.length ? item.artists : enriched.artists,
+                          duration: item.duration ?? enriched.duration,
+                          explicit: item.explicit ?? enriched.explicit,
+                      }
+                    : item,
+            );
         }
-    }, [player, topFeishinSongs]);
+
+        for (const item of playlistItems) {
+            if (!item.id || seenIds.has(item.id)) continue;
+            seenIds.add(item.id);
+            merged.push(item);
+            if (merged.length >= 20) break;
+        }
+
+        return merged.map((item, idx) => mapEchoSongToFeishinSong(item, idx));
+    }, [fullTopSongsData?.items, topSongsSection?.items]);
 
     const handlePlaySongAtIndex = useCallback(
         (index: number) => {
@@ -176,153 +294,135 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         [player, topFeishinSongs],
     );
 
-    const formatDuration = (durationMs?: null | number) => {
-        if (!durationMs) return '-:--';
-        const totalSec = Math.floor(durationMs / 1000);
-        const min = Math.floor(totalSec / 60);
-        const sec = totalSec % 60;
-        return `${min}:${sec < 10 ? '0' : ''}${sec}`;
-    };
+    const handleOpenAlbum = useCallback(
+        (albumId: string) => {
+            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId }));
+        },
+        [navigate],
+    );
+
+    const handleOpenCollection = useCallback(
+        (item: EchoYTItem) => {
+            if (item.type === 'playlist') {
+                navigate(
+                    generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
+                        playlistId: item.id,
+                    }),
+                );
+                return;
+            }
+            const alb = item as EchoAlbumItem;
+            navigate(
+                generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, {
+                    albumId: alb.browseId || alb.id,
+                }),
+            );
+        },
+        [navigate],
+    );
+
+    const handleSongContextMenu = useCallback(
+        (event: React.MouseEvent<HTMLElement>, song: Song) => {
+            event.preventDefault();
+            ContextMenuController.call({
+                cmd: { items: [song], type: LibraryItem.SONG },
+                event,
+            });
+        },
+        [],
+    );
+
+    const openMorePage = useCallback(
+        (section: {
+            browseId?: null | string;
+            initialItems?: EchoYTItem[];
+            params?: null | string;
+            title: string;
+        }) => {
+            const search = new URLSearchParams();
+            search.set('title', section.title);
+            if (section.browseId) search.set('browseId', section.browseId);
+            if (section.params) search.set('params', section.params);
+            const morePath = location.pathname.startsWith('/library/artists/')
+                ? generatePath(AppRoute.LIBRARY_ARTISTS_DETAIL_MORE, { artistId })
+                : generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL_MORE, {
+                      albumArtistId: artistId,
+                  });
+            navigate(`${morePath}?${search.toString()}`, {
+                state: {
+                    albumIds: Array.from(albumIds),
+                    initialItems: section.initialItems,
+                    singleIds: Array.from(singleIds),
+                } satisfies EchoArtistSectionLocationState,
+            });
+        },
+        [albumIds, artistId, location.pathname, navigate, singleIds],
+    );
 
     if (isLoading && !pageData) {
         return (
-            <Center py="xl">
-                <Spinner container />
-            </Center>
+            <div className={styles.container}>
+                <Center py="xl">
+                    <Spinner container />
+                </Center>
+            </div>
         );
     }
 
-    const displayedSongs = showAllTopSongs ? topFeishinSongs : topFeishinSongs.slice(0, 6);
+    const displayedSongs = showAllTopSongs
+        ? topFeishinSongs.slice(0, 20)
+        : topFeishinSongs.slice(0, 8);
+    const useSingleColumnTopSongs = displayedSongs.length <= 4;
+    const topSongsSplitIndex = useSingleColumnTopSongs
+        ? displayedSongs.length
+        : Math.ceil(displayedSongs.length / 2);
+    const topSongsLeftCol = displayedSongs.slice(0, topSongsSplitIndex);
+    const topSongsRightCol = displayedSongs.slice(topSongsSplitIndex);
+    const heroNameLengthClass =
+        artistName.length > 24
+            ? styles.heroArtistNameLong
+            : artistName.length > 13
+              ? styles.heroArtistNameMedium
+              : '';
 
     return (
         <div className={styles.container}>
+            {artistKawarpSrc && (
+                <div aria-hidden="true" className={styles.heroBackdrop}>
+                    <KawarpBackground
+                        animationSpeed={0.55}
+                        bottomFade
+                        className={styles.heroKawarp}
+                        dynamicBackground
+                        imageUrl={artistKawarpSrc}
+                        maxDimension={960}
+                        maxFps={20}
+                        paused={isFullScreenActive}
+                        pauseWhenOffscreen
+                        renderScale={0.75}
+                        showFallback={false}
+                    />
+                </div>
+            )}
+
             {/* 1. ARTIST HERO SECTION */}
             <div className={styles.hero} ref={headerRef}>
-                {artistThumb && (
-                    <Image
-                        alt={artistName}
-                        className={styles.heroBackdrop}
-                        containerClassName={styles.heroBackdrop}
-                        enableViewport={false}
-                        fetchPriority="high"
-                        includeLoader={false}
-                        includeUnloader={false}
-                        src={artistThumb}
-                    />
-                )}
-                <div className={styles.heroGradient} />
-                <div className={styles.heroContent}>
-                    <div className={styles.artistTitleRow}>
-                        <h1 className={styles.artistTitle}>{artistName}</h1>
-                        <button
-                            aria-label="Play all songs"
-                            className={styles.circularPlayBtn}
-                            onClick={handlePlayAll}
-                            title="Play"
-                            type="button"
-                        >
-                            <Icon icon="mediaPlay" size="sm" />
-                        </button>
-                    </div>
-
-                    {/* Stats & Badges */}
-                    <div className={styles.badgesRow}>
-                        {pageData?.monthlyListenerCount && (
-                            <div className={`${styles.statBadge} ${styles.statBadgeAccent}`}>
-                                <Icon icon="user" size="sm" />
-                                <span>{pageData.monthlyListenerCount} monthly listeners</span>
-                            </div>
-                        )}
-                        {pageData?.subscriberCountText && (
-                            <div className={styles.statBadge}>
-                                <Icon icon="user" size="sm" />
-                                <span>{pageData.subscriberCountText} subscribers</span>
-                            </div>
-                        )}
-                        {albumsSection?.items && albumsSection.items.length > 0 && (
-                            <div className={styles.statBadge}>
-                                <Icon icon="itemAlbum" size="sm" />
-                                <span>
-                                    {albumsSection.items.length}{' '}
-                                    {albumsSection.items.length === 1 ? 'Album' : 'Albums'}
-                                </span>
-                            </div>
-                        )}
-                        {topFeishinSongs.length > 0 && (
-                            <div className={styles.statBadge}>
-                                <Icon icon="track" size="sm" />
-                                <span>{topFeishinSongs.length} Top Songs</span>
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Expandable About / Biography */}
-                    {pageData?.description && (
-                        <div className={styles.biographyContainer}>
-                            <div className={isBioExpanded ? '' : styles.biographyTextCollapsed}>
-                                {pageData.description}
-                            </div>
-                            {pageData.description.length > 180 && (
-                                <button
-                                    className={styles.biographyToggleBtn}
-                                    onClick={() => setIsBioExpanded(!isBioExpanded)}
-                                    type="button"
-                                >
-                                    {isBioExpanded ? 'Show less' : 'More about artist'}
-                                </button>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Action Controls */}
-                    <div className={styles.controlsRow}>
-                        <Button
-                            className={styles.playBtnPrimary}
-                            leftSection={<Icon icon="mediaPlay" size="md" />}
-                            onClick={handlePlayAll}
-                            radius="xl"
-                            size="md"
-                            variant="filled"
-                        >
-                            Play
-                        </Button>
-                        <Button
-                            className={styles.pillBtnSecondary}
-                            leftSection={<Icon icon="mediaShuffle" size="md" />}
-                            onClick={handleShuffle}
-                            radius="xl"
-                            size="md"
-                            variant="default"
-                        >
-                            Shuffle
-                        </Button>
-                        <Button
-                            className={styles.pillBtnSecondary}
-                            leftSection={<Icon icon="radio" size="md" />}
-                            onClick={handleRadio}
-                            radius="xl"
-                            size="md"
-                            variant="default"
-                        >
-                            Radio
-                        </Button>
-                        <ActionIcon
-                            aria-label={isArtistFavorite ? 'Remove from favorites' : 'Add to favorites'}
-                            className={styles.pillBtnSecondary}
-                            icon={isArtistFavorite ? 'favorite' : 'unfavorite'}
-                            onClick={() =>
-                                toggleFavorite(`artist_${artistId}`, artistName, artistThumb)
-                            }
-                            radius="xl"
-                            size="lg"
-                            style={
-                                isArtistFavorite
-                                    ? { color: 'var(--theme-colors-primary, #fa2d48)' }
-                                    : undefined
-                            }
-                            variant="subtle"
+                <div className={styles.heroForeground}>
+                    <div className={styles.heroAvatarSlot}>
+                        <FramedCoverArt
+                            alt={artistName}
+                            coverKey={`${artistId}:${artistPortraitSrc}`}
+                            enableBlurTransition={false}
+                            fallbackSrcs={artistFallbackSrcs}
+                            keepPreviousWhileLoading
+                            placeholderIcon="emptyArtistImage"
+                            shape="circle"
+                            src={artistPortraitSrc}
                         />
                     </div>
+                    <h1 className={`${styles.heroArtistName} ${heroNameLengthClass}`}>
+                        {artistName}
+                    </h1>
                 </div>
             </div>
 
@@ -332,14 +432,25 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                     <div className={styles.sectionHeader}>
                         <div
                             className={styles.sectionTitleGroup}
-                            onClick={() => setShowAllTopSongs(!showAllTopSongs)}
+                            onClick={() => {
+                                if (topSongsSection?.moreBrowseId) {
+                                    openMorePage({
+                                        browseId: topSongsSection.moreBrowseId,
+                                        initialItems: topSongsSection.items,
+                                        params: topSongsSection.moreParams,
+                                        title: 'Top Songs',
+                                    });
+                                } else if (topFeishinSongs.length > 8) {
+                                    setShowAllTopSongs(!showAllTopSongs);
+                                }
+                            }}
                         >
-                            <h2 className={styles.sectionTitle}>
-                                Top Songs <span className={styles.sectionChevron}>&gt;</span>
+                            <h2 className={`${styles.sectionTitle} ${styles.topSongsTitle}`}>
+                                Top Songs
                             </h2>
                         </div>
                         <div className={styles.sectionHeaderActions}>
-                            {topFeishinSongs.length > 6 && (
+                            {topFeishinSongs.length > 8 && (
                                 <button
                                     className={styles.showMoreBtn}
                                     onClick={() => setShowAllTopSongs(!showAllTopSongs)}
@@ -352,8 +463,9 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                                 <button
                                     className={styles.showMoreBtn}
                                     onClick={() =>
-                                        setActiveMoreSection({
+                                        openMorePage({
                                             browseId: topSongsSection.moreBrowseId,
+                                            initialItems: topSongsSection.items,
                                             params: topSongsSection.moreParams,
                                             title: 'Top Songs',
                                         })
@@ -366,78 +478,48 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                         </div>
                     </div>
 
-                    <div className={styles.topSongsList}>
-                        {displayedSongs.map((song, index) => {
-                            const isPlaying = currentSong?.id === song.id;
-                            const songThumb =
-                                song.imageUrl || `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg`;
-                            const songIsFav = favoritesState[song.id] ?? isSongFavorite(song.id);
-                            return (
-                                <div
-                                    className={`${styles.topSongRow} ${
-                                        isPlaying ? styles.topSongActive : ''
-                                    }`}
+                    <div
+                        className={`${styles.topSongsList} ${
+                            useSingleColumnTopSongs ? styles.topSongsListSingle : ''
+                        }`}
+                    >
+                        <div className={styles.topSongsCol}>
+                            {topSongsLeftCol.map((song, idx) => (
+                                <TopSongRow
+                                    albumIds={albumIds}
+                                    index={idx}
+                                    isPlaybackPaused={isPlaybackPaused}
+                                    isPlaying={currentSong?.id === song.id}
                                     key={song.id}
-                                    onClick={() => handlePlaySongAtIndex(index)}
-                                >
-                                    <div className={styles.topSongIndex}>
-                                        {isPlaying ? (
-                                            <span className={styles.topSongActiveIcon}>
-                                                <Icon icon="track" size="sm" />
-                                            </span>
-                                        ) : (
-                                            <>
-                                                <span className={styles.topSongIndexNumber}>
-                                                    {index + 1}
-                                                </span>
-                                                <span className={styles.topSongIndexPlay}>
-                                                    <Icon icon="mediaPlay" size="xs" />
-                                                </span>
-                                            </>
-                                        )}
-                                    </div>
-                                    <Image
-                                        alt={song.name}
-                                        className={styles.topSongThumb}
-                                        containerClassName={styles.topSongThumb}
-                                        src={songThumb}
-                                        unloaderIcon="emptySongImage"
-                                    />
-                                    <div className={styles.topSongInfo}>
-                                        <div className={styles.topSongTitle}>
-                                            <span>{song.name}</span>
-                                            {song.explicitStatus === ExplicitStatus.EXPLICIT && (
-                                                <span className={styles.explicitBadge}>E</span>
-                                            )}
-                                        </div>
-                                        <div className={styles.topSongArtist}>
-                                            {song.artistName}
-                                        </div>
-                                    </div>
-                                    <div className={styles.topSongDuration}>
-                                        {formatDuration(song.duration)}
-                                    </div>
-                                    <button
-                                        aria-label={
-                                            songIsFav ? 'Remove from favorites' : 'Add to favorites'
-                                        }
-                                        className={`${styles.topSongFavBtn} ${
-                                            songIsFav ? styles.topSongFavBtnActive : ''
-                                        }`}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            toggleFavorite(song.id, song.name, song.imageUrl);
-                                        }}
-                                        type="button"
-                                    >
-                                        <Icon
-                                            icon={songIsFav ? 'favorite' : 'unfavorite'}
-                                            size="sm"
+                                    onContextMenu={(e) => handleSongContextMenu(e, song)}
+                                    onOpenAlbum={handleOpenAlbum}
+                                    onPlay={() => handlePlaySongAtIndex(idx)}
+                                    singleIds={singleIds}
+                                    song={song}
+                                />
+                            ))}
+                        </div>
+                        {topSongsRightCol.length > 0 && (
+                            <div className={styles.topSongsCol}>
+                                {topSongsRightCol.map((song, idx) => {
+                                    const songIndex = topSongsSplitIndex + idx;
+                                    return (
+                                        <TopSongRow
+                                            albumIds={albumIds}
+                                            index={songIndex}
+                                            isPlaybackPaused={isPlaybackPaused}
+                                            isPlaying={currentSong?.id === song.id}
+                                            key={song.id}
+                                            onContextMenu={(e) => handleSongContextMenu(e, song)}
+                                            onOpenAlbum={handleOpenAlbum}
+                                            onPlay={() => handlePlaySongAtIndex(songIndex)}
+                                            singleIds={singleIds}
+                                            song={song}
                                         />
-                                    </button>
-                                </div>
-                            );
-                        })}
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
                 </section>
             )}
@@ -447,16 +529,15 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                 <SectionCarousel
                     items={albumsSection.items}
                     onOpenMore={() =>
-                        setActiveMoreSection({
+                        openMorePage({
                             browseId: albumsSection.moreBrowseId,
+                            initialItems: albumsSection.items,
                             params: albumsSection.moreParams,
-                            title: 'Essential Albums',
+                            title: 'Albums',
                         })
                     }
-                    onSelectAlbum={(albumId) =>
-                        navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId }))
-                    }
-                    title="Essential Albums"
+                    onSelectAlbum={handleOpenCollection}
+                    title="Albums"
                 />
             )}
 
@@ -465,15 +546,14 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                 <SectionCarousel
                     items={singlesSection.items}
                     onOpenMore={() =>
-                        setActiveMoreSection({
+                        openMorePage({
                             browseId: singlesSection.moreBrowseId,
+                            initialItems: singlesSection.items,
                             params: singlesSection.moreParams,
                             title: 'Singles & EPs',
                         })
                     }
-                    onSelectAlbum={(albumId) =>
-                        navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId }))
-                    }
+                    onSelectAlbum={handleOpenCollection}
                     title="Singles & EPs"
                 />
             )}
@@ -483,8 +563,9 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                 <VideoCarousel
                     items={videosSection.items}
                     onOpenMore={() =>
-                        setActiveMoreSection({
+                        openMorePage({
                             browseId: videosSection.moreBrowseId,
+                            initialItems: videosSection.items,
                             params: videosSection.moreParams,
                             title: 'Videos',
                         })
@@ -502,8 +583,9 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                 <VideoCarousel
                     items={liveSection.items}
                     onOpenMore={() =>
-                        setActiveMoreSection({
+                        openMorePage({
                             browseId: liveSection.moreBrowseId,
+                            initialItems: liveSection.items,
                             params: liveSection.moreParams,
                             title: 'Live Performances',
                         })
@@ -521,15 +603,14 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                 <SectionCarousel
                     items={featuredSection.items}
                     onOpenMore={() =>
-                        setActiveMoreSection({
+                        openMorePage({
                             browseId: featuredSection.moreBrowseId,
+                            initialItems: featuredSection.items,
                             params: featuredSection.moreParams,
                             title: 'Featured On',
                         })
                     }
-                    onSelectAlbum={(id) =>
-                        navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId: id }))
-                    }
+                    onSelectAlbum={handleOpenCollection}
                     title="Featured On"
                 />
             )}
@@ -539,15 +620,14 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                 <SectionCarousel
                     items={playlistsSection.items}
                     onOpenMore={() =>
-                        setActiveMoreSection({
+                        openMorePage({
                             browseId: playlistsSection.moreBrowseId,
+                            initialItems: playlistsSection.items,
                             params: playlistsSection.moreParams,
                             title: `Playlists by ${artistName}`,
                         })
                     }
-                    onSelectAlbum={(id) =>
-                        navigate(generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, { playlistId: id }))
-                    }
+                    onSelectAlbum={handleOpenCollection}
                     title={`Playlists by ${artistName}`}
                 />
             )}
@@ -556,6 +636,17 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
             {similarSection && similarSection.items.length > 0 && (
                 <SimilarArtistsCarousel
                     items={similarSection.items as EchoArtistItem[]}
+                    onOpenMore={
+                        similarSection.moreBrowseId
+                            ? () =>
+                                  openMorePage({
+                                      browseId: similarSection.moreBrowseId,
+                                      initialItems: similarSection.items,
+                                      params: similarSection.moreParams,
+                                      title: 'Fans Might Also Like',
+                                  })
+                            : undefined
+                    }
                     onSelectArtist={(targetId) =>
                         navigate(
                             generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
@@ -566,27 +657,141 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                     title="Fans Might Also Like"
                 />
             )}
-
-            {/* SHOW MORE PAGINATED ITEMS MODAL */}
-            {activeMoreSection && (
-                <SectionItemsModal
-                    browseId={activeMoreSection.browseId}
-                    onClose={() => setActiveMoreSection(null)}
-                    params={activeMoreSection.params}
-                    title={activeMoreSection.title}
-                />
-            )}
         </div>
     );
 };
 
 /* --- SUBCOMPONENTS --- */
 
+interface TopSongRowProps {
+    albumIds?: Set<string>;
+    index: number;
+    isPlaybackPaused?: boolean;
+    isPlaying: boolean;
+    onContextMenu: (e: React.MouseEvent<HTMLElement>) => void;
+    onOpenAlbum: (albumId: string) => void;
+    onPlay: () => void;
+    singleIds?: Set<string>;
+    song: Song;
+}
+
+const TopSongRow: FC<TopSongRowProps> = memo(
+    ({
+        albumIds,
+        index,
+        isPlaybackPaused = false,
+        isPlaying,
+        onContextMenu,
+        onOpenAlbum,
+        onPlay,
+        singleIds,
+        song,
+    }) => {
+        const songThumb = song.imageUrl || `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg`;
+        const durationText = formatSongDuration(song.duration);
+        const albumDisplayName = formatTopSongAlbumLabel(song, albumIds, singleIds);
+        const hasAlbumLink = Boolean(
+            albumDisplayName && song.albumId && !song.albumId.startsWith('album_'),
+        );
+
+        return (
+            <div
+                className={`${styles.topSongRow} ${isPlaying ? styles.topSongActive : ''}`}
+                onClick={onPlay}
+                onContextMenu={onContextMenu}
+            >
+                <div className={styles.topSongIndex}>
+                    <span className={styles.topSongIndexNumber}>{index + 1}</span>
+                    <span className={styles.topSongIndexPlay}>
+                        <Icon icon="mediaPlay" size="xs" />
+                    </span>
+                </div>
+                <div className={styles.topSongThumbWrap}>
+                    <Image
+                        alt={song.name}
+                        className={styles.topSongThumb}
+                        containerClassName={styles.topSongThumb}
+                        src={songThumb}
+                        unloaderIcon="emptySongImage"
+                    />
+                    {isPlaying && (
+                        <div
+                            aria-hidden="true"
+                            className={`${styles.topSongPlayingOverlay} ${
+                                isPlaybackPaused ? styles.topSongPlayingOverlayPaused : ''
+                            }`}
+                        >
+                            <span className={styles.playingEq}>
+                                <span className={styles.playingEqBar} />
+                                <span className={styles.playingEqBar} />
+                                <span className={styles.playingEqBar} />
+                                <span className={styles.playingEqBar} />
+                            </span>
+                        </div>
+                    )}
+                </div>
+                <div className={styles.topSongInfo}>
+                    <div className={styles.topSongTitle}>
+                        <span className={styles.topSongTitleText}>{song.name}</span>
+                        {song.explicitStatus === ExplicitStatus.EXPLICIT && (
+                            <ExplicitIndicator
+                                className={styles.explicitBadge}
+                                explicitStatus={ExplicitStatus.EXPLICIT}
+                                withSpace={false}
+                            />
+                        )}
+                    </div>
+                    {albumDisplayName && (
+                        <div className={styles.topSongArtist}>
+                            {hasAlbumLink ? (
+                                <button
+                                    className={styles.topSongAlbumLink}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenAlbum(song.albumId!);
+                                    }}
+                                    title={albumDisplayName}
+                                    type="button"
+                                >
+                                    {albumDisplayName}
+                                </button>
+                            ) : (
+                                <span
+                                    className={styles.topSongArtistNames}
+                                    title={albumDisplayName}
+                                >
+                                    {albumDisplayName}
+                                </span>
+                            )}
+                        </div>
+                    )}
+                </div>
+                <div className={styles.topSongMetaControls}>
+                    {durationText && <span className={styles.topSongDuration}>{durationText}</span>}
+                    <button
+                        aria-label="More options"
+                        className={styles.topSongActionBtn}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onContextMenu(e);
+                        }}
+                        type="button"
+                    >
+                        <Icon icon="ellipsisHorizontal" size={20} />
+                    </button>
+                </div>
+            </div>
+        );
+    },
+);
+
+TopSongRow.displayName = 'TopSongRow';
+
 // Albums / Singles Carousel
 interface SectionCarouselProps {
     items: EchoYTItem[];
     onOpenMore?: () => void;
-    onSelectAlbum: (id: string) => void;
+    onSelectAlbum: (item: EchoYTItem) => void;
     title: string;
 }
 
@@ -596,9 +801,7 @@ const SectionCarousel: FC<SectionCarouselProps> = memo(
             <section className={styles.sectionBlock}>
                 <div className={styles.sectionHeader}>
                     <div className={styles.sectionTitleGroup} onClick={onOpenMore}>
-                        <h2 className={styles.sectionTitle}>
-                            {title} <span className={styles.sectionChevron}>&gt;</span>
-                        </h2>
+                        <h2 className={styles.sectionTitle}>{title}</h2>
                     </div>
                     {onOpenMore && (
                         <div className={styles.sectionHeaderActions}>
@@ -618,17 +821,20 @@ const SectionCarousel: FC<SectionCarouselProps> = memo(
                         const alb = item as EchoAlbumItem;
                         const id = alb.browseId || alb.id;
                         const thumb = upgradeThumbnailUrl(alb.thumbnail) || '';
-                        const subtitle = alb.year
-                            ? String(alb.year)
-                            : alb.type === 'album'
-                              ? 'Album'
-                              : 'Release';
+                        const subtitle =
+                            item.type === 'playlist'
+                                ? (item as any).songCountText || 'Playlist'
+                                : alb.year
+                                  ? String(alb.year)
+                                  : alb.type === 'album'
+                                    ? 'Album'
+                                    : 'Release';
 
                         return (
                             <div
                                 className={styles.mediaCard}
                                 key={id}
-                                onClick={() => onSelectAlbum(id)}
+                                onClick={() => onSelectAlbum(item)}
                             >
                                 <div className={styles.mediaCardImageWrap}>
                                     <Image
@@ -638,11 +844,6 @@ const SectionCarousel: FC<SectionCarouselProps> = memo(
                                         src={thumb}
                                         unloaderIcon="emptyAlbumImage"
                                     />
-                                    <div className={styles.mediaCardPlayOverlay}>
-                                        <div className={styles.mediaCardPlayBtn}>
-                                            <Icon icon="mediaPlay" size="sm" />
-                                        </div>
-                                    </div>
                                 </div>
                                 <div className={styles.mediaCardInfo}>
                                     <div className={styles.mediaCardTitle} title={alb.title}>
@@ -650,7 +851,10 @@ const SectionCarousel: FC<SectionCarouselProps> = memo(
                                     </div>
                                     <div className={styles.mediaCardSubtitle}>{subtitle}</div>
                                     {alb.description && (
-                                        <div className={styles.editorialQuote} title={alb.description}>
+                                        <div
+                                            className={styles.editorialQuote}
+                                            title={alb.description}
+                                        >
                                             {alb.description}
                                         </div>
                                     )}
@@ -680,9 +884,7 @@ const VideoCarousel: FC<VideoCarouselProps> = memo(
             <section className={styles.sectionBlock}>
                 <div className={styles.sectionHeader}>
                     <div className={styles.sectionTitleGroup} onClick={onOpenMore}>
-                        <h2 className={styles.sectionTitle}>
-                            {title} <span className={styles.sectionChevron}>&gt;</span>
-                        </h2>
+                        <h2 className={styles.sectionTitle}>{title}</h2>
                     </div>
                     {onOpenMore && (
                         <div className={styles.sectionHeaderActions}>
@@ -743,51 +945,70 @@ const VideoCarousel: FC<VideoCarouselProps> = memo(
 VideoCarousel.displayName = 'VideoCarousel';
 
 // Similar Artists Carousel (Circular Avatars)
+const SimilarArtistCard: FC<{
+    artist: EchoArtistItem;
+    onSelect: (id: string) => void;
+}> = memo(({ artist, onSelect }) => {
+    const thumb = useEchoArtistCover(artist);
+    return (
+        <div
+            className={styles.artistCard}
+            onClick={() => onSelect(artist.id)}
+            onMouseEnter={() => prefetchEchoArtistPage(artist.id, artist.title)}
+        >
+            <div className={styles.artistCardAvatarWrap}>
+                <Image
+                    alt={artist.title}
+                    className={styles.artistCardAvatar}
+                    containerClassName={styles.artistCardAvatar}
+                    src={thumb}
+                    unloaderIcon="emptyArtistImage"
+                />
+            </div>
+            <div className={styles.mediaCardInfo}>
+                <div className={styles.artistCardName} title={artist.title}>
+                    {artist.title}
+                </div>
+                <div className={styles.artistCardSub}>Artist</div>
+            </div>
+        </div>
+    );
+});
+
+SimilarArtistCard.displayName = 'SimilarArtistCard';
+
 interface SimilarArtistsCarouselProps {
     items: EchoArtistItem[];
+    onOpenMore?: () => void;
     onSelectArtist: (id: string) => void;
     title: string;
 }
 
 const SimilarArtistsCarousel: FC<SimilarArtistsCarouselProps> = memo(
-    ({ items, onSelectArtist, title }) => {
+    ({ items, onOpenMore, onSelectArtist, title }) => {
         return (
             <section className={styles.sectionBlock}>
                 <div className={styles.sectionHeader}>
-                    <div className={styles.sectionTitleGroup}>
-                        <h2 className={styles.sectionTitle}>
-                            {title} <span className={styles.sectionChevron}>&gt;</span>
-                        </h2>
+                    <div className={styles.sectionTitleGroup} onClick={onOpenMore}>
+                        <h2 className={styles.sectionTitle}>{title}</h2>
                     </div>
+                    {onOpenMore && (
+                        <div className={styles.sectionHeaderActions}>
+                            <button
+                                className={styles.showMoreBtn}
+                                onClick={onOpenMore}
+                                type="button"
+                            >
+                                Show more
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 <div className={styles.carouselContainer}>
-                    {items.map((art) => {
-                        const thumb = upgradeThumbnailUrl(art.thumbnail) || '';
-                        return (
-                            <div
-                                className={styles.artistCard}
-                                key={art.id}
-                                onClick={() => onSelectArtist(art.id)}
-                            >
-                                <div className={styles.artistCardAvatarWrap}>
-                                    <Image
-                                        alt={art.title}
-                                        className={styles.artistCardAvatar}
-                                        containerClassName={styles.artistCardAvatar}
-                                        src={thumb}
-                                        unloaderIcon="emptyArtistImage"
-                                    />
-                                </div>
-                                <div className={styles.mediaCardInfo}>
-                                    <div className={styles.artistCardName} title={art.title}>
-                                        {art.title}
-                                    </div>
-                                    <div className={styles.artistCardSub}>Artist</div>
-                                </div>
-                            </div>
-                        );
-                    })}
+                    {items.map((art) => (
+                        <SimilarArtistCard artist={art} key={art.id} onSelect={onSelectArtist} />
+                    ))}
                 </div>
             </section>
         );
@@ -796,42 +1017,150 @@ const SimilarArtistsCarousel: FC<SimilarArtistsCarouselProps> = memo(
 
 SimilarArtistsCarousel.displayName = 'SimilarArtistsCarousel';
 
-// Section Items Modal for "Show More" with continuation pagination
-interface SectionItemsModalProps {
-    browseId?: null | string;
-    onClose: () => void;
-    params?: null | string;
+export interface EchoArtistSectionLocationState {
+    albumIds?: string[];
+    initialItems?: EchoYTItem[];
+    singleIds?: string[];
+}
+
+export interface EchoArtistSectionPageProps {
+    albumIds?: string[];
+    artistId: string;
+    browseId?: string;
+    headerRef?: React.Ref<HTMLDivElement>;
+    initialItems?: EchoYTItem[];
+    onSongsChange?: (songs: Song[]) => void;
+    params?: string;
+    singleIds?: string[];
     title: string;
 }
 
-const SectionItemsModal: FC<SectionItemsModalProps> = ({ browseId, onClose, params, title }) => {
+// Full-page "Show more" destination for any Echo artist section with continuation pagination
+export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
+    albumIds: initialAlbumIds,
+    artistId,
+    browseId,
+    headerRef,
+    initialItems,
+    onSongsChange,
+    params,
+    singleIds: initialSingleIds,
+    title,
+}) => {
+    const location = useLocation();
     const navigate = useNavigate();
     const player = usePlayer();
-    const [items, setItems] = useState<EchoYTItem[]>([]);
+    const currentSong = usePlayerSong();
+    const playerStatus = usePlayerStatus();
+    const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
+
+    const cleanArtistId = artistId.startsWith('artist_')
+        ? artistId.replace(/^artist_/, '')
+        : artistId;
+
+    const { data: artistPageData } = useQuery<EchoArtistPageData | null>({
+        initialData: () =>
+            artistPageDataCache.get(artistId) || artistPageDataCache.get(cleanArtistId),
+        queryFn: () => fetchEchoArtistPage(artistId),
+        queryKey: ['echo-artist-page', artistId],
+        staleTime: 1000 * 60 * 5,
+    });
+
+    const matchingSection = useMemo(
+        () =>
+            artistPageData?.sections?.find(
+                (section) => section.title?.toLowerCase() === title.toLowerCase(),
+            ),
+        [artistPageData?.sections, title],
+    );
+
+    const fallbackItems = useMemo(
+        () => (initialItems?.length ? initialItems : matchingSection?.items || []),
+        [initialItems, matchingSection?.items],
+    );
+
+    const resolvedBrowseId = browseId || matchingSection?.moreBrowseId || undefined;
+    const resolvedParams = params || matchingSection?.moreParams || undefined;
+
+    const [items, setItems] = useState<EchoYTItem[]>(fallbackItems);
     const [continuation, setContinuation] = useState<null | string | undefined>(undefined);
-    const [isLoading, setIsLoading] = useState(true);
+    const [isLoading, setIsLoading] = useState(
+        Boolean(resolvedBrowseId) && fallbackItems.length === 0,
+    );
     const [isLoadingMore, setIsLoadingMore] = useState(false);
 
-    // Initial load
-    React.useEffect(() => {
+    useEffect(() => {
+        if (!resolvedBrowseId) {
+            setItems(fallbackItems);
+            setContinuation(undefined);
+            setIsLoading(false);
+            return;
+        }
+
         let isMounted = true;
-        setIsLoading(true);
-        fetchEchoArtistItems(browseId || undefined, params || undefined)
+        if (fallbackItems.length === 0) {
+            setIsLoading(true);
+        }
+
+        fetchEchoArtistItems(resolvedBrowseId, resolvedParams)
             .then((res) => {
                 if (!isMounted) return;
-                setItems(res.items || []);
+                setItems(res.items?.length ? res.items : fallbackItems);
                 setContinuation(res.continuation);
                 setIsLoading(false);
             })
             .catch((err) => {
-                console.error('Failed to load artist items', err);
-                if (isMounted) setIsLoading(false);
+                console.error('Failed to load artist section items', err);
+                if (isMounted) {
+                    setItems((prev) => (prev.length > 0 ? prev : fallbackItems));
+                    setIsLoading(false);
+                }
             });
 
         return () => {
             isMounted = false;
         };
-    }, [browseId, params]);
+    }, [fallbackItems, resolvedBrowseId, resolvedParams]);
+
+    const { albumIds, singleIds } = useMemo(() => {
+        const albums = new Set<string>(initialAlbumIds || []);
+        const singles = new Set<string>(initialSingleIds || []);
+        for (const section of artistPageData?.sections || []) {
+            const lower = section.title?.toLowerCase() || '';
+            const isAlbums =
+                section.type === 'albums' || (/album/i.test(lower) && !/single|ep/i.test(lower));
+            const isSingles = section.type === 'singles' || /single|ep/i.test(lower);
+            if (!isAlbums && !isSingles) continue;
+            for (const item of section.items || []) {
+                const itemId = ('browseId' in item && item.browseId) || item.id;
+                if (itemId) {
+                    if (isAlbums) albums.add(itemId);
+                    else singles.add(itemId);
+                }
+            }
+        }
+        return { albumIds: albums, singleIds: singles };
+    }, [artistPageData?.sections, initialAlbumIds, initialSingleIds]);
+
+    const isVideoSection =
+        title === 'Videos' ||
+        title === 'Live Performances' ||
+        (items.length > 0 && items.every((item) => (item as EchoSongItem).isVideoSong));
+    const useSongListLayout = useMemo(
+        () => items.length > 0 && items.every((item) => item.type === 'song') && !isVideoSection,
+        [isVideoSection, items],
+    );
+    const sectionSongs = useMemo(
+        () =>
+            useSongListLayout
+                ? items.map((item, idx) => mapEchoSongToFeishinSong(item as EchoSongItem, idx))
+                : [],
+        [items, useSongListLayout],
+    );
+
+    useEffect(() => {
+        onSongsChange?.(sectionSongs);
+    }, [onSongsChange, sectionSongs]);
 
     const handleLoadMore = async () => {
         if (!continuation || isLoadingMore) return;
@@ -841,53 +1170,134 @@ const SectionItemsModal: FC<SectionItemsModalProps> = ({ browseId, onClose, para
             setItems((prev) => [...prev, ...(res.items || [])]);
             setContinuation(res.continuation);
         } catch (e) {
-            console.error('Failed to load more artist items', e);
+            console.error('Failed to load more artist section items', e);
         } finally {
             setIsLoadingMore(false);
         }
     };
 
+    const isArtistRoute = location.pathname.startsWith('/library/artists/');
+
+    const handleOpenArtist = useCallback(
+        (targetId: string) => {
+            navigate(
+                isArtistRoute
+                    ? generatePath(AppRoute.LIBRARY_ARTISTS_DETAIL, { artistId: targetId })
+                    : generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
+                          albumArtistId: targetId,
+                      }),
+            );
+        },
+        [isArtistRoute, navigate],
+    );
+
+    const handleOpenAlbum = useCallback(
+        (albumId: string) => {
+            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId }));
+        },
+        [navigate],
+    );
+
+    const itemCountLabel =
+        !isLoading && items.length > 0
+            ? useSongListLayout
+                ? `${items.length} tracks`
+                : `${items.length} items`
+            : '';
+
     return (
-        <MantineModal
-            centered
-            onClose={onClose}
-            opened
-            size="xl"
-            title={<h2 style={{ fontSize: '1.4rem', fontWeight: 700 }}>{title}</h2>}
-        >
-            {isLoading ? (
-                <Center py="xl">
-                    <Spinner container />
-                </Center>
-            ) : items.length === 0 ? (
-                <Center py="xl">
-                    <p style={{ color: 'rgba(255,255,255,0.6)' }}>No items found.</p>
-                </Center>
-            ) : (
-                <>
-                    <div className={styles.modalGrid}>
+        <div className={styles.sectionPage}>
+            <header className={styles.sectionPageHeader} ref={headerRef}>
+                <div className={styles.sectionPageTitleRow}>
+                    <div className={styles.sectionPageTitleGroup}>
+                        <h1 className={styles.sectionPageTitle}>{title}</h1>
+                        {itemCountLabel && (
+                            <span className={styles.sectionPageCount}>{itemCountLabel}</span>
+                        )}
+                    </div>
+
+                    {useSongListLayout && sectionSongs.length > 0 && (
+                        <button
+                            className={styles.sectionPagePlayBtn}
+                            onClick={() =>
+                                player.addToQueueByData(sectionSongs, Play.NOW, sectionSongs[0].id)
+                            }
+                            type="button"
+                        >
+                            <Icon icon="mediaPlay" size={13} />
+                            <span>Play</span>
+                        </button>
+                    )}
+                </div>
+            </header>
+
+            <div className={styles.sectionPageContent}>
+                {isLoading && items.length === 0 ? (
+                    <div className={styles.sectionPageState}>
+                        <Spinner container />
+                    </div>
+                ) : items.length === 0 ? (
+                    <div className={styles.sectionPageState}>No items found.</div>
+                ) : useSongListLayout ? (
+                    <div className={styles.sectionPageSongList}>
+                        {sectionSongs.map((song, idx) => (
+                            <TopSongRow
+                                albumIds={albumIds}
+                                index={idx}
+                                isPlaybackPaused={isPlaybackPaused}
+                                isPlaying={currentSong?.id === song.id}
+                                key={`${song.id}_${idx}`}
+                                onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    ContextMenuController.call({
+                                        cmd: { items: [song], type: LibraryItem.SONG },
+                                        event: e,
+                                    });
+                                }}
+                                onOpenAlbum={handleOpenAlbum}
+                                onPlay={() =>
+                                    player.addToQueueByData(sectionSongs, Play.NOW, song.id)
+                                }
+                                singleIds={singleIds}
+                                song={song}
+                            />
+                        ))}
+                    </div>
+                ) : (
+                    <div
+                        className={
+                            isVideoSection ? styles.sectionPageVideoGrid : styles.sectionPageGrid
+                        }
+                    >
                         {items.map((item, idx) => {
+                            if (item.type === 'artist') {
+                                const artistItem = item as EchoArtistItem;
+                                return (
+                                    <SimilarArtistCard
+                                        artist={artistItem}
+                                        key={`${artistItem.id}_${idx}`}
+                                        onSelect={handleOpenArtist}
+                                    />
+                                );
+                            }
+
                             const id =
                                 ('browseId' in item && item.browseId) || item.id || `item_${idx}`;
                             const thumb =
                                 upgradeThumbnailUrl((item as any).thumbnail) ||
-                                (item.id ? `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg` : '');
+                                (item.id && !id.startsWith('UC')
+                                    ? `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`
+                                    : '');
+                            const videoDuration = (item as EchoSongItem).durationText;
+                            const editorialDesc = (item as EchoAlbumItem).description;
 
                             const handleClick = () => {
-                                if (item.type === 'artist') {
-                                    navigate(
-                                        generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
-                                            albumArtistId: item.id,
-                                        }),
-                                    );
-                                    onClose();
-                                } else if (item.type === 'playlist') {
+                                if (item.type === 'playlist') {
                                     navigate(
                                         generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
                                             playlistId: item.id,
                                         }),
                                     );
-                                    onClose();
                                 } else if (item.type === 'song') {
                                     const feishinSong = mapEchoSongToFeishinSong(
                                         item as EchoSongItem,
@@ -898,102 +1308,90 @@ const SectionItemsModal: FC<SectionItemsModalProps> = ({ browseId, onClose, para
                                         feishinSong.id,
                                     );
                                 } else {
-                                    // album or other browseable item
-                                    navigate(
-                                        generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, {
-                                            albumId: id,
-                                        }),
-                                    );
-                                    onClose();
+                                    handleOpenAlbum(id);
                                 }
                             };
 
-                            const isArtistCard = item.type === 'artist';
-
                             return (
                                 <div
-                                    className={isArtistCard ? styles.artistCard : styles.mediaCard}
+                                    className={isVideoSection ? styles.videoCard : styles.mediaCard}
                                     key={`${id}_${idx}`}
                                     onClick={handleClick}
-                                    style={{ flex: 'none', width: '100%' }}
                                 >
                                     <div
                                         className={
-                                            isArtistCard
-                                                ? styles.artistCardAvatarWrap
+                                            isVideoSection
+                                                ? styles.videoCardThumbWrap
                                                 : styles.mediaCardImageWrap
                                         }
                                     >
                                         <Image
                                             alt={(item as any).title}
                                             className={
-                                                isArtistCard
-                                                    ? styles.artistCardAvatar
+                                                isVideoSection
+                                                    ? styles.videoCardThumb
                                                     : styles.mediaCardImage
                                             }
                                             containerClassName={
-                                                isArtistCard
-                                                    ? styles.artistCardAvatar
+                                                isVideoSection
+                                                    ? styles.videoCardThumb
                                                     : styles.mediaCardImage
                                             }
                                             src={thumb}
-                                            unloaderIcon={isArtistCard ? 'emptyArtistImage' : 'emptyAlbumImage'}
+                                            unloaderIcon={
+                                                isVideoSection ? 'emptyImage' : 'emptyAlbumImage'
+                                            }
                                         />
-                                        {!isArtistCard && (
-                                            <div className={styles.mediaCardPlayOverlay}>
-                                                <div className={styles.mediaCardPlayBtn}>
-                                                    <Icon icon="mediaPlay" size="sm" />
-                                                </div>
+                                        {isVideoSection && videoDuration && (
+                                            <div className={styles.videoDurationBadge}>
+                                                {videoDuration}
                                             </div>
                                         )}
                                     </div>
                                     <div className={styles.mediaCardInfo}>
                                         <div
-                                            className={
-                                                isArtistCard
-                                                    ? styles.artistCardName
-                                                    : styles.mediaCardTitle
-                                            }
+                                            className={styles.mediaCardTitle}
+                                            title={(item as any).title}
                                         >
                                             {(item as any).title}
                                         </div>
-                                        <div
-                                            className={
-                                                isArtistCard
-                                                    ? styles.artistCardSub
-                                                    : styles.mediaCardSubtitle
-                                            }
-                                        >
-                                            {item.type === 'artist'
-                                                ? 'Artist'
-                                                : item.type === 'playlist'
-                                                  ? (item as any).songCountText || 'Playlist'
-                                                  : (item as any).year
-                                                    ? String((item as any).year)
-                                                    : (item as any).artists
-                                                          ?.map((a: any) => a.name)
-                                                          .join(', ') || 'Release'}
+                                        <div className={styles.mediaCardSubtitle}>
+                                            {item.type === 'playlist'
+                                                ? (item as any).songCountText || 'Playlist'
+                                                : (item as any).year
+                                                  ? String((item as any).year)
+                                                  : (item as any).artists
+                                                        ?.map((a: any) => a.name)
+                                                        .join(', ') || 'Release'}
                                         </div>
+                                        {!isVideoSection && editorialDesc && (
+                                            <div
+                                                className={styles.editorialQuote}
+                                                title={editorialDesc}
+                                            >
+                                                {editorialDesc}
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             );
                         })}
                     </div>
+                )}
 
-                    {continuation && (
-                        <div className={styles.modalLoadMoreWrap}>
-                            <Button
-                                disabled={isLoadingMore}
-                                onClick={handleLoadMore}
-                                radius="xl"
-                                variant="outline"
-                            >
-                                {isLoadingMore ? 'Loading more...' : 'Load more'}
-                            </Button>
-                        </div>
-                    )}
-                </>
-            )}
-        </MantineModal>
+                {continuation && (
+                    <div className={styles.sectionPageLoadMoreWrap}>
+                        <button
+                            className={styles.sectionPageLoadMoreBtn}
+                            disabled={isLoadingMore}
+                            onClick={handleLoadMore}
+                            type="button"
+                        >
+                            {isLoadingMore ? 'Loading more...' : 'Load more'}
+                        </button>
+                    </div>
+                )}
+            </div>
+        </div>
     );
 };

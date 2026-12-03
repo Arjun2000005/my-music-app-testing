@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 
 import { playerHandoff } from './engine/player-handoff';
 
+import { prefetchEchoStreamInfo } from '/@/renderer/api/echo/echo-controller';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
 import {
     WebPlayerEngine,
@@ -529,8 +531,36 @@ export function WebPlayer() {
         }
     }, [calculateReplayGain, player2, player2Source, webAudio]);
 
-    const player1Url = useSongUrl(player1, num === 1, transcode);
-    const player2Url = useSongUrl(player2, num === 2, transcode);
+    const [readyTrackUniqueId, setReadyTrackUniqueId] = useState('');
+    const activeSong = num === 1 ? player1 : player2;
+    const inactiveSong = num === 1 ? player2 : player1;
+    const isActiveTrackReady = Boolean(
+        activeSong?._uniqueId && readyTrackUniqueId === activeSong._uniqueId,
+    );
+
+    useEffect(() => {
+        if (!activeSong?._uniqueId || readyTrackUniqueId === activeSong._uniqueId) {
+            return;
+        }
+        const activeDeck = num === 1 ? playerRef.current?.player1() : playerRef.current?.player2();
+        const internal = activeDeck?.ref?.getInternalPlayer() as HTMLMediaElement | undefined;
+        if (
+            internal &&
+            !internal.currentSrc?.startsWith('data:') &&
+            internal.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+        ) {
+            setReadyTrackUniqueId(activeSong._uniqueId);
+        }
+    }, [activeSong?._uniqueId, num, readyTrackUniqueId]);
+
+    useEffect(() => {
+        if (isActiveTrackReady && inactiveSong?._serverId === SERVER_ID_ECHO && inactiveSong.id) {
+            prefetchEchoStreamInfo(inactiveSong.id);
+        }
+    }, [inactiveSong?._serverId, inactiveSong?.id, isActiveTrackReady]);
+
+    const player1Url = useSongUrl(player1, num === 1, transcode, num === 1 || isActiveTrackReady);
+    const player2Url = useSongUrl(player2, num === 2, transcode, num === 2 || isActiveTrackReady);
 
     const applyPendingSeekIfNeeded = useCallback(
         (reactPlayer: ReactPlayer, activeSlot: 1 | 2) => {
@@ -551,7 +581,10 @@ export function WebPlayer() {
         (duration: number) => {
             if (!duration || !Number.isFinite(duration) || duration <= 0) return;
             const currentSong = player1;
-            if (currentSong && (!currentSong.duration || Math.abs(currentSong.duration / 1000 - duration) > 1)) {
+            if (
+                currentSong &&
+                (!currentSong.duration || Math.abs(currentSong.duration / 1000 - duration) > 5)
+            ) {
                 updateQueueSong(currentSong.id, {
                     ...currentSong,
                     duration: Math.round(duration * 1000),
@@ -565,7 +598,10 @@ export function WebPlayer() {
         (duration: number) => {
             if (!duration || !Number.isFinite(duration) || duration <= 0) return;
             const currentSong = player2;
-            if (currentSong && (!currentSong.duration || Math.abs(currentSong.duration / 1000 - duration) > 1)) {
+            if (
+                currentSong &&
+                (!currentSong.duration || Math.abs(currentSong.duration / 1000 - duration) > 5)
+            ) {
                 updateQueueSong(currentSong.id, {
                     ...currentSong,
                     duration: Math.round(duration * 1000),
@@ -579,6 +615,12 @@ export function WebPlayer() {
         async (reactPlayer: ReactPlayer) => {
             applyPendingSeekIfNeeded(reactPlayer, 1);
             const internal = reactPlayer.getInternalPlayer() as HTMLMediaElement | undefined;
+            const isRealSource =
+                Boolean(player1Url) &&
+                (!internal?.currentSrc || !internal.currentSrc.startsWith('data:'));
+            if (isRealSource && num === 1 && player1?._uniqueId) {
+                setReadyTrackUniqueId(player1._uniqueId);
+            }
             if (internal?.duration && Number.isFinite(internal.duration) && internal.duration > 0) {
                 handleDurationPlayer1(internal.duration);
             }
@@ -598,13 +640,27 @@ export function WebPlayer() {
                 setPlayer1Source(source);
             }
         },
-        [applyPendingSeekIfNeeded, handleDurationPlayer1, player1Source, player1Url, webAudio],
+        [
+            applyPendingSeekIfNeeded,
+            handleDurationPlayer1,
+            num,
+            player1,
+            player1Source,
+            player1Url,
+            webAudio,
+        ],
     );
 
     const handlePlayer2Start = useCallback(
         async (reactPlayer: ReactPlayer) => {
             applyPendingSeekIfNeeded(reactPlayer, 2);
             const internal = reactPlayer.getInternalPlayer() as HTMLMediaElement | undefined;
+            const isRealSource =
+                Boolean(player2Url) &&
+                (!internal?.currentSrc || !internal.currentSrc.startsWith('data:'));
+            if (isRealSource && num === 2 && player2?._uniqueId) {
+                setReadyTrackUniqueId(player2._uniqueId);
+            }
             if (internal?.duration && Number.isFinite(internal.duration) && internal.duration > 0) {
                 handleDurationPlayer2(internal.duration);
             }
@@ -622,7 +678,15 @@ export function WebPlayer() {
                 setPlayer2Source(source);
             }
         },
-        [applyPendingSeekIfNeeded, handleDurationPlayer2, player2Source, player2Url, webAudio],
+        [
+            applyPendingSeekIfNeeded,
+            handleDurationPlayer2,
+            num,
+            player2,
+            player2Source,
+            player2Url,
+            webAudio,
+        ],
     );
 
     const handleOnErrorPause = useCallback(() => {
@@ -653,6 +717,7 @@ export function WebPlayer() {
             playerNum={num}
             playerRef={playerRef}
             playerStatus={localPlayerStatus}
+            preloadInactive={isActiveTrackReady}
             preservesPitch={preservePitch}
             speed={speed}
             src1={player1Url}

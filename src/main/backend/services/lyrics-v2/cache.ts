@@ -5,9 +5,10 @@ import path from 'node:path';
 import type { HealthPersistence } from './health';
 import type { Candidate, LyricsLogger, SyncLevel } from './types';
 
+import { stripCandidateLeadingMetadata } from './parsers/model-utils';
 import { sortCandidates } from './scoring';
 
-export const LYRICS_CACHE_SCHEMA_VERSION = 1;
+export const LYRICS_CACHE_SCHEMA_VERSION = 2;
 export const L1_LRU_MAX_ENTRIES = 250;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -216,7 +217,18 @@ export class LyricsCache implements HealthPersistence {
         for (const r of candRows) {
             try {
                 const parsed = JSON.parse(r.payload) as Candidate;
-                if (parsed?.lyrics && parsed.provider) candidates.push(parsed);
+                if (parsed?.lyrics && parsed.provider) {
+                    const cleanedLyrics = stripCandidateLeadingMetadata(
+                        parsed.lyrics,
+                        parsed.matched,
+                        parsed.provider,
+                    );
+                    candidates.push(
+                        cleanedLyrics === parsed.lyrics
+                            ? parsed
+                            : { ...parsed, lyrics: cleanedLyrics },
+                    );
+                }
             } catch {
                 // Skip malformed stored candidate JSON
             }

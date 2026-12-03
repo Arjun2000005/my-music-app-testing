@@ -1,7 +1,10 @@
 import { Fragment, memo } from 'react';
 import { generatePath, Link } from 'react-router';
 
+import { prefetchEchoArtistPage } from '/@/renderer/api/echo/echo-controller';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { AppRoute } from '/@/renderer/router/routes';
+import { useCurrentServer } from '/@/renderer/store';
 import { Text, TextProps } from '/@/shared/components/text/text';
 import { AlbumArtist, RelatedAlbumArtist, RelatedArtist } from '/@/shared/types/domain-types';
 
@@ -25,6 +28,9 @@ const JoinedArtistsComponent = ({
     readOnly = false,
     rootTextProps,
 }: JoinedArtistsProps) => {
+    const server = useCurrentServer();
+    const isEchoServer = !server || server.id === SERVER_ID_ECHO;
+
     const parts: (
         | string
         | {
@@ -123,6 +129,9 @@ const JoinedArtistsComponent = ({
                                 component={Link}
                                 fw={500}
                                 isLink
+                                onMouseEnter={() =>
+                                    isEchoServer && prefetchEchoArtistPage(artist.id, artist.name)
+                                }
                                 to={generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
                                     albumArtistId: artist.id,
                                 })}
@@ -166,6 +175,9 @@ const JoinedArtistsComponent = ({
                             fw={500}
                             isLink
                             key={`${artist.id}-${index}`}
+                            onMouseEnter={() =>
+                                isEchoServer && prefetchEchoArtistPage(artist.id, artist.name)
+                            }
                             to={generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
                                 albumArtistId: artist.id,
                             })}
@@ -192,6 +204,10 @@ const JoinedArtistsComponent = ({
                                     component={Link}
                                     fw={500}
                                     isLink
+                                    onMouseEnter={() =>
+                                        isEchoServer &&
+                                        prefetchEchoArtistPage(artist.id, artist.name)
+                                    }
                                     to={generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
                                         albumArtistId: artist.id,
                                     })}

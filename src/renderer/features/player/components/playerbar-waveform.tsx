@@ -11,6 +11,7 @@ import { PlayerbarSeekSlider } from '/@/renderer/features/player/components/play
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
     BarAlign,
+    useFullScreenPlayerStore,
     usePlaybackSettings,
     usePlayerbarSlider,
     usePlayerSong,
@@ -28,7 +29,10 @@ const getFiniteDuration = (wavesurfer: { getDuration: () => number }) => {
 export const PlayerbarWaveform = () => {
     const currentSong = usePlayerSong();
     const playerbarSlider = usePlayerbarSlider();
-    const currentTime = usePlayerTimestamp();
+    const isPlayerBarHidden = useFullScreenPlayerStore(
+        (state) => state.expanded && state.activeTab === 'lyrics',
+    );
+    const currentTime = usePlayerTimestamp(!isPlayerBarHidden);
     const containerRef = useRef<HTMLDivElement>(null);
     const audioElementRef = useRef<HTMLAudioElement>(document.createElement('audio'));
     const { mediaSeekToTimestamp } = usePlayer();

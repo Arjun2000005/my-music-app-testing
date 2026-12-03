@@ -41,6 +41,8 @@ export interface Artist {
 export interface ArtistItem {
     channelId?: null | string;
     id: string;
+    kawarpThumbnail?: null | string;
+    portraitThumbnail?: null | string;
     shareLink?: string;
     subscriberCountText?: null | string;
     thumbnail?: null | string;

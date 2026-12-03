@@ -1,242 +1,163 @@
 /* stylelint-disable selector-class-pattern */
 
 .container {
+    position: relative;
+    z-index: 0;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 40px;
+    gap: 36px;
     width: 100%;
-    padding: 0 20px 80px;
+    padding: 0 0 80px;
+}
+
+.heroBackdrop {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 0;
+    height: 600px;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.heroBackdrop .heroKawarp {
+    background-color: transparent;
 }
 
 /* 1. Apple Music-Inspired Cinematic Artist Hero Section */
 .hero {
     position: relative;
+    z-index: 1;
     box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
     width: 100%;
-    min-height: 400px;
-    padding: 40px;
+    height: 480px;
+    contain: layout paint;
+    container-type: inline-size;
     overflow: hidden;
-    background-color: var(--theme-colors-background-alternate, #101013);
-    border-radius: var(--theme-radius-lg, 16px);
-    box-shadow: 0 16px 40px rgb(0 0 0 / 50%);
+    background-color: transparent;
+    border-radius: 0;
 }
 
 @media (width <= 768px) {
+    .heroBackdrop {
+        height: 480px;
+    }
+
     .hero {
-        min-height: 320px;
-        padding: 24px;
+        height: 380px;
     }
 }
 
-.heroBackdrop {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: center 25%;
-    filter: brightness(0.72) contrast(1.05);
-    transition: transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.hero:hover .heroBackdrop {
-    transform: scale(1.025);
-}
-
-.heroGradient {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    background:
-        linear-gradient(
-            180deg,
-            rgb(11 11 13 / 0%) 0%,
-            rgb(11 11 13 / 35%) 35%,
-            rgb(11 11 13 / 75%) 70%,
-            var(--theme-colors-background, #0b0b0d) 100%
-        ),
-        linear-gradient(
-            90deg,
-            rgb(11 11 13 / 80%) 0%,
-            rgb(11 11 13 / 40%) 45%,
-            transparent 100%
-        );
-}
-
-.heroContent {
+.heroForeground {
     position: relative;
     z-index: 2;
+    box-sizing: border-box;
     display: flex;
-    flex-direction: column;
-    gap: 16px;
-    max-width: 860px;
+    gap: clamp(24px, 5cqi, 84px);
+    align-items: center;
+    width: 100%;
+    height: 100%;
+    padding: 24px clamp(24px, 5cqi, 72px) 48px clamp(24px, 6.5cqi, 96px);
+    pointer-events: none;
 }
 
-.artistTitleRow {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-}
-
-.circularPlayBtn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    background: #fc3c44;
-    border: none;
-    color: #ffffff;
-    cursor: pointer;
-    box-shadow: 0 4px 14px rgba(252, 60, 68, 0.45);
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, filter 0.2s ease;
+.heroAvatarSlot {
     flex-shrink: 0;
+    width: clamp(160px, 26cqi, 360px);
+    height: clamp(160px, 26cqi, 360px);
+    aspect-ratio: 1 / 1;
+    user-select: none;
+    transform: translateZ(0);
 }
 
-.circularPlayBtn:hover {
-    transform: scale(1.08);
-    box-shadow: 0 6px 20px rgba(252, 60, 68, 0.6);
-    filter: brightness(1.08);
-}
-
-.circularPlayBtn:active {
-    transform: scale(0.96);
-}
-
-.artistTitle {
-    margin: 0;
-    font-size: 3.5rem;
-    font-weight: 850;
-    line-height: 1.05;
-    color: var(--theme-colors-foreground, #f5f5f7);
-    letter-spacing: -0.035em;
-    text-shadow: 0 4px 20px rgb(0 0 0 / 70%);
-}
-
-@media (width <= 768px) {
-    .artistTitle {
-        font-size: 2.4rem;
-    }
-}
-
-.badgesRow {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    align-items: center;
-}
-
-.statBadge {
-    display: inline-flex;
-    gap: 6px;
-    align-items: center;
-    padding: 6px 14px;
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--theme-colors-foreground, #f5f5f7);
-    letter-spacing: 0.01em;
-    background: rgb(255 255 255 / 10%);
-    border: 1px solid rgb(255 255 255 / 14%);
-    border-radius: 9999px;
-    backdrop-filter: blur(16px);
-}
-
-.statBadgeAccent {
-    color: #fff;
-    background: rgb(250 45 72 / 24%);
-    border-color: rgb(250 45 72 / 40%);
-}
-
-.biographyContainer {
-    max-width: 780px;
-    font-size: 0.95rem;
-    line-height: 1.55;
-    color: var(--theme-colors-foreground-muted, #a1a1aa);
-}
-
-.biographyTextCollapsed {
+.heroArtistName {
     display: -webkit-box;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
-}
-
-.biographyToggleBtn {
-    padding: 0;
-    margin-top: 6px;
-    font-size: 0.85rem;
-    font-weight: 600;
+    -webkit-line-clamp: 3;
+    font-family: Inter, var(--theme-content-font-family), system-ui, sans-serif;
+    font-size: clamp(2.2rem, 7.2cqi, 6.8rem);
+    font-weight: 800;
+    line-height: 1.08;
     color: #fff;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    cursor: pointer;
-    background: none;
-    border: none;
-    transition: color 0.15s ease;
+    text-align: center;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    user-select: none;
+    filter: drop-shadow(0 4px 18px rgb(0 0 0 / 34%));
+    transform: translateZ(0);
 }
 
-.biographyToggleBtn:hover {
-    color: var(--theme-colors-primary, #fa2d48);
+.heroArtistNameMedium {
+    font-size: clamp(1.75rem, 5.4cqi, 4.9rem);
 }
 
-.controlsRow {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    margin-top: 8px;
+.heroArtistNameLong {
+    font-size: clamp(1.35rem, 4cqi, 3.6rem);
 }
 
-/* Apple Music Red Signature Play Button */
-.playBtnPrimary {
-    font-weight: 700 !important;
-    color: #fff !important;
-    cursor: pointer;
-    background: var(--theme-colors-primary, #fa2d48) !important;
-    border: none !important;
-    border-radius: 9999px !important;
-    box-shadow: 0 4px 16px rgb(250 45 72 / 40%) !important;
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, filter 0.2s ease !important;
-}
+@container (width <= 600px) {
+    .heroForeground {
+        flex-direction: column;
+        gap: 16px;
+        justify-content: center;
+        padding: 20px 24px 36px;
+    }
 
-.playBtnPrimary:hover {
-    box-shadow: 0 6px 24px rgb(250 45 72 / 55%) !important;
-    filter: brightness(1.08);
-    transform: translateY(-2px) scale(1.03);
-}
+    .heroAvatarSlot {
+        width: clamp(150px, 34cqi, 210px);
+        height: clamp(150px, 34cqi, 210px);
+    }
 
-.playBtnPrimary:active {
-    transform: translateY(0) scale(0.98);
-}
+    .heroArtistName {
+        flex: none;
+        width: 100%;
+        -webkit-line-clamp: 2;
+        font-size: clamp(1.65rem, 6.8cqi, 2.75rem);
+    }
 
-/* Frosted Glass Pill Secondary Buttons */
-.pillBtnSecondary {
-    font-weight: 600 !important;
-    color: var(--theme-colors-foreground, #f5f5f7) !important;
-    background: rgb(255 255 255 / 8%) !important;
-    border: 1px solid rgb(255 255 255 / 14%) !important;
-    border-radius: 9999px !important;
-    backdrop-filter: blur(14px) !important;
-    transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease !important;
-}
+    .heroArtistNameMedium {
+        font-size: clamp(1.4rem, 5.6cqi, 2.2rem);
+    }
 
-.pillBtnSecondary:hover {
-    background: rgb(255 255 255 / 15%) !important;
-    border-color: rgb(255 255 255 / 24%) !important;
-    transform: translateY(-1px);
+    .heroArtistNameLong {
+        font-size: clamp(1.2rem, 4.8cqi, 1.8rem);
+    }
 }
 
 /* Sections Structure & Headings */
 .sectionBlock {
+    position: relative;
+    z-index: 1;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     width: 100%;
+    contain-intrinsic-size: auto 320px;
+    padding: 0 24px;
+    content-visibility: auto;
+}
+
+.hero + .sectionBlock {
+    z-index: 2;
+    margin-top: -40px;
+}
+
+@media (width <= 768px) {
+    .sectionBlock {
+        padding: 0 16px;
+    }
+
+    .hero + .sectionBlock {
+        margin-top: -24px;
+    }
 }
 
 .sectionHeader {
@@ -256,18 +177,6 @@
     cursor: pointer;
 }
 
-.sectionChevron {
-    font-size: 1.25rem;
-    font-weight: 700;
-    color: rgba(255, 255, 255, 0.4);
-    transition: color 0.15s ease, transform 0.15s ease;
-}
-
-.sectionTitleGroup:hover .sectionChevron {
-    color: #ffffff;
-    transform: translateX(3px);
-}
-
 .sectionTitle {
     margin: 0;
     font-size: 1.55rem;
@@ -277,9 +186,13 @@
     letter-spacing: -0.025em;
 }
 
+.topSongsTitle {
+    font-size: 1.72rem;
+}
+
 .sectionHeaderActions {
     display: flex;
-    gap: 10px;
+    gap: 16px;
     align-items: center;
 }
 
@@ -287,69 +200,99 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 6px 16px;
-    font-size: 0.82rem;
+    padding: 2px 0;
+    font-size: 0.85rem;
     font-weight: 600;
-    line-height: 1;
+    line-height: 1.2;
     color: var(--theme-colors-foreground-muted, #a1a1aa);
     text-transform: none;
     letter-spacing: 0.01em;
+    text-decoration: none;
+    text-underline-offset: 4px;
     cursor: pointer;
-    background: rgb(255 255 255 / 6%);
-    border: 1px solid rgb(255 255 255 / 12%);
-    border-radius: 9999px;
-    transition: all 0.2s ease;
+    background: transparent;
+    border: none;
+    transition: color 0.15s ease;
 }
 
-.showMoreBtn:hover {
-    color: #fff;
-    background: rgb(255 255 255 / 14%);
-    border-color: rgb(255 255 255 / 24%);
-    transform: translateY(-1px);
+.showMoreBtn:hover,
+.showMoreBtn:focus-visible {
+    color: var(--theme-colors-foreground, #f5f5f7);
+    text-decoration: underline;
 }
 
-/* 2. Top Songs List (Apple Music 2-Column Grid Style) */
+/* 2. Top Songs List (Straight Box Grid + Cover Playing Equalizer) */
 .topSongsList {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 4px 28px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 28px;
     width: 100%;
+}
+
+.topSongsListSingle {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.topSongsCol {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    min-width: 0;
 }
 
 @media (width <= 960px) {
     .topSongsList {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
     }
 }
 
 .topSongRow {
+    position: relative;
     box-sizing: border-box;
     display: grid;
-    grid-template-columns: 28px 46px minmax(120px, 1fr) 52px 36px;
+    grid-template-columns: 28px 46px minmax(0, 1fr) auto;
     gap: 12px;
     align-items: center;
-    padding: 6px 10px;
+    height: 62px;
+    padding: 0 10px;
     cursor: pointer;
     user-select: none;
     background: transparent;
-    border-radius: var(--theme-radius-md, 8px);
-    transition: background-color 0.15s ease;
+    border-bottom: 1px solid rgb(255 255 255 / 8%);
+    border-radius: 0;
+    transition: background-color 0.14s ease;
+}
+
+.topSongRow:first-child {
+    border-top: 1px solid rgb(255 255 255 / 8%);
+}
+
+@media (width <= 960px) {
+    .topSongsCol:not(:first-child) .topSongRow:first-child {
+        border-top: none;
+    }
 }
 
 @media (width <= 860px) {
     .topSongRow {
-        grid-template-columns: 24px 40px minmax(100px, 1fr) 48px 32px;
-        gap: 8px;
-        padding: 6px 8px;
+        grid-template-columns: 24px 40px minmax(0, 1fr) auto;
+        gap: 10px;
+        height: 56px;
+        padding: 0 8px;
     }
 }
 
 .topSongRow:hover {
-    background-color: rgb(255 255 255 / 6%);
+    background-color: rgb(255 255 255 / 7%);
 }
 
 .topSongActive {
-    background-color: rgb(250 45 72 / 12%) !important;
+    background-color: transparent;
+}
+
+.topSongActive:hover {
+    background-color: rgb(255 255 255 / 7%);
 }
 
 .topSongIndex {
@@ -357,12 +300,21 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
-    font-size: 0.95rem;
+    width: 28px;
+    height: 28px;
+    font-size: 0.88rem;
     font-weight: 600;
-    color: var(--theme-colors-foreground-muted, #a1a1aa);
+    font-variant-numeric: tabular-nums;
+    color: rgb(255 255 255 / 48%);
     text-align: center;
+}
+
+@media (width <= 860px) {
+    .topSongIndex {
+        width: 24px;
+        height: 24px;
+        font-size: 0.84rem;
+    }
 }
 
 .topSongIndexNumber {
@@ -384,30 +336,103 @@
     justify-content: center;
 }
 
-.topSongActive .topSongIndexNumber {
-    display: none;
-}
-
+.topSongActive .topSongIndex,
 .topSongActive .topSongIndexPlay {
-    display: none;
-}
-
-.topSongActiveIcon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     color: var(--theme-colors-primary, #fa2d48);
 }
 
-.topSongThumb {
-    display: block;
+.topSongThumbWrap {
+    position: relative;
+    flex-shrink: 0;
     width: 46px;
-    min-width: 46px;
     height: 46px;
-    min-height: 46px;
+    overflow: hidden;
+    background-color: rgb(255 255 255 / 6%);
+    border-radius: 4px;
+    box-shadow:
+        0 2px 8px rgb(0 0 0 / 30%),
+        inset 0 0 0 1px rgb(255 255 255 / 10%);
+}
+
+@media (width <= 860px) {
+    .topSongThumbWrap {
+        width: 40px;
+        height: 40px;
+    }
+}
+
+.topSongThumbWrap .topSongThumb {
+    display: block;
+    width: 100%;
+    height: 100%;
     object-fit: cover;
-    background-color: rgb(255 255 255 / 5%);
-    border-radius: 6px;
+    border-radius: 4px;
+}
+
+.topSongPlayingOverlay {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgb(0 0 0 / 60%);
+    border-radius: 4px;
+}
+
+.playingEq {
+    display: flex;
+    gap: 2.5px;
+    align-items: flex-end;
+    height: 16px;
+}
+
+.playingEqBar {
+    width: 3px;
+    height: 100%;
+    background-color: var(--theme-colors-primary, #fa2d48);
+    border-radius: 2px;
+    transform-origin: bottom;
+    animation: top-song-eq-bounce 0.85s ease-in-out infinite alternate;
+}
+
+.playingEqBar:nth-child(1) {
+    animation-duration: 0.72s;
+    animation-delay: 0ms;
+}
+
+.playingEqBar:nth-child(2) {
+    animation-duration: 0.58s;
+    animation-delay: 180ms;
+}
+
+.playingEqBar:nth-child(3) {
+    animation-duration: 0.78s;
+    animation-delay: 320ms;
+}
+
+.playingEqBar:nth-child(4) {
+    animation-duration: 0.64s;
+    animation-delay: 110ms;
+}
+
+.topSongPlayingOverlayPaused .playingEqBar {
+    transform: scaleY(0.32);
+    animation-play-state: paused;
+}
+
+@keyframes top-song-eq-bounce {
+    0% {
+        transform: scaleY(0.22);
+    }
+
+    50% {
+        transform: scaleY(0.95);
+    }
+
+    100% {
+        transform: scaleY(0.38);
+    }
 }
 
 .topSongInfo {
@@ -422,90 +447,124 @@
     display: flex;
     gap: 6px;
     align-items: center;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 0.96rem;
+    min-width: 0;
+    font-size: 0.94rem;
     font-weight: 600;
+    line-height: 1.25;
     color: var(--theme-colors-foreground, #f5f5f7);
-    white-space: nowrap;
 }
 
 .topSongActive .topSongTitle {
     color: var(--theme-colors-primary, #fa2d48);
 }
 
-.explicitBadge {
-    flex-shrink: 0;
-    padding: 1px 4px;
-    font-size: 0.65rem;
-    font-weight: 700;
-    color: #fff;
-    background: rgb(255 255 255 / 18%);
-    border-radius: 3px;
+.topSongTitleText {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.topSongTitle .explicitBadge {
+    font-size: 15px;
+    vertical-align: 0;
+    color: rgb(255 255 255 / 72%);
+}
+
+.topSongActive .topSongTitle .explicitBadge {
+    color: var(--theme-colors-primary, #fa2d48);
 }
 
 .topSongArtist {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 0.82rem;
+    font-size: 0.8rem;
+    line-height: 1.25;
     color: var(--theme-colors-foreground-muted, #a1a1aa);
     white-space: nowrap;
 }
 
-.topSongAlbumCol {
+.topSongActive .topSongArtist {
+    color: var(--theme-colors-primary, #fa2d48);
+}
+
+.topSongArtistNames {
     overflow: hidden;
     text-overflow: ellipsis;
-    font-size: 0.86rem;
-    color: var(--theme-colors-foreground-muted, #a1a1aa);
     white-space: nowrap;
 }
 
-.topSongAlbumCol:hover {
+.topSongMetaSep {
+    flex-shrink: 0;
+    opacity: 0.55;
+}
+
+.topSongAlbumLink {
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    transition: color 0.14s ease;
+}
+
+.topSongAlbumLink:hover {
     color: #fff;
     text-decoration: underline;
 }
 
+.topSongMetaControls {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: flex-end;
+}
+
 .topSongDuration {
-    font-size: 0.86rem;
+    min-width: 42px;
+    font-size: 0.83rem;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
-    color: var(--theme-colors-foreground-muted, #a1a1aa);
+    color: rgb(255 255 255 / 55%);
     text-align: right;
 }
 
-.topSongFavBtn {
-    display: flex;
+.topSongActive .topSongDuration {
+    color: var(--theme-colors-primary, #fa2d48);
+}
+
+.topSongActionBtn {
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 32px;
     height: 32px;
     padding: 0;
-    margin: 0 auto;
-    color: rgb(255 255 255 / 35%);
+    color: rgb(255 255 255 / 55%);
     cursor: pointer;
     background: transparent;
     border: none;
-    border-radius: 50%;
-    transition: color 0.15s ease, transform 0.15s ease;
+    transition: color 0.14s ease;
 }
 
-.topSongRow:hover .topSongFavBtn {
-    color: rgb(255 255 255 / 75%);
-}
-
-.topSongFavBtn:hover {
-    color: var(--theme-colors-primary, #fa2d48) !important;
-    transform: scale(1.15);
-}
-
-.topSongFavBtnActive {
-    color: var(--theme-colors-primary, #fa2d48) !important;
+.topSongActionBtn:hover {
+    color: #fff;
 }
 
 /* Horizontal Carousels */
 .carouselContainer {
     display: flex;
     gap: 18px;
-    padding: 6px 4px 16px;
+    padding: 8px 4px 14px;
     overflow-x: auto;
     scroll-behavior: smooth;
     scrollbar-width: none;
@@ -523,84 +582,38 @@
     display: flex;
     flex-shrink: 0;
     flex-direction: column;
-    width: 180px;
-    min-width: 180px;
-    max-width: 180px;
-    height: 254px;
-    min-height: 254px;
-    max-height: 254px;
-    padding: 12px;
+    width: 236px;
+    min-width: 236px;
+    max-width: 236px;
+    height: auto;
+    padding: 0;
     cursor: pointer;
-    background: rgb(255 255 255 / 3%);
-    border: 1px solid rgb(255 255 255 / 6%);
-    border-radius: 12px;
-    transition: background-color 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.mediaCard:hover {
-    background: rgb(255 255 255 / 7%);
-    border-color: rgb(255 255 255 / 16%);
-    box-shadow: 0 12px 28px rgb(0 0 0 / 50%);
-    transform: translateY(-4px);
+    background: transparent;
+    border: none;
+    border-radius: 0;
 }
 
 .mediaCardImageWrap {
     position: relative;
     flex-shrink: 0;
-    width: 156px;
-    min-width: 156px;
-    height: 156px;
-    min-height: 156px;
+    width: 100%;
+    height: auto;
     aspect-ratio: 1 / 1;
     overflow: hidden;
-    background: rgb(255 255 255 / 5%);
+    background: transparent;
     border-radius: 8px;
     box-shadow: 0 4px 14px rgb(0 0 0 / 35%);
+    isolation: isolate;
+    transform: translateZ(0);
 }
 
-.mediaCardImage {
+.mediaCardImageWrap .mediaCardImage {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.mediaCard:hover .mediaCardImage {
-    transform: scale(1.05);
-}
-
-.mediaCardPlayOverlay {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgb(0 0 0 / 28%);
-    opacity: 0;
-    transition: opacity 0.2s ease;
-}
-
-.mediaCard:hover .mediaCardPlayOverlay {
-    opacity: 1;
-}
-
-.mediaCardPlayBtn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    color: #fff;
-    background: var(--theme-colors-primary, #fa2d48);
-    border-radius: 50%;
-    box-shadow: 0 4px 16px rgb(250 45 72 / 45%);
-    transform: translateY(6px);
-    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.mediaCard:hover .mediaCardPlayBtn {
-    transform: translateY(0);
+    background: transparent;
+    border-radius: 0;
 }
 
 .mediaCardInfo {
@@ -636,138 +649,142 @@
 
 .editorialQuote {
     display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
+    margin-top: 4px;
     overflow: hidden;
+    -webkit-line-clamp: 2;
     font-size: 0.78rem;
     line-height: 1.35;
-    color: rgba(255, 255, 255, 0.55);
-    margin-top: 4px;
+    color: rgb(255 255 255 / 55%);
+    -webkit-box-orient: vertical;
 }
 
 /* 5 & 6. Video & Live Performance Cards (16:9) */
 .videoCard {
+    position: relative;
     box-sizing: border-box;
     display: flex;
     flex-shrink: 0;
     flex-direction: column;
-    width: 264px;
-    min-width: 264px;
-    max-width: 264px;
-    height: 222px;
-    min-height: 222px;
-    max-height: 222px;
-    padding: 12px;
+    width: 312px;
+    min-width: 312px;
+    max-width: 312px;
+    height: auto;
+    padding: 0;
     cursor: pointer;
-    background: rgb(255 255 255 / 3%);
-    border: 1px solid rgb(255 255 255 / 6%);
-    border-radius: 12px;
-    transition: background-color 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.videoCard:hover {
-    background: rgb(255 255 255 / 7%);
-    border-color: rgb(255 255 255 / 16%);
-    box-shadow: 0 12px 28px rgb(0 0 0 / 50%);
-    transform: translateY(-4px);
+    background: transparent;
+    border: none;
+    border-radius: 0;
 }
 
 .videoCardThumbWrap {
     position: relative;
     flex-shrink: 0;
-    width: 240px;
-    min-width: 240px;
-    height: 135px;
-    min-height: 135px;
+    width: 100%;
+    height: auto;
     aspect-ratio: 16 / 9;
     overflow: hidden;
     background: #000;
     border-radius: 8px;
     box-shadow: 0 4px 14px rgb(0 0 0 / 40%);
+    isolation: isolate;
+    transform: translateZ(0);
 }
 
-.videoCardThumb {
+.videoCardThumbWrap .videoCardThumb {
     display: block;
     width: 100%;
     height: 100%;
+    aspect-ratio: 16 / 9;
     object-fit: cover;
-    transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.videoCard:hover .videoCardThumb {
-    transform: scale(1.05);
+    background: transparent;
+    border-radius: 0;
 }
 
 .videoDurationBadge {
     position: absolute;
     right: 8px;
     bottom: 8px;
+    z-index: 2;
     padding: 2px 6px;
     font-size: 0.72rem;
     font-weight: 600;
     color: #fff;
-    background: rgb(0 0 0 / 80%);
+    background: rgb(0 0 0 / 85%);
     border-radius: 4px;
-    backdrop-filter: blur(4px);
 }
 
 /* 9. Fans Might Also Like (Circular Artists) */
 .artistCard {
+    position: relative;
     box-sizing: border-box;
     display: flex;
     flex-shrink: 0;
     flex-direction: column;
     align-items: center;
-    width: 180px;
-    min-width: 180px;
-    max-width: 180px;
-    height: 240px;
-    min-height: 240px;
-    max-height: 240px;
-    padding: 16px 12px;
+    width: 172px;
+    min-width: 172px;
+    max-width: 172px;
+    height: auto;
+    padding: 0;
     text-align: center;
     cursor: pointer;
-    background: rgb(255 255 255 / 3%);
-    border: 1px solid rgb(255 255 255 / 6%);
-    border-radius: 12px;
-    transition: background-color 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.artistCard:hover {
-    background: rgb(255 255 255 / 7%);
-    border-color: rgb(255 255 255 / 16%);
-    box-shadow: 0 12px 28px rgb(0 0 0 / 50%);
-    transform: translateY(-4px);
+    background: transparent;
+    border: none;
+    border-radius: 0;
 }
 
 .artistCardAvatarWrap {
+    position: relative;
     flex-shrink: 0;
-    width: 136px;
-    min-width: 136px;
-    height: 136px;
-    min-height: 136px;
-    margin: 0 auto;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
     overflow: hidden;
-    background: rgb(255 255 255 / 8%);
+    background: transparent;
     border-radius: 50%;
     box-shadow: 0 4px 18px rgb(0 0 0 / 40%);
+    isolation: isolate;
+    transform: translateZ(0);
 }
 
-.artistCardAvatar {
+/* Match ItemCard ("Other versions") cover hover overlay without elevate or action buttons */
+.mediaCardImageWrap::before,
+.videoCardThumbWrap::before,
+.artistCardAvatarWrap::before {
+    position: absolute;
+    inset: -2px;
+    z-index: 5;
+    pointer-events: none;
+    content: '';
+    background-color: rgb(0 0 0);
+    border-radius: 0;
+    opacity: 0;
+    transition: opacity 0.2s ease-in-out;
+}
+
+.mediaCardImageWrap:hover::before,
+.videoCardThumbWrap:hover::before,
+.artistCardAvatarWrap:hover::before {
+    @mixin dark {
+        opacity: 0.7;
+    }
+
+    @mixin light {
+        opacity: 0.5;
+    }
+}
+
+.artistCardAvatarWrap .artistCardAvatar {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.artistCard:hover .artistCardAvatar {
-    transform: scale(1.08);
+    background: transparent;
+    border-radius: 0;
 }
 
 .artistCardName {
     width: 100%;
-    margin-top: 12px;
     overflow: hidden;
     text-overflow: ellipsis;
     font-size: 0.92rem;
@@ -786,36 +803,213 @@
     color: var(--theme-colors-foreground-muted, #a1a1aa);
 }
 
-/* Show More Items Modal */
-.modalGrid {
+/* Show More Dedicated Page */
+.sectionPage {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    width: 100%;
+    min-height: 100%;
+    padding: 0 0 80px;
+}
+
+.sectionPageHeader {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 28px 28px 0;
+}
+
+.sectionPageTitleRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.sectionPageTitleGroup {
+    display: flex;
+    gap: 14px;
+    align-items: baseline;
+    min-width: 0;
+}
+
+.sectionPageTitle {
+    margin: 0;
+    font-family: Inter, var(--theme-content-font-family), system-ui, sans-serif;
+    font-size: clamp(1.75rem, 3cqi, 2.5rem);
+    font-weight: 800;
+    line-height: 1.12;
+    color: var(--theme-colors-foreground, #f5f5f7);
+    letter-spacing: -0.03em;
+}
+
+.sectionPageCount {
+    flex-shrink: 0;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: rgb(255 255 255 / 50%);
+
+    @mixin light {
+        color: rgb(0 0 0 / 48%);
+    }
+}
+
+.sectionPagePlayBtn {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    height: 36px;
+    padding: 0 20px;
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: #111;
+    cursor: pointer;
+    background: #fff;
+    border: none;
+    border-radius: 9999px;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 28%);
+    transition:
+        transform 0.14s ease,
+        background-color 0.14s ease;
+
+    @mixin light {
+        color: #fff;
+        background: #111;
+    }
+}
+
+.sectionPagePlayBtn:hover {
+    background: rgb(255 255 255 / 90%);
+    transform: scale(1.02);
+
+    @mixin light {
+        background: #222;
+    }
+}
+
+.sectionPageContent {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    padding: 0 28px;
+}
+
+@media (width <= 768px) {
+    .sectionPageHeader {
+        padding: 20px 16px 0;
+    }
+
+    .sectionPageContent {
+        padding: 0 16px;
+    }
+}
+
+.sectionPageState {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 260px;
+    font-size: 0.94rem;
+    color: rgb(255 255 255 / 56%);
+
+    @mixin light {
+        color: rgb(0 0 0 / 54%);
+    }
+}
+
+.sectionPageSongList {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: 100%;
+    max-width: 1180px;
+}
+
+.sectionPageGrid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 18px;
-    max-height: 70vh;
-    padding: 16px;
-    overflow-y: auto;
+    grid-template-columns: repeat(auto-fill, minmax(192px, 1fr));
+    gap: 28px 20px;
+    width: 100%;
 }
 
-.modalGrid .mediaCard,
-.modalGrid .artistCard {
-    flex: none !important;
-    width: 100% !important;
-    min-width: 0 !important;
-    max-width: 100% !important;
-    height: auto !important;
-    min-height: 246px !important;
+.sectionPageVideoGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+    gap: 28px 20px;
+    width: 100%;
 }
 
-.modalGrid .mediaCardImageWrap {
-    width: 100% !important;
-    min-width: 0 !important;
-    height: auto !important;
-    min-height: 0 !important;
+.sectionPageGrid .mediaCard,
+.sectionPageGrid .artistCard,
+.sectionPageVideoGrid .videoCard {
+    flex: none;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+}
+
+.sectionPageGrid .mediaCardImageWrap,
+.sectionPageGrid .artistCardAvatarWrap {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 0;
     aspect-ratio: 1 / 1;
 }
 
-.modalLoadMoreWrap {
+.sectionPageVideoGrid .videoCardThumbWrap {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    aspect-ratio: 16 / 9;
+}
+
+.sectionPageLoadMoreWrap {
     display: flex;
     justify-content: center;
-    padding: 24px 0;
+    padding: 8px 0 0;
+}
+
+.sectionPageLoadMoreBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 38px;
+    padding: 0 24px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--theme-colors-foreground, #fff);
+    cursor: pointer;
+    background: rgb(255 255 255 / 10%);
+    border: 1px solid rgb(255 255 255 / 14%);
+    border-radius: 9999px;
+    transition:
+        background-color 0.15s ease,
+        transform 0.14s ease;
+
+    @mixin light {
+        background: rgb(0 0 0 / 6%);
+        border-color: rgb(0 0 0 / 12%);
+    }
+}
+
+.sectionPageLoadMoreBtn:hover:not(:disabled) {
+    background: rgb(255 255 255 / 18%);
+    transform: translateY(-1px);
+
+    @mixin light {
+        background: rgb(0 0 0 / 11%);
+    }
+}
+
+.sectionPageLoadMoreBtn:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
 }

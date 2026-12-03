@@ -1,6 +1,6 @@
 .lyric-line {
     padding: 0 1rem;
-    font-family: Inter, system-ui, sans-serif;
+    font-family: Inter, var(--theme-content-font-family), system-ui, sans-serif;
     font-weight: 700;
     line-height: 1.25;
     color: var(--theme-colors-foreground);

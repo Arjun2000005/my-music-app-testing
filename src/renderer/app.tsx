@@ -26,6 +26,7 @@ import {
 import { initCustomThemes } from '/@/renderer/store/custom-themes.store';
 import { useAppTheme } from '/@/renderer/themes/use-app-theme';
 import { sanitizeCss } from '/@/renderer/utils/sanitize';
+import { toast } from '/@/shared/components/toast/toast';
 import { WebAudio } from '/@/shared/types/types';
 import '/@/shared/styles/global.css';
 import { PlayerProvider } from '/@/renderer/features/player/context/player-context';
@@ -115,6 +116,7 @@ const AppEffects = () => (
     <>
         <SyncSettingsEffect />
         <UpdateCheckEffect />
+        <MainMessageToastEffect />
         <CustomCssFileEffect />
         <CssSettingsEffect />
         <GlobalShortcutsEffect />
@@ -125,6 +127,22 @@ const AppEffects = () => (
         <InputFocusEffect />
     </>
 );
+
+const MainMessageToastEffect = () => {
+    useEffect(() => {
+        if (!isElectron() || !utils?.mainMessageListener) return;
+
+        return utils.mainMessageListener((data) => {
+            if (!data?.message) return;
+            toast.show({
+                message: data.message,
+                type: data.type || 'info',
+            });
+        });
+    }, []);
+
+    return null;
+};
 
 const SyncSettingsEffect = () => {
     useSyncSettingsToMain();

@@ -8,8 +8,9 @@ import { ScrobbleStatus } from '/@/renderer/features/player/components/scrobble-
 import {
     useAppStore,
     useAppStoreActions,
+    useFullScreenPlayerStore,
     usePlayerSong,
-    usePlayerTimestamp,
+    usePlayerWholeSeconds,
 } from '/@/renderer/store';
 import { PlayerbarSliderType, usePlayerbarSlider } from '/@/renderer/store/settings.store';
 import { Slider, SliderProps } from '/@/shared/components/slider/slider';
@@ -26,20 +27,22 @@ const PlayerbarWaveform = lazy(() =>
 export const PlayerbarSlider = () => {
     const currentSong = usePlayerSong();
     const playerbarSlider = usePlayerbarSlider();
+    const showTimeRemaining = useAppStore((state) => state.showTimeRemaining);
+    const { setShowTimeRemaining } = useAppStoreActions();
+    const isPlayerBarHidden = useFullScreenPlayerStore(
+        (state) => state.expanded && state.activeTab === 'lyrics',
+    );
 
     const songDuration = currentSong?.duration
         ? currentSong.duration > 1000
             ? currentSong.duration / 1000
             : currentSong.duration
         : 0;
-    const currentTime = usePlayerTimestamp();
+    const currentSeconds = usePlayerWholeSeconds(showTimeRemaining && !isPlayerBarHidden);
 
     const formattedDuration = formatDuration(songDuration * 1000 || 0);
-    const remainingSec = Math.max(0, songDuration - currentTime);
+    const remainingSec = Math.max(0, Math.floor(songDuration) - currentSeconds);
     const formattedTimeRemaining = `-${formatDuration(remainingSec * 1000 || 0)}`;
-
-    const showTimeRemaining = useAppStore((state) => state.showTimeRemaining);
-    const { setShowTimeRemaining } = useAppStoreActions();
 
     const isWaveform = playerbarSlider?.type === PlayerbarSliderType.WAVEFORM;
 

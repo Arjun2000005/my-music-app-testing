@@ -6,6 +6,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 
 import styles from './echo-search-view.module.css';
 
+import { prefetchEchoArtistPage, useEchoArtistCover } from '/@/renderer/api/echo/echo-controller';
 import {
     EchoAlbumItem,
     EchoArtistItem,
@@ -15,7 +16,7 @@ import {
     mapEchoSongToFeishinSong,
     upgradeThumbnailUrl,
 } from '/@/renderer/api/echo/echo-data-adapter';
-import { usePlayerActions, usePlayerData } from '/@/renderer/store';
+import { usePlayerActions, usePlayerSong } from '/@/renderer/store';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
 import { Spinner } from '/@/shared/components/spinner/spinner';
@@ -63,7 +64,7 @@ export const EchoSearchView = () => {
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const { addToQueueByType } = usePlayerActions();
-    const { currentSong } = usePlayerData();
+    const currentSong = usePlayerSong();
 
     const query = searchParams.get('query') || '';
     const activeFilter = (searchParams.get('filter') as FilterKey) || 'all';
@@ -177,6 +178,40 @@ export const EchoSearchView = () => {
             isCancelled = true;
         };
     }, [query, activeFilter]);
+
+    useEffect(() => {
+        const artistsToWarm: Array<{ id: string; title?: string }> = [];
+        if (summaryData?.topResult?.type === 'artist' && summaryData.topResult.id) {
+            artistsToWarm.push({
+                id: summaryData.topResult.id,
+                title: summaryData.topResult.title,
+            });
+        }
+        if (summaryData?.summaries) {
+            for (const shelf of summaryData.summaries) {
+                for (const item of shelf.items || []) {
+                    if (item?.type === 'artist' && item.id) {
+                        artistsToWarm.push({ id: item.id, title: item.title });
+                    }
+                }
+            }
+        }
+        if (activeFilter === 'artists' && filteredItems.length > 0) {
+            for (const item of filteredItems) {
+                if ((item?.type === 'artist' || item?.id?.startsWith?.('UC')) && item.id) {
+                    artistsToWarm.push({ id: item.id, title: item.title });
+                }
+            }
+        }
+
+        const seen = new Set<string>();
+        for (const artist of artistsToWarm) {
+            if (seen.has(artist.id)) continue;
+            seen.add(artist.id);
+            prefetchEchoArtistPage(artist.id, artist.title);
+            if (seen.size >= 1) break;
+        }
+    }, [activeFilter, filteredItems, summaryData]);
 
     // Infinite scroll loadMore handler for paginated results (e.g. next 10, next 20 songs)
     const loadMore = useCallback(async () => {
@@ -366,7 +401,13 @@ const AllResultsView = ({
     onToggleFavorite,
     summaryData,
 }: AllResultsViewProps) => {
-    const { summaries, topResult } = summaryData;
+    const topResult = summaryData?.topResult;
+    const topArtistCover = useEchoArtistCover(
+        topResult?.type === 'artist' ? (topResult as EchoArtistItem) : null,
+    );
+
+    // Build top-level sections only when summaryData is populated
+    const { summaries } = summaryData || { summaries: [] };
 
     // Check top result shelf for companion songs
     const topShelf = summaries.find((s) => s.title.toLowerCase().includes('top'));
@@ -398,6 +439,11 @@ const AllResultsView = ({
                         <div
                             className={styles.topResultCard}
                             onClick={() => handleItemClick(topResult)}
+                            onMouseEnter={() => {
+                                if (topResult.type === 'artist') {
+                                    prefetchEchoArtistPage(topResult.id, topResult.title);
+                                }
+                            }}
                             role="button"
                         >
                             <Image
@@ -409,10 +455,12 @@ const AllResultsView = ({
                                     topResult.type === 'artist' ? styles.topResultArtworkRound : ''
                                 }`}
                                 src={
-                                    upgradeThumbnailUrl(topResult.thumbnail) ||
-                                    (topResult.id
-                                        ? `https://i.ytimg.com/vi/${topResult.id}/hqdefault.jpg`
-                                        : '')
+                                    topResult.type === 'artist'
+                                        ? topArtistCover
+                                        : upgradeThumbnailUrl(topResult.thumbnail) ||
+                                          (topResult.id
+                                              ? `https://i.ytimg.com/vi/${topResult.id}/hqdefault.jpg`
+                                              : '')
                                 }
                                 unloaderIcon={
                                     topResult.type === 'artist'
@@ -595,36 +643,11 @@ const AllResultsView = ({
                         {!isVideoShelf && !isSongShelf && isArtistShelf && (
                             <div className={styles.cardGrid}>
                                 {shelf.items.map((artist: EchoArtistItem) => (
-                                    <div
-                                        className={styles.itemCard}
+                                    <SearchArtistCard
+                                        artist={artist}
                                         key={artist.id}
-                                        onClick={() => navigate(`/library/artists/${artist.id}`)}
-                                        role="button"
-                                    >
-                                        <div
-                                            className={`${styles.itemCardArtworkWrapper} ${styles.itemCardArtworkRound}`}
-                                        >
-                                            <Image
-                                                alt={artist.title}
-                                                className={styles.itemCardArtwork}
-                                                containerClassName={styles.itemCardArtwork}
-                                                src={upgradeThumbnailUrl(artist.thumbnail) || ''}
-                                                unloaderIcon="emptyArtistImage"
-                                            />
-                                        </div>
-                                        <h4
-                                            className={styles.itemCardTitle}
-                                            style={{ textAlign: 'center' }}
-                                        >
-                                            {artist.title}
-                                        </h4>
-                                        <span
-                                            className={styles.itemCardSubtitle}
-                                            style={{ textAlign: 'center' }}
-                                        >
-                                            Artist
-                                        </span>
-                                    </div>
+                                        onNavigate={(id) => navigate(`/library/artists/${id}`)}
+                                    />
                                 ))}
                             </div>
                         )}
@@ -796,30 +819,11 @@ const FilteredResultsView = ({
         return (
             <div className={styles.cardGrid}>
                 {displayArtists.map((artist: EchoArtistItem) => (
-                    <div
-                        className={styles.itemCard}
+                    <SearchArtistCard
+                        artist={artist}
                         key={artist.id}
-                        onClick={() => navigate(`/library/artists/${artist.id}`)}
-                        role="button"
-                    >
-                        <div
-                            className={`${styles.itemCardArtworkWrapper} ${styles.itemCardArtworkRound}`}
-                        >
-                            <Image
-                                alt={artist.title}
-                                className={styles.itemCardArtwork}
-                                containerClassName={styles.itemCardArtwork}
-                                src={upgradeThumbnailUrl(artist.thumbnail) || ''}
-                                unloaderIcon="emptyArtistImage"
-                            />
-                        </div>
-                        <h4 className={styles.itemCardTitle} style={{ textAlign: 'center' }}>
-                            {artist.title}
-                        </h4>
-                        <span className={styles.itemCardSubtitle} style={{ textAlign: 'center' }}>
-                            Artist
-                        </span>
-                    </div>
+                        onNavigate={(id) => navigate(`/library/artists/${id}`)}
+                    />
                 ))}
             </div>
         );
@@ -889,6 +893,39 @@ const FilteredResultsView = ({
                     <span className={styles.itemCardSubtitle}>{pl.author?.name || 'Playlist'}</span>
                 </div>
             ))}
+        </div>
+    );
+};
+
+interface SearchArtistCardProps {
+    artist: EchoArtistItem;
+    onNavigate: (id: string) => void;
+}
+
+const SearchArtistCard = ({ artist, onNavigate }: SearchArtistCardProps) => {
+    const artistCover = useEchoArtistCover(artist);
+    return (
+        <div
+            className={styles.itemCard}
+            onClick={() => onNavigate(artist.id)}
+            onMouseEnter={() => prefetchEchoArtistPage(artist.id, artist.title)}
+            role="button"
+        >
+            <div className={`${styles.itemCardArtworkWrapper} ${styles.itemCardArtworkRound}`}>
+                <Image
+                    alt={artist.title}
+                    className={styles.itemCardArtwork}
+                    containerClassName={styles.itemCardArtwork}
+                    src={artistCover}
+                    unloaderIcon="emptyArtistImage"
+                />
+            </div>
+            <h4 className={styles.itemCardTitle} style={{ textAlign: 'center' }}>
+                {artist.title}
+            </h4>
+            <span className={styles.itemCardSubtitle} style={{ textAlign: 'center' }}>
+                Artist
+            </span>
         </div>
     );
 };

@@ -256,7 +256,10 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
         ),
         {
             merge: (persistedState, currentState) => {
-                return merge(currentState, persistedState);
+                const merged = merge(currentState, persistedState);
+                // Side lyrics panel starts closed on launch so it only opens on user action
+                merged.sidebar.rightExpanded = false;
+                return merged;
             },
             migrate: (persistedState, version) => {
                 if (version <= 2) {
@@ -273,8 +276,14 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
             name: 'store_app',
             partialize: (state) => {
                 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- ignore non-persisted state
-                const { globalExpanded: _, latestVersion: __, ...rest } = state;
-                return rest;
+                const { globalExpanded: _, latestVersion: __, sidebar, ...rest } = state;
+                return {
+                    ...rest,
+                    sidebar: {
+                        ...sidebar,
+                        rightExpanded: false,
+                    },
+                };
             },
             version: 5,
         },

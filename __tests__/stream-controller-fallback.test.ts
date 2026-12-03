@@ -2,7 +2,11 @@ import type { Request, Response } from 'express';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { StreamController } from '../src/main/backend/controllers/stream.controller';
+import {
+    buildContentDisposition,
+    resolveDownloadFilename,
+    StreamController,
+} from '../src/main/backend/controllers/stream.controller';
 import { cache } from '../src/main/backend/services/cache/cache.service';
 import { CLIENTS } from '../src/main/backend/services/innertube/clients';
 import { innertubeService } from '../src/main/backend/services/innertube/innertube.service';
@@ -42,6 +46,8 @@ describe('StreamController Innertube client fallback and playability errors', ()
     afterEach(() => {
         vi.restoreAllMocks();
         cache.delete('stream_info:vidFallback1');
+        cache.delete('stream_info:vidDownload1');
+        cache.delete('stream_info:vidHead1');
         cache.delete('stream_info:2h8M185Yoeo');
     });
 
@@ -138,5 +144,174 @@ describe('StreamController Innertube client fallback and playability errors', ()
             playabilityStatus: 'LOGIN_REQUIRED',
             reason: 'This video may be inappropriate for some users.',
         });
+    });
+
+    it('builds safe filenames and RFC 5987 Content-Disposition headers for downloads', () => {
+        const name1 = resolveDownloadFilename(
+            {
+                artists: [{ id: 'ch1', name: 'The Weeknd - Topic' }],
+                bestFormat: null,
+                duration: 215,
+                formats: [],
+                id: 'RmYCOm4ehKs',
+                thumbnail: '',
+                title: 'São Paulo / Remix?',
+            },
+            {
+                bitrate: 128000,
+                codec: 'mp4a.40.2',
+                container: 'm4a',
+                hasDirectUrl: true,
+                itag: 140,
+                mimeType: 'audio/mp4',
+                url: 'https://example.com',
+            },
+        );
+        expect(name1).toBe('The Weeknd - São Paulo Remix.m4a');
+        expect(buildContentDisposition(name1)).toBe(
+            `attachment; filename="The Weeknd - S_o Paulo Remix.m4a"; filename*=UTF-8''The%20Weeknd%20-%20S%C3%A3o%20Paulo%20Remix.m4a`,
+        );
+
+        const name2 = resolveDownloadFilename(
+            {
+                artists: [{ id: 'ch2', name: 'The Weeknd' }],
+                bestFormat: null,
+                duration: 200,
+                formats: [],
+                id: 'vid2',
+                thumbnail: '',
+                title: 'Track Title',
+            },
+            {
+                bitrate: 128000,
+                codec: 'opus',
+                container: 'webm',
+                hasDirectUrl: true,
+                itag: 251,
+                mimeType: 'audio/webm; codecs="opus"',
+                url: 'https://example.com',
+            },
+            'Custom Artist - Custom Song.mp3',
+        );
+        expect(name2).toBe('Custom Artist - Custom Song.webm');
+    });
+
+    it('sets Content-Disposition and uses chunked Range fetching when download=1 on VISIONOS stream', async () => {
+        vi.spyOn(innertubeService, 'player').mockResolvedValueOnce({
+            playabilityStatus: { status: 'OK' },
+            streamingData: {
+                adaptiveFormats: [
+                    {
+                        bitrate: 131371,
+                        contentLength: '1500000',
+                        itag: 140,
+                        mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                        url: 'https://rr1.googlevideo.com/videoplayback?c=VISIONOS&itag=140',
+                    },
+                ],
+            },
+            videoDetails: {
+                author: 'The Weeknd - Topic',
+                lengthSeconds: '215',
+                title: 'Save Your Tears',
+            },
+        });
+
+        const fetchSpy = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(1048576), {
+                    headers: {
+                        'content-range': 'bytes 0-1048575/1500000',
+                        'content-type': 'audio/mp4',
+                    },
+                    status: 206,
+                }),
+            )
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(451424), {
+                    headers: {
+                        'content-range': 'bytes 1048576-1499999/1500000',
+                        'content-type': 'audio/mp4',
+                    },
+                    status: 206,
+                }),
+            );
+
+        const req = {
+            headers: {},
+            method: 'GET',
+            on: vi.fn(),
+            params: { id: 'vidDownload1' },
+            query: { download: '1' },
+        } as unknown as Request;
+        const res = createMockRes();
+
+        await StreamController.proxyStream(req, res);
+
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect((fetchSpy.mock.calls[0][1]?.headers as Record<string, string>)['Range']).toBe(
+            'bytes=0-1048575',
+        );
+        expect((fetchSpy.mock.calls[1][1]?.headers as Record<string, string>)['Range']).toBe(
+            'bytes=1048576-1499999',
+        );
+        expect(res.statusCodeSent).toBe(200);
+        expect(res.headersMap['content-length']).toBe('1500000');
+        expect(res.headersMap['content-disposition']).toBe(
+            `attachment; filename="The Weeknd - Save Your Tears.m4a"; filename*=UTF-8''The%20Weeknd%20-%20Save%20Your%20Tears.m4a`,
+        );
+        expect(res.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles HEAD download requests without streaming the body', async () => {
+        vi.spyOn(innertubeService, 'player').mockResolvedValueOnce({
+            playabilityStatus: { status: 'OK' },
+            streamingData: {
+                adaptiveFormats: [
+                    {
+                        bitrate: 131371,
+                        contentLength: '1500000',
+                        itag: 140,
+                        mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                        url: 'https://rr1.googlevideo.com/videoplayback?c=VISIONOS&itag=140',
+                    },
+                ],
+            },
+            videoDetails: {
+                author: 'The Weeknd - Topic',
+                lengthSeconds: '215',
+                title: 'Blinding Lights',
+            },
+        });
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+            new globalThis.Response(new Uint8Array(10), {
+                headers: {
+                    'content-range': 'bytes 0-1048575/1500000',
+                    'content-type': 'audio/mp4',
+                },
+                status: 206,
+            }),
+        );
+
+        const req = {
+            headers: {},
+            method: 'HEAD',
+            on: vi.fn(),
+            params: { id: 'vidHead1' },
+            query: { download: '1' },
+        } as unknown as Request;
+        const res = createMockRes();
+
+        await StreamController.proxyStream(req, res);
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(res.statusCodeSent).toBe(200);
+        expect(res.headersMap['content-disposition']).toContain(
+            'The%20Weeknd%20-%20Blinding%20Lights.m4a',
+        );
+        expect(res.write).not.toHaveBeenCalled();
+        expect(res.end).toHaveBeenCalledTimes(1);
     });
 });

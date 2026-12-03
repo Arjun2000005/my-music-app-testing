@@ -1,3 +1,4 @@
+import './artwork/motion-cover';
 import './autodiscover';
 import './dlna';
 import './custom-themes';

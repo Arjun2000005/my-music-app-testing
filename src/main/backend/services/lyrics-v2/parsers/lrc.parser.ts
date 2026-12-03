@@ -13,7 +13,7 @@ const WORD_PACK_REGEX = /^<word:(.+)>$/i;
 const OFFSET_TAG_REGEX = /^\[offset:\s*([+-]?\d+)\s*\]$/i;
 const META_TAG_REGEX = /^\[([a-z]{2,12}):\s*([^\]]*)\]$/i;
 const QRC_LINE_REGEX = /^\[(\d+),(\d+)\](.*)$/;
-const QRC_WORD_REGEX = /([^(]*)\((\d+),(\d+)(?:,\d+)?\)/g;
+const QRC_WORD_REGEX = /([\s\S]*?)\((\d+),(\d+)(?:,\d+)?\)/g;
 const YRC_WORD_REGEX = /\((\d+),(\d+),\d+\)([^(]*)/g;
 
 /**

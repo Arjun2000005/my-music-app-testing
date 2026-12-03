@@ -77,3 +77,7 @@
 .lyrics-container:hover .settings-icon {
     opacity: 1;
 }
+
+.lyrics-container-compact .scroll-container > * {
+    scrollbar-width: none;
+}

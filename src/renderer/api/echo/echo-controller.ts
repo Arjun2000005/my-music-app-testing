@@ -1,5 +1,6 @@
 import axios from 'axios';
 import isElectron from 'is-electron';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
     EchoAlbumItem,
@@ -7,13 +8,17 @@ import {
     EchoArtistPageData,
     EchoPlaylistItem,
     EchoSongItem,
+    getEchoArtistCoverOverride,
     mapEchoAlbumToFeishinAlbum,
     mapEchoArtistToFeishinAlbumArtist,
     mapEchoGenreToFeishinGenre,
     mapEchoLyricsToStructuredLyrics,
     mapEchoPlaylistToFeishinPlaylist,
     mapEchoSongToFeishinSong,
+    registerEchoArtistCover,
+    resolveEchoArtistCover,
     SERVER_ID_ECHO,
+    subscribeEchoArtistCover,
     upgradeThumbnailUrl,
 } from './echo-data-adapter';
 
@@ -24,6 +29,7 @@ import {
     AlbumDetailResponse,
     AlbumInfo,
     AlbumListResponse,
+    ExplicitStatus,
     Genre,
     ImageRequest,
     InternalControllerEndpoint,
@@ -178,99 +184,607 @@ const cachedArtists = new Map<string, AlbumArtist>();
 const cachedPlaylists = new Map<string, Playlist>();
 const artistAlbumsCache = new Map<string, Album[]>();
 const artistTopSongsCache = new Map<string, Song[]>();
+const artistPortraitCache = new Map<
+    string,
+    { kawarpThumbnail: null | string; portraitThumbnail: null | string }
+>();
+const inflightArtistPageRequests = new Map<string, Promise<EchoArtistPageData | null>>();
+const inflightArtistPortraitRequests = new Map<
+    string,
+    Promise<{ kawarpThumbnail: null | string; portraitThumbnail: null | string }>
+>();
+const portraitPreloadPromises = new Map<string, Promise<void>>();
+const settledPortraitUrls = new Set<string>();
+
+function preloadPortraitUrl(url?: null | string): Promise<void> {
+    if (!url || typeof Image === 'undefined' || settledPortraitUrls.has(url)) {
+        return Promise.resolve();
+    }
+
+    const existing = portraitPreloadPromises.get(url);
+    if (existing) {
+        return existing;
+    }
+
+    const promise = new Promise<void>((resolve) => {
+        const img = new Image();
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+
+        let finished = false;
+        const finish = (markSettled: boolean) => {
+            if (finished) return;
+            finished = true;
+            if (markSettled) {
+                settledPortraitUrls.add(url);
+            }
+            portraitPreloadPromises.delete(url);
+            resolve();
+        };
+
+        img.onload = () => {
+            if (typeof img.decode === 'function') {
+                void img
+                    .decode()
+                    .catch(() => {})
+                    .finally(() => finish(true));
+            } else {
+                finish(true);
+            }
+        };
+        img.onerror = () => finish(false);
+        img.src = url;
+
+        if (img.complete && img.naturalWidth > 0) {
+            finish(true);
+        }
+    });
+
+    portraitPreloadPromises.set(url, promise);
+    return promise;
+}
+
+const artistItemsCache = new Map<
+    string,
+    { continuation?: null | string; items: any[]; title: string }
+>();
+const inflightArtistItemsRequests = new Map<
+    string,
+    Promise<{ continuation?: null | string; items: any[]; title: string }>
+>();
+
 export const artistPageDataCache = new Map<string, EchoArtistPageData>();
+
+export function applyEchoArtistPortrait(
+    ids: Iterable<string>,
+    portrait: { kawarpThumbnail: null | string; portraitThumbnail: null | string },
+): void {
+    const keySet = new Set<string>();
+    for (const rawId of ids) {
+        if (!rawId) continue;
+        keySet.add(rawId);
+        if (rawId.startsWith('artist_')) {
+            keySet.add(rawId.replace(/^artist_/, ''));
+        }
+    }
+
+    for (const key of keySet) {
+        settledPortraitIds.add(key);
+        const cachedPage = artistPageDataCache.get(key);
+        if (cachedPage?.artist) {
+            cachedPage.artist.portraitThumbnail = portrait.portraitThumbnail;
+            cachedPage.artist.kawarpThumbnail = portrait.kawarpThumbnail;
+        }
+        if (portrait.portraitThumbnail) {
+            registerEchoArtistCover(key, portrait.portraitThumbnail);
+            cacheImageUrl(key, portrait.portraitThumbnail);
+            const cachedArtist = cachedArtists.get(key);
+            if (cachedArtist) {
+                cachedArtist.imageId = portrait.portraitThumbnail;
+                cachedArtist.imageUrl = portrait.portraitThumbnail;
+            }
+        }
+    }
+}
 
 export async function fetchEchoArtistItems(
     browseId?: string,
     params?: string,
     continuation?: string,
 ): Promise<{ continuation?: null | string; items: any[]; title: string }> {
-    const res = await axios.get(`${ECHO_API_BASE}/artist/items`, {
-        params: { browseId, continuation, params },
-    });
-    return res.data;
+    const cacheKey = !continuation && browseId ? `${browseId}:${params || ''}` : '';
+    if (cacheKey) {
+        const cached = artistItemsCache.get(cacheKey);
+        if (cached) return cached;
+        const inflight = inflightArtistItemsRequests.get(cacheKey);
+        if (inflight) return inflight;
+    }
+
+    const request = axios
+        .get(`${ECHO_API_BASE}/artist/items`, {
+            params: { browseId, continuation, params },
+        })
+        .then((res) => {
+            if (cacheKey && Array.isArray(res.data?.items) && res.data.items.length > 0) {
+                artistItemsCache.set(cacheKey, res.data);
+            }
+            return res.data;
+        })
+        .finally(() => {
+            if (cacheKey) {
+                inflightArtistItemsRequests.delete(cacheKey);
+            }
+        });
+
+    if (cacheKey) {
+        inflightArtistItemsRequests.set(cacheKey, request);
+    }
+
+    return request;
 }
 
 export async function fetchEchoArtistPage(artistId: string): Promise<EchoArtistPageData | null> {
     if (!artistId) return null;
     const cleanId = artistId.startsWith('artist_') ? artistId.replace(/^artist_/, '') : artistId;
-    if (artistPageDataCache.has(artistId)) {
-        return artistPageDataCache.get(artistId)!;
+    const cachedPage = artistPageDataCache.get(artistId) || artistPageDataCache.get(cleanId);
+    if (cachedPage) {
+        preloadPortraitUrl(cachedPage.artist?.portraitThumbnail);
+        preloadPortraitUrl(cachedPage.artist?.kawarpThumbnail);
+        return cachedPage;
     }
-    if (artistPageDataCache.has(cleanId)) {
-        return artistPageDataCache.get(cleanId)!;
+
+    const inflight =
+        inflightArtistPageRequests.get(artistId) || inflightArtistPageRequests.get(cleanId);
+    if (inflight) {
+        return inflight;
     }
 
-    try {
-        const res = await axios.get(`${ECHO_API_BASE}/artist/${artistId}`);
-        const data: EchoArtistPageData = res.data;
-        if (!data || !data.artist) return null;
+    const request = (async (): Promise<EchoArtistPageData | null> => {
+        try {
+            const res = await axios.get(`${ECHO_API_BASE}/artist/${artistId}`);
+            const data: EchoArtistPageData = res.data;
+            if (!data || !data.artist) return null;
 
-        artistPageDataCache.set(artistId, data);
-        if (cleanId !== artistId) {
-            artistPageDataCache.set(cleanId, data);
-        }
-        if (data.artist.id) {
-            artistPageDataCache.set(data.artist.id, data);
-        }
+            const resolvedCover = resolveEchoArtistCover(data.artist);
+            const portraitReadyPromise = preloadPortraitUrl(
+                data.artist.portraitThumbnail || resolvedCover,
+            );
+            void preloadPortraitUrl(data.artist.kawarpThumbnail);
 
-        const artist = mapEchoArtistToFeishinAlbumArtist(data.artist);
-        artist.biography = data.description || null;
-        cachedArtists.set(artist.id, artist);
-        cachedArtists.set(artistId, artist);
+            const artist = mapEchoArtistToFeishinAlbumArtist(data.artist);
+            artist.biography = data.description || null;
+            rememberEchoArtist(artist, artistId !== artist.id ? artistId : undefined);
 
-        const songs: Song[] = [];
-        const albums: Album[] = [];
+            const songs: Song[] = [];
+            const albums: Album[] = [];
 
-        if (Array.isArray(data.sections)) {
-            for (const section of data.sections) {
-                for (const item of section.items || []) {
-                    if (item.type === 'song' || (item.id && !('browseId' in item))) {
-                        const song = mapEchoSongToFeishinSong(item as EchoSongItem, songs.length);
-                        songs.push(song);
-                        cachedSongs.set(song.id, song);
-                    } else if (('browseId' in item && item.browseId) || item.type === 'album') {
-                        const album = mapEchoAlbumToFeishinAlbum(item as EchoAlbumItem);
-                        albums.push(album);
-                        cachedAlbums.set(album.id, album);
+            if (Array.isArray(data.sections)) {
+                for (const section of data.sections) {
+                    for (const item of section.items || []) {
+                        if (item.type === 'artist' || item.id?.startsWith('UC')) {
+                            rememberEchoArtist(
+                                mapEchoArtistToFeishinAlbumArtist(item as EchoArtistItem),
+                            );
+                        } else if (item.type === 'song' || (item.id && !('browseId' in item))) {
+                            const song = mapEchoSongToFeishinSong(
+                                item as EchoSongItem,
+                                songs.length,
+                            );
+                            songs.push(song);
+                            cachedSongs.set(song.id, song);
+                        } else if (('browseId' in item && item.browseId) || item.type === 'album') {
+                            const album = mapEchoAlbumToFeishinAlbum(item as EchoAlbumItem);
+                            albums.push(album);
+                            cachedAlbums.set(album.id, album);
+                        }
                     }
                 }
             }
+
+            if (albums.length > 0) {
+                artistAlbumsCache.set(artist.id, albums);
+                artistAlbumsCache.set(artistId, albums);
+            }
+            if (songs.length > 0) {
+                artistTopSongsCache.set(artist.id, songs);
+                artistTopSongsCache.set(artistId, songs);
+            }
+
+            if (
+                data.artist.portraitThumbnail &&
+                !settledPortraitUrls.has(data.artist.portraitThumbnail)
+            ) {
+                await Promise.race([
+                    portraitReadyPromise,
+                    new Promise<void>((resolve) => setTimeout(resolve, 350)),
+                ]);
+            }
+
+            artistPageDataCache.set(artistId, data);
+            if (cleanId !== artistId) {
+                artistPageDataCache.set(cleanId, data);
+            }
+            if (data.artist.id) {
+                artistPageDataCache.set(data.artist.id, data);
+            }
+
+            return data;
+        } catch (e) {
+            console.error('Failed to fetch Echo artist page', e);
+            return null;
+        }
+    })().finally(() => {
+        inflightArtistPageRequests.delete(artistId);
+        if (cleanId !== artistId) {
+            inflightArtistPageRequests.delete(cleanId);
+        }
+    });
+
+    inflightArtistPageRequests.set(artistId, request);
+    if (cleanId !== artistId) {
+        inflightArtistPageRequests.set(cleanId, request);
+    }
+
+    return request;
+}
+
+export async function fetchEchoArtistPortrait(
+    artistName: string,
+    channelId?: string,
+): Promise<{ kawarpThumbnail: null | string; portraitThumbnail: null | string }> {
+    if (!artistName && !channelId) {
+        return { kawarpThumbnail: null, portraitThumbnail: null };
+    }
+
+    const cacheKey = `${channelId || ''}:${artistName.trim().toLowerCase()}`;
+    const cachedPortrait = artistPortraitCache.get(cacheKey);
+    if (cachedPortrait) {
+        preloadPortraitUrl(cachedPortrait.portraitThumbnail);
+        preloadPortraitUrl(cachedPortrait.kawarpThumbnail);
+        return cachedPortrait;
+    }
+
+    const inflight = inflightArtistPortraitRequests.get(cacheKey);
+    if (inflight) {
+        return inflight;
+    }
+
+    const request = (async () => {
+        try {
+            const res = await axios.get(`${ECHO_API_BASE}/artist/portrait`, {
+                params: { channelId, name: artistName },
+            });
+            const portrait = {
+                kawarpThumbnail: res.data?.kawarpThumbnail ?? null,
+                portraitThumbnail: res.data?.portraitThumbnail ?? null,
+            };
+            artistPortraitCache.set(cacheKey, portrait);
+            if (channelId) {
+                applyEchoArtistPortrait([channelId], portrait);
+            }
+            if (portrait.portraitThumbnail) {
+                preloadPortraitUrl(portrait.portraitThumbnail);
+                preloadPortraitUrl(portrait.kawarpThumbnail);
+            }
+            return portrait;
+        } catch {
+            return { kawarpThumbnail: null, portraitThumbnail: null };
+        }
+    })().finally(() => {
+        inflightArtistPortraitRequests.delete(cacheKey);
+    });
+
+    inflightArtistPortraitRequests.set(cacheKey, request);
+    return request;
+}
+
+export function prefetchEchoArtistPage(artistId: string, artistName?: string): void {
+    if (!artistId) return;
+    const cleanId = artistId.startsWith('artist_') ? artistId.replace(/^artist_/, '') : artistId;
+
+    const existing = artistPageDataCache.get(artistId) || artistPageDataCache.get(cleanId);
+    if (existing?.artist && existing.artist.portraitThumbnail !== undefined) {
+        preloadPortraitUrl(existing.artist.portraitThumbnail);
+        preloadPortraitUrl(existing.artist.kawarpThumbnail);
+        return;
+    }
+
+    if (artistName && !existing && cleanId.startsWith('UC')) {
+        void fetchEchoArtistPortrait(artistName, cleanId);
+    }
+
+    void fetchEchoArtistPage(artistId).then(async (data) => {
+        if (!data?.artist) return;
+
+        const topSongsSec = data.sections?.find(
+            (s) => s.type === 'top_songs' || (s.title && /songs|tracks|top/i.test(s.title)),
+        );
+        if (topSongsSec?.moreBrowseId) {
+            void fetchEchoArtistItems(
+                topSongsSec.moreBrowseId,
+                topSongsSec.moreParams || undefined,
+            ).catch(() => {});
         }
 
-        if (albums.length > 0) {
-            artistAlbumsCache.set(artist.id, albums);
-            artistAlbumsCache.set(artistId, albums);
-        }
-        if (songs.length > 0) {
-            artistTopSongsCache.set(artist.id, songs);
-            artistTopSongsCache.set(artistId, songs);
+        if (data.artist.portraitThumbnail !== undefined) {
+            preloadPortraitUrl(data.artist.portraitThumbnail);
+            preloadPortraitUrl(data.artist.kawarpThumbnail);
+            return;
         }
 
-        return data;
-    } catch (e) {
-        console.error('Failed to fetch Echo artist page', e);
+        const resolvedName = data.artist.title || artistName || '';
+        const resolvedChannelId = data.artist.id || cleanId;
+        if (!resolvedName || resolvedName === 'Artist') return;
+
+        const portrait = await fetchEchoArtistPortrait(resolvedName, resolvedChannelId);
+        applyEchoArtistPortrait([artistId, cleanId, resolvedChannelId], portrait);
+    });
+}
+
+export function useEchoArtistCover(
+    artist?: null | {
+        id?: null | string;
+        imageUrl?: null | string;
+        name?: null | string;
+        portraitThumbnail?: null | string;
+        thumbnail?: null | string;
+        title?: null | string;
+    },
+): string {
+    const artistId = artist?.id || '';
+    const cleanId = artistId.startsWith('artist_') ? artistId.replace(/^artist_/, '') : artistId;
+    const artistTitle = artist?.title || artist?.name || '';
+
+    const artistImageUrl = artist?.imageUrl;
+    const artistPortraitThumbnail = artist?.portraitThumbnail;
+    const artistThumbnail = artist?.thumbnail;
+    const hasArtist = Boolean(artist);
+
+    const resolveInitial = useCallback((): string => {
+        if (!hasArtist) return '';
+        if (!artistPortraitThumbnail && cleanId) {
+            const persisted = getCachedImageUrl(cleanId);
+            if (
+                persisted &&
+                !persisted.includes('googleusercontent.com') &&
+                !persisted.includes('ggpht.com')
+            ) {
+                registerEchoArtistCover(cleanId, persisted);
+                return persisted;
+            }
+        }
+        return resolveEchoArtistCover({
+            id: artistId,
+            imageUrl: artistImageUrl,
+            portraitThumbnail: artistPortraitThumbnail,
+            thumbnail: artistThumbnail,
+        });
+    }, [artistId, artistImageUrl, artistPortraitThumbnail, artistThumbnail, cleanId, hasArtist]);
+
+    const [coverUrl, setCoverUrl] = useState<string>(resolveInitial);
+
+    useEffect(() => {
+        setCoverUrl(resolveInitial());
+    }, [resolveInitial]);
+
+    useEffect(() => {
+        if (!cleanId) return;
+        const unsubscribe = subscribeEchoArtistCover(cleanId, (updated) => {
+            if (updated) {
+                setCoverUrl(updated);
+            }
+        });
+        if (
+            cleanId.startsWith('UC') &&
+            artistTitle &&
+            !artist?.portraitThumbnail &&
+            !settledPortraitIds.has(cleanId)
+        ) {
+            enqueueEchoArtistPortrait(cleanId, artistTitle);
+        }
+        return unsubscribe;
+    }, [cleanId, artistTitle, artist?.portraitThumbnail]);
+
+    return coverUrl;
+}
+
+const settledPortraitIds = new Set<string>();
+const portraitTaskQueue: Array<{ artistName: string; channelId: string }> = [];
+const queuedPortraitIds = new Set<string>();
+let activePortraitTasks = 0;
+const MAX_PORTRAIT_CONCURRENCY = 2;
+
+function drainPortraitQueue(): void {
+    while (activePortraitTasks < MAX_PORTRAIT_CONCURRENCY && portraitTaskQueue.length > 0) {
+        const next = portraitTaskQueue.shift()!;
+        if (settledPortraitIds.has(next.channelId)) {
+            queuedPortraitIds.delete(next.channelId);
+            continue;
+        }
+        activePortraitTasks += 1;
+        void fetchEchoArtistPortrait(next.artistName, next.channelId).finally(() => {
+            queuedPortraitIds.delete(next.channelId);
+            activePortraitTasks -= 1;
+            drainPortraitQueue();
+        });
+    }
+}
+
+function enqueueEchoArtistPortrait(channelId: string, artistName: string): void {
+    if (
+        !channelId ||
+        !artistName ||
+        settledPortraitIds.has(channelId) ||
+        queuedPortraitIds.has(channelId)
+    ) {
+        return;
+    }
+    queuedPortraitIds.add(channelId);
+    portraitTaskQueue.push({ artistName, channelId });
+    drainPortraitQueue();
+}
+
+function rememberEchoArtist(artist: AlbumArtist, aliasId?: string): void {
+    if (!artist?.id) return;
+    cachedArtists.set(artist.id, artist);
+    if (aliasId && aliasId !== artist.id) {
+        cachedArtists.set(aliasId, artist);
+    }
+    if (artist.imageUrl) {
+        registerEchoArtistCover(artist.id, artist.imageUrl);
+        cacheImageUrl(artist.id, artist.imageUrl);
+        if (aliasId && aliasId !== artist.id) {
+            registerEchoArtistCover(aliasId, artist.imageUrl);
+            cacheImageUrl(aliasId, artist.imageUrl);
+        }
+    }
+}
+
+const STORAGE_KEY_IMAGE_CACHE = 'echo_image_cache_v2';
+const memoryImageCache = new Map<string, string>();
+let parsedImageCache: null | Record<string, string> = null;
+let imageCacheFlushTimer: null | ReturnType<typeof setTimeout> = null;
+const prefetchedStreamIds = new Set<string>();
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', flushImageCache);
+}
+
+export interface EchoAlbumMeta {
+    copyright: null | string;
+    genre: null | string;
+    releaseDate: null | string;
+}
+
+const albumMetaCache = new Map<string, EchoAlbumMeta | null>();
+
+export async function fetchEchoAlbumMeta(
+    albumTitle?: null | string,
+    artistName?: null | string,
+    year?: null | number,
+): Promise<EchoAlbumMeta | null> {
+    const cleanTitle = albumTitle?.trim() || '';
+    const cleanArtist = artistName?.trim() || '';
+    if (!cleanTitle || cleanTitle === 'Album') return null;
+
+    const cacheKey = `${cleanArtist.toLowerCase()}::${cleanTitle.toLowerCase()}::${year || ''}`;
+    if (albumMetaCache.has(cacheKey)) {
+        return albumMetaCache.get(cacheKey) ?? null;
+    }
+
+    try {
+        const term =
+            cleanArtist && cleanArtist !== 'Various Artists'
+                ? `${cleanArtist} ${cleanTitle}`
+                : cleanTitle;
+        const res = await axios.get('https://itunes.apple.com/search', {
+            params: { entity: 'album', limit: 6, term },
+            timeout: 4500,
+        });
+        const results = Array.isArray(res.data?.results) ? res.data.results : [];
+        const normTitle = normalizeAlbumMetaText(cleanTitle);
+        const normArtist = normalizeAlbumMetaText(cleanArtist);
+
+        let bestMatch: any = null;
+        let bestScore = -1;
+        for (const item of results) {
+            const itemTitle = normalizeAlbumMetaText(String(item.collectionName || ''));
+            const itemArtist = normalizeAlbumMetaText(String(item.artistName || ''));
+            if (!itemTitle) continue;
+
+            const titleMatches =
+                itemTitle === normTitle ||
+                (normTitle.length >= 3 &&
+                    (itemTitle.includes(normTitle) || normTitle.includes(itemTitle)));
+            if (!titleMatches) continue;
+
+            if (
+                normArtist &&
+                cleanArtist !== 'Various Artists' &&
+                !itemArtist.includes(normArtist) &&
+                !normArtist.includes(itemArtist)
+            ) {
+                continue;
+            }
+
+            let score = itemTitle === normTitle ? 50 : 25;
+            if (normArtist && itemArtist === normArtist) score += 30;
+            const itemYear = item.releaseDate ? new Date(item.releaseDate).getUTCFullYear() : 0;
+            if (year && itemYear) {
+                if (itemYear === year) score += 20;
+                else if (Math.abs(itemYear - year) <= 1) score += 8;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestMatch = item;
+            }
+        }
+
+        const meta: EchoAlbumMeta | null = bestMatch
+            ? {
+                  copyright:
+                      typeof bestMatch.copyright === 'string' ? bestMatch.copyright.trim() : null,
+                  genre:
+                      typeof bestMatch.primaryGenreName === 'string'
+                          ? bestMatch.primaryGenreName.trim()
+                          : null,
+                  releaseDate:
+                      typeof bestMatch.releaseDate === 'string'
+                          ? bestMatch.releaseDate.trim()
+                          : null,
+              }
+            : null;
+
+        if (albumMetaCache.size > 400) {
+            albumMetaCache.clear();
+        }
+        albumMetaCache.set(cacheKey, meta);
+        return meta;
+    } catch {
         return null;
     }
 }
 
-const STORAGE_KEY_IMAGE_CACHE = 'echo_image_cache';
-const memoryImageCache = new Map<string, string>();
+export function getEchoStreamUrl(songId: string): string {
+    return `${ECHO_API_BASE}/stream/${songId}`;
+}
+
+export function prefetchEchoStreamInfo(songId: string): void {
+    if (!songId || prefetchedStreamIds.has(songId)) return;
+    if (prefetchedStreamIds.size > 200) {
+        prefetchedStreamIds.clear();
+    }
+    prefetchedStreamIds.add(songId);
+    void axios.get(`${ECHO_API_BASE}/stream/info/${songId}`).catch(() => {
+        prefetchedStreamIds.delete(songId);
+    });
+}
 
 function cacheImageUrl(id: string, url: null | string | undefined): void {
     if (!id || !url) return;
+    if (memoryImageCache.get(id) === url) return;
     memoryImageCache.set(id, url);
+    const parsed = loadImageCache();
+    parsed[id] = url;
+    const keys = Object.keys(parsed);
+    if (keys.length > 1000) {
+        delete parsed[keys[0]];
+    }
+    if (imageCacheFlushTimer === null) {
+        imageCacheFlushTimer = setTimeout(flushImageCache, 1000);
+    }
+}
+
+function flushImageCache(): void {
+    if (imageCacheFlushTimer !== null) {
+        clearTimeout(imageCacheFlushTimer);
+        imageCacheFlushTimer = null;
+    }
+    if (!parsedImageCache) return;
     try {
-        const raw = localStorage.getItem(STORAGE_KEY_IMAGE_CACHE);
-        const parsed = raw ? JSON.parse(raw) : {};
-        parsed[id] = url;
-        const keys = Object.keys(parsed);
-        if (keys.length > 1000) {
-            delete parsed[keys[0]];
-        }
-        localStorage.setItem(STORAGE_KEY_IMAGE_CACHE, JSON.stringify(parsed));
+        localStorage.setItem(STORAGE_KEY_IMAGE_CACHE, JSON.stringify(parsedImageCache));
     } catch {
-        // ignore
+        // ignore storage quota errors
     }
 }
 
@@ -279,19 +793,38 @@ function getCachedImageUrl(id: string): null | string {
     if (memoryImageCache.has(id)) {
         return memoryImageCache.get(id)!;
     }
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY_IMAGE_CACHE);
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            if (parsed && typeof parsed === 'object' && parsed[id]) {
-                memoryImageCache.set(id, parsed[id]);
-                return parsed[id];
-            }
-        }
-    } catch {
-        // ignore
+    const parsed = loadImageCache();
+    const cached = parsed[id];
+    if (cached) {
+        memoryImageCache.set(id, cached);
+        return cached;
     }
     return null;
+}
+
+function loadImageCache(): Record<string, string> {
+    if (parsedImageCache) {
+        return parsedImageCache;
+    }
+    let next: Record<string, string> = {};
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_IMAGE_CACHE);
+        const parsed = raw ? JSON.parse(raw) : {};
+        next = parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+    } catch {
+        next = {};
+    }
+    parsedImageCache = next;
+    return next;
+}
+
+function normalizeAlbumMetaText(value: string): string {
+    return value
+        .toLowerCase()
+        .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
 const defaultGenres: Genre[] = [
@@ -478,7 +1011,7 @@ export const EchoController: InternalControllerEndpoint = {
             const artistItem: EchoArtistItem = data.artist || { id, title: 'Artist' };
             const artist = mapEchoArtistToFeishinAlbumArtist(artistItem);
             artist.biography = data.description || null;
-            cachedArtists.set(artist.id, artist);
+            rememberEchoArtist(artist, artist.id !== id ? id : undefined);
             return artist;
         } catch {
             const fallback = cachedArtists.get(id) || {
@@ -531,14 +1064,18 @@ export const EchoController: InternalControllerEndpoint = {
             );
 
             const similarArtists =
-                similarSection?.items?.map((item: any) => ({
-                    id: item.id,
-                    imageId: upgradeThumbnailUrl(item.thumbnail) || item.id,
-                    imageUrl: upgradeThumbnailUrl(item.thumbnail),
-                    name: item.title || item.name || '',
-                    userFavorite: false,
-                    userRating: null,
-                })) || [];
+                similarSection?.items?.map((item: any) => {
+                    const coverUrl = resolveEchoArtistCover(item) || null;
+                    cacheImageUrl(item.id, coverUrl);
+                    return {
+                        id: item.id,
+                        imageId: coverUrl || item.id,
+                        imageUrl: coverUrl,
+                        name: item.title || item.name || '',
+                        userFavorite: false,
+                        userRating: null,
+                    };
+                }) || [];
 
             return {
                 biography: pageData?.description || null,
@@ -562,7 +1099,7 @@ export const EchoController: InternalControllerEndpoint = {
                 const items: EchoArtistItem[] = res.data?.items || [];
                 const fetched = items.map(mapEchoArtistToFeishinAlbumArtist);
                 for (const a of fetched) {
-                    cachedArtists.set(a.id, a);
+                    rememberEchoArtist(a);
                 }
                 artists = fetched;
             } catch {
@@ -635,11 +1172,16 @@ export const EchoController: InternalControllerEndpoint = {
 
             album.songs = songs;
             album.songCount = songs.length;
+            if (songs.some((s) => s.explicitStatus === ExplicitStatus.EXPLICIT)) {
+                album.explicitStatus = ExplicitStatus.EXPLICIT;
+            }
             album.otherVersions = otherVersions;
             album.releasesForYou = releasesForYou;
-            cachedAlbums.set(album.id, album);
-            if (id !== album.id) {
-                cachedAlbums.set(id, album);
+            if (songs.length > 0) {
+                cachedAlbums.set(album.id, album);
+                if (id !== album.id) {
+                    cachedAlbums.set(id, album);
+                }
             }
 
             if (album.imageUrl) {
@@ -871,7 +1413,7 @@ export const EchoController: InternalControllerEndpoint = {
                 const items: EchoArtistItem[] = res.data?.items || [];
                 artists = items.map(mapEchoArtistToFeishinAlbumArtist);
                 for (const a of artists) {
-                    cachedArtists.set(a.id, a);
+                    rememberEchoArtist(a);
                 }
             } catch {
                 // fallback
@@ -907,7 +1449,14 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     getDownloadUrl: ({ query }) => {
-        return `${ECHO_API_BASE}/stream/${query.id}`;
+        const song = cachedSongs.get(query.id);
+        const artist = song?.artists?.[0]?.name || song?.artistName;
+        const baseName = artist && song?.name ? `${artist} - ${song.name}` : song?.name;
+        const params = new URLSearchParams({ download: '1' });
+        if (baseName) {
+            params.set('filename', baseName);
+        }
+        return `${ECHO_API_BASE}/stream/${encodeURIComponent(query.id)}?${params.toString()}`;
     },
 
     getFavoriteSongs: async () => {
@@ -962,14 +1511,19 @@ export const EchoController: InternalControllerEndpoint = {
 
     getImageRequest: ({ query }): ImageRequest | null => {
         if (!query.id) return null;
-        let url = query.id;
+        const raw = query.id;
+        let url = raw;
+        let isArtistImage =
+            raw.startsWith('UC') ||
+            raw.startsWith('artist_') ||
+            cachedArtists.has(raw) ||
+            Boolean(getEchoArtistCoverOverride(raw));
 
         if (url.startsWith('//')) {
             url = `https:${url}`;
         } else if (!url.startsWith('http')) {
-            const raw = url;
             // Check in-memory and persistent image caches first
-            const fromCache = getCachedImageUrl(raw);
+            const fromCache = getCachedImageUrl(raw) || getEchoArtistCoverOverride(raw);
             if (fromCache) {
                 url = fromCache;
             } else {
@@ -984,6 +1538,7 @@ export const EchoController: InternalControllerEndpoint = {
                         const fromArtist = cachedArtists.get(raw)?.imageUrl;
                         if (fromArtist) {
                             url = fromArtist;
+                            isArtistImage = true;
                         } else {
                             const fromPlaylist = cachedPlaylists.get(raw)?.imageUrl;
                             if (fromPlaylist) {
@@ -1015,9 +1570,11 @@ export const EchoController: InternalControllerEndpoint = {
                     }
                 }
             }
+        } else if (url.includes('=w1080-h1080-p-l90-rj') || url.includes('=s800-c-k-no')) {
+            isArtistImage = true;
         }
 
-        url = upgradeThumbnailUrl(url);
+        url = upgradeThumbnailUrl(url, isArtistImage ? 'artist' : 'square');
         cacheImageUrl(query.id, url);
 
         return {
@@ -1029,19 +1586,34 @@ export const EchoController: InternalControllerEndpoint = {
     getImageUrl: ({ query }) => {
         if (!query.id) return null;
         const raw = query.id;
-        if (raw.startsWith('//')) return upgradeThumbnailUrl(`https:${raw}`);
-        if (raw.startsWith('http')) return upgradeThumbnailUrl(raw);
+        const isArtistUrl = (candidate: string) =>
+            raw.startsWith('UC') ||
+            raw.startsWith('artist_') ||
+            cachedArtists.has(raw) ||
+            Boolean(getEchoArtistCoverOverride(raw)) ||
+            candidate.includes('=w1080-h1080-p-l90-rj') ||
+            candidate.includes('=s800-c-k-no');
+
+        if (raw.startsWith('//')) {
+            const full = `https:${raw}`;
+            return upgradeThumbnailUrl(full, isArtistUrl(full) ? 'artist' : 'square');
+        }
+        if (raw.startsWith('http')) {
+            return upgradeThumbnailUrl(raw, isArtistUrl(raw) ? 'artist' : 'square');
+        }
 
         // Check in-memory and persistent image caches
-        const fromCache = getCachedImageUrl(raw);
-        if (fromCache) return upgradeThumbnailUrl(fromCache);
+        const fromCache = getCachedImageUrl(raw) || getEchoArtistCoverOverride(raw);
+        if (fromCache) {
+            return upgradeThumbnailUrl(fromCache, isArtistUrl(fromCache) ? 'artist' : 'square');
+        }
 
         const fromSong = cachedSongs.get(raw)?.imageUrl;
         if (fromSong) return upgradeThumbnailUrl(fromSong);
         const fromAlbum = cachedAlbums.get(raw)?.imageUrl;
         if (fromAlbum) return upgradeThumbnailUrl(fromAlbum);
         const fromArtist = cachedArtists.get(raw)?.imageUrl;
-        if (fromArtist) return upgradeThumbnailUrl(fromArtist);
+        if (fromArtist) return upgradeThumbnailUrl(fromArtist, 'artist');
         const fromPlaylist = cachedPlaylists.get(raw)?.imageUrl;
         if (fromPlaylist) return upgradeThumbnailUrl(fromPlaylist);
 
@@ -1569,7 +2141,7 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     getStreamUrl: async ({ query }) => {
-        return `${ECHO_API_BASE}/stream/${query.id}`;
+        return getEchoStreamUrl(query.id);
     },
 
     getStructuredLyrics: async ({ query }): Promise<StructuredLyric[]> => {
@@ -1820,7 +2392,7 @@ export const EchoController: InternalControllerEndpoint = {
                 } else if (item.browseId?.startsWith('UC') || item.type === 'artist') {
                     const artist = mapEchoArtistToFeishinAlbumArtist(item as EchoArtistItem);
                     albumArtists.push(artist);
-                    cachedArtists.set(artist.id, artist);
+                    rememberEchoArtist(artist);
                 }
             };
 
@@ -1883,7 +2455,7 @@ export const EchoController: InternalControllerEndpoint = {
                                 item as EchoArtistItem,
                             );
                             albumArtists.push(artist);
-                            cachedArtists.set(artist.id, artist);
+                            rememberEchoArtist(artist);
                         }
                     }
                 } catch {

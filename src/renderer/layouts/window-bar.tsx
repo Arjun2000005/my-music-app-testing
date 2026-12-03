@@ -56,19 +56,21 @@ const WindowsControls = ({ controls, title }: WindowBarControlsProps) => {
             <div className={styles.centerSearchContainer}>
                 <TopSearchBar />
             </div>
-            <div className={styles.windowsButtonGroup}>
-                <div className={styles.windowsButton} onClick={handleMinimize} role="button">
-                    <RiSubtractLine size={19} />
-                </div>
-                <div className={styles.windowsButton} onClick={handleMaximize} role="button">
-                    <RiCheckboxBlankLine size={13} />
-                </div>
-                <div
-                    className={clsx(styles.windowsButton, styles.exit)}
-                    onClick={handleClose}
-                    role="button"
-                >
-                    <RiCloseLine size={19} />
+            <div className={styles.windowsRightSection}>
+                <div className={styles.windowsButtonGroup}>
+                    <div className={styles.windowsButton} onClick={handleMinimize} role="button">
+                        <RiSubtractLine size={19} />
+                    </div>
+                    <div className={styles.windowsButton} onClick={handleMaximize} role="button">
+                        <RiCheckboxBlankLine size={13} />
+                    </div>
+                    <div
+                        className={clsx(styles.windowsButton, styles.exit)}
+                        onClick={handleClose}
+                        role="button"
+                    >
+                        <RiCloseLine size={19} />
+                    </div>
                 </div>
             </div>
         </div>
@@ -136,7 +138,7 @@ const MacOsControls = ({ controls, title }: WindowBarControlsProps) => {
             <div className={styles.centerSearchContainer}>
                 <TopSearchBar />
             </div>
-            <div style={{ flexShrink: 0, width: 80 }} />
+            <div className={styles.rightSpacer} />
         </div>
     );
 };
@@ -240,7 +242,7 @@ export const WindowBar = ({ className }: { className?: string }) => {
                     <div className={styles.centerSearchContainer}>
                         <TopSearchBar />
                     </div>
-                    <div style={{ flexShrink: 0, width: 130 }} />
+                    <div className={styles.rightSpacer} />
                 </div>
             </div>
         );

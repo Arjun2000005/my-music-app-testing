@@ -75,6 +75,9 @@ export const parseMusicTwoRowItem = (renderer: any): null | YTItem => {
     // If Album
     if (
         browseEndpoint?.browseId &&
+        pageType !== 'MUSIC_PAGE_TYPE_PLAYLIST' &&
+        !browseEndpoint.browseId.startsWith('RD') &&
+        !browseEndpoint.browseId.startsWith('PL') &&
         (browseEndpoint.browseId.startsWith('MPREb_') ||
             browseEndpoint.browseId.startsWith('OLAK5uy_') ||
             pageType === 'MUSIC_PAGE_TYPE_ALBUM' ||
@@ -138,7 +141,10 @@ export const parseMusicTwoRowItem = (renderer: any): null | YTItem => {
     // If Playlist
     if (
         browseEndpoint?.browseId &&
-        (browseEndpoint.browseId.startsWith('VL') || pageType === 'MUSIC_PAGE_TYPE_PLAYLIST')
+        (browseEndpoint.browseId.startsWith('VL') ||
+            browseEndpoint.browseId.startsWith('RD') ||
+            browseEndpoint.browseId.startsWith('PL') ||
+            pageType === 'MUSIC_PAGE_TYPE_PLAYLIST')
     ) {
         const playlistId = browseEndpoint.browseId.replace(/^VL/, '');
         const author = extractArtists(secondaryGroups[0])?.[0] || null;
@@ -397,7 +403,7 @@ export const parseCarouselAlbumItem = (renderer: any): AlbumItem | null => {
     };
 };
 
-export const parseAlbumPage = (data: any): AlbumPageResult => {
+export const parseAlbumPage = (data: any, fallbackBrowseId?: string): AlbumPageResult => {
     const header =
         data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
             ?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer ||
@@ -406,9 +412,12 @@ export const parseAlbumPage = (data: any): AlbumPageResult => {
         data?.header?.musicDetailHeaderRenderer ||
         data?.header?.musicResponsiveHeaderRenderer;
 
-    const title = runsToText(header?.title?.runs);
+    const microformat = data?.microformat?.microformatDataRenderer;
+    const title = runsToText(header?.title?.runs) || microformat?.title || '';
     const thumbnail =
-        extractThumbnail(header?.thumbnail) || extractThumbnail(header?.thumbnailRenderer);
+        extractThumbnail(header?.thumbnail) ||
+        extractThumbnail(header?.thumbnailRenderer) ||
+        extractThumbnail(microformat?.thumbnail);
 
     // Extract artist: prioritize straplineTextOne runs which contain the real artist
     let artists = extractArtists(header?.straplineTextOne?.runs);
@@ -444,29 +453,35 @@ export const parseAlbumPage = (data: any): AlbumPageResult => {
         }
     }
 
-    const browseId =
-        data?.microformat?.microformatDataRenderer?.urlCanonical?.substring(
-            data?.microformat?.microformatDataRenderer?.urlCanonical?.lastIndexOf('=') + 1,
-        ) || '';
+    const urlCanonical = microformat?.urlCanonical || '';
+    const canonicalListId = urlCanonical.includes('=')
+        ? urlCanonical.substring(urlCanonical.lastIndexOf('=') + 1)
+        : '';
 
     const canonicalPlaylistId =
-        data?.microformat?.microformatDataRenderer?.urlCanonical?.substring(
-            data?.microformat?.microformatDataRenderer?.urlCanonical?.lastIndexOf('=') + 1,
-        ) ||
+        canonicalListId ||
         header?.buttons?.find((b: any) => b.musicPlayButtonRenderer)?.musicPlayButtonRenderer
             ?.playNavigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
         header?.menu?.menuRenderer?.topLevelButtons?.find(
             (b: any) => b.buttonRenderer?.navigationEndpoint?.watchPlaylistEndpoint,
         )?.buttonRenderer?.navigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
-        browseId;
+        fallbackBrowseId ||
+        '';
+
+    // urlCanonical typically holds a ?list=OLAK5uy_... playlist ID; keep MPREb_ as album identity.
+    const browseId =
+        (fallbackBrowseId?.startsWith('MPREb_') ? fallbackBrowseId : '') ||
+        (canonicalListId.startsWith('MPREb_') ? canonicalListId : '') ||
+        fallbackBrowseId ||
+        canonicalPlaylistId;
 
     const albumItem: AlbumItem = {
         artists,
-        browseId: browseId || canonicalPlaylistId,
+        browseId,
         explicit: false,
-        id: browseId || canonicalPlaylistId,
+        id: browseId,
         playlistId: canonicalPlaylistId,
-        shareLink: `https://music.youtube.com/browse/${browseId || canonicalPlaylistId}`,
+        shareLink: `https://music.youtube.com/browse/${browseId}`,
         thumbnail,
         title: cleanText(title) || 'Album',
         type: 'album',
@@ -664,11 +679,26 @@ export const parseArtistPage = (data: any, fallbackId: string = ''): ArtistPageR
     const header =
         data?.header?.musicImmersiveHeaderRenderer ||
         data?.header?.musicVisualHeaderRenderer ||
-        data?.header?.musicHeaderRenderer;
+        data?.header?.musicHeaderRenderer ||
+        data?.header?.musicDetailHeaderRenderer ||
+        data?.header?.c4TabbedHeaderRenderer ||
+        data?.header?.pageHeaderRenderer?.content?.pageHeaderViewModel;
 
-    const title = runsToText(header?.title?.runs) || 'Artist';
+    const microformat = data?.microformat?.microformatDataRenderer;
+    const title =
+        runsToText(header?.title?.runs) ||
+        header?.title?.dynamicTextViewModel?.text?.content ||
+        microformat?.title ||
+        'Artist';
     const thumbnail =
-        extractThumbnail(header?.thumbnail) || extractThumbnail(header?.foregroundThumbnail);
+        extractThumbnail(header?.thumbnail, 'banner') ||
+        extractThumbnail(header?.foregroundThumbnail, 'banner') ||
+        extractThumbnail(header?.avatar, 'banner') ||
+        extractThumbnail(
+            header?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image,
+            'banner',
+        ) ||
+        extractThumbnail(microformat?.thumbnail, 'banner');
 
     const subscriberCountText =
         header?.subscriptionButton?.subscribeButtonRenderer?.subscriberCountText?.runs?.[0]?.text ||
@@ -959,6 +989,17 @@ export const parseArtistItemsPage = (data: any): ArtistItemsPageResult => {
                             .token;
                 }
             }
+        }
+    }
+
+    if (items.length === 0) {
+        const playlistFallback = parsePlaylistPage(data);
+        if (playlistFallback.songs.length > 0) {
+            return {
+                continuation: playlistFallback.continuation,
+                items: playlistFallback.songs,
+                title: title || playlistFallback.playlist?.title || 'Songs',
+            };
         }
     }
 

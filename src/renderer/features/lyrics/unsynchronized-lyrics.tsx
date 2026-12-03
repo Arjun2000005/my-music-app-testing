@@ -9,6 +9,7 @@ import { useLyricsDisplaySettings, useLyricsSettings } from '/@/renderer/store';
 import { FullLyricsMetadata } from '/@/shared/types/domain-types';
 
 export interface UnsynchronizedLyricsProps extends Omit<FullLyricsMetadata, 'lyrics'> {
+    compact?: boolean;
     lyrics: string;
     preview?: boolean;
     romajiLyrics?: null | string;
@@ -18,9 +19,12 @@ export interface UnsynchronizedLyricsProps extends Omit<FullLyricsMetadata, 'lyr
 
 const PREVIEW_FONT_SIZE = 20;
 const PREVIEW_GAP = 20;
+const COMPACT_FONT_SIZE = 17;
+const COMPACT_GAP = 14;
 
 export const UnsynchronizedLyrics = ({
     artist,
+    compact = false,
     lyrics,
     name,
     preview = false,
@@ -35,14 +39,18 @@ export const UnsynchronizedLyrics = ({
         ...lyricsSettings,
         fontSizeUnsync: preview
             ? PREVIEW_FONT_SIZE
-            : displaySettings.fontSizeUnsync && displaySettings.fontSizeUnsync !== 0
-              ? displaySettings.fontSizeUnsync
-              : 24,
+            : compact
+              ? COMPACT_FONT_SIZE
+              : displaySettings.fontSizeUnsync && displaySettings.fontSizeUnsync !== 0
+                ? displaySettings.fontSizeUnsync
+                : 24,
         gapUnsync: preview
             ? PREVIEW_GAP
-            : displaySettings.gapUnsync && displaySettings.gapUnsync !== 0
-              ? displaySettings.gapUnsync
-              : 24,
+            : compact
+              ? COMPACT_GAP
+              : displaySettings.gapUnsync && displaySettings.gapUnsync !== 0
+                ? displaySettings.gapUnsync
+                : 24,
     };
     const lines = useMemo(() => {
         return lyrics.split('\n');
@@ -59,20 +67,30 @@ export const UnsynchronizedLyrics = ({
     return (
         <div className={clsx(styles.container, preview && styles.preview)}>
             <LyricsScrollContent
-                bottomScrollPadding="6vh"
+                bottomScrollPadding={compact ? '20px' : '6vh'}
                 gap={settings.gapUnsync}
-                paddingLeft={preview ? 0 : (displaySettings.paddingLeft ?? 0)}
-                paddingRight={preview ? 0 : (displaySettings.paddingRight ?? 0)}
+                paddingLeft={preview || compact ? 0 : (displaySettings.paddingLeft ?? 0)}
+                paddingRight={preview || compact ? 0 : (displaySettings.paddingRight ?? 0)}
                 preview={preview}
+                style={
+                    compact
+                        ? {
+                              paddingBottom: '20px',
+                              paddingLeft: '14px',
+                              paddingRight: '14px',
+                              paddingTop: '16px',
+                          }
+                        : undefined
+                }
             >
-                {settings.showProvider && source && (
+                {!compact && settings.showProvider && source && (
                     <LyricLine
                         alignment={settings.alignment}
                         fontSize={settings.fontSizeUnsync}
                         text={`${source}`}
                     />
                 )}
-                {settings.showMatch && (
+                {!compact && settings.showMatch && (
                     <LyricLine
                         alignment={settings.alignment}
                         fontSize={settings.fontSizeUnsync}

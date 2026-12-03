@@ -27,6 +27,7 @@ export class InnerTubeHttpError extends Error {
 export class InnerTubeService {
     private locale = { gl: 'US', hl: 'en' };
     private visitorData: null | string = null;
+    private visitorDataPromise: null | Promise<null | string> = null;
 
     constructor() {
         this.refreshVisitorData().catch(() => {});
@@ -39,12 +40,31 @@ export class InnerTubeService {
         client: YouTubeClientConfig = CLIENTS.WEB_REMIX,
         signal?: AbortSignal,
     ): Promise<any> {
+        if (!this.visitorData) {
+            await this.refreshVisitorData();
+        }
+
         const body: Record<string, any> = {};
         if (browseId) body.browseId = browseId;
         if (params) body.params = params;
         if (continuation) body.continuation = continuation;
 
-        return this.request('browse', client, body, {}, signal);
+        try {
+            const response = await this.request('browse', client, body, {}, signal);
+            if (isYouTubeMusicSignedOut(response)) {
+                this.visitorData = null;
+                await this.refreshVisitorData();
+                return this.request('browse', client, body, {}, signal);
+            }
+            return response;
+        } catch (err) {
+            if (err instanceof InnerTubeHttpError && (err.status === 400 || err.status === 403)) {
+                this.visitorData = null;
+                await this.refreshVisitorData();
+                return this.request('browse', client, body, {}, signal);
+            }
+            throw err;
+        }
     }
 
     /**
@@ -119,7 +139,7 @@ export class InnerTubeService {
         signal?: AbortSignal,
     ): Promise<any> {
         if (!this.visitorData) {
-            await this.refreshVisitorData(signal);
+            await this.refreshVisitorData();
         }
 
         const body: Record<string, any> = {
@@ -132,20 +152,30 @@ export class InnerTubeService {
         return this.request('player', client, body, {}, signal);
     }
 
-    async refreshVisitorData(signal?: AbortSignal): Promise<null | string> {
-        try {
-            const res = await fetch('https://music.youtube.com/sw.js_data', { signal });
-            const text = await res.text();
-            const regex = /Cg[a-zA-Z0-9_-]{18,}/;
-            const match = text.match(regex);
-            if (match && match[0]) {
-                this.visitorData = match[0];
-                return this.visitorData;
-            }
-        } catch {
-            // Fallback: visitorData can be updated from any responseContext
+    async refreshVisitorData(): Promise<null | string> {
+        if (this.visitorDataPromise) {
+            return this.visitorDataPromise;
         }
-        return this.visitorData;
+
+        this.visitorDataPromise = (async () => {
+            try {
+                const res = await fetch('https://music.youtube.com/sw.js_data');
+                const text = await res.text();
+                const regex = /Cg[a-zA-Z0-9_-]{18,}/;
+                const match = text.match(regex);
+                if (match && match[0]) {
+                    this.visitorData = match[0];
+                    return this.visitorData;
+                }
+            } catch {
+                // Fallback: visitorData can be updated from any responseContext
+            } finally {
+                this.visitorDataPromise = null;
+            }
+            return this.visitorData;
+        })();
+
+        return this.visitorDataPromise;
     }
 
     async request<T = any>(

@@ -105,4 +105,25 @@ describe('KawarpEngine', () => {
         expect(gl.deleteTexture).toHaveBeenCalledTimes(7);
         expect(gl.deleteBuffer).toHaveBeenCalledTimes(2);
     });
+
+    it('enables premultiplied alpha WebGL context when bottomFade is true', () => {
+        const gl = createMockWebGLContext();
+        const getContext = vi.fn(() => gl);
+        const canvas = {
+            getContext,
+            height: 600,
+            width: 960,
+        } as unknown as HTMLCanvasElement;
+
+        const engine = new KawarpEngine(canvas, { bottomFade: true });
+        expect(getContext).toHaveBeenCalledWith(
+            'webgl',
+            expect.objectContaining({
+                alpha: true,
+                premultipliedAlpha: true,
+            }),
+        );
+        expect(gl.getUniformLocation).toHaveBeenCalledWith(expect.anything(), 'u_bottomFade');
+        engine.dispose();
+    });
 });

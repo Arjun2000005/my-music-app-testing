@@ -22,6 +22,8 @@ export {
     looksInstrumentalText,
     lyricsEntriesToInternalLines,
     normalizeLines,
+    stripCandidateLeadingMetadata,
+    type TrackHeaderMeta,
 } from './model-utils';
 export {
     parseKpoeToLyrics,

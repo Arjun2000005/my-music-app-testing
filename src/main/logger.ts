@@ -49,10 +49,12 @@ const formatLogLine = ({
             }
 
             return util.inspect(item, {
-                breakLength: 80,
+                breakLength: 140,
                 colors: colorize,
-                compact: false,
-                depth: null,
+                compact: true,
+                depth: 3,
+                maxArrayLength: 10,
+                maxStringLength: 200,
             });
         })
         .join(' ');
@@ -70,9 +72,7 @@ export const setLogLevel = (level: LogLevel) => {
 };
 
 log.initialize();
-setLogLevel(
-    process.env.NODE_ENV === 'development' || process.env.DEBUG_PROD === 'true' ? 'debug' : 'info',
-);
+setLogLevel(process.env.DEBUG_PROD === 'true' ? 'debug' : 'info');
 log.transports.file.format = (params) => formatLogLine({ ...params, colorize: false });
 log.transports.file.maxSize = 1024 * 1024 * 10; // 10MB
 log.transports.console.format = (params) => formatLogLine({ ...params, colorize: true });

@@ -29,6 +29,7 @@ import {
 import {
     hasUsableLyrics,
     isFlatTimestamps,
+    stripCandidateLeadingMetadata,
 } from '../../src/main/backend/services/lyrics-v2/parsers/model-utils';
 import { parseTtmlToLyrics } from '../../src/main/backend/services/lyrics-v2/parsers/ttml.parser';
 import { LocalFileProvider } from '../../src/main/backend/services/lyrics-v2/providers/local.provider';
@@ -199,6 +200,52 @@ describe('Lyrics Engine Core Pipeline', () => {
             expect(sung[0].words?.map((w) => w.text).join('')).toBe('Hello world');
             // 9500 - 3000 = 6500ms >= 5000ms -> gap marker inserted between verses!
             expect(lyrics!.lines.some((l) => l.isGap)).toBe(true);
+        });
+
+        it('strips leading QQ title-artist and credit headers while preserving QRC parentheses', () => {
+            const qrc = `[0,550]Too(0,51) (51,17)Late(68,69) (137,17)(Explicit(171,138))(309,17) (326,17)-(343,17) (360,18)The(378,51) (429,17)Weeknd(446,104)
+[550,550]Lyrics(550,20) (570,10)by：(580,20)Abel(600,40) (640,10)Tesfaye(650,50)
+[1100,550]Composed(1100,20) (1120,10)by：(1130,20)Abel(1150,40) (1190,10)Tesfaye(1200,50)
+[1654,2000]No-(1654,300)no(1954,300) (2254,100)(yeah(2354,300))(2654,100)`;
+
+            const lyrics = parseKaraokeLrcToLyrics(qrc, 'BetterLyricsQQ');
+            expect(lyrics).not.toBeNull();
+            const sung = lyrics!.lines.filter((l) => !l.isGap);
+            expect(sung.length).toBe(1);
+            expect(sung[0].text).toBe('No-no');
+            expect(sung[0].bgText).toBe('yeah');
+            expect(lyrics!.plainText).not.toContain('Lyrics by');
+            expect(lyrics!.plainText).not.toContain('Composed by');
+            expect(lyrics!.plainText).not.toContain('The Weeknd');
+        });
+
+        it('strips standalone Title - Artist header banners when metadata matches, without stripping normal dash lyrics', () => {
+            const base = parseLrcToLyrics(
+                '[00:00.00]Losers (Explicit) - The Weeknd/Labrinth\n[00:21.47]Only losers go to school',
+                { provider: 'BetterLyricsQQ' },
+            );
+            const stripped = stripCandidateLeadingMetadata(
+                base,
+                { artists: ['The Weeknd', 'Labrinth'], title: 'Losers' },
+                'BetterLyricsQQ',
+            );
+            expect(stripped.lines.filter((l) => !l.isGap).map((l) => l.text)).toEqual([
+                'Only losers go to school',
+            ]);
+
+            const dashLyric = parseLrcToLyrics(
+                '[00:00.00]Oh - what a night to remember\n[00:04.00]Dancing under stars',
+                { provider: 'BetterLyricsQQ' },
+            );
+            const kept = stripCandidateLeadingMetadata(
+                dashLyric,
+                { artists: ['The Weeknd'], title: 'Losers' },
+                'BetterLyricsQQ',
+            );
+            expect(kept.lines.filter((l) => !l.isGap).map((l) => l.text)).toEqual([
+                'Oh - what a night to remember',
+                'Dancing under stars',
+            ]);
         });
 
         it('parses Apple Music TTML with translations, x-bg backing vocals, and whitespace preservation', () => {

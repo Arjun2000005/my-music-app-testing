@@ -36,6 +36,7 @@ interface WebPlayerEngineProps {
     playerNum: number;
     playerRef: RefObject<null | WebPlayerEngineHandle>;
     playerStatus: PlayerStatus;
+    preloadInactive?: boolean;
     preservesPitch: boolean;
     speed?: number;
     src1: string | undefined;
@@ -45,6 +46,13 @@ interface WebPlayerEngineProps {
 
 const MAX_NETWORK_RETRIES = 5;
 const NETWORK_RETRY_DELAY_MS = 2000;
+
+const FILE_CONFIG_ACTIVE = {
+    file: { attributes: { crossOrigin: 'anonymous', preload: 'auto' }, forceAudio: true },
+};
+const FILE_CONFIG_METADATA = {
+    file: { attributes: { crossOrigin: 'anonymous', preload: 'metadata' }, forceAudio: true },
+};
 
 // Store volume is 0-100; clamp the normalized result so HTMLMediaElement.volume
 // never receives a value outside [0, 1] (throws IndexSizeError in some engines)
@@ -59,6 +67,18 @@ const normalizeVolume = (volume: number) => {
 // source to be connected PRIOR to resuming audio context
 const EMPTY_SOURCE =
     'data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU2LjM2LjEwMAAAAAAAAAAAAAAA//OEAAAAAAAAAAAAAAAAAAAAAAAASW5mbwAAAA8AAAAEAAABIADAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV6urq6urq6urq6urq6urq6urq6urq6urq6v////////////////////////////////8AAAAATGF2YzU2LjQxAAAAAAAAAAAAAAAAJAAAAAAAAAAAASDs90hvAAAAAAAAAAAAAAAAAAAA//MUZAAAAAGkAAAAAAAAA0gAAAAATEFN//MUZAMAAAGkAAAAAAAAA0gAAAAARTMu//MUZAYAAAGkAAAAAAAAA0gAAAAAOTku//MUZAkAAAGkAAAAAAAAA0gAAAAANVVV';
+
+const applyDeckVolume = (
+    deckRef: React.RefObject<null | ReactPlayer>,
+    volRef: React.RefObject<number>,
+    normalized: number,
+) => {
+    volRef.current = normalized;
+    const internal = deckRef.current?.getInternalPlayer() as HTMLMediaElement | undefined;
+    if (internal && typeof internal.volume === 'number') {
+        internal.volume = convertToLogVolume(normalized);
+    }
+};
 
 export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
     const {
@@ -78,6 +98,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
         playerNum,
         playerRef,
         playerStatus,
+        preloadInactive = true,
         preservesPitch,
         speed,
         src1,
@@ -134,17 +155,39 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
         };
     }, []);
 
-    const [internalVolume1, setInternalVolume1] = useState(() => normalizeVolume(volume));
-    const [internalVolume2, setInternalVolume2] = useState(() => normalizeVolume(volume));
+    const rawVolume1Ref = useRef(normalizeVolume(volume));
+    const rawVolume2Ref = useRef(normalizeVolume(volume));
+
+    if (!isTransitioning) {
+        const normalizedPropVolume = normalizeVolume(volume);
+        rawVolume1Ref.current = normalizedPropVolume;
+        rawVolume2Ref.current = normalizedPropVolume;
+    }
 
     useImperativeHandle<WebPlayerEngineHandle, WebPlayerEngineHandle>(playerRef, () => ({
         decreaseVolume(by: number) {
-            setInternalVolume1(Math.max(0, internalVolume1 - by / 100));
-            setInternalVolume2(Math.max(0, internalVolume2 - by / 100));
+            applyDeckVolume(
+                player1Ref,
+                rawVolume1Ref,
+                normalizeVolume(rawVolume1Ref.current * 100 - by),
+            );
+            applyDeckVolume(
+                player2Ref,
+                rawVolume2Ref,
+                normalizeVolume(rawVolume2Ref.current * 100 - by),
+            );
         },
         increaseVolume(by: number) {
-            setInternalVolume1(Math.min(1, internalVolume1 + by / 100));
-            setInternalVolume2(Math.min(1, internalVolume2 + by / 100));
+            applyDeckVolume(
+                player1Ref,
+                rawVolume1Ref,
+                normalizeVolume(rawVolume1Ref.current * 100 + by),
+            );
+            applyDeckVolume(
+                player2Ref,
+                rawVolume2Ref,
+                normalizeVolume(rawVolume2Ref.current * 100 + by),
+            );
         },
         pause() {
             player1Ref.current?.getInternalPlayer()?.pause();
@@ -162,13 +205,15 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
         player1() {
             return {
                 ref: player1Ref?.current,
-                setVolume: (volume: number) => setInternalVolume1(normalizeVolume(volume)),
+                setVolume: (nextVol: number) =>
+                    applyDeckVolume(player1Ref, rawVolume1Ref, normalizeVolume(nextVol)),
             };
         },
         player2() {
             return {
                 ref: player2Ref?.current,
-                setVolume: (volume: number) => setInternalVolume2(normalizeVolume(volume)),
+                setVolume: (nextVol: number) =>
+                    applyDeckVolume(player2Ref, rawVolume2Ref, normalizeVolume(nextVol)),
             };
         },
         seekTo(seekTo: number) {
@@ -182,20 +227,20 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 ? player1Ref.current?.seekTo(seekTo, type)
                 : player2Ref.current?.seekTo(seekTo, type);
         },
-        setVolume(volume: number) {
-            setInternalVolume1(normalizeVolume(volume));
-            setInternalVolume2(normalizeVolume(volume));
+        setVolume(nextVol: number) {
+            const norm = normalizeVolume(nextVol);
+            applyDeckVolume(player1Ref, rawVolume1Ref, norm);
+            applyDeckVolume(player2Ref, rawVolume2Ref, norm);
         },
-        setVolume1(volume: number) {
-            setInternalVolume1(normalizeVolume(volume));
+        setVolume1(nextVol: number) {
+            applyDeckVolume(player1Ref, rawVolume1Ref, normalizeVolume(nextVol));
         },
-        setVolume2(volume: number) {
-            setInternalVolume2(normalizeVolume(volume));
+        setVolume2(nextVol: number) {
+            applyDeckVolume(player2Ref, rawVolume2Ref, normalizeVolume(nextVol));
         },
     }));
 
-    const volume1 = convertToLogVolume(internalVolume1);
-    const volume2 = convertToLogVolume(internalVolume2);
+    const baseLogVolume = convertToLogVolume(normalizeVolume(volume));
 
     const pauseBothPlayers = useCallback(() => {
         player1Ref.current?.getInternalPlayer()?.pause();
@@ -481,6 +526,11 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 if (internal.currentSrc && internal.currentSrc !== EMPTY_SOURCE) {
                     consecutivePermanentFailuresRef.current = 0;
                 }
+                const targetVolume = convertToLogVolume(rawVolume1Ref.current);
+                internal.volume = targetVolume;
+                queueMicrotask(() => {
+                    internal.volume = convertToLogVolume(rawVolume1Ref.current);
+                });
             }
             onStartedPlayer1(player);
         },
@@ -495,37 +545,68 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 if (internal.currentSrc && internal.currentSrc !== EMPTY_SOURCE) {
                     consecutivePermanentFailuresRef.current = 0;
                 }
+                const targetVolume = convertToLogVolume(rawVolume2Ref.current);
+                internal.volume = targetVolume;
+                queueMicrotask(() => {
+                    internal.volume = convertToLogVolume(rawVolume2Ref.current);
+                });
             }
             onStartedPlayer2(player);
         },
         [onStartedPlayer2, preservesPitch],
     );
 
+    const handleErrorPlayer1 = useCallback(
+        (e: ErrorEvent) =>
+            handleOnError(
+                1,
+                player1Ref,
+                () => onEnded1Ref.current(),
+                onErrorPauseRef.current,
+                networkRetryCount1,
+                deferredErrorSrc1,
+            )(e),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [],
+    );
+
+    const handleErrorPlayer2 = useCallback(
+        (e: ErrorEvent) =>
+            handleOnError(
+                2,
+                player2Ref,
+                () => onEnded2Ref.current(),
+                onErrorPauseRef.current,
+                networkRetryCount2,
+                deferredErrorSrc2,
+            )(e),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [],
+    );
+
+    const handleEndedPlayer1Cb = useCallback(() => onEnded1Ref.current(), []);
+    const handleEndedPlayer2Cb = useCallback(() => onEnded2Ref.current(), []);
+
     if (isLoading || !ReactPlayerComponent) {
         return <div id="web-player-engine" style={{ display: 'none' }} />;
     }
 
+    const config1 = playerNum === 1 || preloadInactive ? FILE_CONFIG_ACTIVE : FILE_CONFIG_METADATA;
+    const config2 = playerNum === 2 || preloadInactive ? FILE_CONFIG_ACTIVE : FILE_CONFIG_METADATA;
+
     return (
         <div id="web-player-engine" style={{ display: 'none' }}>
             <ReactPlayerComponent
-                config={{
-                    file: { attributes: { crossOrigin: 'anonymous' }, forceAudio: true },
-                }}
+                config={config1}
                 controls={false}
+                disableDeferredLoading
                 height={0}
                 id="web-player-1"
                 loop={loopPlayer1}
                 muted={isMuted}
                 onDuration={onDurationPlayer1}
-                onEnded={src1 && !loopPlayer1 ? () => onEndedPlayer1() : undefined}
-                onError={handleOnError(
-                    1,
-                    player1Ref,
-                    () => onEndedPlayer1(),
-                    onErrorPause,
-                    networkRetryCount1,
-                    deferredErrorSrc1,
-                )}
+                onEnded={src1 && !loopPlayer1 ? handleEndedPlayer1Cb : undefined}
+                onError={handleErrorPlayer1}
                 onProgress={onProgressPlayer1}
                 onReady={handleOnReadyPlayer1}
                 playbackRate={speed || 1}
@@ -533,28 +614,20 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 progressInterval={isTransitioning ? 10 : 100}
                 ref={player1Ref}
                 url={src1 || EMPTY_SOURCE}
-                volume={volume1}
+                volume={baseLogVolume}
                 width={0}
             />
             <ReactPlayerComponent
-                config={{
-                    file: { attributes: { crossOrigin: 'anonymous' }, forceAudio: true },
-                }}
+                config={config2}
                 controls={false}
+                disableDeferredLoading
                 height={0}
                 id="web-player-2"
                 loop={loopPlayer2}
                 muted={isMuted}
                 onDuration={onDurationPlayer2}
-                onEnded={src2 && !loopPlayer2 ? () => onEndedPlayer2() : undefined}
-                onError={handleOnError(
-                    2,
-                    player2Ref,
-                    () => onEndedPlayer2(),
-                    onErrorPause,
-                    networkRetryCount2,
-                    deferredErrorSrc2,
-                )}
+                onEnded={src2 && !loopPlayer2 ? handleEndedPlayer2Cb : undefined}
+                onError={handleErrorPlayer2}
                 onProgress={onProgressPlayer2}
                 onReady={handleOnReadyPlayer2}
                 playbackRate={speed || 1}
@@ -562,7 +635,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 progressInterval={isTransitioning ? 10 : 100}
                 ref={player2Ref}
                 url={src2 || EMPTY_SOURCE}
-                volume={volume2}
+                volume={baseLogVolume}
                 width={0}
             />
         </div>

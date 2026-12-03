@@ -67,15 +67,15 @@ const PlayerContainer = memo(({ children, dynamicBackground, opacity }: PlayerCo
         : currentSong?.imageUrl;
 
     const imageUrl = useItemImageUrl({
-        id: imageId || undefined,
-        imageUrl: currentImageUrl,
+        id: dynamicBackground ? undefined : imageId || undefined,
+        imageUrl: dynamicBackground ? undefined : currentImageUrl,
         itemType: LibraryItem.SONG,
         type: 'itemCard',
     });
     const { background } = useFastAverageColor({
         algorithm: 'dominant',
         src: imageUrl,
-        srcLoaded: true,
+        srcLoaded: !dynamicBackground,
     });
 
     return (
@@ -97,7 +97,9 @@ const PlayerContainer = memo(({ children, dynamicBackground, opacity }: PlayerCo
 PlayerContainer.displayName = 'PlayerContainer';
 
 export const FullScreenPlayer = () => {
-    const { activeTab, dynamicBackground, opacity } = useFullScreenPlayerStore();
+    const activeTab = useFullScreenPlayerStore((state) => state.activeTab);
+    const dynamicBackground = useFullScreenPlayerStore((state) => state.dynamicBackground);
+    const opacity = useFullScreenPlayerStore((state) => state.opacity);
     const { setStore } = useFullScreenPlayerStoreActions();
     const hasActiveModule =
         activeTab === 'queue' ||

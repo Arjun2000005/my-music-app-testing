@@ -104,6 +104,21 @@ export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
             }
         }
 
+        // Artist Top Songs & playlist rows place the album column in flexColumns[2..N]
+        if (!album && flexColumns.length > 2) {
+            for (let i = 2; i < flexColumns.length && !album; i++) {
+                const colRuns =
+                    flexColumns[i]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+                for (const run of colRuns) {
+                    const extracted = extractAlbum(run);
+                    if (extracted) {
+                        album = extracted;
+                        break;
+                    }
+                }
+            }
+        }
+
         // Also check menu for ALBUM icon if not found in runs
         if (!album) {
             const menuItems = renderer.menu?.menuRenderer?.items;
@@ -120,7 +135,7 @@ export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
                     name:
                         albumText && albumText.toLowerCase() !== 'go to album'
                             ? cleanText(albumText)
-                            : cleanText(title),
+                            : '',
                 };
             }
         }

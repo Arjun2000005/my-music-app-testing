@@ -8,7 +8,8 @@ import {
 import {
     ScrobbleMinimumMode,
     useAppStore,
-    usePlayerTimestamp,
+    useFullScreenPlayerStore,
+    usePlayerWholeSeconds,
     useScrobbleDebugSnapshot,
     useSettingsStore,
 } from '/@/renderer/store';
@@ -45,7 +46,10 @@ export const ScrobbleStatus = () => {
     const scrobbleMinimumMode = useSettingsStore((state) => state.playback.scrobble.minimumMode);
     const privateMode = useAppStore((state) => state.privateMode);
     const snapshot = useScrobbleDebugSnapshot();
-    const formattedTime = formatDuration(usePlayerTimestamp() * 1000 || 0);
+    const isPlayerBarHidden = useFullScreenPlayerStore(
+        (state) => state.expanded && state.activeTab === 'lyrics',
+    );
+    const formattedTime = formatDuration(usePlayerWholeSeconds(!isPlayerBarHidden) * 1000 || 0);
 
     const hookInactive = !scrobbleEnabled || privateMode;
 

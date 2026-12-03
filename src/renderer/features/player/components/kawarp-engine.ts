@@ -127,6 +127,7 @@ const OUTPUT_SHADER = `
   uniform float u_dithering;
   uniform float u_time;
   uniform float u_scale;
+  uniform float u_bottomFade;
   uniform vec2 u_resolution;
   varying vec2 v_texCoord;
 
@@ -150,17 +151,37 @@ const OUTPUT_SHADER = `
     color.rgb = mix(vec3(gray), color.rgb, u_saturation);
 
     highp vec2 pixelPos = floor(v_texCoord * u_resolution);
-    highp float noise = hash(vec3(pixelPos, floor(u_time * 60.0)));
-    color.rgb += (noise - 0.5) * u_dithering;
+    highp float n1 = hash(vec3(pixelPos, floor(u_time * 60.0)));
+    highp float n2 = hash(vec3(pixelPos + vec2(37.0, 17.0), floor(u_time * 60.0)));
+    highp float triDither = n1 + n2 - 1.0;
 
-    gl_FragColor = vec4(color.rgb, 1.0);
+    if (u_bottomFade > 0.5) {
+      float topPct = 1.0 - v_texCoord.y;
+      float t = clamp((topPct - 0.14) / 0.82, 0.0, 1.0);
+      float c = 0.5 + 0.5 * cos(3.14159265 * t);
+      float fade = pow(c, 1.85);
+      if (fade <= 0.001) {
+        gl_FragColor = vec4(0.0);
+      } else {
+        // Integrate the darkening scrim in highp float before 8-bit quantization
+        color.rgb *= 0.60;
+        highp float outAlpha = clamp(fade + triDither * (1.25 / 255.0), 0.0, 1.0);
+        highp vec3 premul = color.rgb * outAlpha + vec3(triDither * (0.9 / 255.0));
+        gl_FragColor = vec4(clamp(premul, 0.0, outAlpha), outAlpha);
+      }
+    } else {
+      color.rgb += (n1 - 0.5) * u_dithering;
+      gl_FragColor = vec4(color.rgb, 1.0);
+    }
   }
 `;
 
 export interface KawarpOptions {
     animationSpeed?: number;
     blurPasses?: number;
+    bottomFade?: boolean;
     dithering?: number;
+    maxFps?: number;
     saturation?: number;
     scale?: number;
     tintColor?: [number, number, number];
@@ -186,11 +207,13 @@ export class KawarpEngine {
     private blurFBO2: FboInfo;
     private blurPasses = 8;
     private blurProgram: WebGLProgram;
+    private bottomFade = false;
     private readonly canvas: HTMLCanvasElement;
 
     private currentAlbumFBO: FboInfo;
     private disposed = false;
     private dithering = 0.008;
+    private frameMs = FRAME_MS;
     private gl: WebGLRenderingContext;
     private hasImage = false;
     private isPlaying = false;
@@ -214,7 +237,7 @@ export class KawarpEngine {
         blend: Record<'blend' | 'texture1' | 'texture2', null | WebGLUniformLocation>;
         blur: Record<'offset' | 'resolution' | 'texture', null | WebGLUniformLocation>;
         output: Record<
-            'dithering' | 'resolution' | 'saturation' | 'scale' | 'texture' | 'time',
+            'bottomFade' | 'dithering' | 'resolution' | 'saturation' | 'scale' | 'texture' | 'time',
             null | WebGLUniformLocation
         >;
         tint: Record<'texture' | 'tintColor' | 'tintIntensity', null | WebGLUniformLocation>;
@@ -226,11 +249,13 @@ export class KawarpEngine {
 
     constructor(canvas: HTMLCanvasElement, options: KawarpOptions = {}) {
         this.canvas = canvas;
+        const alpha = Boolean(options.bottomFade);
         const gl = canvas.getContext('webgl', {
-            alpha: false,
+            alpha,
             antialias: false,
             depth: false,
             powerPreference: 'high-performance',
+            ...(alpha && { premultipliedAlpha: true }),
             preserveDrawingBuffer: false,
             stencil: false,
         });
@@ -239,7 +264,11 @@ export class KawarpEngine {
 
         if (options.warpIntensity !== undefined) this.warpIntensity = options.warpIntensity;
         if (options.blurPasses !== undefined) this.blurPasses = options.blurPasses;
+        if (options.bottomFade !== undefined) this.bottomFade = options.bottomFade;
         if (options.animationSpeed !== undefined) this.animationSpeed = options.animationSpeed;
+        if (options.maxFps !== undefined && options.maxFps > 0) {
+            this.frameMs = 1000 / options.maxFps;
+        }
         if (options.transitionDuration !== undefined) {
             this.transitionDuration = options.transitionDuration;
         }
@@ -267,6 +296,7 @@ export class KawarpEngine {
                 texture: gl.getUniformLocation(this.blurProgram, 'u_texture'),
             },
             output: {
+                bottomFade: gl.getUniformLocation(this.outputProgram, 'u_bottomFade'),
                 dithering: gl.getUniformLocation(this.outputProgram, 'u_dithering'),
                 resolution: gl.getUniformLocation(this.outputProgram, 'u_resolution'),
                 saturation: gl.getUniformLocation(this.outputProgram, 'u_saturation'),
@@ -292,6 +322,8 @@ export class KawarpEngine {
         this.texCoordBuffer = this.createBuffer(
             new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]),
         );
+        // Vertex attributes stay bound identically across all five fullscreen quad shader programs
+        this.setupAttributes();
 
         this.sourceTexture = this.createTexture();
         this.blurFBO1 = this.createFramebuffer(BLUR_SIZE, BLUR_SIZE);
@@ -351,6 +383,10 @@ export class KawarpEngine {
 
         this.processNewImage();
         this.render(this.accumulatedTime, performance.now());
+        if (this.isPlaying && this.animationId === null && !this.disposed) {
+            this.lastFrameTime = performance.now();
+            this.animationId = requestAnimationFrame(this.renderLoop);
+        }
     }
 
     public renderSingleFrame(): void {
@@ -369,7 +405,12 @@ export class KawarpEngine {
     public start(): void {
         if (this.isPlaying || this.disposed) return;
         this.isPlaying = true;
-        this.lastFrameTime = performance.now();
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        const now = performance.now();
+        if (this.hasImage) {
+            this.render(this.accumulatedTime, now);
+        }
+        this.lastFrameTime = now;
         this.animationId = requestAnimationFrame(this.renderLoop);
     }
 
@@ -390,7 +431,6 @@ export class KawarpEngine {
         gl.bindTexture(gl.TEXTURE_2D, null);
 
         gl.useProgram(this.tintProgram);
-        this.setupAttributes();
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.blurFBO1.framebuffer);
         gl.viewport(0, 0, BLUR_SIZE, BLUR_SIZE);
         gl.activeTexture(gl.TEXTURE0);
@@ -401,7 +441,6 @@ export class KawarpEngine {
         gl.drawArrays(gl.TRIANGLES, 0, 6);
 
         gl.useProgram(this.blurProgram);
-        this.setupAttributes();
         gl.uniform2f(this.uniforms.blur.resolution, BLUR_SIZE, BLUR_SIZE);
         gl.uniform1i(this.uniforms.blur.texture, 0);
 
@@ -549,7 +588,6 @@ export class KawarpEngine {
 
         if (this.isTransitioning && blendFactor < 1.0) {
             gl.useProgram(this.blendProgram);
-            this.setupAttributes();
             gl.bindFramebuffer(gl.FRAMEBUFFER, this.transitionFBO.framebuffer);
             gl.viewport(0, 0, BLUR_SIZE, BLUR_SIZE);
 
@@ -576,7 +614,6 @@ export class KawarpEngine {
         }
 
         gl.useProgram(this.warpProgram);
-        this.setupAttributes();
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.warpFBO.framebuffer);
         gl.viewport(0, 0, this.warpFBO.width, this.warpFBO.height);
         gl.activeTexture(gl.TEXTURE0);
@@ -587,7 +624,6 @@ export class KawarpEngine {
         gl.drawArrays(gl.TRIANGLES, 0, 6);
 
         gl.useProgram(this.outputProgram);
-        this.setupAttributes();
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, width, height);
         gl.activeTexture(gl.TEXTURE0);
@@ -597,19 +633,24 @@ export class KawarpEngine {
         gl.uniform1f(this.uniforms.output.dithering, this.dithering);
         gl.uniform1f(this.uniforms.output.time, time);
         gl.uniform1f(this.uniforms.output.scale, this.scale);
+        gl.uniform1f(this.uniforms.output.bottomFade, this.bottomFade ? 1.0 : 0.0);
         gl.uniform2f(this.uniforms.output.resolution, width, height);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
 
     private renderLoop = (timestamp: number): void => {
         if (!this.isPlaying || this.disposed) return;
+        if (!this.hasImage) {
+            this.animationId = null;
+            return;
+        }
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
             this.animationId = null;
             return;
         }
         this.animationId = requestAnimationFrame(this.renderLoop);
-        if (timestamp - this.lastFrameTime < FRAME_MS - FRAME_SLACK_MS) return;
-        const dt = (timestamp - this.lastFrameTime) / 1000;
+        if (timestamp - this.lastFrameTime < this.frameMs - FRAME_SLACK_MS) return;
+        const dt = Math.min(0.1, Math.max(0, (timestamp - this.lastFrameTime) / 1000));
         this.lastFrameTime = timestamp;
         this.accumulatedTime += dt * this.animationSpeed;
         this.render(this.accumulatedTime, timestamp);
@@ -642,7 +683,7 @@ export class KawarpEngine {
     }
 }
 
-async function fetchSquareSource(
+export async function fetchSquareSource(
     src: string,
     targetSize: number,
 ): Promise<HTMLCanvasElement | HTMLImageElement | ImageBitmap> {
@@ -658,13 +699,25 @@ async function fetchSquareSource(
 
     let source: HTMLImageElement | ImageBitmap | null = null;
     try {
-        const res = await fetch(src, { mode: 'cors' });
+        let res = await fetch(src, { mode: 'cors' });
+        if (!res.ok) {
+            res = await fetch(src, { cache: 'reload', mode: 'cors' });
+        }
         if (res.ok) {
             const blob = await res.blob();
             source = await createImageBitmap(blob);
         }
     } catch {
-        // Fallback to CORS image element
+        // Retry bypassing non-CORS disk cache entries left by regular <img> tags
+        try {
+            const res = await fetch(src, { cache: 'reload', mode: 'cors' });
+            if (res.ok) {
+                const blob = await res.blob();
+                source = await createImageBitmap(blob);
+            }
+        } catch {
+            // Fallback to CORS image element
+        }
     }
 
     if (!source) {
@@ -678,8 +731,8 @@ async function fetchSquareSource(
         throw new Error(`Invalid cover dimensions: ${src}`);
     }
 
-    // Center-crop non-square covers (e.g. 16:9 YouTube thumbnails) into a 1:1 surface
-    if (Math.abs(w - h) > 2) {
+    // Center-crop and scale down to targetSize x targetSize so WebGL only uploads BLUR_SIZE texels
+    if (w !== targetSize || h !== targetSize) {
         const canvas = document.createElement('canvas');
         canvas.width = targetSize;
         canvas.height = targetSize;

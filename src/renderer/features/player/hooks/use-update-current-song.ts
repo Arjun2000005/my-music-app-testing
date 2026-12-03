@@ -37,10 +37,10 @@ export const useUpdateCurrentSong = () => {
                 });
 
                 if (updatedSong) {
-                    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                    const { _uniqueId, ...currentSongData } = currentSong;
+                    const currentComparable = stripVolatileSongFields(currentSong);
+                    const updatedComparable = stripVolatileSongFields(updatedSong);
 
-                    if (!isEqual(currentSongData, updatedSong)) {
+                    if (!isEqual(currentComparable, updatedComparable)) {
                         updateQueueSong(currentSong.id, updatedSong);
 
                         logger.debug('Differences found, updating song in queue', {
@@ -79,3 +79,12 @@ export const UpdateCurrentSongHook = () => {
     useUpdateCurrentSong();
     return null;
 };
+
+function stripVolatileSongFields(song: QueueSong | Record<string, any>) {
+    const copy = { ...song } as Record<string, any>;
+    delete copy._contextPlaylistId;
+    delete copy._uniqueId;
+    delete copy.createdAt;
+    delete copy.updatedAt;
+    return copy;
+}

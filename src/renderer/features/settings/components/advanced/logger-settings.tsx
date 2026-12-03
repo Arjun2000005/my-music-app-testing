@@ -17,7 +17,7 @@ import { Text } from '/@/shared/components/text/text';
 import { toast } from '/@/shared/components/toast/toast';
 import { isLocalUrl } from '/@/shared/utils/is-local-url';
 
-const DEFAULT_LOG_LEVEL: LogLevel = process.env.NODE_ENV === 'production' ? 'info' : 'debug';
+const DEFAULT_LOG_LEVEL: LogLevel = 'info';
 const utils = isElectron() ? window.api.utils : null;
 
 const LOG_LEVEL_DESCRIPTION_CONTEXT: Record<LogLevel, string> = {

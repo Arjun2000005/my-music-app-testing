@@ -1,5 +1,5 @@
 import isElectron from 'is-electron';
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { lyricsMetadataToLrc } from '/@/renderer/features/lyrics/components/lyrics-export-form';
@@ -21,6 +21,7 @@ export const useMPRIS = () => {
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
     const { metadata: radioMetadata, stationName } = useRadioPlayer();
+    const lastSentPositionSecRef = useRef(-1);
 
     const imageUrl = useItemImageUrl({
         id: currentSong?.imageId || undefined,
@@ -177,7 +178,7 @@ export const useMPRIS = () => {
     usePlayerEvents(
         {
             onCurrentSongChange: () => {
-                // The effect above will handle the update when currentSong changes
+                lastSentPositionSecRef.current = -1;
             },
             onPlayerLyricsFetched: (properties) => {
                 if (!mpris) {
@@ -197,8 +198,12 @@ export const useMPRIS = () => {
                     return;
                 }
 
-                const timestamp = properties.timestamp;
-                mpris?.updatePosition(timestamp);
+                const wholeSec = Math.floor(properties.timestamp);
+                if (wholeSec === lastSentPositionSecRef.current) {
+                    return;
+                }
+                lastSentPositionSecRef.current = wholeSec;
+                mpris?.updatePosition(properties.timestamp);
             },
             onPlayerRepeat: (properties) => {
                 if (!mpris) {
@@ -213,6 +218,7 @@ export const useMPRIS = () => {
                 }
 
                 const timestamp = properties.timestamp;
+                lastSentPositionSecRef.current = Math.floor(timestamp);
                 mpris?.updateSeek(timestamp);
             },
             onPlayerShuffle: (properties) => {

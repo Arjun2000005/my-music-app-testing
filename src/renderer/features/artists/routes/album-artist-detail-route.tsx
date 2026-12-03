@@ -1,4 +1,4 @@
-import { useSuspenseQueries } from '@tanstack/react-query';
+import { useQuery, useSuspenseQueries } from '@tanstack/react-query';
 import { Suspense, useRef } from 'react';
 import { useParams } from 'react-router';
 
@@ -56,6 +56,9 @@ const AlbumArtistDetailRouteContent = () => {
         ],
     });
 
+    const isEchoArtist =
+        !server || server.id === SERVER_ID_ECHO || detailQuery.data?._serverId === SERVER_ID_ECHO;
+
     const imageUrl = useItemImageUrl({
         id: detailQuery.data?.imageId || undefined,
         imageUrl: detailQuery.data?.imageUrl,
@@ -70,12 +73,12 @@ const AlbumArtistDetailRouteContent = () => {
         type: 'itemCard',
     });
 
-    const selectedImageUrl = imageUrl || detailQuery.data?.imageUrl;
+    const selectedImageUrl = isEchoArtist ? undefined : imageUrl || detailQuery.data?.imageUrl;
 
     const { background: backgroundColor } = useFastAverageColor({
         id: artistId,
         src: selectedImageUrl,
-        srcLoaded: true,
+        srcLoaded: !isEchoArtist,
     });
 
     const background = backgroundColor;
@@ -108,24 +111,27 @@ const AlbumArtistDetailRouteContent = () => {
                 }}
                 ref={scrollAreaRef}
             >
-                {showBlurredImage ? (
-                    <LibraryBackgroundImage
-                        blur={artistBackgroundBlur}
-                        headerRef={headerRef}
-                        imageUrl={libraryBackgroundImageUrl || ''}
+                {isEchoArtist ? (
+                    <EchoArtistPageView
+                        artistId={routeId}
+                        headerRef={headerRef as React.Ref<HTMLDivElement>}
+                        initialArtist={detailQuery.data}
                     />
                 ) : (
-                    <LibraryBackgroundOverlay backgroundColor={background} headerRef={headerRef} />
-                )}
-                <LibraryContainer>
-                    {!server || server.id === SERVER_ID_ECHO || detailQuery.data?._serverId === SERVER_ID_ECHO ? (
-                        <EchoArtistPageView
-                            artistId={routeId}
-                            headerRef={headerRef as React.Ref<HTMLDivElement>}
-                            initialArtist={detailQuery.data}
-                        />
-                    ) : (
-                        <>
+                    <>
+                        {showBlurredImage ? (
+                            <LibraryBackgroundImage
+                                blur={artistBackgroundBlur}
+                                headerRef={headerRef}
+                                imageUrl={libraryBackgroundImageUrl || ''}
+                            />
+                        ) : (
+                            <LibraryBackgroundOverlay
+                                backgroundColor={background}
+                                headerRef={headerRef}
+                            />
+                        )}
+                        <LibraryContainer>
                             <AlbumArtistDetailHeader
                                 albumsQuery={albumsQuery}
                                 ref={headerRef as React.Ref<HTMLDivElement>}
@@ -134,20 +140,69 @@ const AlbumArtistDetailRouteContent = () => {
                                 albumsQuery={albumsQuery}
                                 detailQuery={detailQuery}
                             />
-                        </>
-                    )}
-                </LibraryContainer>
+                        </LibraryContainer>
+                    </>
+                )}
+            </NativeScrollArea>
+        </AnimatedPage>
+    );
+};
+
+const EchoArtistDetailRouteContent = ({ routeId }: { routeId: string }) => {
+    const scrollAreaRef = useRef<HTMLDivElement>(null);
+    const headerRef = useRef<HTMLDivElement>(null);
+    const server = useCurrentServer();
+
+    useNativeScrollPersist({ enabled: true, scrollRef: scrollAreaRef });
+
+    const detailQuery = useQuery(
+        artistsQueries.albumArtistDetail({ query: { id: routeId }, serverId: server?.id }),
+    );
+
+    return (
+        <AnimatedPage key={`album-artist-detail-${routeId}`}>
+            <NativeScrollArea
+                pageHeaderProps={{
+                    children: (
+                        <LibraryHeaderBar>
+                            <LibraryHeaderBar.PlayButton
+                                ids={[routeId]}
+                                itemType={LibraryItem.ALBUM_ARTIST}
+                                variant="default"
+                            />
+                            <LibraryHeaderBar.Title>
+                                {detailQuery.data?.name}
+                            </LibraryHeaderBar.Title>
+                        </LibraryHeaderBar>
+                    ),
+                    offset: 200,
+                    target: headerRef,
+                }}
+                ref={scrollAreaRef}
+            >
+                <EchoArtistPageView
+                    artistId={routeId}
+                    headerRef={headerRef as React.Ref<HTMLDivElement>}
+                    initialArtist={detailQuery.data}
+                />
             </NativeScrollArea>
         </AnimatedPage>
     );
 };
 
 const AlbumArtistDetailRoute = () => {
+    const server = useCurrentServer();
     const { albumArtistId, artistId } = useParams() as {
         albumArtistId?: string;
         artistId?: string;
     };
     const routeId = (artistId || albumArtistId) as string;
+
+    if (!server || server.id === SERVER_ID_ECHO) {
+        return (
+            <EchoArtistDetailRouteContent key={`echo-artist-detail-${routeId}`} routeId={routeId} />
+        );
+    }
 
     return (
         <Suspense fallback={<Spinner container />} key={`album-artist-detail-suspense-${routeId}`}>

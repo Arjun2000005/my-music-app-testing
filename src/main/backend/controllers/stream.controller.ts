@@ -36,6 +36,9 @@ function redactSignedUrl(url: string): string {
 }
 
 const PLAYER_CLIENTS = [CLIENTS.VISIONOS, CLIENTS.ANDROID_VR_1_65_10, CLIENTS.ANDROID];
+const ANDROID_CHUNK_BYTES = 512 * 1024;
+const DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
+const inflightResolutions = new Map<string, Promise<SongDetailsResult>>();
 
 export class StreamController {
     // GET /api/stream/info/:id
@@ -78,6 +81,9 @@ export class StreamController {
             const itagParam = req.query.itag ? parseInt(req.query.itag as string, 10) : null;
             const formatParam = (req.query.format as string) || null;
             const redirectParam = req.query.redirect === 'true';
+            const isDownload = req.query.download === '1' || req.query.download === 'true';
+            const requestedFilename =
+                typeof req.query.filename === 'string' ? req.query.filename : undefined;
 
             let songDetails = await resolveStreamDetails(id);
             let selectedFormat = selectFormat(songDetails.formats, songDetails.bestFormat, {
@@ -100,23 +106,43 @@ export class StreamController {
                 return;
             }
 
-            // Prepare request headers to upstream GoogleVideo matching the URL client
-            const rangeHeader = req.headers.range;
-            const fetchHeaders: Record<string, string> = {
-                'User-Agent': getUserAgentForStreamUrl(selectedFormat.url),
-            };
-
-            if (rangeHeader) {
-                fetchHeaders['Range'] = rangeHeader;
+            const abortController = new AbortController();
+            let aborted = false;
+            if (typeof res.once === 'function') {
+                res.once('close', () => {
+                    if (!res.writableFinished) {
+                        aborted = true;
+                        abortController.abort();
+                    }
+                });
             }
 
-            let upstreamRes = await fetch(selectedFormat.url, { headers: fetchHeaders });
+            // Prepare request headers to upstream GoogleVideo matching the URL client
+            const rangeHeader = req.headers.range;
+            const parsedRange = parseByteRange(rangeHeader);
+            const reqStart = parsedRange?.start ?? 0;
+            const explicitEnd = parsedRange?.end;
+            const initialPlan = buildUpstreamRangePlan(
+                selectedFormat.url,
+                selectedFormat.contentLength,
+                reqStart,
+                explicitEnd,
+                rangeHeader,
+                isDownload,
+            );
+            let { chunkBytes, initialChunkEnd } = initialPlan;
+
+            let upstreamRes = await fetch(selectedFormat.url, {
+                headers: initialPlan.fetchHeaders,
+                signal: abortController.signal,
+            });
 
             // If upstream returns 403 or 410 (stale / expired URL), refresh resolution once
             if (upstreamRes.status === 403 || upstreamRes.status === 410) {
                 console.warn(
                     `[StreamProxy] Upstream ${upstreamRes.status} on ${redactSignedUrl(selectedFormat.url)}. Refreshing resolution...`,
                 );
+                void upstreamRes.body?.cancel();
                 songDetails = await resolveStreamDetails(id, true);
                 const refreshedFormat = selectFormat(songDetails.formats, songDetails.bestFormat, {
                     format: formatParam,
@@ -125,12 +151,25 @@ export class StreamController {
 
                 if (refreshedFormat?.url) {
                     selectedFormat = refreshedFormat;
-                    fetchHeaders['User-Agent'] = getUserAgentForStreamUrl(selectedFormat.url);
-                    upstreamRes = await fetch(selectedFormat.url, { headers: fetchHeaders });
+                    const refreshedPlan = buildUpstreamRangePlan(
+                        selectedFormat.url,
+                        selectedFormat.contentLength,
+                        reqStart,
+                        explicitEnd,
+                        rangeHeader,
+                        isDownload,
+                    );
+                    chunkBytes = refreshedPlan.chunkBytes;
+                    initialChunkEnd = refreshedPlan.initialChunkEnd;
+                    upstreamRes = await fetch(selectedFormat.url, {
+                        headers: refreshedPlan.fetchHeaders,
+                        signal: abortController.signal,
+                    });
                 }
             }
 
             if (!upstreamRes.ok && upstreamRes.status !== 206) {
+                void upstreamRes.body?.cancel();
                 console.error(
                     `[StreamProxy] Upstream rejected request with status ${upstreamRes.status} for track ${id}`,
                 );
@@ -141,7 +180,95 @@ export class StreamController {
                 return;
             }
 
-            // Set response headers for proxy streaming
+            const upstreamTotal = parseTotalFromContentRange(
+                upstreamRes.headers.get('content-range'),
+            );
+            const totalSize =
+                upstreamTotal ??
+                (selectedFormat.contentLength
+                    ? Number.parseInt(String(selectedFormat.contentLength), 10)
+                    : undefined);
+            const contentDisposition = isDownload
+                ? buildContentDisposition(
+                      resolveDownloadFilename(songDetails, selectedFormat, requestedFilename),
+                  )
+                : null;
+
+            const isMultiChunk =
+                initialChunkEnd !== undefined &&
+                (isAndroidStreamUrl(selectedFormat.url) || isDownload) &&
+                upstreamRes.status === 206 &&
+                totalSize !== undefined;
+
+            if (isMultiChunk) {
+                const targetEnd =
+                    explicitEnd !== undefined
+                        ? explicitEnd
+                        : totalSize !== undefined
+                          ? totalSize - 1
+                          : initialChunkEnd;
+
+                res.status(rangeHeader ? 206 : 200);
+                res.setHeader(
+                    'Content-Type',
+                    upstreamRes.headers.get('content-type') || selectedFormat.mimeType,
+                );
+                res.setHeader('Accept-Ranges', 'bytes');
+                res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+                if (contentDisposition) {
+                    res.setHeader('Content-Disposition', contentDisposition);
+                }
+                if (totalSize !== undefined && targetEnd !== undefined) {
+                    res.setHeader('Content-Length', String(targetEnd - reqStart + 1));
+                    if (rangeHeader) {
+                        res.setHeader(
+                            'Content-Range',
+                            `bytes ${reqStart}-${targetEnd}/${totalSize}`,
+                        );
+                    }
+                }
+
+                if (req.method === 'HEAD') {
+                    void upstreamRes.body?.cancel();
+                    res.end();
+                    return;
+                }
+
+                let nextOffset = reqStart;
+                if (upstreamRes.body) {
+                    nextOffset += await pipeReadableStream(upstreamRes.body, res, () => aborted);
+                }
+
+                while (!aborted && targetEnd !== undefined && nextOffset <= targetEnd) {
+                    const chunkEnd = Math.min(targetEnd, nextOffset + chunkBytes - 1);
+                    const chunkRes = await fetch(selectedFormat.url, {
+                        headers: {
+                            Range: `bytes=${nextOffset}-${chunkEnd}`,
+                            'User-Agent': getUserAgentForStreamUrl(selectedFormat.url),
+                        },
+                        signal: abortController.signal,
+                    });
+                    if (!chunkRes.ok && chunkRes.status !== 206) {
+                        void chunkRes.body?.cancel();
+                        break;
+                    }
+                    if (!chunkRes.body) {
+                        break;
+                    }
+                    const written = await pipeReadableStream(chunkRes.body, res, () => aborted);
+                    if (written === 0) {
+                        break;
+                    }
+                    nextOffset += written;
+                }
+
+                if (!aborted) {
+                    res.end();
+                }
+                return;
+            }
+
+            // Single-response proxy streaming
             res.status(upstreamRes.status);
             res.setHeader(
                 'Content-Type',
@@ -149,6 +276,9 @@ export class StreamController {
             );
             res.setHeader('Accept-Ranges', 'bytes');
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            if (contentDisposition) {
+                res.setHeader('Content-Disposition', contentDisposition);
+            }
 
             const contentLength = upstreamRes.headers.get('content-length');
             if (contentLength) {
@@ -160,30 +290,22 @@ export class StreamController {
                 res.setHeader('Content-Range', contentRange);
             }
 
-            // Stream audio bytes to the client
+            if (req.method === 'HEAD') {
+                void upstreamRes.body?.cancel();
+                res.end();
+                return;
+            }
+
             if (upstreamRes.body) {
-                const reader = upstreamRes.body.getReader();
-                let aborted = false;
-
-                req.on('close', () => {
-                    aborted = true;
-                    reader.cancel().catch(() => {});
-                });
-
-                while (!aborted) {
-                    const { done, value } = await reader.read();
-                    if (done) {
-                        res.end();
-                        break;
-                    }
-                    if (!res.write(value)) {
-                        await new Promise((resolve) => res.once('drain', resolve));
-                    }
-                }
-            } else {
+                await pipeReadableStream(upstreamRes.body, res, () => aborted);
+            }
+            if (!aborted) {
                 res.end();
             }
         } catch (err: any) {
+            if (err?.name === 'AbortError') {
+                return;
+            }
             if (!res.headersSent) {
                 res.status(500).json({ error: 'Stream proxy error', message: err.message });
             }
@@ -191,10 +313,69 @@ export class StreamController {
     }
 }
 
-async function resolveStreamDetails(id: string, forceFresh = false): Promise<SongDetailsResult> {
+export function buildContentDisposition(filename: string): string {
+    const asciiFallback = filename.replace(/[^ -~]/g, '_').replace(/["\\;]/g, '_') || 'track';
+    return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
+
+export function getFormatExtension(format: AudioStreamFormat): string {
+    if (format.container === 'm4a' || format.container === 'webm') {
+        return format.container;
+    }
+    const mime = (format.mimeType || '').toLowerCase();
+    if (mime.includes('webm') || mime.includes('opus')) return 'webm';
+    if (mime.includes('mpeg') || mime.includes('mp3')) return 'mp3';
+    if (mime.includes('ogg')) return 'ogg';
+    return 'm4a';
+}
+
+export function prefetchStreamDetails(id: string): void {
+    if (!id || cache.get<SongDetailsResult>(`stream_info:${id}`)) {
+        return;
+    }
+    void resolveStreamDetails(id).catch(() => {});
+}
+
+export function resolveDownloadFilename(
+    songDetails: SongDetailsResult,
+    format: AudioStreamFormat,
+    requestedFilename?: string,
+): string {
+    const ext = getFormatExtension(format);
+    const rawRequested = requestedFilename
+        ?.trim()
+        .replace(/\.(m4a|mp4|webm|opus|mp3|ogg|flac|wav|aac)$/i, '');
+
+    let base = rawRequested || '';
+    if (!base) {
+        const rawArtist = songDetails.artists?.[0]?.name || '';
+        const artist = rawArtist.replace(/\s*-\s*Topic$/i, '').trim();
+        const title = (songDetails.title || '').trim();
+        if (
+            artist &&
+            artist !== 'Unknown Artist' &&
+            title &&
+            !title.toLowerCase().startsWith(`${artist.toLowerCase()} - `)
+        ) {
+            base = `${artist} - ${title}`;
+        } else {
+            base = title || songDetails.id;
+        }
+    }
+
+    const sanitized =
+        sanitizeDownloadFilename(base) || sanitizeDownloadFilename(songDetails.id) || 'track';
+    return `${sanitized}.${ext}`;
+}
+
+export async function resolveStreamDetails(
+    id: string,
+    forceFresh = false,
+): Promise<SongDetailsResult> {
     const cacheKey = `stream_info:${id}`;
     if (forceFresh) {
         cache.delete(cacheKey);
+        inflightResolutions.delete(id);
     }
 
     const cached = cache.get<SongDetailsResult>(cacheKey);
@@ -202,35 +383,174 @@ async function resolveStreamDetails(id: string, forceFresh = false): Promise<Son
         return cached;
     }
 
-    let parsed: null | SongDetailsResult = null;
-    for (const client of PLAYER_CLIENTS) {
-        try {
-            const raw = await innertubeService.player(id, client);
-            const candidate = parsePlayerResponse(raw, id);
-            if (!parsed || candidate.formats.some((f) => f.hasDirectUrl)) {
-                parsed = candidate;
+    const existingPromise = inflightResolutions.get(id);
+    if (existingPromise) {
+        return existingPromise;
+    }
+
+    const promise = (async () => {
+        let parsed: null | SongDetailsResult = null;
+        for (const client of PLAYER_CLIENTS) {
+            try {
+                const raw = await innertubeService.player(id, client);
+                const candidate = parsePlayerResponse(raw, id);
+                if (!parsed || candidate.formats.some((f) => f.hasDirectUrl)) {
+                    parsed = candidate;
+                }
+                if (candidate.formats.some((f) => f.hasDirectUrl)) {
+                    break;
+                }
+            } catch {
+                // Try next Innertube client
             }
-            if (candidate.formats.some((f) => f.hasDirectUrl)) {
+        }
+
+        if (!parsed) {
+            throw new Error(`Failed to resolve player stream for track ${id}`);
+        }
+
+        // Avoid long negative caching when transient bot/network errors blocked all formats
+        const ttlSec = parsed.formats.some((f) => f.hasDirectUrl)
+            ? 1800
+            : parsed.playabilityStatus === 'LOGIN_REQUIRED' ||
+                parsed.playabilityStatus === 'UNPLAYABLE'
+              ? 300
+              : 15;
+        cache.set(cacheKey, parsed, ttlSec);
+
+        return parsed;
+    })();
+
+    inflightResolutions.set(id, promise);
+    try {
+        return await promise;
+    } finally {
+        if (inflightResolutions.get(id) === promise) {
+            inflightResolutions.delete(id);
+        }
+    }
+}
+
+export function sanitizeDownloadFilename(name: string): string {
+    let cleaned = '';
+    for (let i = 0; i < name.length; i += 1) {
+        const ch = name[i];
+        const code = name.charCodeAt(i);
+        cleaned += code < 32 || '<>:"/\\|?*'.includes(ch) ? ' ' : ch;
+    }
+    return cleaned
+        .replace(/\s+/g, ' ')
+        .replace(/^[.\s]+|[.\s]+$/g, '')
+        .slice(0, 180)
+        .trim();
+}
+
+function buildUpstreamRangePlan(
+    streamUrl: string,
+    contentLength: number | string | undefined,
+    reqStart: number,
+    explicitEnd: number | undefined,
+    rangeHeader: string | undefined,
+    isDownload: boolean,
+): { chunkBytes: number; fetchHeaders: Record<string, string>; initialChunkEnd?: number } {
+    const fetchHeaders: Record<string, string> = {
+        'User-Agent': getUserAgentForStreamUrl(streamUrl),
+    };
+    const isAndroid = isAndroidStreamUrl(streamUrl);
+    const chunkBytes = isAndroid ? ANDROID_CHUNK_BYTES : DOWNLOAD_CHUNK_BYTES;
+    const useChunked = isAndroid || isDownload;
+
+    if (useChunked && (explicitEnd === undefined || explicitEnd - reqStart + 1 > chunkBytes)) {
+        const knownTotal = contentLength ? Number.parseInt(String(contentLength), 10) : undefined;
+        let initialChunkEnd =
+            explicitEnd !== undefined
+                ? Math.min(explicitEnd, reqStart + chunkBytes - 1)
+                : reqStart + chunkBytes - 1;
+        if (
+            knownTotal &&
+            Number.isFinite(knownTotal) &&
+            knownTotal > reqStart &&
+            initialChunkEnd >= knownTotal
+        ) {
+            initialChunkEnd = knownTotal - 1;
+        }
+        fetchHeaders['Range'] = `bytes=${reqStart}-${initialChunkEnd}`;
+        return { chunkBytes, fetchHeaders, initialChunkEnd };
+    }
+
+    if (rangeHeader) {
+        fetchHeaders['Range'] = rangeHeader;
+    }
+
+    return { chunkBytes, fetchHeaders };
+}
+
+function isAndroidStreamUrl(url: string): boolean {
+    try {
+        return new URL(url).searchParams.get('c')?.toUpperCase() === 'ANDROID';
+    } catch {
+        return false;
+    }
+}
+
+function parseByteRange(rangeHeader: string | undefined): null | { end?: number; start: number } {
+    if (!rangeHeader) return null;
+    const match = /^bytes=(\d+)-(\d*)$/i.exec(rangeHeader.trim());
+    if (!match) return null;
+    const start = Number.parseInt(match[1], 10);
+    const end = match[2] ? Number.parseInt(match[2], 10) : undefined;
+    if (!Number.isFinite(start) || start < 0) return null;
+    if (end !== undefined && (!Number.isFinite(end) || end < start)) return null;
+    return { end, start };
+}
+
+function parseTotalFromContentRange(header: null | string): number | undefined {
+    if (!header) return undefined;
+    const slash = header.lastIndexOf('/');
+    if (slash === -1) return undefined;
+    const total = Number.parseInt(header.slice(slash + 1), 10);
+    return Number.isFinite(total) && total > 0 ? total : undefined;
+}
+
+async function pipeReadableStream(
+    body: ReadableStream<Uint8Array>,
+    res: Response,
+    isAborted: () => boolean,
+): Promise<number> {
+    const reader = body.getReader();
+    let written = 0;
+
+    try {
+        while (!isAborted()) {
+            const { done, value } = await reader.read();
+            if (done) {
                 break;
             }
-        } catch {
-            // Try next Innertube client
+            if (value && value.byteLength > 0) {
+                written += value.byteLength;
+                if (!res.write(value)) {
+                    await new Promise<void>((resolve) => {
+                        const onDrain = () => {
+                            res.off('close', onClose);
+                            resolve();
+                        };
+                        const onClose = () => {
+                            res.off('drain', onDrain);
+                            resolve();
+                        };
+                        res.once('drain', onDrain);
+                        res.once('close', onClose);
+                    });
+                }
+            }
+        }
+    } finally {
+        if (isAborted()) {
+            reader.cancel().catch(() => {});
         }
     }
 
-    if (!parsed) {
-        throw new Error(`Failed to resolve player stream for track ${id}`);
-    }
-
-    // Avoid long negative caching when transient bot/network errors blocked all formats
-    const ttlSec = parsed.formats.some((f) => f.hasDirectUrl)
-        ? 1800
-        : parsed.playabilityStatus === 'LOGIN_REQUIRED' || parsed.playabilityStatus === 'UNPLAYABLE'
-          ? 300
-          : 15;
-    cache.set(cacheKey, parsed, ttlSec);
-
-    return parsed;
+    return written;
 }
 
 function selectFormat(

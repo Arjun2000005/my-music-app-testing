@@ -4,21 +4,14 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    max-width: 540px;
+    max-width: 552px;
     height: 100%;
-    -webkit-app-region: no-drag;
-}
-
-.nav-button-group {
-    display: flex;
-    flex-shrink: 0;
-    gap: 4px;
-    align-items: center;
     -webkit-app-region: no-drag;
 }
 
 .nav-button {
     display: inline-flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     width: 28px;
@@ -47,10 +40,20 @@
 .container {
     position: relative;
     display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    max-width: 480px;
+    height: 100%;
+    -webkit-app-region: no-drag;
+}
+
+.search-form {
+    display: flex;
     align-items: center;
     justify-content: center;
     width: 100%;
-    max-width: 480px;
     height: 100%;
     -webkit-app-region: no-drag;
 }

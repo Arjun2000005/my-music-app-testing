@@ -8,7 +8,7 @@ import type {
 
 import { InnerTubeHttpError } from '../../innertube/innertube.service';
 import { classifyProviderError, ProviderHttpError } from '../http';
-import { hasUsableLyrics } from '../parsers/model-utils';
+import { hasUsableLyrics, stripCandidateLeadingMetadata } from '../parsers/model-utils';
 
 export function buildRawCandidate(params: {
     lyrics: Lyrics;
@@ -23,16 +23,16 @@ export function buildRawCandidate(params: {
     topPriority?: boolean;
     trust: ProviderTrust;
 }): Candidate {
+    const matched = {
+        artists: params.matched?.artists?.length ? params.matched.artists : params.query.artists,
+        durationMs: params.matched?.durationMs,
+        isrc: params.matched?.isrc ?? params.query.isrc,
+        title: params.matched?.title || params.query.title,
+    };
+
     return {
-        lyrics: params.lyrics,
-        matched: {
-            artists: params.matched?.artists?.length
-                ? params.matched.artists
-                : params.query.artists,
-            durationMs: params.matched?.durationMs,
-            isrc: params.matched?.isrc ?? params.query.isrc,
-            title: params.matched?.title || params.query.title,
-        },
+        lyrics: stripCandidateLeadingMetadata(params.lyrics, matched, params.provider),
+        matched,
         provider: params.provider,
         provisional: params.trust === 'provisional',
         score: {

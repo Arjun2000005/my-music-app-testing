@@ -38,7 +38,6 @@ import {
     useShowFavorites,
     useShowRatings,
     useSidebarRightExpanded,
-    useSideQueueType,
     useVolumeWheelStep,
     useVolumeWidth,
 } from '/@/renderer/store';
@@ -102,6 +101,7 @@ export const RightControls = () => {
                 <LyricsButton />
                 {showFavorites && <FavoriteButton />}
                 <QueueButton />
+                <SideLyricsButton />
                 {playbackType === PlayerType.DLNA ? <DlnaVolumeButton /> : <VolumeButton />}
             </Group>
             <Group h="calc(100% / 3)" />
@@ -341,37 +341,15 @@ const AutoDJButton = () => {
 };
 
 const QueueButton = () => {
-    const { t } = useTranslation();
-    const isSidebarRightExpanded = useSidebarRightExpanded();
-    const { setSideBar } = useAppStoreActions();
-    const sideQueueType = useSideQueueType();
     const { bindings } = useHotkeySettings();
     const [popoverOpened, setPopoverOpened] = useState(false);
     const handleToggleQueue = () => {
-        if (sideQueueType === 'sideQueue') setSideBar({ rightExpanded: !isSidebarRightExpanded });
-        else setPopoverOpened((prev) => !prev);
+        setPopoverOpened((prev) => !prev);
     };
     useHotkeys([
         [bindings.toggleQueue.isGlobal ? '' : bindings.toggleQueue.hotkey, handleToggleQueue],
     ]);
-    if (sideQueueType === 'sideQueue') {
-        return (
-            <ActionIcon
-                icon={isSidebarRightExpanded ? 'panelRightClose' : 'panelRightOpen'}
-                iconProps={{ size: 'lg' }}
-                onClick={(e) => {
-                    e.stopPropagation();
-                    handleToggleQueue();
-                }}
-                size="sm"
-                tooltip={{
-                    label: t('player.viewQueue'),
-                    openDelay: 0,
-                }}
-                variant="subtle"
-            />
-        );
-    }
+
     return (
         <PopoverPlayQueue
             onClose={() => setPopoverOpened(false)}
@@ -384,11 +362,37 @@ const QueueButton = () => {
     );
 };
 
+const SideLyricsButton = () => {
+    const { t } = useTranslation();
+    const isSidebarRightExpanded = useSidebarRightExpanded();
+    const { setSideBar } = useAppStoreActions();
+
+    return (
+        <ActionIcon
+            icon={isSidebarRightExpanded ? 'panelRightClose' : 'panelRightOpen'}
+            iconProps={{
+                color: isSidebarRightExpanded ? 'primary' : undefined,
+                size: 'lg',
+            }}
+            onClick={(e) => {
+                e.stopPropagation();
+                setSideBar({ rightExpanded: !isSidebarRightExpanded });
+            }}
+            size="sm"
+            tooltip={{
+                label: t('player.sideLyrics', 'Side lyrics'),
+                openDelay: 0,
+            }}
+            variant="subtle"
+        />
+    );
+};
+
 const LyricsButton = () => {
     const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
     const activeTab = useFullScreenPlayerStore((state) => state.activeTab);
     const { setStore } = useFullScreenPlayerStoreActions();
-    const { expanded: isFullScreenPlayerExpanded } = useFullScreenPlayerStore();
+    const isFullScreenPlayerExpanded = useFullScreenPlayerStore((state) => state.expanded);
 
     return (
         <ActionIcon
