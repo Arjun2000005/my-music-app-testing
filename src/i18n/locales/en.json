@@ -915,7 +915,7 @@
         "customFontPath": "Custom font path",
         "automaticUpdates": "Automatic updates",
         "automaticUpdates_description": "Check for and install updates automatically",
-        "betaChannelLocked_description": "Beta builds automatically use the GitLab beta update channel",
+        "betaChannelLocked_description": "Beta builds automatically use the GitHub beta update channel",
         "checkForUpdates": "Check for updates",
         "checkingForUpdates": "Checking for updates...",
         "downloadUpdate": "Download",

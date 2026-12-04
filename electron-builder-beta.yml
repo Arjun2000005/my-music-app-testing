@@ -38,6 +38,8 @@ toolsets:
 
 npmRebuild: false
 publish:
-    provider: generic
-    url: https://gitlab.com/api/v4/projects/89871662/packages/generic/updater/beta
+    provider: github
+    owner: Arjun2000005
+    repo: my-music-app-testing
     channel: beta
+    releaseType: draft

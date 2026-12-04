@@ -15,14 +15,14 @@ import {
     AppUpdateState,
 } from '/@/shared/types/types';
 
-export const GITLAB_BETA_PROJECT_ID = '89871662';
+export const BETA_GITHUB_OWNER = 'Arjun2000005';
+export const BETA_GITHUB_REPO = 'my-music-app-testing';
 
-export const GITLAB_BETA_METADATA_URL = `https://gitlab.com/api/v4/projects/${GITLAB_BETA_PROJECT_ID}/packages/generic/updater/beta`;
-
-export const GITLAB_BETA_UPDATER_CONFIG = {
+export const BETA_GITHUB_UPDATER_CONFIG = {
     channel: 'beta',
-    provider: 'generic' as const,
-    url: GITLAB_BETA_METADATA_URL,
+    owner: BETA_GITHUB_OWNER,
+    provider: 'github' as const,
+    repo: BETA_GITHUB_REPO,
 };
 
 export const ALPHA_UPDATER_CONFIG: {
@@ -256,7 +256,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
         return autoUpdater;
     };
 
-    const configureBetaGitLabUpdater = (): UpdaterInstance => {
+    const configureBetaGithubUpdater = (): UpdaterInstance => {
         if (store.get('release_channel') !== 'beta') {
             store.set('release_channel', 'beta');
         }
@@ -269,7 +269,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
         autoUpdater.autoDownload = false;
         autoUpdater.autoInstallOnAppQuit = true;
         autoUpdater.autoRunAppAfterInstall = true;
-        autoUpdater.setFeedURL(GITLAB_BETA_UPDATER_CONFIG);
+        autoUpdater.setFeedURL(BETA_GITHUB_UPDATER_CONFIG);
 
         attachListeners(autoUpdater);
         return autoUpdater;
@@ -277,8 +277,8 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
 
     const ensureConfiguredUpdater = (): UpdaterInstance => {
         if (isBetaBuild) {
-            state.provider = 'gitlab';
-            activeUpdater = configureBetaGitLabUpdater();
+            state.provider = 'github';
+            activeUpdater = configureBetaGithubUpdater();
             return activeUpdater;
         }
 
@@ -582,7 +582,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
         }
 
         if (isBetaBuild) {
-            log.info('Starting GitLab beta updater check on launch', { currentVersion });
+            log.info('Starting GitHub beta updater check on launch', { currentVersion });
             void checkForUpdates();
             return;
         }
@@ -659,7 +659,7 @@ export function resolveUpdaterChannel(
     storedChannel: unknown,
 ): { channel: UpdaterChannel; provider: AppUpdateProvider } {
     if (isBetaAppVersion(currentVersion)) {
-        return { channel: 'beta', provider: 'gitlab' };
+        return { channel: 'beta', provider: 'github' };
     }
 
     if (storedChannel === 'alpha' || currentVersion.includes('-alpha')) {

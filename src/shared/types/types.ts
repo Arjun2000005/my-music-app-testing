@@ -229,7 +229,7 @@ export type AppUpdateProgress = {
     transferred: number;
 };
 
-export type AppUpdateProvider = 'github' | 'gitlab' | 's3';
+export type AppUpdateProvider = 'github' | 's3';
 
 export type AppUpdateState = {
     availableVersion: null | string;

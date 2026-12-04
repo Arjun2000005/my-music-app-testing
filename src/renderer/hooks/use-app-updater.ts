@@ -18,7 +18,7 @@ const DEFAULT_UPDATE_STATE: AppUpdateState = {
     error: null,
     isBetaBuild: IS_BETA_BUILD,
     progress: null,
-    provider: IS_BETA_BUILD ? 'gitlab' : 'github',
+    provider: 'github',
     status: 'idle',
 };
 
