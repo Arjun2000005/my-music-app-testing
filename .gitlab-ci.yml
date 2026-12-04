@@ -1,0 +1,12 @@
+stages:
+  - test
+
+windows-runner-test:
+  stage: test
+  tags:
+    - saas-windows-medium-amd64
+  script:
+    - Write-Host "Windows runner is working!"
+    - node --version
+    - git --version
+    - pnpm --version
