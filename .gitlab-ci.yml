@@ -1,12 +1,12 @@
 stages:
   - test
 
-windows-runner-test:
+ubuntu-docker-test:
   stage: test
   tags:
-    - saas-windows-medium-amd64
+    - ubuntu-docker
+  image: ubuntu:24.04
   script:
-    - Write-Host "Windows runner is working!"
-    - node --version
-    - git --version
-    - pnpm --version
+    - echo "GitLab self-hosted runner works!"
+    - uname -a
+    - echo "Docker job completed successfully"
