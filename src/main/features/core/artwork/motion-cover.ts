@@ -19,16 +19,16 @@ export interface MotionCoverResult {
     url: string;
 }
 
-interface CacheIndexEntry {
-    at: number;
-    found: MotionLookupHit | null;
-}
-
-interface MotionLookupHit {
+export interface MotionLookupHit {
     kind: 'hls' | 'mp4';
     source: string;
     tall: boolean;
     url: string;
+}
+
+interface CacheIndexEntry {
+    at: number;
+    found: MotionLookupHit | null;
 }
 
 const USER_AGENT =
@@ -62,33 +62,13 @@ let communityCache: { at: number; items: any[] } = { at: 0, items: [] };
 let cacheIndex: Map<string, CacheIndexEntry> | null = null;
 let resolvedFfmpegPath: null | string | undefined;
 
-async function appleGet(url: string): Promise<any> {
-    const jwt = await getAppleToken();
-    if (!jwt) return null;
-    try {
-        return await fetchJson(url, {
-            Authorization: `Bearer ${jwt}`,
-            Origin: 'https://music.apple.com',
-            Referer: 'https://music.apple.com/',
-        });
-    } catch (error: any) {
-        if (error?.status === 401) {
-            badAppleTokens.add(jwt);
-            appleToken = null;
-        }
-        return null;
-    }
+export interface Fmp4Chunk {
+    length?: number;
+    offset?: number;
+    url: string;
 }
 
-function artistsMatch(wanted?: null | string, got?: null | string | string[]): boolean {
-    const want = splitArtists(wanted);
-    const gotList = Array.isArray(got) ? got : [got];
-    const have = new Set(gotList.flatMap((entry) => splitArtists(entry)));
-    const joined = [...have].join(' ');
-    return want.length > 0 && want.every((a) => have.has(a) || joined.includes(a));
-}
-
-async function chooseHlsVariant(masterUrl: string, target = 768): Promise<string> {
+export async function chooseHlsVariant(masterUrl: string, target = 768): Promise<string> {
     const text = await fetchText(masterUrl);
     const lines = text.split(/\r?\n/);
     const variants: {
@@ -120,18 +100,45 @@ async function chooseHlsVariant(masterUrl: string, target = 768): Promise<string
 
     if (!variants.length) return masterUrl;
 
+    // Prefer H.264 before HEVC at any resolution: Windows Electron lacks HEVC decoding by default.
     const eligible = variants.filter((v) => Math.min(v.width, v.height) >= target);
     const h264Eligible = eligible.filter((v) => v.codec === 'h264').sort((a, b) => a.area - b.area);
     if (h264Eligible.length) return h264Eligible[0].uri;
 
-    const hevcEligible = eligible.filter((v) => v.codec === 'hevc').sort((a, b) => a.area - b.area);
-    if (hevcEligible.length) return hevcEligible[0].uri;
-
     const fallbackH264 = variants.filter((v) => v.codec === 'h264').sort((a, b) => b.area - a.area);
     if (fallbackH264.length) return fallbackH264[0].uri;
 
+    const hevcEligible = eligible.filter((v) => v.codec === 'hevc').sort((a, b) => a.area - b.area);
+    if (hevcEligible.length) return hevcEligible[0].uri;
+
     variants.sort((a, b) => b.area - a.area);
     return variants[0].uri;
+}
+
+async function appleGet(url: string): Promise<any> {
+    const jwt = await getAppleToken();
+    if (!jwt) return null;
+    try {
+        return await fetchJson(url, {
+            Authorization: `Bearer ${jwt}`,
+            Origin: 'https://music.apple.com',
+            Referer: 'https://music.apple.com/',
+        });
+    } catch (error: any) {
+        if (error?.status === 401) {
+            badAppleTokens.add(jwt);
+            appleToken = null;
+        }
+        return null;
+    }
+}
+
+function artistsMatch(wanted?: null | string, got?: null | string | string[]): boolean {
+    const want = splitArtists(wanted);
+    const gotList = Array.isArray(got) ? got : [got];
+    const have = new Set(gotList.flatMap((entry) => splitArtists(entry)));
+    const joined = [...have].join(' ');
+    return want.length > 0 && want.every((a) => have.has(a) || joined.includes(a));
 }
 
 function cleanTitle(title?: null | string, artist?: null | string): string {
@@ -163,6 +170,189 @@ function decodeJwtPayload(
     }
 }
 
+const MIN_CLIP_BYTES = 1024;
+const ISO_BMFF_BOXES = new Set(['free', 'ftyp', 'moof', 'moov', 'skip', 'styp', 'wide']);
+
+export function coalesceFmp4Chunks(chunks: readonly Fmp4Chunk[]): Fmp4Chunk[] {
+    const merged: Fmp4Chunk[] = [];
+    for (const chunk of chunks) {
+        const prev = merged[merged.length - 1];
+        if (
+            prev &&
+            prev.url === chunk.url &&
+            prev.offset !== undefined &&
+            prev.length !== undefined &&
+            chunk.offset !== undefined &&
+            chunk.length !== undefined &&
+            prev.offset + prev.length === chunk.offset
+        ) {
+            prev.length += chunk.length;
+        } else {
+            merged.push({ ...chunk });
+        }
+    }
+    return merged;
+}
+
+export async function downloadFmp4HlsVariant(
+    variantUrl: string,
+    dest: string,
+    timeoutMs = 60_000,
+): Promise<'downloaded' | 'not_fmp4'> {
+    const playlistText = await fetchText(variantUrl);
+    const rawChunks = parseFmp4HlsPlaylist(playlistText, variantUrl);
+    if (!rawChunks) return 'not_fmp4';
+
+    const chunks = coalesceFmp4Chunks(rawChunks);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+        const buffers: Buffer[] = new Array(chunks.length);
+        let nextIdx = 0;
+        const workers = Math.min(4, chunks.length);
+        await Promise.all(
+            Array.from({ length: workers }, async () => {
+                while (nextIdx < chunks.length) {
+                    const idx = nextIdx++;
+                    buffers[idx] = await fetchFmp4Chunk(chunks[idx], controller.signal);
+                }
+            }),
+        );
+
+        const merged = Buffer.concat(buffers);
+        if (!hasIsoBmffHeader(merged)) {
+            return 'not_fmp4';
+        }
+        await fsp.writeFile(dest, merged);
+        return 'downloaded';
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+export function parseFmp4HlsPlaylist(text: string, playlistUrl: string): Fmp4Chunk[] | null {
+    const lines = text.split(/\r?\n/).map((line) => line.trim());
+    if (lines.some((line) => line.startsWith('#EXT-X-STREAM-INF:'))) {
+        return null;
+    }
+
+    const chunks: Fmp4Chunk[] = [];
+    let sawMap = false;
+    let lastMapKey = '';
+    let pendingByteRange: null | { length: number; offset?: number } = null;
+    const lastEndByUrl = new Map<string, number>();
+
+    for (const line of lines) {
+        if (!line) continue;
+
+        if (line.startsWith('#EXT-X-KEY:')) {
+            const method = (line.match(/METHOD=([^,\s]+)/i) || [])[1]?.toUpperCase();
+            if (method !== 'NONE') {
+                return null;
+            }
+            continue;
+        }
+
+        if (line.startsWith('#EXT-X-MAP:')) {
+            const uriMatch = line.match(/URI="([^"]+)"/);
+            if (!uriMatch) return null;
+            const byteRangeMatch = line.match(/BYTERANGE="(\d+)(?:@(\d+))?"/);
+            const mapUrl = new URL(uriMatch[1], playlistUrl).href;
+            const length = byteRangeMatch ? Number(byteRangeMatch[1]) : undefined;
+            const offset = byteRangeMatch ? Number(byteRangeMatch[2] ?? 0) : undefined;
+            if (length !== undefined && length <= 0) return null;
+            const mapKey = `${mapUrl}|${offset ?? ''}|${length ?? ''}`;
+            if (mapKey !== lastMapKey) {
+                chunks.push(
+                    length !== undefined ? { length, offset, url: mapUrl } : { url: mapUrl },
+                );
+                lastMapKey = mapKey;
+            }
+            sawMap = true;
+            continue;
+        }
+
+        if (line.startsWith('#EXT-X-BYTERANGE:')) {
+            const rangeMatch = line.match(/^#EXT-X-BYTERANGE:(\d+)(?:@(\d+))?$/);
+            if (!rangeMatch) return null;
+            const length = Number(rangeMatch[1]);
+            const offset = rangeMatch[2] !== undefined ? Number(rangeMatch[2]) : undefined;
+            if (length <= 0) return null;
+            pendingByteRange = { length, offset };
+            continue;
+        }
+
+        if (line.startsWith('#')) continue;
+
+        const segUrl = new URL(line, playlistUrl).href;
+        if (!sawMap && !/\.(?:mp4|m4s|cmfv)(?:[?#]|$)/i.test(segUrl)) {
+            return null;
+        }
+
+        if (pendingByteRange) {
+            const offset = pendingByteRange.offset ?? lastEndByUrl.get(segUrl);
+            if (offset === undefined) return null;
+            chunks.push({ length: pendingByteRange.length, offset, url: segUrl });
+            lastEndByUrl.set(segUrl, offset + pendingByteRange.length);
+            pendingByteRange = null;
+        } else {
+            chunks.push({ url: segUrl });
+        }
+    }
+
+    return chunks.length > 0 ? chunks : null;
+}
+
+export function resolveFfmpegBinary(): null | string {
+    if (resolvedFfmpegPath !== undefined) return resolvedFfmpegPath;
+
+    const isWin = process.platform === 'win32';
+    const exeName = isWin ? 'ffmpeg.exe' : 'ffmpeg';
+    const candidates: string[] = [];
+
+    if (process.resourcesPath) {
+        candidates.push(
+            path.join(process.resourcesPath, exeName),
+            path.join(process.resourcesPath, 'bin', exeName),
+        );
+    }
+
+    if (isWin) {
+        if (process.env.LOCALAPPDATA) {
+            candidates.push(
+                path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', exeName),
+            );
+        }
+        if (process.env.ProgramFiles) {
+            candidates.push(path.join(process.env.ProgramFiles, 'ffmpeg', 'bin', exeName));
+        }
+        if (process.env.ChocolateyInstall) {
+            candidates.push(path.join(process.env.ChocolateyInstall, 'bin', exeName));
+        }
+        candidates.push('C:\\ffmpeg\\bin\\ffmpeg.exe');
+    } else {
+        candidates.push('/usr/bin/ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg');
+    }
+
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+        const trimmed = dir.trim();
+        if (trimmed) {
+            candidates.push(path.join(trimmed, exeName));
+        }
+    }
+
+    for (const candidate of candidates) {
+        if (isExecutableFile(candidate)) {
+            resolvedFfmpegPath = candidate;
+            return candidate;
+        }
+    }
+
+    resolvedFfmpegPath = null;
+    return null;
+}
+
 async function downloadFile(url: string, dest: string, timeoutMs = 60_000): Promise<void> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -175,8 +365,8 @@ async function downloadFile(url: string, dest: string, timeoutMs = 60_000): Prom
             throw new Error(`HTTP ${response.status}`);
         }
         const buffer = Buffer.from(await response.arrayBuffer());
-        if (buffer.length < 1024) {
-            throw new Error('empty clip');
+        if (!hasIsoBmffHeader(buffer)) {
+            throw new Error('invalid or empty clip');
         }
         await fsp.writeFile(dest, buffer);
     } finally {
@@ -191,10 +381,14 @@ async function ensureCachedClip(hit: MotionLookupHit): Promise<null | string> {
     const filename = `${hash}.mp4`;
     const dest = path.join(dir, filename);
 
-    if (fs.existsSync(dest)) {
-        const now = new Date();
-        await fsp.utimes(dest, now, now).catch(() => {});
-        return filename;
+    const existingStat = await fsp.stat(dest).catch(() => null);
+    if (existingStat && existingStat.isFile()) {
+        if (existingStat.size >= MIN_CLIP_BYTES) {
+            const now = new Date();
+            await fsp.utimes(dest, now, now).catch(() => {});
+            return filename;
+        }
+        await fsp.unlink(dest).catch(() => {});
     }
 
     const existingJob = inFlightDownloads.get(filename);
@@ -204,29 +398,38 @@ async function ensureCachedClip(hit: MotionLookupHit): Promise<null | string> {
         const temp = `${dest}.${process.pid}.part.mp4`;
         try {
             if (hit.kind === 'hls') {
-                const ffmpeg = resolveFfmpegBinary();
-                if (!ffmpeg) {
-                    log.warn('Cannot remux HLS motion cover: ffmpeg binary not found');
-                    return null;
-                }
                 const variantUrl = await chooseHlsVariant(hit.url);
-                await runFfmpeg(ffmpeg, [
-                    '-hide_banner',
-                    '-nostdin',
-                    '-y',
-                    '-i',
-                    variantUrl,
-                    '-map',
-                    '0:v:0',
-                    '-c',
-                    'copy',
-                    '-an',
-                    '-movflags',
-                    '+faststart',
-                    temp,
-                ]);
+                const status = await downloadFmp4HlsVariant(variantUrl, temp);
+                if (status === 'not_fmp4') {
+                    const ffmpeg = resolveFfmpegBinary();
+                    if (!ffmpeg) {
+                        log.warn('Cannot remux non-fMP4 HLS motion cover: ffmpeg not found', {
+                            source: hit.source,
+                        });
+                        return null;
+                    }
+                    await runFfmpeg(ffmpeg, [
+                        '-hide_banner',
+                        '-nostdin',
+                        '-y',
+                        '-i',
+                        variantUrl,
+                        '-map',
+                        '0:v:0',
+                        '-c',
+                        'copy',
+                        '-an',
+                        '-movflags',
+                        '+faststart',
+                        temp,
+                    ]);
+                }
             } else {
                 await downloadFile(hit.url, temp);
+            }
+            const writtenStat = await fsp.stat(temp).catch(() => null);
+            if (!writtenStat || writtenStat.size < MIN_CLIP_BYTES) {
+                throw new Error('empty clip output');
             }
             await fsp.rename(temp, dest);
             void trimMotionCache(dest);
@@ -245,6 +448,53 @@ async function ensureCachedClip(hit: MotionLookupHit): Promise<null | string> {
 
     inFlightDownloads.set(filename, job);
     return job;
+}
+
+async function fetchFmp4Chunk(chunk: Fmp4Chunk, signal: AbortSignal): Promise<Buffer> {
+    const hasRange = chunk.offset !== undefined && chunk.length !== undefined;
+    const headers: Record<string, string> = { 'User-Agent': USER_AGENT };
+    if (hasRange) {
+        const end = chunk.offset! + chunk.length! - 1;
+        headers.Range = `bytes=${chunk.offset}-${end}`;
+    }
+
+    const response = await fetch(chunk.url, { headers, signal });
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+    }
+
+    const body = Buffer.from(await response.arrayBuffer());
+    if (!hasRange) return body;
+
+    const wantedOffset = chunk.offset!;
+    const wantedLength = chunk.length!;
+    if (response.status === 200) {
+        if (body.length < wantedOffset + wantedLength) {
+            throw new Error('Truncated HTTP 200 body for byte-range chunk');
+        }
+        return body.subarray(wantedOffset, wantedOffset + wantedLength);
+    }
+
+    const contentRange = response.headers.get('content-range');
+    const rangeMatch = contentRange?.match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+    if (rangeMatch) {
+        const start = Number(rangeMatch[1]);
+        if (start < wantedOffset) {
+            const sliceStart = wantedOffset - start;
+            if (body.length < sliceStart + wantedLength) {
+                throw new Error('Truncated HTTP 206 Content-Range response');
+            }
+            return body.subarray(sliceStart, sliceStart + wantedLength);
+        }
+        if (start > wantedOffset) {
+            throw new Error('Unexpected Content-Range start offset');
+        }
+    }
+
+    if (body.length < wantedLength) {
+        throw new Error('Truncated HTTP 206 chunk response');
+    }
+    return body.subarray(0, wantedLength);
 }
 
 async function fetchJson(
@@ -334,8 +584,24 @@ async function getAppleToken(): Promise<null | string> {
     return null;
 }
 
+function hasIsoBmffHeader(buf: Buffer): boolean {
+    if (buf.length < MIN_CLIP_BYTES) return false;
+    const boxSize = buf.readUInt32BE(0);
+    const boxType = buf.subarray(4, 8).toString('ascii');
+    if (!ISO_BMFF_BOXES.has(boxType)) return false;
+    return boxSize === 1 || (boxSize >= 8 && boxSize <= buf.length);
+}
+
 function indexFilePath(): string {
     return path.join(motionCacheDir(), 'index.json');
+}
+
+function isExecutableFile(candidate: string): boolean {
+    try {
+        return fs.statSync(candidate).isFile();
+    } catch {
+        return false;
+    }
 }
 
 function loadCacheIndex(): Map<string, CacheIndexEntry> {
@@ -585,27 +851,6 @@ function pickAppleRendition(video: any): null | { tall: boolean; url: string } {
     return null;
 }
 
-function resolveFfmpegBinary(): null | string {
-    if (resolvedFfmpegPath !== undefined) return resolvedFfmpegPath;
-    const candidates =
-        process.platform === 'win32'
-            ? ['ffmpeg.exe']
-            : ['/usr/bin/ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', 'ffmpeg'];
-    for (const candidate of candidates) {
-        if (path.isAbsolute(candidate)) {
-            if (fs.existsSync(candidate)) {
-                resolvedFfmpegPath = candidate;
-                return candidate;
-            }
-        } else {
-            resolvedFfmpegPath = candidate;
-            return candidate;
-        }
-    }
-    resolvedFfmpegPath = null;
-    return null;
-}
-
 function runFfmpeg(binary: string, args: string[], timeoutMs = 120_000): Promise<void> {
     return new Promise((resolve, reject) => {
         let proc;
@@ -695,13 +940,25 @@ async function trimMotionCache(keepFile: string): Promise<void> {
 
 const PROVIDERS = [lookupApple, lookupTidal, lookupCommunity, lookupM8tec] as const;
 
+export type MotionCoverProvider = (query: MotionCoverQuery) => Promise<MotionLookupHit | null>;
+
 export function getMotionCoverFilePath(filename: string): null | string {
     if (!SAFE_FILENAME_RE.test(filename)) return null;
     const candidate = path.join(motionCacheDir(), filename);
     return fs.existsSync(candidate) ? candidate : null;
 }
 
-async function resolveMotionCover(rawQuery: MotionCoverQuery): Promise<MotionCoverResult | null> {
+export function resetMotionCoverStateForTests(): void {
+    cacheIndex = null;
+    inFlightDownloads.clear();
+    inFlightLookups.clear();
+    resolvedFfmpegPath = undefined;
+}
+
+export async function resolveMotionCover(
+    rawQuery: MotionCoverQuery,
+    providers: readonly MotionCoverProvider[] = PROVIDERS,
+): Promise<MotionCoverResult | null> {
     if (!rawQuery?.title || !rawQuery?.artist) return null;
     const query: MotionCoverQuery = {
         album: NO_ALBUM_RE.test(rawQuery.album || '') ? '' : rawQuery.album || '',
@@ -710,43 +967,61 @@ async function resolveMotionCover(rawQuery: MotionCoverQuery): Promise<MotionCov
     };
 
     const cacheKey = `${norm(cleanTitle(query.title, query.artist))}|${norm(firstArtist(query.artist) || query.artist)}|${norm(query.album)}`;
-    const inflight = inFlightLookups.get(cacheKey);
+    const usingDefaultProviders = providers === PROVIDERS;
+    const inflight = usingDefaultProviders ? inFlightLookups.get(cacheKey) : undefined;
     if (inflight) return inflight;
 
     const job = (async (): Promise<MotionCoverResult | null> => {
         const index = loadCacheIndex();
         const cached = index.get(cacheKey);
-        let hit: MotionLookupHit | null | undefined;
 
         if (cached) {
             const ttl = cached.found ? HIT_TTL_MS : MISS_TTL_MS;
             if (Date.now() - cached.at < ttl) {
-                hit = cached.found;
-            }
-        }
-
-        if (hit === undefined) {
-            hit = null;
-            let transientFailure = false;
-            for (const provider of PROVIDERS) {
-                try {
-                    hit = await provider(query);
-                } catch (error: any) {
-                    hit = null;
-                    if (error?.transient) transientFailure = true;
+                if (!cached.found) return null;
+                const cachedFile = await ensureCachedClip(cached.found);
+                if (cachedFile) {
+                    return {
+                        source: cached.found.source,
+                        tall: cached.found.tall,
+                        url: `feishin-media://motion-cover/${cachedFile}`,
+                    };
                 }
-                if (hit) break;
-            }
-            if (hit || !transientFailure) {
                 index.delete(cacheKey);
-                index.set(cacheKey, { at: Date.now(), found: hit });
                 void saveCacheIndex(index);
             }
         }
 
-        if (!hit) return null;
-        const filename = await ensureCachedClip(hit);
-        if (!filename) return null;
+        let hit: MotionLookupHit | null = null;
+        let filename: null | string = null;
+        let transientFailure = false;
+        let hadDownloadFailure = false;
+
+        for (const provider of providers) {
+            let candidate: MotionLookupHit | null = null;
+            try {
+                candidate = await provider(query);
+            } catch (error: any) {
+                if (error?.transient) transientFailure = true;
+            }
+            if (!candidate) continue;
+
+            const cachedFile = await ensureCachedClip(candidate);
+            if (cachedFile) {
+                hit = candidate;
+                filename = cachedFile;
+                break;
+            }
+            hadDownloadFailure = true;
+        }
+
+        if (hit || (!transientFailure && !hadDownloadFailure)) {
+            index.delete(cacheKey);
+            index.set(cacheKey, { at: Date.now(), found: hit });
+            void saveCacheIndex(index);
+        }
+
+        if (!hit || !filename) return null;
 
         return {
             source: hit.source,
@@ -754,10 +1029,14 @@ async function resolveMotionCover(rawQuery: MotionCoverQuery): Promise<MotionCov
             url: `feishin-media://motion-cover/${filename}`,
         };
     })().finally(() => {
-        inFlightLookups.delete(cacheKey);
+        if (usingDefaultProviders) {
+            inFlightLookups.delete(cacheKey);
+        }
     });
 
-    inFlightLookups.set(cacheKey, job);
+    if (usingDefaultProviders) {
+        inFlightLookups.set(cacheKey, job);
+    }
     return job;
 }
 

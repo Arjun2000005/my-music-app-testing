@@ -4,6 +4,8 @@ import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import styles from './motion-cover.module.css';
 
+import { logger } from '/@/renderer/utils/logger';
+
 interface MotionCoverProps {
     album?: null | string;
     artist?: null | string;
@@ -287,7 +289,13 @@ export const MotionCover = memo(
                     key={clip.url}
                     loop
                     muted
-                    onError={() => setLookup({ key: lookupKey, result: null })}
+                    onError={() => {
+                        logger.warn('Motion cover video playback failed', {
+                            source: clip.source,
+                            url: clip.url,
+                        });
+                        setLookup({ key: lookupKey, result: null });
+                    }}
                     onPlaying={() => setReadyUrl(clip.url)}
                     playsInline
                     preload="auto"
@@ -302,7 +310,13 @@ export const MotionCover = memo(
             className: styles.motionVideo,
             disablePictureInPicture: true,
             muted: true,
-            onError: () => setLookup({ key: lookupKey, result: null }),
+            onError: () => {
+                logger.warn('Motion cover video playback failed', {
+                    source: clip.source,
+                    url: clip.url,
+                });
+                setLookup({ key: lookupKey, result: null });
+            },
             playsInline: true,
             preload: 'auto' as const,
             src: clip.url,

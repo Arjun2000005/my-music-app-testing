@@ -1093,6 +1093,9 @@ if (!singleInstance) {
 
                     const fileStat = await fsStat(filePath);
                     const totalSize = fileStat.size;
+                    if (totalSize <= 0) {
+                        return new Response(null, { status: 404 });
+                    }
                     const rangeHeader = request.headers.get('range');
 
                     const baseHeaders: Record<string, string> = {
@@ -1103,16 +1106,31 @@ if (!singleInstance) {
 
                     if (rangeHeader) {
                         const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/);
-                        if (!match) {
+                        if (!match || (!match[1] && !match[2])) {
                             return new Response(null, {
                                 headers: { 'Content-Range': `bytes */${totalSize}` },
                                 status: 416,
                             });
                         }
-                        const start = match[1] ? Number(match[1]) : 0;
-                        const end = match[2]
-                            ? Math.min(Number(match[2]), totalSize - 1)
-                            : totalSize - 1;
+
+                        let start: number;
+                        let end: number;
+                        if (!match[1]) {
+                            const suffixLength = Number(match[2]);
+                            if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
+                                return new Response(null, {
+                                    headers: { 'Content-Range': `bytes */${totalSize}` },
+                                    status: 416,
+                                });
+                            }
+                            start = Math.max(0, totalSize - suffixLength);
+                            end = totalSize - 1;
+                        } else {
+                            start = Number(match[1]);
+                            end = match[2]
+                                ? Math.min(Number(match[2]), totalSize - 1)
+                                : totalSize - 1;
+                        }
                         if (
                             Number.isNaN(start) ||
                             Number.isNaN(end) ||
