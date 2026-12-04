@@ -60,6 +60,13 @@ const normalizeVolume = (volume: number) => {
     return Math.min(1, Math.max(0, volume / 100 || 0));
 };
 
+const clearTimerRef = (timerRef: React.RefObject<null | ReturnType<typeof setTimeout>>) => {
+    if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+    }
+};
+
 // Credits: https://gist.github.com/novwhisky/8a1a0168b94f3b6abfaa?permalink_comment_id=1551393#gistcomment-1551393
 // This is used so that the player will always have an <audio> element. This means that
 // player1Source and player2Source are connected BEFORE the user presses play for
@@ -110,6 +117,8 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
     const player2Ref = useRef<null | ReactPlayer>(null);
     const networkRetryCount1 = useRef(0);
     const networkRetryCount2 = useRef(0);
+    const retryTimer1 = useRef<null | ReturnType<typeof setTimeout>>(null);
+    const retryTimer2 = useRef<null | ReturnType<typeof setTimeout>>(null);
     const deferredErrorSrc1 = useRef<null | string>(null);
     const deferredErrorSrc2 = useRef<null | string>(null);
     const consecutivePermanentFailuresRef = useRef(0);
@@ -336,6 +345,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
         onErrorPauseFn: () => void,
         networkRetryCountRef: React.RefObject<number>,
         deferredErrorSrcRef: React.RefObject<null | string>,
+        retryTimerRef: React.RefObject<null | ReturnType<typeof setTimeout>>,
     ) => {
         return ({ target }: ErrorEvent) => {
             const { current: player } = playerRef;
@@ -351,6 +361,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
 
             const { error } = target;
             const code = error?.code;
+            const message = error?.message || undefined;
             const label = mediaErrorLabel(code);
             const isDeckActive = deckNum === playerNumRef.current || isTransitioningRef.current;
 
@@ -360,6 +371,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                     code,
                     deckNum,
                     label,
+                    ...(message ? { message } : {}),
                 });
                 deferredErrorSrcRef.current = currentSrc;
                 return;
@@ -371,15 +383,18 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
 
             if (isNetworkError) {
                 const audio = target;
+                const expectedSrc = currentSrc;
                 void (async () => {
                     const permanentFailure =
                         code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
-                            ? await probePermanentStreamFailure(currentSrc)
+                            ? await probePermanentStreamFailure(expectedSrc)
                             : null;
 
+                    const currentAudioSrc = audio.currentSrc || audio.getAttribute('src') || '';
                     if (
                         playerStatusRef.current !== PlayerStatus.PLAYING ||
-                        (deckNum !== playerNumRef.current && !isTransitioningRef.current)
+                        (deckNum !== playerNumRef.current && !isTransitioningRef.current) ||
+                        currentAudioSrc !== expectedSrc
                     ) {
                         return;
                     }
@@ -397,13 +412,19 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                         networkRetryCountRef.current += 1;
                         logger.warn('Playback error, retrying', {
                             code,
+                            deckNum,
                             label,
+                            ...(message ? { message } : {}),
                             retryCount: networkRetryCountRef.current,
                         });
-                        setTimeout(() => {
+                        clearTimerRef(retryTimerRef);
+                        retryTimerRef.current = setTimeout(() => {
+                            retryTimerRef.current = null;
+                            const liveSrc = audio.currentSrc || audio.getAttribute('src') || '';
                             if (
                                 playerStatusRef.current !== PlayerStatus.PLAYING ||
-                                (deckNum !== playerNumRef.current && !isTransitioningRef.current)
+                                (deckNum !== playerNumRef.current && !isTransitioningRef.current) ||
+                                liveSrc !== expectedSrc
                             ) {
                                 return;
                             }
@@ -411,9 +432,17 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                                 pauseBothPlayers();
                             }
                             audio.load();
-                            audio.play().catch(() => {
-                                logger.error('Playback error, retries exhausted', {
+                            audio.play().catch((playErr: unknown) => {
+                                if (playErr instanceof Error && playErr.name === 'AbortError') {
+                                    return;
+                                }
+                                logger.warn('Playback retry play interrupted', {
                                     code,
+                                    deckNum,
+                                    error:
+                                        playErr instanceof Error
+                                            ? playErr.message
+                                            : String(playErr),
                                     label,
                                     retryCount: networkRetryCountRef.current,
                                 });
@@ -425,7 +454,9 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                     pauseBothPlayers();
                     logger.error('Playback error, pausing', {
                         code,
+                        deckNum,
                         label,
+                        ...(message ? { message } : {}),
                         retryCount: networkRetryCountRef.current,
                     });
                     onErrorPauseFn();
@@ -440,7 +471,9 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
             pauseBothPlayers();
             logger.error('Playback decode error, skipping track', {
                 code,
+                deckNum,
                 label,
+                ...(message ? { message } : {}),
                 retryCount: networkRetryCountRef.current,
             });
             onEnded();
@@ -450,12 +483,21 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
     useEffect(() => {
         networkRetryCount1.current = 0;
         deferredErrorSrc1.current = null;
+        clearTimerRef(retryTimer1);
     }, [src1]);
 
     useEffect(() => {
         networkRetryCount2.current = 0;
         deferredErrorSrc2.current = null;
+        clearTimerRef(retryTimer2);
     }, [src2]);
+
+    useEffect(() => {
+        return () => {
+            clearTimerRef(retryTimer1);
+            clearTimerRef(retryTimer2);
+        };
+    }, []);
 
     useEffect(() => {
         if (playerStatus !== PlayerStatus.PLAYING) {
@@ -494,6 +536,8 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
     // When not playing, always pause both players — even during a transition
     useEffect(() => {
         if (playerStatus !== PlayerStatus.PLAYING) {
+            clearTimerRef(retryTimer1);
+            clearTimerRef(retryTimer2);
             pauseBothPlayers();
             return;
         }
@@ -565,6 +609,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 onErrorPauseRef.current,
                 networkRetryCount1,
                 deferredErrorSrc1,
+                retryTimer1,
             )(e),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [],
@@ -579,6 +624,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 onErrorPauseRef.current,
                 networkRetryCount2,
                 deferredErrorSrc2,
+                retryTimer2,
             )(e),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [],

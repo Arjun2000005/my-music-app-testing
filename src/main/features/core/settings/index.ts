@@ -14,7 +14,7 @@ import Store from 'electron-store';
 import { promises as fs, watch as fsWatch } from 'fs';
 import path from 'path';
 
-import log from '/@/main/logger';
+import log, { setDiagnosticsSettingsGetter } from '/@/main/logger';
 import { Platform, type TitleTheme } from '/@/shared/types/types';
 
 const getFrame = () => {
@@ -163,6 +163,15 @@ export const store = new Store<any>({
         },
     },
 });
+
+setDiagnosticsSettingsGetter(() => ({
+    path: store.path,
+    settings: {
+        ignoreCors: store.get('ignore_cors'),
+        ignoreSsl: store.get('ignore_ssl'),
+        releaseChannel: store.get('release_channel'),
+    },
+}));
 
 ipcMain.handle('settings-get', (_event, data: { property: string }) => {
     return store.get(`${data.property}`);

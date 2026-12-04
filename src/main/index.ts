@@ -25,6 +25,8 @@ import electronLocalShortcut from 'electron-localshortcut';
 import { AppImageUpdater, autoUpdater, MacUpdater, NsisUpdater } from 'electron-updater';
 import { access, constants, createReadStream, existsSync } from 'fs';
 import { stat as fsStat } from 'fs/promises';
+import dns from 'node:dns';
+import nodeNet from 'node:net';
 import { Readable } from 'node:stream';
 import path, { join } from 'path';
 import semver from 'semver';
@@ -48,6 +50,11 @@ import {
     resolveWindowBounds,
 } from '/@/main/utils/window-bounds';
 import { PlayerRepeat, PlayerStatus, PlayerType, TitleTheme } from '/@/shared/types/types';
+
+// Prefer IPv4 DNS ordering and allow 3s per TCP family attempt so dual-stack hosts
+// do not abort at Node's 250ms Happy Eyeballs timer when IPv6 is unreachable.
+dns.setDefaultResultOrder('ipv4first');
+nodeNet.setDefaultAutoSelectFamilyAttemptTimeout(3000);
 
 const ALPHA_UPDATER_CONFIG: {
     bucket: string;

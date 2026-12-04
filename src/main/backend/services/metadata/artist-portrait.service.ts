@@ -58,7 +58,7 @@ interface WikidataSearchResponse {
 }
 
 const DEEZER_TIMEOUT_MS = 2000;
-const WIKIDATA_TIMEOUT_MS = 1200;
+const WIKIDATA_TIMEOUT_MS = 2500;
 const WIKIDATA_SEARCH_TIMEOUT_MS = 2500;
 const SPOTIFY_OEMBED_TIMEOUT_MS = 2000;
 const APPLE_ITUNES_TIMEOUT_MS = 2200;
@@ -868,10 +868,7 @@ async function lookupSpotifyIdByEntitySearch(
         return { failed: hadFailure, spotifyId: null };
     } catch (err) {
         recordWikidataFailure();
-        console.warn(
-            'Wikidata entity search Spotify ID lookup failed:',
-            err instanceof Error ? err.message : err,
-        );
+        warnWikidataFailure('Wikidata entity search Spotify ID lookup failed', err);
         return { failed: true, spotifyId: null };
     }
 }
@@ -947,10 +944,7 @@ async function lookupSpotifyIdInWikidata(
             };
         } catch (err) {
             recordWikidataFailure();
-            console.warn(
-                `Wikidata ${property} SPARQL lookup failed:`,
-                err instanceof Error ? err.message : err,
-            );
+            warnWikidataFailure(`Wikidata ${property} SPARQL lookup failed`, err);
             return { failed: true, spotifyId: null };
         }
     };
@@ -978,10 +972,7 @@ async function lookupSpotifyIdInWikidata(
             return await fetchSpotifyIdClaimForQid(qid);
         } catch (err) {
             recordWikidataFailure();
-            console.warn(
-                `Wikidata ${property} statement lookup failed:`,
-                err instanceof Error ? err.message : err,
-            );
+            warnWikidataFailure(`Wikidata ${property} statement lookup failed`, err);
             return { failed: true, spotifyId: null };
         }
     };
@@ -1151,4 +1142,11 @@ function stripChannelNoise(name: string): string {
 
 function upgradeSpotifyImageUrl(url: string): string {
     return url.replace(SPOTIFY_MEDIUM_HASH_RE, '$1e5eb$2');
+}
+
+function warnWikidataFailure(context: string, err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!/timed out/i.test(message)) {
+        console.warn(`${context}:`, message);
+    }
 }

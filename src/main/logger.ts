@@ -71,6 +71,17 @@ export const setLogLevel = (level: LogLevel) => {
     log.transports.console.level = level;
 };
 
+type DiagnosticsStoreSnapshot = {
+    path?: string;
+    settings: Record<string, unknown>;
+};
+
+let getDiagnosticsStore: () => DiagnosticsStoreSnapshot = () => ({ settings: {} });
+
+export const setDiagnosticsSettingsGetter = (getter: () => DiagnosticsStoreSnapshot) => {
+    getDiagnosticsStore = getter;
+};
+
 log.initialize();
 setLogLevel(process.env.DEBUG_PROD === 'true' ? 'debug' : 'info');
 log.transports.file.format = (params) => formatLogLine({ ...params, colorize: false });
@@ -115,7 +126,7 @@ const exportDiagnosticsArchive = async (payload: ExportDiagnosticsPayload = {}) 
     const logsDir = path.dirname(logFile.path);
     const entries: { data: Buffer; name: string }[] = [];
 
-    const { store } = await import('/@/main/features/core/settings');
+    const { path: configPath, settings } = getDiagnosticsStore();
 
     const diagnostics = {
         app: {
@@ -136,11 +147,7 @@ const exportDiagnosticsArchive = async (payload: ExportDiagnosticsPayload = {}) 
         },
         platform: process.platform,
         server: payload.server ?? null,
-        settings: {
-            ignoreCors: store.get('ignore_cors'),
-            ignoreSsl: store.get('ignore_ssl'),
-            releaseChannel: store.get('release_channel'),
-        },
+        settings,
     };
 
     entries.push({
@@ -148,18 +155,20 @@ const exportDiagnosticsArchive = async (payload: ExportDiagnosticsPayload = {}) 
         name: 'diagnostics.json',
     });
 
-    try {
-        const configRaw = await fs.readFile(store.path, 'utf8');
-        const configJson = JSON.parse(configRaw) as unknown;
-        entries.push({
-            data: Buffer.from(
-                `${JSON.stringify(sanitizeForDiagnostics(configJson), null, 2)}\n`,
-                'utf8',
-            ),
-            name: 'main-config.json',
-        });
-    } catch (error) {
-        log.warn('Failed to read main config for diagnostics export', error);
+    if (configPath) {
+        try {
+            const configRaw = await fs.readFile(configPath, 'utf8');
+            const configJson = JSON.parse(configRaw) as unknown;
+            entries.push({
+                data: Buffer.from(
+                    `${JSON.stringify(sanitizeForDiagnostics(configJson), null, 2)}\n`,
+                    'utf8',
+                ),
+                name: 'main-config.json',
+            });
+        } catch (error) {
+            log.warn('Failed to read main config for diagnostics export', error);
+        }
     }
 
     if (payload.rendererSettings) {

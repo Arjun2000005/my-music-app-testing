@@ -314,4 +314,42 @@ describe('StreamController Innertube client fallback and playability errors', ()
         expect(res.write).not.toHaveBeenCalled();
         expect(res.end).toHaveBeenCalledTimes(1);
     });
+
+    it('retries once when initial upstream fetch fails transiently and succeeds cleanly', async () => {
+        cache.delete('stream_info:vidRetry1');
+        vi.spyOn(innertubeService, 'player').mockResolvedValueOnce({
+            playabilityStatus: { status: 'OK' },
+            streamingData: {
+                adaptiveFormats: [
+                    {
+                        bitrate: 131371,
+                        itag: 140,
+                        mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                        url: 'https://rr1.googlevideo.com/videoplayback?c=VISIONOS&itag=140',
+                    },
+                ],
+            },
+            videoDetails: { author: 'Artist', lengthSeconds: '180', title: 'Track' },
+        });
+
+        const fetchSpy = vi
+            .spyOn(globalThis, 'fetch')
+            .mockRejectedValueOnce(new Error('fetch failed'))
+            .mockResolvedValueOnce(new globalThis.Response('audio-bytes', { status: 200 }));
+
+        const req = {
+            headers: {},
+            method: 'GET',
+            on: vi.fn(),
+            params: { id: 'vidRetry1' },
+            query: {},
+        } as unknown as Request;
+        const res = createMockRes();
+
+        await StreamController.proxyStream(req, res);
+
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(res.statusCodeSent).toBe(200);
+        expect(res.end).toHaveBeenCalledTimes(1);
+    });
 });

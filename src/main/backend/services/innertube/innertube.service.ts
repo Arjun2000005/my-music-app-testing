@@ -159,7 +159,9 @@ export class InnerTubeService {
 
         this.visitorDataPromise = (async () => {
             try {
-                const res = await fetch('https://music.youtube.com/sw.js_data');
+                const res = await fetch('https://music.youtube.com/sw.js_data', {
+                    signal: AbortSignal.timeout(8000),
+                });
                 const text = await res.text();
                 const regex = /Cg[a-zA-Z0-9_-]{18,}/;
                 const match = text.match(regex);
@@ -213,11 +215,18 @@ export class InnerTubeService {
             headers['X-Goog-Visitor-Id'] = this.visitorData;
         }
 
+        const timeoutSignal =
+            typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(15_000) : undefined;
+        const requestSignal =
+            signal && timeoutSignal && typeof AbortSignal.any === 'function'
+                ? AbortSignal.any([signal, timeoutSignal])
+                : signal || timeoutSignal;
+
         const response = await fetch(url.toString(), {
             body: JSON.stringify(payload),
             headers,
             method: 'POST',
-            signal,
+            signal: requestSignal,
         });
 
         if (!response.ok) {

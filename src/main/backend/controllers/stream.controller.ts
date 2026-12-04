@@ -38,6 +38,7 @@ function redactSignedUrl(url: string): string {
 const PLAYER_CLIENTS = [CLIENTS.VISIONOS, CLIENTS.ANDROID_VR_1_65_10, CLIENTS.ANDROID];
 const ANDROID_CHUNK_BYTES = 512 * 1024;
 const DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
+const STREAM_HEADER_TIMEOUT_MS = 15_000;
 const inflightResolutions = new Map<string, Promise<SongDetailsResult>>();
 
 export class StreamController {
@@ -71,11 +72,23 @@ export class StreamController {
 
     // GET /api/stream/:id?itag=...&format=...&redirect=...
     static async proxyStream(req: Request, res: Response): Promise<void> {
+        const abortController = new AbortController();
+        let aborted = false;
+        const id = typeof req.params.id === 'string' ? req.params.id : req.params.id?.[0] || '';
+
         try {
-            const id = typeof req.params.id === 'string' ? req.params.id : req.params.id?.[0] || '';
             if (!id) {
                 res.status(400).json({ error: 'Song ID is required' });
                 return;
+            }
+
+            if (typeof res.once === 'function') {
+                res.once('close', () => {
+                    if (!res.writableFinished) {
+                        aborted = true;
+                        abortController.abort();
+                    }
+                });
             }
 
             const itagParam = req.query.itag ? parseInt(req.query.itag as string, 10) : null;
@@ -106,17 +119,6 @@ export class StreamController {
                 return;
             }
 
-            const abortController = new AbortController();
-            let aborted = false;
-            if (typeof res.once === 'function') {
-                res.once('close', () => {
-                    if (!res.writableFinished) {
-                        aborted = true;
-                        abortController.abort();
-                    }
-                });
-            }
-
             // Prepare request headers to upstream GoogleVideo matching the URL client
             const rangeHeader = req.headers.range;
             const parsedRange = parseByteRange(rangeHeader);
@@ -132,10 +134,24 @@ export class StreamController {
             );
             let { chunkBytes, initialChunkEnd } = initialPlan;
 
-            let upstreamRes = await fetch(selectedFormat.url, {
-                headers: initialPlan.fetchHeaders,
-                signal: abortController.signal,
-            });
+            let upstreamRes: globalThis.Response;
+            try {
+                upstreamRes = await fetchUpstreamResponse(
+                    selectedFormat.url,
+                    initialPlan.fetchHeaders,
+                    abortController.signal,
+                );
+            } catch (err) {
+                if (aborted || abortController.signal.aborted) {
+                    throw err;
+                }
+                // Retry one transient socket/connect glitch before failing the proxy request.
+                upstreamRes = await fetchUpstreamResponse(
+                    selectedFormat.url,
+                    initialPlan.fetchHeaders,
+                    abortController.signal,
+                );
+            }
 
             // If upstream returns 403 or 410 (stale / expired URL), refresh resolution once
             if (upstreamRes.status === 403 || upstreamRes.status === 410) {
@@ -161,10 +177,11 @@ export class StreamController {
                     );
                     chunkBytes = refreshedPlan.chunkBytes;
                     initialChunkEnd = refreshedPlan.initialChunkEnd;
-                    upstreamRes = await fetch(selectedFormat.url, {
-                        headers: refreshedPlan.fetchHeaders,
-                        signal: abortController.signal,
-                    });
+                    upstreamRes = await fetchUpstreamResponse(
+                        selectedFormat.url,
+                        refreshedPlan.fetchHeaders,
+                        abortController.signal,
+                    );
                 }
             }
 
@@ -241,13 +258,14 @@ export class StreamController {
 
                 while (!aborted && targetEnd !== undefined && nextOffset <= targetEnd) {
                     const chunkEnd = Math.min(targetEnd, nextOffset + chunkBytes - 1);
-                    const chunkRes = await fetch(selectedFormat.url, {
-                        headers: {
+                    const chunkRes = await fetchUpstreamResponse(
+                        selectedFormat.url,
+                        {
                             Range: `bytes=${nextOffset}-${chunkEnd}`,
                             'User-Agent': getUserAgentForStreamUrl(selectedFormat.url),
                         },
-                        signal: abortController.signal,
-                    });
+                        abortController.signal,
+                    );
                     if (!chunkRes.ok && chunkRes.status !== 206) {
                         void chunkRes.body?.cancel();
                         break;
@@ -303,11 +321,19 @@ export class StreamController {
                 res.end();
             }
         } catch (err: any) {
-            if (err?.name === 'AbortError') {
+            if (aborted || (abortController.signal.aborted && err?.name === 'AbortError')) {
                 return;
             }
+            console.error(
+                `[StreamProxy] Proxy error for track ${id}:`,
+                err?.cause || err?.message || err,
+            );
             if (!res.headersSent) {
                 res.status(500).json({ error: 'Stream proxy error', message: err.message });
+            } else if (typeof res.destroy === 'function') {
+                res.destroy(err instanceof Error ? err : undefined);
+            } else {
+                res.end();
             }
         }
     }
@@ -483,6 +509,31 @@ function buildUpstreamRangePlan(
     }
 
     return { chunkBytes, fetchHeaders };
+}
+
+async function fetchUpstreamResponse(
+    url: string,
+    headers: Record<string, string>,
+    parentSignal: AbortSignal,
+    timeoutMs = STREAM_HEADER_TIMEOUT_MS,
+): Promise<globalThis.Response> {
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort(), timeoutMs);
+    const signal =
+        typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([parentSignal, timeoutController.signal])
+            : parentSignal;
+
+    try {
+        return await fetch(url, { headers, signal });
+    } catch (err) {
+        if (timeoutController.signal.aborted && !parentSignal.aborted) {
+            throw new Error(`Upstream stream timed out after ${timeoutMs}ms`);
+        }
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 function isAndroidStreamUrl(url: string): boolean {
