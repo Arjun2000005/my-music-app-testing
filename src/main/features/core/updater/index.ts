@@ -17,12 +17,12 @@ import {
 
 export const GITLAB_BETA_PROJECT_ID = '89871662';
 
+export const GITLAB_BETA_METADATA_URL = `https://gitlab.com/api/v4/projects/${GITLAB_BETA_PROJECT_ID}/packages/generic/updater/beta`;
+
 export const GITLAB_BETA_UPDATER_CONFIG = {
     channel: 'beta',
-    host: 'gitlab.com',
-    projectId: GITLAB_BETA_PROJECT_ID,
-    provider: 'gitlab' as const,
-    uploadTarget: 'generic_package' as const,
+    provider: 'generic' as const,
+    url: GITLAB_BETA_METADATA_URL,
 };
 
 export const ALPHA_UPDATER_CONFIG: {

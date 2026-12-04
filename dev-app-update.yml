@@ -1,6 +1,4 @@
-provider: gitlab
-host: gitlab.com
-projectId: '89871662'
+provider: generic
+url: https://gitlab.com/api/v4/projects/89871662/packages/generic/updater/beta
 channel: beta
-uploadTarget: generic_package
 updaterCacheDirName: feishin-updater

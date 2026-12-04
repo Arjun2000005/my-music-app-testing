@@ -94,6 +94,7 @@ vi.mock('/@/shared/types/types', () => ({}));
 
 import {
     createUpdaterController,
+    GITLAB_BETA_METADATA_URL,
     GITLAB_BETA_UPDATER_CONFIG,
     isBetaAppVersion,
     resolveUpdaterChannel,
@@ -135,11 +136,12 @@ describe('GitLab beta auto-updater architecture', () => {
         expect('token' in GITLAB_BETA_UPDATER_CONFIG).toBe(false);
         expect(GITLAB_BETA_UPDATER_CONFIG).toEqual({
             channel: 'beta',
-            host: 'gitlab.com',
-            projectId: '89871662',
-            provider: 'gitlab',
-            uploadTarget: 'generic_package',
+            provider: 'generic',
+            url: GITLAB_BETA_METADATA_URL,
         });
+        expect(GITLAB_BETA_METADATA_URL).toBe(
+            'https://gitlab.com/api/v4/projects/89871662/packages/generic/updater/beta',
+        );
 
         // Production builds keep GitHub latest/beta and R2 S3 alpha routing
         expect(resolveUpdaterChannel('1.17.0', 'latest')).toEqual({
@@ -312,61 +314,41 @@ describe('GitLab beta auto-updater architecture', () => {
     });
 });
 
-describe('Real electron-updater GitLabProvider Generic Package Registry resolution', () => {
+describe('Real electron-updater GenericProvider GitLab Package Registry resolution', () => {
     let server: http.Server;
     let baseUrl = '';
     const requestLog: Array<{ headers: http.IncomingHttpHeaders; url: string }> = [];
-    const installerContent = Buffer.from('mock-nsis-beta-installer-binary-payload');
-    const installerSha512 = crypto.createHash('sha512').update(installerContent).digest('base64');
-    const installerFilename = 'Feishin-1.17.0-beta.2-win-x64.exe';
+
+    const winContent = Buffer.from('mock-nsis-beta-installer-binary-payload');
+    const winSha512 = crypto.createHash('sha512').update(winContent).digest('base64');
+    const winFilename = 'Feishin-1.17.1-beta.2-win-x64.exe';
+
+    const linuxContent = Buffer.from('mock-appimage-beta-installer-binary-payload');
+    const linuxSha512 = crypto.createHash('sha512').update(linuxContent).digest('base64');
+    const linuxFilename = 'Feishin-1.17.1-beta.2-linux-x86_64.AppImage';
 
     beforeAll(async () => {
         server = http.createServer((req, res) => {
-            const urlPath = req.url || '/';
-            requestLog.push({ headers: req.headers, url: urlPath });
+            const fullUrl = req.url || '/';
+            const urlPath = fullUrl.split('?')[0];
+            requestLog.push({ headers: req.headers, url: fullUrl });
 
-            const packageBase = `/api/v4/projects/89871662/packages/generic/releases/1.17.0-beta.2`;
+            const releasePkgBase =
+                '/api/v4/projects/89871662/packages/generic/releases/1.17.1-beta.2';
+            const metadataPkgBase = '/api/v4/projects/89871662/packages/generic/updater/beta';
 
-            if (urlPath === '/api/v4/projects/89871662/releases/permalink/latest') {
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(
-                    JSON.stringify({
-                        assets: {
-                            links: [
-                                {
-                                    direct_asset_url: `${baseUrl}${packageBase}/beta.yml`,
-                                    name: 'beta.yml',
-                                },
-                                {
-                                    direct_asset_url: `${baseUrl}${packageBase}/${installerFilename}`,
-                                    name: installerFilename,
-                                },
-                                {
-                                    direct_asset_url: `${baseUrl}${packageBase}/${installerFilename}.blockmap`,
-                                    name: `${installerFilename}.blockmap`,
-                                },
-                            ],
-                        },
-                        description: 'Beta release notes',
-                        name: 'v1.17.0-beta.2',
-                        tag_name: 'v1.17.0-beta.2',
-                        upcoming_release: false,
-                    }),
-                );
-                return;
-            }
-
-            if (urlPath === `${packageBase}/beta.yml`) {
+            if (urlPath === `${metadataPkgBase}/beta.yml`) {
+                const winDownloadUrl = `${baseUrl}${releasePkgBase}/${winFilename}`;
                 res.writeHead(200, { 'Content-Type': 'text/yaml' });
                 res.end(
                     [
-                        'version: 1.17.0-beta.2',
+                        'version: 1.17.1-beta.2',
                         'files:',
-                        `  - url: ${installerFilename}`,
-                        `    sha512: ${installerSha512}`,
-                        `    size: ${installerContent.length}`,
-                        `path: ${installerFilename}`,
-                        `sha512: ${installerSha512}`,
+                        `  - url: ${winDownloadUrl}`,
+                        `    sha512: ${winSha512}`,
+                        `    size: ${winContent.length}`,
+                        `path: ${winDownloadUrl}`,
+                        `sha512: ${winSha512}`,
                         "releaseDate: '2026-12-04T12:00:00.000Z'",
                         '',
                     ].join('\n'),
@@ -374,12 +356,40 @@ describe('Real electron-updater GitLabProvider Generic Package Registry resoluti
                 return;
             }
 
-            if (urlPath === `${packageBase}/${installerFilename}`) {
+            if (urlPath === `${metadataPkgBase}/beta-linux.yml`) {
+                const linuxDownloadUrl = `${baseUrl}${releasePkgBase}/${linuxFilename}`;
+                res.writeHead(200, { 'Content-Type': 'text/yaml' });
+                res.end(
+                    [
+                        'version: 1.17.1-beta.2',
+                        'files:',
+                        `  - url: ${linuxDownloadUrl}`,
+                        `    sha512: ${linuxSha512}`,
+                        `    size: ${linuxContent.length}`,
+                        `path: ${linuxDownloadUrl}`,
+                        `sha512: ${linuxSha512}`,
+                        "releaseDate: '2026-12-04T12:00:00.000Z'",
+                        '',
+                    ].join('\n'),
+                );
+                return;
+            }
+
+            if (urlPath === `${releasePkgBase}/${winFilename}`) {
                 res.writeHead(200, {
-                    'Content-Length': String(installerContent.length),
+                    'Content-Length': String(winContent.length),
                     'Content-Type': 'application/octet-stream',
                 });
-                res.end(installerContent);
+                res.end(winContent);
+                return;
+            }
+
+            if (urlPath === `${releasePkgBase}/${linuxFilename}`) {
+                res.writeHead(200, {
+                    'Content-Length': String(linuxContent.length),
+                    'Content-Type': 'application/octet-stream',
+                });
+                res.end(linuxContent);
                 return;
             }
 
@@ -404,11 +414,8 @@ describe('Real electron-updater GitLabProvider Generic Package Registry resoluti
         });
     });
 
-    it('fetches beta.yml and resolves unauthenticated Generic Package download URLs', async () => {
-        const nodeRequire = createRequire(import.meta.url);
-        const { GitLabProvider } = nodeRequire('electron-updater/out/providers/GitLabProvider');
-
-        const httpExecutor = {
+    function createLocalHttpExecutor() {
+        return {
             request: async (options: {
                 headers?: Record<string, string>;
                 hostname?: string;
@@ -430,33 +437,64 @@ describe('Real electron-updater GitLabProvider Generic Package Registry resoluti
                 return response.text();
             },
         };
+    }
 
-        const provider = new GitLabProvider(
+    it('resolves isolated Windows beta.yml and Linux beta-linux.yml manifests without auth', async () => {
+        const nodeRequire = createRequire(import.meta.url);
+        const { GenericProvider } = nodeRequire('electron-updater/out/providers/GenericProvider');
+        const { findFile } = nodeRequire('electron-updater/out/providers/Provider');
+
+        // 1. Windows client checks beta.yml only
+        requestLog.length = 0;
+        const winProvider = new GenericProvider(
             GITLAB_BETA_UPDATER_CONFIG,
-            { channel: 'beta' },
-            { executor: httpExecutor, platform: 'win32' },
+            { channel: 'beta', isAddNoCacheQuery: true },
+            { executor: createLocalHttpExecutor(), platform: 'win32' },
         );
+        expect(winProvider.channel).toBe('beta');
 
-        const updateInfo = await provider.getLatestVersion();
-        expect(updateInfo.version).toBe('1.17.0-beta.2');
-        expect(updateInfo.path).toBe(installerFilename);
-
-        const resolvedFiles = provider.resolveFiles(updateInfo);
-        expect(resolvedFiles).toHaveLength(1);
-        expect(resolvedFiles[0].url.toString()).toBe(
-            `${baseUrl}/api/v4/projects/89871662/packages/generic/releases/1.17.0-beta.2/${installerFilename}`,
+        const winInfo = await winProvider.getLatestVersion();
+        expect(winInfo.version).toBe('1.17.1-beta.2');
+        const winFile = findFile(winProvider.resolveFiles(winInfo), 'exe');
+        expect(winFile.url.toString()).toBe(
+            `${baseUrl}/api/v4/projects/89871662/packages/generic/releases/1.17.1-beta.2/${winFilename}`,
         );
-        expect(resolvedFiles[0].info.sha512).toBe(installerSha512);
+        expect(requestLog.some((r) => r.url.includes('/updater/beta/beta.yml'))).toBe(true);
+        expect(requestLog.some((r) => r.url.includes('beta-linux.yml'))).toBe(false);
 
-        // Download anonymously and verify payload integrity
-        const installerRes = await fetch(resolvedFiles[0].url.toString());
-        expect(installerRes.status).toBe(200);
-        const downloadedBuf = Buffer.from(await installerRes.arrayBuffer());
-        expect(crypto.createHash('sha512').update(downloadedBuf).digest('base64')).toBe(
-            installerSha512,
+        const winRes = await fetch(winFile.url.toString());
+        expect(winRes.status).toBe(200);
+        const winBuf = Buffer.from(await winRes.arrayBuffer());
+        expect(crypto.createHash('sha512').update(winBuf).digest('base64')).toBe(winSha512);
+
+        // 2. Linux AppImage client checks beta-linux.yml only
+        requestLog.length = 0;
+        const linuxProvider = new GenericProvider(
+            GITLAB_BETA_UPDATER_CONFIG,
+            { channel: 'beta', isAddNoCacheQuery: true },
+            { executor: createLocalHttpExecutor(), platform: 'linux' },
         );
+        expect(linuxProvider.channel).toBe('beta-linux');
 
-        // Confirm zero auth tokens were ever sent on public beta metadata/package requests
+        const linuxInfo = await linuxProvider.getLatestVersion();
+        expect(linuxInfo.version).toBe('1.17.1-beta.2');
+        const linuxFile = findFile(linuxProvider.resolveFiles(linuxInfo), 'AppImage', [
+            'rpm',
+            'deb',
+            'pacman',
+        ]);
+        expect(linuxFile.url.toString()).toBe(
+            `${baseUrl}/api/v4/projects/89871662/packages/generic/releases/1.17.1-beta.2/${linuxFilename}`,
+        );
+        expect(requestLog.some((r) => r.url.includes('/updater/beta/beta-linux.yml'))).toBe(true);
+        expect(requestLog.some((r) => r.url.includes('/beta.yml'))).toBe(false);
+
+        const linuxRes = await fetch(linuxFile.url.toString());
+        expect(linuxRes.status).toBe(200);
+        const linuxBuf = Buffer.from(await linuxRes.arrayBuffer());
+        expect(crypto.createHash('sha512').update(linuxBuf).digest('base64')).toBe(linuxSha512);
+
+        // 3. Confirm zero auth headers on public metadata or package requests
         for (const req of requestLog) {
             expect(req.headers['private-token']).toBeUndefined();
             expect(req.headers.authorization).toBeUndefined();

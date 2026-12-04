@@ -25,10 +25,19 @@ nsis:
     uninstallDisplayName: ${productName}
     createDesktopShortcut: always
 
+linux:
+    target:
+        - target: AppImage
+          arch:
+              - x64
+    category: AudioVideo;Audio;Player
+    icon: assets/icons/icon.png
+
+toolsets:
+    appimage: '1.0.3'
+
 npmRebuild: false
 publish:
-    provider: gitlab
-    host: gitlab.com
-    projectId: '89871662'
+    provider: generic
+    url: https://gitlab.com/api/v4/projects/89871662/packages/generic/updater/beta
     channel: beta
-    uploadTarget: generic_package
