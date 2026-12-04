@@ -10,6 +10,8 @@ import { immer } from 'zustand/middleware/immer';
 import { shallow } from 'zustand/shallow';
 import { createWithEqualityFn } from 'zustand/traditional';
 
+import packageJson from '../../../package.json';
+
 import i18n from '/@/i18n/i18n';
 import {
     ALBUM_ARTIST_TABLE_COLUMNS,
@@ -1305,6 +1307,8 @@ const getPlatformDefaultWindowBarStyle = (): Platform => {
 
 const platformDefaultWindowBarStyle: Platform = getPlatformDefaultWindowBarStyle();
 
+const IS_BETA_BUILD = packageJson.version.includes('-beta');
+
 const initialState: SettingsState = {
     autoDJ: {
         albumStrategy: AUTO_DJ_STRATEGY.SIMILAR,
@@ -2294,7 +2298,7 @@ const initialState: SettingsState = {
         minimizeToTray: false,
         preventSleepOnPlayback: false,
         preventSuspendOnPlayback: false,
-        releaseChannel: 'latest',
+        releaseChannel: IS_BETA_BUILD ? 'beta' : 'latest',
         startMinimized: false,
         tray: true,
         windowBarStyle: platformDefaultWindowBarStyle,
@@ -2464,7 +2468,16 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
             { name: 'store_settings' },
         ),
         {
-            merge: mergeOverridingColumns,
+            merge: (persistedState, currentState) => {
+                const merged = mergeOverridingColumns(
+                    persistedState,
+                    currentState,
+                ) as SettingsSlice;
+                if (IS_BETA_BUILD) {
+                    merged.window.releaseChannel = 'beta';
+                }
+                return merged;
+            },
             migrate(persistedState, version) {
                 const state = persistedState as SettingsSlice;
 

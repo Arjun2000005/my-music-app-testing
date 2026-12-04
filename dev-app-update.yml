@@ -1,3 +1,6 @@
-provider: generic
-url: https://example.com/auto-updates
+provider: gitlab
+host: gitlab.com
+projectId: '89871662'
+channel: beta
+uploadTarget: generic_package
 updaterCacheDirName: feishin-updater

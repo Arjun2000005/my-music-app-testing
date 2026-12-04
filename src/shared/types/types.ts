@@ -209,6 +209,49 @@ export enum TableColumn {
     YEAR = 'year',
 }
 
+export type AppUpdateCheckResult = {
+    error?: string;
+    state: AppUpdateState;
+    updateAvailable: boolean;
+    version?: string;
+};
+
+export type AppUpdateDownloadResult = {
+    error?: string;
+    started: boolean;
+    state: AppUpdateState;
+};
+
+export type AppUpdateProgress = {
+    bytesPerSecond: number;
+    percent: number;
+    total: number;
+    transferred: number;
+};
+
+export type AppUpdateProvider = 'github' | 'gitlab' | 's3';
+
+export type AppUpdateState = {
+    availableVersion: null | string;
+    currentVersion: string;
+    downloadedVersion: null | string;
+    error: null | string;
+    isBetaBuild: boolean;
+    progress: AppUpdateProgress | null;
+    provider: AppUpdateProvider;
+    status: AppUpdateStatus;
+};
+
+export type AppUpdateStatus =
+    | 'available'
+    | 'checking'
+    | 'downloaded'
+    | 'downloading'
+    | 'error'
+    | 'idle'
+    | 'installing'
+    | 'not-available';
+
 export type DiscoveredServerItem = {
     name: string;
     type: ServerType;
