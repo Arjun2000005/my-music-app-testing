@@ -27,6 +27,7 @@ import {
     getCachedArtistPortrait,
     warmSpotifyIdForChannel,
 } from '../services/metadata/artist-portrait.service';
+import { fetchSongCredits } from '../services/metadata/credits.service';
 import { resolveStreamDetails } from './stream.controller';
 
 const SEARCH_FILTERS: Record<string, string> = {
@@ -531,6 +532,31 @@ export class MusicController {
             res.status(200).json(result);
         } catch (err: any) {
             res.status(500).json({ error: 'Failed to retrieve song', message: err.message });
+        }
+    }
+
+    // GET /api/credits?id=...&title=...&artist=... or GET /api/song/:id/credits
+    static async getSongCredits(req: Request, res: Response): Promise<void> {
+        try {
+            const paramId =
+                typeof req.params.id === 'string' ? req.params.id : req.params.id?.[0] || '';
+            const queryId = typeof req.query.id === 'string' ? req.query.id : '';
+            const id = (paramId || queryId).trim();
+            const title = typeof req.query.title === 'string' ? req.query.title.trim() : '';
+            const artist = typeof req.query.artist === 'string' ? req.query.artist.trim() : '';
+
+            if (!id && !title) {
+                res.status(400).json({ error: 'Song id or title is required' });
+                return;
+            }
+
+            const result = await fetchSongCredits({ artist, id, title });
+            res.status(200).json(result);
+        } catch (err: any) {
+            res.status(500).json({
+                error: 'Failed to retrieve song credits',
+                message: err?.message || String(err),
+            });
         }
     }
 

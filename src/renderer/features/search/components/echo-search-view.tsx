@@ -6,7 +6,11 @@ import { useNavigate, useSearchParams } from 'react-router';
 
 import styles from './echo-search-view.module.css';
 
-import { prefetchEchoArtistPage, useEchoArtistCover } from '/@/renderer/api/echo/echo-controller';
+import {
+    prefetchEchoArtistPage,
+    prefetchEchoVideoInfo,
+    useEchoArtistCover,
+} from '/@/renderer/api/echo/echo-controller';
 import {
     EchoAlbumItem,
     EchoArtistItem,
@@ -110,9 +114,17 @@ export const EchoSearchView = () => {
     };
 
     const playSongItem = useCallback(
-        (song: EchoSongItem, allSongs?: EchoSongItem[]) => {
+        (song: EchoSongItem, allSongs?: EchoSongItem[], asVideo = false) => {
             const songList = allSongs && allSongs.length > 0 ? allSongs : [song];
-            const feishinSongs = songList.map((s, idx) => mapEchoSongToFeishinSong(s, idx));
+            if (asVideo) {
+                prefetchEchoVideoInfo(song.id);
+            }
+            const feishinSongs = songList.map((s, idx) => {
+                const mapped = mapEchoSongToFeishinSong(s, idx);
+                return asVideo
+                    ? { ...mapped, _isVideo: true, _videoCategory: 'video' as const }
+                    : mapped;
+            });
             addToQueueByType(feishinSongs, Play.NOW, song.id);
         },
         [addToQueueByType],
@@ -386,7 +398,7 @@ interface AllResultsViewProps {
     currentSongId?: string;
     favoritesState: Record<string, boolean>;
     navigate: (path: string) => void;
-    onPlaySong: (song: EchoSongItem, allSongs?: EchoSongItem[]) => void;
+    onPlaySong: (song: EchoSongItem, allSongs?: EchoSongItem[], asVideo?: boolean) => void;
     onSelectFilter: (filterKey: FilterKey) => void;
     onToggleFavorite: (e: React.MouseEvent, song: EchoSongItem) => void;
     summaryData: SearchSummaryResponse;
@@ -579,7 +591,10 @@ const AllResultsView = ({
                                     <div
                                         className={styles.videoCard}
                                         key={video.id}
-                                        onClick={() => onPlaySong(video, shelf.items)}
+                                        onClick={() => onPlaySong(video, shelf.items, true)}
+                                        onMouseEnter={() =>
+                                            video.id && prefetchEchoVideoInfo(video.id)
+                                        }
                                         role="button"
                                     >
                                         <div className={styles.videoThumbnailWrapper}>
@@ -730,7 +745,7 @@ interface FilteredResultsViewProps {
     favoritesState: Record<string, boolean>;
     items: any[];
     navigate: (path: string) => void;
-    onPlaySong: (song: EchoSongItem, allSongs?: EchoSongItem[]) => void;
+    onPlaySong: (song: EchoSongItem, allSongs?: EchoSongItem[], asVideo?: boolean) => void;
     onToggleFavorite: (e: React.MouseEvent, song: EchoSongItem) => void;
 }
 
@@ -777,7 +792,8 @@ const FilteredResultsView = ({
                     <div
                         className={styles.videoCard}
                         key={video.id}
-                        onClick={() => onPlaySong(video, displayVideos)}
+                        onClick={() => onPlaySong(video, displayVideos, true)}
+                        onMouseEnter={() => video.id && prefetchEchoVideoInfo(video.id)}
                         role="button"
                     >
                         <div className={styles.videoThumbnailWrapper}>

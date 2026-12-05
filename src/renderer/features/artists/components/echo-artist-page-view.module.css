@@ -857,40 +857,6 @@
     }
 }
 
-.sectionPagePlayBtn {
-    display: inline-flex;
-    gap: 8px;
-    align-items: center;
-    justify-content: center;
-    height: 36px;
-    padding: 0 20px;
-    font-size: 0.86rem;
-    font-weight: 700;
-    color: #111;
-    cursor: pointer;
-    background: #fff;
-    border: none;
-    border-radius: 9999px;
-    box-shadow: 0 6px 20px rgb(0 0 0 / 28%);
-    transition:
-        transform 0.14s ease,
-        background-color 0.14s ease;
-
-    @mixin light {
-        color: #fff;
-        background: #111;
-    }
-}
-
-.sectionPagePlayBtn:hover {
-    background: rgb(255 255 255 / 90%);
-    transform: scale(1.02);
-
-    @mixin light {
-        background: #222;
-    }
-}
-
 .sectionPageContent {
     position: relative;
     z-index: 1;
@@ -928,7 +894,6 @@
     flex-direction: column;
     gap: 0;
     width: 100%;
-    max-width: 1180px;
 }
 
 .sectionPageGrid {

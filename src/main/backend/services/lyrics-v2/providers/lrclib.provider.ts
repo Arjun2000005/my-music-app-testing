@@ -8,7 +8,12 @@ import type {
 import { fetchJson } from '../http';
 import { normalizeCompareString } from '../normalize';
 import { parseLrcToLyrics } from '../parsers/lrc.parser';
-import { buildRawCandidate, foundOrNotFound, safeProviderCall } from './candidate-helper';
+import {
+    buildRawCandidate,
+    foundOrNotFound,
+    foundValidOrNotFound,
+    safeProviderCall,
+} from './candidate-helper';
 
 const BASE_URL = 'https://lrclib.net/api/';
 const LRCLIB_HEADERS = {
@@ -35,8 +40,8 @@ function scoreTrack(t: LrcLibTrack, q: NormalizedTrackQuery): number {
     const targetSec = q.durationMs ? q.durationMs / 1000 : undefined;
     if (targetSec && t.duration) {
         const diff = Math.abs(t.duration - targetSec);
-        if (diff > 10) return -1;
-        score += Math.max(0, 30 - diff * 3);
+        if (diff > 15) return -1;
+        score += Math.max(0, 30 - diff * 2);
     }
     const qTitle = normalizeCompareString(q.searchTitle || q.title);
     const tTitle = normalizeCompareString(t.trackName || '');
@@ -54,25 +59,35 @@ function scoreTrack(t: LrcLibTrack, q: NormalizedTrackQuery): number {
     return score;
 }
 
-function toCandidateResult(track: LrcLibTrack, q: NormalizedTrackQuery): ProviderResult {
+function toCandidateResult(
+    track: LrcLibTrack,
+    q: NormalizedTrackQuery,
+    bypassGates = false,
+): ProviderResult {
     const matchedMeta = {
         artists: track.artistName ? [track.artistName] : q.artists,
         durationMs: track.duration ? Math.round(track.duration * 1000) : undefined,
         title: track.trackName || q.title,
     };
 
-    if (track.instrumental) {
-        const lyrics = parseLrcToLyrics('', {
-            isInstrumental: true,
+    const buildAndCheck = (lyrics: ReturnType<typeof parseLrcToLyrics>) => {
+        const candidate = buildRawCandidate({
+            lyrics,
+            matched: matchedMeta,
             provider: 'lrclib.net',
+            query: q,
+            trust: 'verified',
         });
-        return foundOrNotFound(
-            buildRawCandidate({
-                lyrics,
-                matched: matchedMeta,
+        return bypassGates
+            ? foundOrNotFound(candidate)
+            : foundValidOrNotFound(q, candidate, 'verified');
+    };
+
+    if (track.instrumental) {
+        return buildAndCheck(
+            parseLrcToLyrics('', {
+                isInstrumental: true,
                 provider: 'lrclib.net',
-                query: q,
-                trust: 'verified',
             }),
         );
     }
@@ -80,18 +95,10 @@ function toCandidateResult(track: LrcLibTrack, q: NormalizedTrackQuery): Provide
     const raw = track.syncedLyrics?.trim() || track.plainLyrics?.trim() || '';
     if (!raw) return { kind: 'not_found' };
 
-    const lyrics = parseLrcToLyrics(raw, {
-        provider: 'lrclib.net',
-        syncLevelHint: track.syncedLyrics?.trim() ? undefined : 'plain',
-    });
-
-    return foundOrNotFound(
-        buildRawCandidate({
-            lyrics,
-            matched: matchedMeta,
+    return buildAndCheck(
+        parseLrcToLyrics(raw, {
             provider: 'lrclib.net',
-            query: q,
-            trust: 'verified',
+            syncLevelHint: track.syncedLyrics?.trim() ? undefined : 'plain',
         }),
     );
 }
@@ -147,6 +154,12 @@ export const LrcLibProvider: LyricsProvider = {
                 searchUrls.push(qSearch);
             }
 
+            if ((q.searchTitle || q.title).length >= 3) {
+                const titleOnly = new URL(`${BASE_URL}search`);
+                titleOnly.searchParams.set('track_name', q.searchTitle || q.title);
+                searchUrls.push(titleOnly);
+            }
+
             for (const url of searchUrls) {
                 const { data } = await fetchJson<LrcLibTrack[]>(url, {
                     headers: LRCLIB_HEADERS,
@@ -162,13 +175,35 @@ export const LrcLibProvider: LyricsProvider = {
                     .filter((x) => x.score >= 0)
                     .sort((a, b) => b.score - a.score);
 
-                if (ranked[0]) {
-                    const res = toCandidateResult(ranked[0].item, q);
+                for (const rankedItem of ranked.slice(0, 3)) {
+                    const res = toCandidateResult(rankedItem.item, q);
                     if (res.kind === 'found') return res;
                 }
             }
 
             return { kind: 'not_found' };
+        });
+    },
+    async fetchById(
+        providerId: string,
+        q: NormalizedTrackQuery,
+        signal: AbortSignal,
+        ctx,
+    ): Promise<ProviderResult> {
+        return safeProviderCall(async () => {
+            const cleanId = providerId.trim();
+            if (!cleanId) return { kind: 'not_found' };
+            const { data } = await fetchJson<LrcLibTrack>(
+                `${BASE_URL}get/${encodeURIComponent(cleanId)}`,
+                {
+                    headers: LRCLIB_HEADERS,
+                    logger: ctx?.logger,
+                    signal,
+                    timeoutMs: 4500,
+                },
+            );
+            if (!data || !hasUsableContent(data)) return { kind: 'not_found' };
+            return toCandidateResult(data, q, true);
         });
     },
     id: 'lrclib.net',

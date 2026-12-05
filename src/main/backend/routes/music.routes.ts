@@ -15,6 +15,8 @@ musicRouter.get('/explore', MusicController.getExplore);
 musicRouter.get('/charts', MusicController.getCharts);
 
 // Entity detail endpoints
+musicRouter.get('/credits', MusicController.getSongCredits);
+musicRouter.get('/song/:id/credits', MusicController.getSongCredits);
 musicRouter.get('/song/:id', MusicController.getSong);
 musicRouter.get('/album/:id', MusicController.getAlbum);
 musicRouter.get('/artist/items', MusicController.getArtistItems);

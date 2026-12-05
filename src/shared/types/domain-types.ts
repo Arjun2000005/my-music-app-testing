@@ -397,9 +397,11 @@ export type RelatedArtist = {
 };
 
 export type Song = {
+    _isVideo?: boolean;
     _itemType: LibraryItem.SONG;
     _serverId: string;
     _serverType: ServerType;
+    _videoCategory?: 'live' | 'video';
     album: null | string;
     albumArtistName: string;
     albumArtists: RelatedArtist[];
@@ -1983,6 +1985,7 @@ export type JukeboxControlResponse = null | {
 };
 
 export type LyricGetQuery = {
+    preview?: boolean;
     remoteSongId: string;
     remoteSource: LyricSource;
     song: Song;

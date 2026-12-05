@@ -98,6 +98,7 @@ export const RightControls = () => {
                 <DlnaCastButton />
                 <SleepTimerButton />
                 <PlayerConfig />
+                <VideoButton />
                 <LyricsButton />
                 {showFavorites && <FavoriteButton />}
                 <QueueButton />
@@ -381,6 +382,41 @@ const SideLyricsButton = () => {
             size="sm"
             tooltip={{
                 label: t('player.sideLyrics', 'Side lyrics'),
+                openDelay: 0,
+            }}
+            variant="subtle"
+        />
+    );
+};
+
+const VideoButton = () => {
+    const currentSong = usePlayerSong();
+    const videoExpanded = useFullScreenPlayerStore((state) => state.videoExpanded);
+    const { setStore } = useFullScreenPlayerStoreActions();
+
+    if (!currentSong?._isVideo) {
+        return null;
+    }
+
+    return (
+        <ActionIcon
+            icon="video"
+            iconProps={{
+                color: videoExpanded ? 'primary' : undefined,
+                size: 'lg',
+            }}
+            onClick={(e) => {
+                e.stopPropagation();
+                setStore({
+                    expanded: false,
+                    videoExpanded: !videoExpanded,
+                    visualizerExpanded: false,
+                });
+            }}
+            role="button"
+            size="sm"
+            tooltip={{
+                label: t('player.watchVideo', 'Video'),
                 openDelay: 0,
             }}
             variant="subtle"

@@ -248,6 +248,38 @@ export const UnisonProvider: LyricsProvider = {
             return { kind: 'not_found' };
         });
     },
+    async fetchById(
+        providerId: string,
+        q: NormalizedTrackQuery,
+        signal: AbortSignal,
+        ctx,
+    ): Promise<ProviderResult> {
+        const cleanId = providerId.trim();
+        if (/^[A-Za-z0-9_-]{11}$/.test(cleanId)) {
+            const direct = await safeProviderCall(async () => {
+                for (const base of BASE_ENDPOINTS) {
+                    try {
+                        const fetchUrl = new URL(`${base}/lyrics`);
+                        fetchUrl.searchParams.set('v', cleanId);
+                        const { data } = await fetchJson<UnisonGetResponse>(fetchUrl, {
+                            logger: ctx?.logger,
+                            signal,
+                            timeoutMs: 3500,
+                        });
+                        if (data?.success && data.data?.lyrics) {
+                            const res = entryToProviderResult(data.data, q, this.id);
+                            if (res.kind === 'found') return res;
+                        }
+                    } catch (err) {
+                        if (signal.aborted) throw err;
+                    }
+                }
+                return { kind: 'not_found' };
+            });
+            if (direct.kind !== 'not_found') return direct;
+        }
+        return this.fetch(q, signal, ctx);
+    },
     id: 'Unison',
     name: 'Unison',
 

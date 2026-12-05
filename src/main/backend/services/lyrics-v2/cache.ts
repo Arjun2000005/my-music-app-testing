@@ -18,7 +18,7 @@ export const CACHE_TTL_MS = {
     error: 5 * MIN_MS,
     instrumental: 90 * DAY_MS,
     line: 7 * DAY_MS,
-    miss: 1 * DAY_MS,
+    miss: 30 * MIN_MS,
     plain: 3 * DAY_MS,
     syllable: 30 * DAY_MS,
     word: 30 * DAY_MS,

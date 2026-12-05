@@ -131,6 +131,12 @@ export interface LyricsProvider {
         signal: AbortSignal,
         ctx?: ProviderRuntimeContext,
     ): Promise<ProviderResult>;
+    fetchById?(
+        providerId: string,
+        q: NormalizedTrackQuery,
+        signal: AbortSignal,
+        ctx?: ProviderRuntimeContext,
+    ): Promise<ProviderResult>;
     id: string;
     name: string;
     search?(

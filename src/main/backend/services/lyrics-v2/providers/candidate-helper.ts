@@ -9,6 +9,7 @@ import type {
 import { InnerTubeHttpError } from '../../innertube/innertube.service';
 import { classifyProviderError, ProviderHttpError } from '../http';
 import { hasUsableLyrics, stripCandidateLeadingMetadata } from '../parsers/model-utils';
+import { evaluateCandidate } from '../scoring';
 
 export function buildRawCandidate(params: {
     lyrics: Lyrics;
@@ -61,6 +62,22 @@ export function foundOrNotFound(candidate: Candidate | null): ProviderResult {
         return { kind: 'not_found' };
     }
     return { candidate, kind: 'found' };
+}
+
+/**
+ * Validates both content usability and match/duration gates so multi-hit providers
+ * can skip a wrong #1 hit and continue trying subsequent search candidates.
+ */
+export function foundValidOrNotFound(
+    query: NormalizedTrackQuery,
+    candidate: Candidate | null,
+    trust: ProviderTrust,
+): ProviderResult {
+    const res = foundOrNotFound(candidate);
+    if (res.kind !== 'found') return res;
+    const gate = evaluateCandidate(query, res.candidate, { trust });
+    if (!gate.pass) return { kind: 'not_found' };
+    return res;
 }
 
 export async function safeProviderCall(fn: () => Promise<ProviderResult>): Promise<ProviderResult> {

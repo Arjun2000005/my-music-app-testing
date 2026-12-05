@@ -8,7 +8,12 @@ import type {
 import { fetchJson } from '../http';
 import { normalizeCompareString } from '../normalize';
 import { parseKaraokeLrcToLyrics, parseLrcToLyrics } from '../parsers/lrc.parser';
-import { buildRawCandidate, foundOrNotFound, safeProviderCall } from './candidate-helper';
+import {
+    buildRawCandidate,
+    foundOrNotFound,
+    foundValidOrNotFound,
+    safeProviderCall,
+} from './candidate-helper';
 
 const NETEASE_HEADERS = {
     Referer: 'https://music.163.com/',
@@ -34,6 +39,58 @@ interface NetEaseSong {
     duration?: number; // milliseconds
     id: number;
     name: string;
+}
+
+async function fetchNeteaseCandidate(
+    songId: number | string,
+    matchedMeta: { artists: string[]; durationMs?: number; title: string },
+    q: NormalizedTrackQuery,
+    signal: AbortSignal,
+    ctx?: Parameters<LyricsProvider['fetch']>[2],
+    bypassGates = false,
+): Promise<ProviderResult> {
+    const lyricUrl = `https://music.163.com/api/song/lyric?id=${encodeURIComponent(String(songId))}&lv=1&kv=1&tv=-1&rv=-1&yv=-1`;
+    const lyricRes = await fetchJson<NetEaseLyricResponse>(lyricUrl, {
+        headers: NETEASE_HEADERS,
+        logger: ctx?.logger,
+        signal,
+        timeoutMs: 4000,
+    });
+    const data = lyricRes.data;
+    if (!data) return { kind: 'not_found' };
+
+    const translationLrc = ctx?.enableTranslation !== false ? data.tlyric?.lyric : undefined;
+    const romanizationLrc = data.romalrc?.lyric;
+
+    let lyrics = data.yrc?.lyric ? parseKaraokeLrcToLyrics(data.yrc.lyric, 'NetEase') : null;
+    if (lyrics) {
+        const enriched = parseLrcToLyrics(data.yrc!.lyric!, {
+            provider: 'NetEase',
+            romanizationLrc,
+            translationLrc,
+        });
+        lyrics = enriched.lines.length ? enriched : lyrics;
+    } else {
+        const baseRaw = data.lrc?.lyric || data.klyric?.lyric || '';
+        if (!baseRaw.trim()) return { kind: 'not_found' };
+        lyrics = parseLrcToLyrics(baseRaw, {
+            provider: 'NetEase',
+            romanizationLrc,
+            translationLrc,
+        });
+    }
+
+    const candidate = buildRawCandidate({
+        lyrics,
+        matched: matchedMeta,
+        provider: 'NetEase',
+        query: q,
+        trust: 'verified',
+    });
+
+    return bypassGates
+        ? foundOrNotFound(candidate)
+        : foundValidOrNotFound(q, candidate, 'verified');
 }
 
 function rankSongs(songs: NetEaseSong[], q: NormalizedTrackQuery): NetEaseSong[] {
@@ -98,65 +155,51 @@ export const NetEaseProvider: LyricsProvider = {
             );
 
             const songs = searchRes.data?.result?.songs ?? [];
-            const candidates = rankSongs(songs, q).slice(0, 2);
+            const candidates = rankSongs(songs, q).slice(0, 3);
             if (!candidates.length) return { kind: 'not_found' };
 
             for (const candidateSong of candidates) {
                 if (!candidateSong?.id) continue;
-
-                const lyricUrl = `https://music.163.com/api/song/lyric?id=${candidateSong.id}&lv=1&kv=1&tv=-1&rv=-1&yv=-1`;
-                const lyricRes = await fetchJson<NetEaseLyricResponse>(lyricUrl, {
-                    headers: NETEASE_HEADERS,
-                    logger: ctx?.logger,
+                const res = await fetchNeteaseCandidate(
+                    candidateSong.id,
+                    {
+                        artists: (candidateSong.artists ?? [])
+                            .map((a) => a.name)
+                            .filter((x): x is string => Boolean(x)),
+                        durationMs: candidateSong.duration,
+                        title: candidateSong.name,
+                    },
+                    q,
                     signal,
-                    timeoutMs: 4000,
-                });
-                const data = lyricRes.data;
-                if (!data) continue;
-
-                const translationLrc =
-                    ctx?.enableTranslation !== false ? data.tlyric?.lyric : undefined;
-                const romanizationLrc = data.romalrc?.lyric;
-
-                let lyrics = data.yrc?.lyric
-                    ? parseKaraokeLrcToLyrics(data.yrc.lyric, this.id)
-                    : null;
-                if (lyrics) {
-                    const enriched = parseLrcToLyrics(data.yrc!.lyric!, {
-                        provider: this.id,
-                        romanizationLrc,
-                        translationLrc,
-                    });
-                    lyrics = enriched.lines.length ? enriched : lyrics;
-                } else {
-                    const baseRaw = data.lrc?.lyric || data.klyric?.lyric || '';
-                    if (!baseRaw.trim()) continue;
-                    lyrics = parseLrcToLyrics(baseRaw, {
-                        provider: this.id,
-                        romanizationLrc,
-                        translationLrc,
-                    });
-                }
-
-                const res = foundOrNotFound(
-                    buildRawCandidate({
-                        lyrics,
-                        matched: {
-                            artists: (candidateSong.artists ?? [])
-                                .map((a) => a.name)
-                                .filter((x): x is string => Boolean(x)),
-                            durationMs: candidateSong.duration,
-                            title: candidateSong.name,
-                        },
-                        provider: this.id,
-                        query: q,
-                        trust: this.trust,
-                    }),
+                    ctx,
                 );
                 if (res.kind === 'found') return res;
             }
 
             return { kind: 'not_found' };
+        });
+    },
+    async fetchById(
+        providerId: string,
+        q: NormalizedTrackQuery,
+        signal: AbortSignal,
+        ctx,
+    ): Promise<ProviderResult> {
+        return safeProviderCall(async () => {
+            const cleanId = providerId.trim();
+            if (!cleanId) return { kind: 'not_found' };
+            return fetchNeteaseCandidate(
+                cleanId,
+                {
+                    artists: q.artists,
+                    durationMs: q.durationMs,
+                    title: q.title,
+                },
+                q,
+                signal,
+                ctx,
+                true,
+            );
         });
     },
     id: 'NetEase',

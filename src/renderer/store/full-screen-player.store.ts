@@ -27,6 +27,8 @@ interface FullScreenPlayerState {
     titleDisplayType: FullScreenPlayerTitleDisplayType;
     titleLineCount: number;
     useImageAspectRatio: boolean;
+    videoExpanded: boolean;
+    videoQuality: string;
     visualizerExpanded: boolean;
     visualizerReturnToPlayer: boolean;
 }
@@ -51,6 +53,8 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
                 titleDisplayType: 'scroll',
                 titleLineCount: 1,
                 useImageAspectRatio: false,
+                videoExpanded: false,
+                videoQuality: 'auto',
                 visualizerExpanded: false,
                 visualizerReturnToPlayer: false,
             })),
@@ -84,7 +88,7 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
             // `visualizerReturnToPlayer` is transient navigation intent used only to route
             // the "shrink visualizer" action back to the full-screen player; it isn't
             // meaningful across app restarts, so it's excluded from persistence.
-            partialize: (state) => omit(state, ['visualizerReturnToPlayer']),
+            partialize: (state) => omit(state, ['videoExpanded', 'visualizerReturnToPlayer']),
             version: 5,
         },
     ),

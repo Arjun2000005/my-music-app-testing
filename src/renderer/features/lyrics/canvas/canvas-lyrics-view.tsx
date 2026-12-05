@@ -29,7 +29,7 @@ const mpvPlayer = isElectron() ? window.api.mpvPlayer : null;
 const utils = isElectron() ? window.api.utils : null;
 const mpris = isElectron() && utils?.isLinux() ? window.api.mpris : null;
 
-const FREE_SCROLL_MS = 6000;
+const FREE_SCROLL_MS = 2000;
 const LINE_DELTA_PX = 40;
 const PREVIEW_FONT_SIZE = 20;
 const SIDEBAR_DEFAULT_FONT_SIZE = 22;
@@ -45,6 +45,7 @@ export interface CanvasLyricsViewProps extends Partial<Omit<FullLyricsMetadata, 
     isRealWordSynced?: boolean;
     lyrics: (SynchronizedLyricLine & { isGap?: boolean })[];
     offsetMs?: number;
+    paused?: boolean;
     preview?: boolean;
     pronunciationLyrics?: null | SynchronizedLyricsData;
     romajiLyrics?: null | SynchronizedLyricsData;
@@ -84,6 +85,7 @@ export const CanvasLyricsView = ({
     lyrics,
     name,
     offsetMs,
+    paused = false,
     preview = false,
     pronunciationLyrics,
     romajiLyrics,
@@ -108,6 +110,8 @@ export const CanvasLyricsView = ({
     const freeTimerRef = useRef<null | number>(null);
     const pinTimerRef = useRef<null | number>(null);
     const delayMsRef = useRef<number>(offsetMs ?? 0);
+    const pausedRef = useRef<boolean>(paused);
+    pausedRef.current = paused;
 
     const [edges, setEdges] = useState({ atBottom: true, atTop: true });
 
@@ -222,6 +226,7 @@ export const CanvasLyricsView = ({
             clockController.clock,
             (atTop, atBottom) => setEdges({ atBottom, atTop }),
         );
+        renderer.setPaused(pausedRef.current);
         rendererRef.current = renderer;
 
         const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -273,6 +278,11 @@ export const CanvasLyricsView = ({
         rendererRef.current?.setAutoFollow(followEnabled);
     }, [followEnabled]);
 
+    // Pause animation loop when offscreen
+    useEffect(() => {
+        rendererRef.current?.setPaused(paused);
+    }, [paused]);
+
     // Sync edge fog enabled state (disable edge fog in compact search preview)
     useEffect(() => {
         rendererRef.current?.setFogEnabled(!preview);
@@ -321,6 +331,7 @@ export const CanvasLyricsView = ({
     }, [clearFreeTimer, clearPinTimer, lyricsInput, preview, releasePin]);
 
     const handleWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
+        if (compact) return;
         const scale = event.deltaMode === 1 ? LINE_DELTA_PX : 1;
         releasePin();
         rendererRef.current?.wheel(event.deltaY * scale);
@@ -371,9 +382,9 @@ export const CanvasLyricsView = ({
                 <canvas
                     aria-hidden
                     className={styles.baseCanvas}
-                    onClick={handleClick}
-                    onMouseMove={handleMouseMove}
-                    onWheel={handleWheel}
+                    onClick={compact ? undefined : handleClick}
+                    onMouseMove={compact ? undefined : handleMouseMove}
+                    onWheel={compact ? undefined : handleWheel}
                     ref={canvasRef}
                 />
                 <canvas aria-hidden className={styles.liveCanvas} ref={liveRef} />

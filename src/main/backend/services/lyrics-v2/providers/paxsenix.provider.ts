@@ -342,6 +342,60 @@ async function fetchLrcGetFallback(
     return res.kind === 'found' ? res : null;
 }
 
+async function fetchPaxsenixAppleMusicById(
+    trackId: string,
+    matchedMeta: {
+        artists: string[];
+        durationMs?: number;
+        isrc?: string;
+        title: string;
+    },
+    q: NormalizedTrackQuery,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+    ctx?: Parameters<LyricsProvider['fetch']>[2],
+): Promise<null | ProviderResult> {
+    const lyrUrl = `${BASE_URL}/lyrics/applemusic?id=${encodeURIComponent(trackId)}`;
+    const lyrRes = await fetchJson<PaxsenixLyricsResponse>(lyrUrl, {
+        headers,
+        logger: ctx?.logger,
+        signal,
+        timeoutMs: 4500,
+    });
+    const payload = lyrRes.data;
+    if (payload === null || payload === undefined) return null;
+    if (typeof payload !== 'object' || Array.isArray(payload)) {
+        return {
+            kind: 'error',
+            reason: 'Malformed Paxsenix lyrics response',
+            retryable: true,
+        };
+    }
+    if (payload.ok === false) {
+        if (isAuthErrorCode(payload.error, payload.message)) {
+            return {
+                kind: 'error',
+                reason: payload.message || payload.error || 'Paxsenix unauthorized',
+                retryable: false,
+            };
+        }
+        return null;
+    }
+
+    const lyrics = parsePaxsenixPayloadToLyrics(payload, 'Paxsenix');
+    if (!lyrics) return null;
+
+    return foundOrNotFound(
+        buildRawCandidate({
+            lyrics,
+            matched: matchedMeta,
+            provider: 'Paxsenix',
+            query: q,
+            trust: 'verified',
+        }),
+    );
+}
+
 function isAuthErrorCode(error?: string, message?: string): boolean {
     const combined = `${error || ''} ${message || ''}`;
     return /key_required|invalid_key|api key|unauthori|forbidden/i.test(combined);
@@ -503,51 +557,21 @@ export const PaxsenixProvider: LyricsProvider = {
             const amCandidates = ranked.filter((r) => r.hit.hasLyrics !== false).slice(0, 2);
 
             for (const entry of amCandidates) {
-                const lyrUrl = `${BASE_URL}/lyrics/applemusic?id=${encodeURIComponent(entry.id)}`;
-                const lyrRes = await fetchJson<PaxsenixLyricsResponse>(lyrUrl, {
+                const res = await fetchPaxsenixAppleMusicById(
+                    entry.id,
+                    {
+                        artists: entry.artists.length ? entry.artists : q.artists,
+                        durationMs: entry.durationMs,
+                        isrc: entry.hit.isrc,
+                        title: entry.title || q.title,
+                    },
+                    q,
                     headers,
-                    logger: ctx?.logger,
                     signal,
-                    timeoutMs: 4500,
-                });
-                const payload = lyrRes.data;
-                if (payload === null || payload === undefined) continue;
-                if (typeof payload !== 'object' || Array.isArray(payload)) {
-                    return {
-                        kind: 'error',
-                        reason: 'Malformed Paxsenix lyrics response',
-                        retryable: true,
-                    };
-                }
-                if (payload.ok === false) {
-                    if (isAuthErrorCode(payload.error, payload.message)) {
-                        return {
-                            kind: 'error',
-                            reason: payload.message || payload.error || 'Paxsenix unauthorized',
-                            retryable: false,
-                        };
-                    }
-                    continue;
-                }
-
-                const lyrics = parsePaxsenixPayloadToLyrics(payload, this.id);
-                if (!lyrics) continue;
-
-                const res = foundOrNotFound(
-                    buildRawCandidate({
-                        lyrics,
-                        matched: {
-                            artists: entry.artists.length ? entry.artists : q.artists,
-                            durationMs: entry.durationMs,
-                            isrc: entry.hit.isrc,
-                            title: entry.title || q.title,
-                        },
-                        provider: this.id,
-                        query: q,
-                        trust: this.trust,
-                    }),
+                    ctx,
                 );
-                if (res.kind === 'found') return res;
+                if (!res) continue;
+                if (res.kind === 'error' || res.kind === 'found') return res;
             }
 
             // Fallback within official api.paxsenix.org when /lyrics/applemusic has no entry
@@ -565,6 +589,33 @@ export const PaxsenixProvider: LyricsProvider = {
             if (geniusRes) return geniusRes;
 
             return { kind: 'not_found' };
+        });
+    },
+    async fetchById(
+        providerId: string,
+        q: NormalizedTrackQuery,
+        signal: AbortSignal,
+        ctx,
+    ): Promise<ProviderResult> {
+        return safeProviderCall(async () => {
+            const apiKey = ctx?.paxsenixApiKey?.trim();
+            const cleanId = providerId.trim();
+            if (!apiKey || !cleanId) return { kind: 'not_found' };
+
+            const res = await fetchPaxsenixAppleMusicById(
+                cleanId,
+                {
+                    artists: q.artists,
+                    durationMs: q.durationMs,
+                    isrc: q.isrc,
+                    title: q.title,
+                },
+                q,
+                buildAuthHeaders(apiKey),
+                signal,
+                ctx,
+            );
+            return res ?? { kind: 'not_found' };
         });
     },
     id: 'Paxsenix',

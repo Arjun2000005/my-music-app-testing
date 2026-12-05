@@ -1,0 +1,211 @@
+import { useMantineTheme } from '@mantine/core';
+import lottie, { AnimationItem } from 'lottie-web/build/player/lottie_light';
+import { memo, useEffect, useMemo, useRef } from 'react';
+
+import musicDogBase from '/@/renderer/assets/music-dog-lottie.json';
+
+interface EmptyLyricsLottieProps {
+    className?: string;
+    paused?: boolean;
+}
+
+interface LottieLayer {
+    nm?: string;
+    shapes?: LottieShapeItem[];
+}
+
+type LottieRgba = [number, number, number, number];
+
+interface LottieShapeItem {
+    c?: { a?: number; k?: LottieRgba };
+    it?: LottieShapeItem[];
+    nm?: string;
+    ty?: string;
+}
+
+function applyPaintToShape(
+    items: LottieShapeItem[] | undefined,
+    resolveColor: (groupName?: string) => LottieRgba | undefined,
+    parentGroupName?: string,
+) {
+    if (!items) return;
+    for (const item of items) {
+        if (item.ty === 'gr') {
+            applyPaintToShape(item.it, resolveColor, item.nm);
+        } else if ((item.ty === 'fl' || item.ty === 'st') && item.c?.k) {
+            const nextColor = resolveColor(parentGroupName);
+            if (nextColor) {
+                item.c.k = nextColor;
+            }
+        }
+    }
+}
+
+/** Clones the dog Lottie JSON and recolors every layer to match the active app theme scale. */
+function buildThemedDogAnimation(primaryScale: readonly string[]) {
+    const p1 = primaryScale[1] || '#dce7fe';
+    const p3 = primaryScale[3] || '#91b1f7';
+    const p5 = primaryScale[5] || '#588af3';
+    const p9 = primaryScale[9] || '#2256ae';
+
+    const accentMain = hexToLottie(p5);
+    const noteAccent = hexToLottie(p3);
+    const noteLight = hexToLottie('#eef2fa');
+    const coatMain = mixHexToLottie('#8f9ab0', p3, 0.55);
+    const coatHighlight = mixHexToLottie('#e4e9f2', p1, 0.45);
+    const wire = mixHexToLottie('#c6cedc', p1, 0.25);
+    const earcupDome = hexToLottie('#ffffff');
+    const earcupRim = mixHexToLottie('#cdd5e3', p1, 0.25);
+    const earsFront = mixHexToLottie('#262c38', p9, 0.25);
+    const earsBack = mixHexToLottie('#1d222c', p9, 0.25);
+    const bodyShadow = mixHexToLottie('#1b202b', p9, 0.2);
+    const inkDark = hexToLottie('#121620');
+
+    const cloned = structuredClone(musicDogBase) as { layers?: LottieLayer[] };
+
+    for (const layer of cloned.layers || []) {
+        const layerName = layer.nm || '';
+
+        applyPaintToShape(layer.shapes, (groupName) => {
+            switch (layerName) {
+                case 'body':
+                    if (groupName === 'Group 1') return accentMain;
+                    if (groupName === 'Group 4') return coatMain;
+                    return bodyShadow;
+                case 'eye 1':
+                case 'eye 2':
+                    return inkDark;
+                case 'head':
+                    return coatMain;
+                case 'Headphone 1':
+                case 'headphone 2':
+                case 'head wire':
+                    return wire;
+                case 'headphone Lower':
+                    return groupName === 'Group 2' ? accentMain : earcupRim;
+                case 'headphone upper':
+                    if (groupName === 'Group 1') return accentMain;
+                    if (groupName === 'Group 2') return inkDark;
+                    if (groupName === 'Group 3') return earcupRim;
+                    return earcupDome;
+                case 'Layer 9':
+                case 'Layer 13':
+                    return noteAccent;
+                case 'Layer 10':
+                    return accentMain;
+                case 'Layer 11':
+                case 'Layer 12':
+                    return noteLight;
+                case 'lower ear':
+                    return earsBack;
+                case 'nose':
+                    return groupName === 'Group 4' ? coatMain : inkDark;
+                case 'shadow':
+                    return bodyShadow;
+                case 'tail':
+                    return groupName === 'Group 2' ? coatHighlight : coatMain;
+                case 'upper ear':
+                    return earsFront;
+                default:
+                    return undefined;
+            }
+        });
+    }
+
+    return cloned;
+}
+
+function hexToLottie(hex: string): LottieRgba {
+    const [r, g, b] = parseHex(hex);
+    return [r / 255, g / 255, b / 255, 1];
+}
+
+function mixHexToLottie(hexA: string, hexB: string, t: number): LottieRgba {
+    const [r1, g1, b1] = parseHex(hexA);
+    const [r2, g2, b2] = parseHex(hexB);
+    const r = Math.round(r1 + (r2 - r1) * t) / 255;
+    const g = Math.round(g1 + (g2 - g1) * t) / 255;
+    const b = Math.round(b1 + (b2 - b1) * t) / 255;
+    return [r, g, b, 1];
+}
+
+function parseHex(hex: string): [number, number, number] {
+    const clean = hex.trim().replace('#', '');
+    if (clean.length === 3) {
+        return [
+            parseInt(clean[0] + clean[0], 16),
+            parseInt(clean[1] + clean[1], 16),
+            parseInt(clean[2] + clean[2], 16),
+        ];
+    }
+    if (clean.length >= 6) {
+        return [
+            parseInt(clean.slice(0, 2), 16),
+            parseInt(clean.slice(2, 4), 16),
+            parseInt(clean.slice(4, 6), 16),
+        ];
+    }
+    return [53, 116, 252];
+}
+
+export const EmptyLyricsLottie = memo(({ className, paused = false }: EmptyLyricsLottieProps) => {
+    const theme = useMantineTheme();
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const animRef = useRef<AnimationItem | null>(null);
+    const pausedRef = useRef(paused);
+
+    const primaryKey = (theme.colors?.primary || []).join(',');
+    const themedAnimationData = useMemo(
+        () => buildThemedDogAnimation(theme.colors?.primary || []),
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- primaryKey tracks the active primary palette tuple cleanly
+        [primaryKey],
+    );
+
+    useEffect(() => {
+        const container = containerRef.current;
+        if (!container) return undefined;
+
+        const reduceMotion =
+            typeof window !== 'undefined' &&
+            window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+        const anim = lottie.loadAnimation({
+            animationData: themedAnimationData,
+            autoplay: !pausedRef.current && !reduceMotion,
+            container,
+            loop: true,
+            renderer: 'svg',
+            rendererSettings: {
+                preserveAspectRatio: 'xMidYMid meet',
+            },
+        });
+        animRef.current = anim;
+
+        if (reduceMotion) {
+            anim.goToAndStop(15, true);
+        }
+
+        return () => {
+            anim.destroy();
+            animRef.current = null;
+        };
+    }, [themedAnimationData]);
+
+    useEffect(() => {
+        pausedRef.current = paused;
+        const anim = animRef.current;
+        if (!anim) return;
+        const reduceMotion =
+            typeof window !== 'undefined' &&
+            window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (paused || reduceMotion) {
+            anim.pause();
+        } else {
+            anim.play();
+        }
+    }, [paused]);
+
+    return <div aria-hidden="true" className={className} ref={containerRef} />;
+});
+
+EmptyLyricsLottie.displayName = 'EmptyLyricsLottie';

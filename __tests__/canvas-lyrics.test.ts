@@ -13,7 +13,9 @@ import {
     subtitleFont,
 } from '../src/renderer/features/lyrics/canvas/math-and-timing';
 import {
+    ACTIVE_BASE_ALPHA,
     instrumentalState,
+    lineFocusStyle,
     tokenHighlight,
 } from '../src/renderer/features/lyrics/canvas/math-and-timing';
 import {
@@ -275,5 +277,15 @@ describe('Canvas Lyrics Engine (Liner animation in Inter font)', () => {
         follower.apply(motion, layouts, 9600, viewportHeight, false, 1000);
         expect(motion.position).toBeGreaterThan(0);
         expect(motion.position).toBeLessThanOrEqual(maxScroll);
+    });
+
+    it('clears blur while browsing and matches active line unlit intensity, restoring blur when following', () => {
+        const playingDistant = lineFocusStyle(3, 32);
+        expect(playingDistant.blurPx).toBeGreaterThan(0);
+
+        const scrolling = lineFocusStyle(null, 32);
+        expect(scrolling.blurPx).toBe(0);
+        expect(scrolling.alpha).toBe(ACTIVE_BASE_ALPHA);
+        expect(scrolling.alpha).toBeGreaterThan(playingDistant.alpha);
     });
 });

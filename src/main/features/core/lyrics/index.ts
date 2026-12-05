@@ -237,6 +237,7 @@ const getRemoteLyricsById = async (
             duration?: number;
             isrc?: string;
             name?: string;
+            providerId?: string;
             title?: string;
             videoId?: string;
         } = {};
@@ -267,13 +268,26 @@ const getRemoteLyricsById = async (
             baseQuery.artist = meta.artist;
             baseQuery.artists = [meta.artist];
         }
+        if (meta.album) baseQuery.album = meta.album;
+        if (
+            typeof meta.duration === 'number' &&
+            Number.isFinite(meta.duration) &&
+            meta.duration > 0
+        ) {
+            baseQuery.durationSec = meta.duration;
+            baseQuery.durationMs = Math.round(meta.duration * 1000);
+        }
         if (meta.isrc) baseQuery.isrc = meta.isrc;
         const metaVideoId = resolveSongVideoId({ videoId: meta.videoId });
         if (metaVideoId) baseQuery.videoId = metaVideoId;
 
         const orch = getLyricsEngine();
         const candidate = await orch.getByProvider(baseQuery, remoteSource, {
-            saveAsPreference: true,
+            bypassCache: true,
+            bypassGates: Boolean(meta.providerId || meta.name),
+            persistToCache: !params.preview,
+            providerId: meta.providerId,
+            saveAsPreference: !params.preview,
         });
         if (!candidate) return null;
 

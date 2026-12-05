@@ -7,7 +7,12 @@ import type {
 
 import { fetchJson } from '../http';
 import { parseLrcToLyrics } from '../parsers/lrc.parser';
-import { buildRawCandidate, foundOrNotFound, safeProviderCall } from './candidate-helper';
+import {
+    buildRawCandidate,
+    foundOrNotFound,
+    foundValidOrNotFound,
+    safeProviderCall,
+} from './candidate-helper';
 
 interface KuGouCandidate {
     accesskey: string;
@@ -36,6 +41,88 @@ interface KuGouSongItem {
     hash?: string;
     singername?: string;
     songname?: string;
+}
+
+async function downloadKuGouCandidates(
+    candidates: KuGouCandidate[],
+    durMs: number | undefined,
+    q: NormalizedTrackQuery,
+    signal: AbortSignal,
+    ctx?: Parameters<LyricsProvider['fetch']>[2],
+    bypassGates = false,
+): Promise<ProviderResult> {
+    if (!candidates.length) return { kind: 'not_found' };
+
+    const ordered = durMs
+        ? [...candidates].sort((a, b) => {
+              const da = a.duration ? Math.abs(a.duration - durMs) : Number.MAX_SAFE_INTEGER;
+              const db = b.duration ? Math.abs(b.duration - durMs) : Number.MAX_SAFE_INTEGER;
+              return da - db;
+          })
+        : candidates;
+
+    for (const candidate of ordered.slice(0, 3)) {
+        if (!candidate?.id || !candidate?.accesskey) continue;
+
+        const dlUrl = new URL('https://lyrics.kugou.com/download');
+        dlUrl.searchParams.set('ver', '1');
+        dlUrl.searchParams.set('client', 'pc');
+        dlUrl.searchParams.set('id', candidate.id);
+        dlUrl.searchParams.set('accesskey', candidate.accesskey);
+        dlUrl.searchParams.set('fmt', 'lrc');
+        dlUrl.searchParams.set('charset', 'utf8');
+
+        const dlRes = await fetchJson<KuGouDownloadResponse>(dlUrl, {
+            logger: ctx?.logger,
+            signal,
+            timeoutMs: 3000,
+        });
+        const encoded = dlRes.data?.content;
+        if (!encoded) continue;
+
+        const rawLrc = Buffer.from(encoded, 'base64').toString('utf8');
+        if (!rawLrc.trim()) continue;
+
+        const lyrics = parseLrcToLyrics(rawLrc, { provider: 'KuGou' });
+        const rawCand = buildRawCandidate({
+            lyrics,
+            matched: {
+                artists: candidate.singer ? [candidate.singer] : q.artists,
+                durationMs: candidate.duration,
+                title: candidate.song || q.title,
+            },
+            provider: 'KuGou',
+            query: q,
+            trust: 'verified',
+        });
+        const res = bypassGates
+            ? foundOrNotFound(rawCand)
+            : foundValidOrNotFound(q, rawCand, 'verified');
+        if (res.kind === 'found') return res;
+    }
+
+    return { kind: 'not_found' };
+}
+
+async function fetchKuGouCandidatesByHash(
+    hash: string,
+    durMs: number | undefined,
+    signal: AbortSignal,
+    logger?: Parameters<LyricsProvider['fetch']>[2],
+): Promise<KuGouCandidate[]> {
+    const hashUrl = new URL('https://krcs.kugou.com/search');
+    hashUrl.searchParams.set('ver', '1');
+    hashUrl.searchParams.set('man', 'yes');
+    hashUrl.searchParams.set('client', 'mobi');
+    hashUrl.searchParams.set('hash', hash);
+    if (durMs) hashUrl.searchParams.set('duration', String(durMs));
+
+    const candRes = await fetchJson<KuGouLyricsSearchResponse>(hashUrl, {
+        logger: logger?.logger,
+        signal,
+        timeoutMs: 3000,
+    });
+    return candRes.data?.candidates ?? [];
 }
 
 export const KuGouProvider: LyricsProvider = {
@@ -88,64 +175,30 @@ export const KuGouProvider: LyricsProvider = {
                     : songs[0];
 
                 if (matchedSong?.hash) {
-                    const hashUrl = new URL('https://krcs.kugou.com/search');
-                    hashUrl.searchParams.set('ver', '1');
-                    hashUrl.searchParams.set('man', 'yes');
-                    hashUrl.searchParams.set('client', 'mobi');
-                    hashUrl.searchParams.set('hash', matchedSong.hash);
-                    if (durMs) hashUrl.searchParams.set('duration', String(durMs));
-
-                    const candRes = await fetchJson<KuGouLyricsSearchResponse>(hashUrl, {
-                        logger: ctx?.logger,
+                    candidates = await fetchKuGouCandidatesByHash(
+                        matchedSong.hash,
+                        durMs,
                         signal,
-                        timeoutMs: 3000,
-                    });
-                    candidates = candRes.data?.candidates ?? [];
+                        ctx,
+                    );
                 }
             }
 
-            if (!candidates.length) return { kind: 'not_found' };
-
-            const best = durMs
-                ? (candidates.find((c) => !c.duration || Math.abs(c.duration - durMs) <= 10_000) ??
-                  candidates[0])
-                : candidates[0];
-
-            if (!best?.id || !best?.accesskey) return { kind: 'not_found' };
-
-            const dlUrl = new URL('https://lyrics.kugou.com/download');
-            dlUrl.searchParams.set('ver', '1');
-            dlUrl.searchParams.set('client', 'pc');
-            dlUrl.searchParams.set('id', best.id);
-            dlUrl.searchParams.set('accesskey', best.accesskey);
-            dlUrl.searchParams.set('fmt', 'lrc');
-            dlUrl.searchParams.set('charset', 'utf8');
-
-            const dlRes = await fetchJson<KuGouDownloadResponse>(dlUrl, {
-                logger: ctx?.logger,
-                signal,
-                timeoutMs: 3000,
-            });
-            const encoded = dlRes.data?.content;
-            if (!encoded) return { kind: 'not_found' };
-
-            const rawLrc = Buffer.from(encoded, 'base64').toString('utf8');
-            if (!rawLrc.trim()) return { kind: 'not_found' };
-
-            const lyrics = parseLrcToLyrics(rawLrc, { provider: this.id });
-            return foundOrNotFound(
-                buildRawCandidate({
-                    lyrics,
-                    matched: {
-                        artists: best.singer ? [best.singer] : q.artists,
-                        durationMs: best.duration,
-                        title: best.song || q.title,
-                    },
-                    provider: this.id,
-                    query: q,
-                    trust: this.trust,
-                }),
-            );
+            return downloadKuGouCandidates(candidates, durMs, q, signal, ctx);
+        });
+    },
+    async fetchById(
+        providerId: string,
+        q: NormalizedTrackQuery,
+        signal: AbortSignal,
+        ctx,
+    ): Promise<ProviderResult> {
+        return safeProviderCall(async () => {
+            const hash = providerId.trim();
+            if (!hash) return { kind: 'not_found' };
+            const durMs = q.durationMs ? Math.round(q.durationMs) : undefined;
+            const candidates = await fetchKuGouCandidatesByHash(hash, durMs, signal, ctx);
+            return downloadKuGouCandidates(candidates, durMs, q, signal, ctx, true);
         });
     },
     id: 'KuGou',

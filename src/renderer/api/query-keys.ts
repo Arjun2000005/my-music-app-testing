@@ -387,6 +387,8 @@ export const queryKeys: Record<
 
             return [serverId, 'songs', 'count'] as const;
         },
+        credits: (serverId: string, query: { artist?: string; id?: string; title?: string }) =>
+            [serverId, 'song', 'credits', query] as const,
         detail: (serverId: string, query?: SongDetailQuery) => {
             if (query) {
                 return [serverId, 'songs', 'detail', query] as const;
@@ -438,6 +440,8 @@ export const queryKeys: Record<
             if (query) return [serverId, 'song', 'similar', query] as const;
             return [serverId, 'song', 'similar'] as const;
         },
+        streamInfo: (serverId: string, id: string, video = false) =>
+            [serverId, 'song', 'streamInfo', id, video] as const,
     },
     tags: {
         list: (serverId: string, type: string) => [serverId, 'tags', type] as const,

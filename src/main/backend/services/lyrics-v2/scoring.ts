@@ -12,6 +12,7 @@ import {
 export const HARD_GATE_MIN_TITLE_SIM = 0.8;
 export const HARD_GATE_MIN_ARTIST_SIM = 0.8;
 export const HARD_GATE_MAX_DURATION_DIFF_MS = 10_000;
+const HIGH_CONFIDENCE_DURATION_DIFF_MS = 15_000;
 
 const VERSION_TAG_WORDS = [
     'remix',
@@ -24,6 +25,7 @@ const VERSION_TAG_WORDS = [
 ];
 
 export interface GateAndScoreContext {
+    bypassGates?: boolean;
     providerOrderCount?: number;
     providerOrderIndex?: number;
     providerSuccessRate?: number;
@@ -73,18 +75,29 @@ export function computeArtistSimilarity(
 
     const queryJoined = query.artists.join(' ');
     const matchedJoined = expandedMatched.join(' ');
-    let best = stringSimilarity(queryJoined, matchedJoined);
+    let best = Math.max(
+        stringSimilarity(queryJoined, matchedJoined),
+        artistPrefixSubsetSimilarity(queryJoined, matchedJoined),
+    );
 
     for (const qArtist of query.artists) {
         for (const mArtist of expandedMatched) {
-            const sim = stringSimilarity(qArtist, mArtist);
+            const sim = Math.max(
+                stringSimilarity(qArtist, mArtist),
+                artistPrefixSubsetSimilarity(qArtist, mArtist),
+            );
             if (sim > best) best = sim;
         }
     }
 
     // If single primary artist matches one of multiple credits, preserve high pass (~0.88)
     const primarySim = Math.max(
-        ...expandedMatched.map((m) => stringSimilarity(query.primaryArtist, m)),
+        ...expandedMatched.map((m) =>
+            Math.max(
+                stringSimilarity(query.primaryArtist, m),
+                artistPrefixSubsetSimilarity(query.primaryArtist, m),
+            ),
+        ),
     );
     return Math.min(1, Math.max(best, primarySim * 0.95));
 }
@@ -97,8 +110,15 @@ export function computeTitleSimilarity(query: NormalizedTrackQuery, matchedTitle
         stringSimilarity(query.searchTitle, matchedTitle),
         stringSimilarity(query.title, cleanMatched),
     );
+    const qBase = splitSubtitleBase(query.searchTitle);
+    const mBase = splitSubtitleBase(cleanMatched);
+    const baseSim = Math.max(
+        qBase ? stringSimilarity(qBase, cleanMatched) * 0.9 : 0,
+        mBase ? stringSimilarity(query.searchTitle, mBase) * 0.9 : 0,
+        qBase && mBase ? stringSimilarity(qBase, mBase) * 0.9 : 0,
+    );
     const penalty = versionMismatchPenalty(query.title, matchedTitle);
-    return Math.max(0, Math.min(1, Math.max(rawSim, cleanSim, crossSim) - penalty));
+    return Math.max(0, Math.min(1, Math.max(rawSim, cleanSim, crossSim, baseSim) - penalty));
 }
 
 export function evaluateCandidate(
@@ -148,8 +168,8 @@ export function evaluateCandidate(
     const artistSim =
         isTopPriority || exactIdMatch ? 1 : computeArtistSimilarity(query, matchedArtists);
 
-    // Hard gates (skipped for topPriority local files and exact ISRC-verified matches)
-    if (!isTopPriority && !exactIdMatch) {
+    // Hard gates (skipped for topPriority local files, exact ISRC matches, and explicit manual picks)
+    if (!isTopPriority && !exactIdMatch && !ctx.bypassGates) {
         if (titleSim < HARD_GATE_MIN_TITLE_SIM) {
             reasons.push(
                 `Rejected: title similarity ${titleSim.toFixed(2)} < ${HARD_GATE_MIN_TITLE_SIM}`,
@@ -188,15 +208,19 @@ export function evaluateCandidate(
                 },
             };
         }
+        const maxDurationDiffMs =
+            Math.min(titleSim, artistSim) >= 0.9
+                ? HIGH_CONFIDENCE_DURATION_DIFF_MS
+                : HARD_GATE_MAX_DURATION_DIFF_MS;
         if (
             query.durationMs &&
             candidate.matched.durationMs &&
-            Math.abs(query.durationMs - candidate.matched.durationMs) >
-                HARD_GATE_MAX_DURATION_DIFF_MS
+            Math.abs(query.durationMs - candidate.matched.durationMs) > maxDurationDiffMs
         ) {
             const diffSec =
                 Math.round(Math.abs(query.durationMs - candidate.matched.durationMs) / 100) / 10;
-            reasons.push(`Rejected: duration delta ${diffSec}s > 10s`);
+            const limitSec = Math.round(maxDurationDiffMs / 1000);
+            reasons.push(`Rejected: duration delta ${diffSec}s > ${limitSec}s`);
             return {
                 pass: false,
                 reasons,
@@ -353,6 +377,22 @@ export function stringSimilarity(rawA: string, rawB: string): number {
     return Math.max(lev, jaccard, noTheExact);
 }
 
+function artistPrefixSubsetSimilarity(rawA: string, rawB: string): number {
+    const a = normalizeCompareString(rawA);
+    const b = normalizeCompareString(rawB);
+    if (!a || !b) return 0;
+    const aToks = a.split(' ').filter(Boolean);
+    const bToks = b.split(' ').filter(Boolean);
+    const shorter = aToks.length <= bToks.length ? aToks : bToks;
+    const longer = aToks.length <= bToks.length ? bToks : aToks;
+    if (!shorter.length || shorter.length === longer.length) return 0;
+    const shorterJoined = shorter.join(' ');
+    if (shorterJoined.length < 6 && shorter.length < 2) return 0;
+    if (shorter[0] !== longer[0]) return 0;
+    const longerSet = new Set(longer);
+    return shorter.every((t) => longerSet.has(t)) ? 0.85 : 0;
+}
+
 function levenshteinDistance(a: string, b: string): number {
     const la = a.length;
     const lb = b.length;
@@ -379,6 +419,11 @@ function levenshteinDistance(a: string, b: string): number {
 
 function round1(n: number): number {
     return Math.round(n * 10) / 10;
+}
+
+function splitSubtitleBase(raw: string): string {
+    const idx = raw.search(/\s+[-\u2013:]\s+/);
+    return idx >= 4 ? raw.slice(0, idx).trim() : '';
 }
 
 function syncScorePoints(syncLevel: SyncLevel, isInstrumental: boolean): number {

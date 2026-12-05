@@ -45,10 +45,16 @@ export const useSyncSettingsToMain = () => {
             const settingsMappings: Array<{
                 mainStoreKey: string;
                 rendererValue: any;
+                requiresRestart?: boolean;
             }> = [
                 {
                     mainStoreKey: 'lyrics',
                     rendererValue: settings.lyrics.sources,
+                },
+                {
+                    mainStoreKey: 'lyricsLocalOnly',
+                    rendererValue: Boolean(settings.lyrics.localOnly),
+                    requiresRestart: false,
                 },
                 {
                     mainStoreKey: 'window_window_bar_style',
@@ -108,7 +114,7 @@ export const useSyncSettingsToMain = () => {
 
             // Compare and sync each setting
             (async () => {
-                let hasDifferences = false;
+                let needsRestart = false;
 
                 for (const mapping of settingsMappings) {
                     const mainValue = await localSettings.get(mapping.mainStoreKey);
@@ -122,7 +128,9 @@ export const useSyncSettingsToMain = () => {
                         JSON.stringify(mainValueNormalized) !==
                         JSON.stringify(rendererValueNormalized)
                     ) {
-                        hasDifferences = true;
+                        if (mapping.requiresRestart !== false) {
+                            needsRestart = true;
+                        }
                         logger.warn(
                             'Differences found between renderer and main process settings',
                             {
@@ -135,8 +143,8 @@ export const useSyncSettingsToMain = () => {
                     }
                 }
 
-                // Show restart toast if there were differences
-                if (hasDifferences) {
+                // Show restart toast if there were differences requiring restart
+                if (needsRestart) {
                     openRestartRequiredToast(i18n.t('error.settingsSyncError'));
                 }
             })();

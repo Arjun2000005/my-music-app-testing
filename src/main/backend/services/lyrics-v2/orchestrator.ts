@@ -34,8 +34,8 @@ export interface OrchestratorTimingConfig {
 export const DEFAULT_TIMING: OrchestratorTimingConfig = {
     hardDeadlineMs: 8000,
     providerTimeoutMs: 5000,
-    softDeadlineMs: 2500,
-    staggerMs: 80,
+    softDeadlineMs: 3000,
+    staggerMs: 30,
 };
 
 export type BackgroundUpgradeListener = (trackKey: string, state: LyricsState) => void;
@@ -187,7 +187,14 @@ export class LyricsOrchestrator {
     public async getByProvider(
         query: TrackQuery,
         providerName: string,
-        opts: { saveAsPreference?: boolean; signal?: AbortSignal } = {},
+        opts: {
+            bypassCache?: boolean;
+            bypassGates?: boolean;
+            persistToCache?: boolean;
+            providerId?: string;
+            saveAsPreference?: boolean;
+            signal?: AbortSignal;
+        } = {},
     ): Promise<Candidate | null> {
         const nq = normalizeTrackQuery(query);
         const canonical = canonicalProviderId(providerName);
@@ -197,7 +204,7 @@ export class LyricsOrchestrator {
         // Instant switch from cached alternates if present
         const lookup = this.cache.lookup(nq.trackKey);
         const cached = lookup.entry?.candidates.find((c) => c.provider === canonical);
-        if (cached && lookup.freshness === 'fresh') {
+        if (!opts.bypassCache && !opts.providerId && cached && lookup.freshness === 'fresh') {
             if (opts.saveAsPreference) {
                 this.cache.setPreferredProvider(nq.trackKey, canonical);
             }
@@ -205,31 +212,35 @@ export class LyricsOrchestrator {
         }
 
         const res = await this.runSingleProvider(provider, nq, {
+            bypassGates: opts.bypassGates,
             orderCount: 1,
             orderIndex: 0,
+            providerId: opts.providerId,
             signal: opts.signal,
         });
         if (res.kind !== 'candidate') return null;
 
-        if (opts.saveAsPreference) {
-            this.cache.setPreferredProvider(nq.trackKey, canonical);
-        }
+        if (opts.persistToCache !== false) {
+            if (opts.saveAsPreference) {
+                this.cache.setPreferredProvider(nq.trackKey, canonical);
+            }
 
-        const merged = sortCandidates([
-            ...(lookup.entry?.candidates.filter((c) => c.provider !== canonical) ?? []),
-            res.candidate,
-        ]);
-        this.cache.save({
-            attempts: {
-                ...(lookup.entry?.attempts ?? {}),
-                [canonical]: `Found (${res.candidate.lyrics.syncLevel})`,
-            },
-            bestProvider: opts.saveAsPreference ? canonical : merged[0].provider,
-            candidates: merged,
-            now: Date.now(),
-            state: res.candidate.lyrics.isInstrumental ? 'instrumental' : 'found',
-            trackKey: nq.trackKey,
-        });
+            const merged = sortCandidates([
+                ...(lookup.entry?.candidates.filter((c) => c.provider !== canonical) ?? []),
+                res.candidate,
+            ]);
+            this.cache.save({
+                attempts: {
+                    ...(lookup.entry?.attempts ?? {}),
+                    [canonical]: `Found (${res.candidate.lyrics.syncLevel})`,
+                },
+                bestProvider: opts.saveAsPreference ? canonical : merged[0].provider,
+                candidates: merged,
+                now: Date.now(),
+                state: res.candidate.lyrics.isInstrumental ? 'instrumental' : 'found',
+                trackKey: nq.trackKey,
+            });
+        }
 
         return res.candidate;
     }
@@ -708,6 +719,8 @@ export class LyricsOrchestrator {
         let sawError = false;
         let resolvedSoftOrEarly = false;
         let softBestAtReturn: Candidate | null = null;
+        let lastEmittedWinner: Candidate | null = null;
+        let lastEmittedAlternateCount = 0;
 
         let resolveFirst!: (state: LyricsState) => void;
         const firstPromise = new Promise<LyricsState>((resolve) => {
@@ -727,9 +740,19 @@ export class LyricsOrchestrator {
             return sorted[0];
         };
 
+        const clearSoftTimer = () => {
+            if (softTimer) {
+                clearTimeout(softTimer);
+                softTimer = undefined;
+            }
+        };
+
         const cleanupTimers = () => {
-            if (softTimer) clearTimeout(softTimer);
-            if (hardTimer) clearTimeout(hardTimer);
+            clearSoftTimer();
+            if (hardTimer) {
+                clearTimeout(hardTimer);
+                hardTimer = undefined;
+            }
         };
 
         const buildNoCandidateTerminal = (timedOut: boolean): LyricsState => {
@@ -787,10 +810,43 @@ export class LyricsOrchestrator {
             }
         };
 
+        const maybeEmitUpgrade = (winner: Candidate, includeEnrichedAlternates: boolean) => {
+            const sorted = sortCandidates(passingCandidates);
+            const hasBetterWinner =
+                !lastEmittedWinner ||
+                compareCandidates(winner, lastEmittedWinner) < 0 ||
+                Boolean(
+                    preferredProvider &&
+                    winner.provider === preferredProvider &&
+                    lastEmittedWinner.provider !== preferredProvider,
+                );
+            const hasMoreAlternates =
+                includeEnrichedAlternates && sorted.length > lastEmittedAlternateCount;
+            if (!hasBetterWinner && !hasMoreAlternates) return;
+
+            const selected = hasBetterWinner ? winner : lastEmittedWinner!;
+            lastEmittedWinner = selected;
+            lastEmittedAlternateCount = sorted.length;
+            this.emitUpgrade(
+                nq.trackKey,
+                this.buildReadyOrInstrumentalState({
+                    alternates: sorted,
+                    attempts: { ...attempts },
+                    fromCache: false,
+                    offsetMs: prefs.offsetMs,
+                    selected,
+                    trackKey: nq.trackKey,
+                }),
+            );
+        };
+
         const finishEarly = (winner: Candidate) => {
             if (resolvedSoftOrEarly) return;
             resolvedSoftOrEarly = true;
-            cleanupTimers();
+            softBestAtReturn = winner;
+            lastEmittedWinner = winner;
+            lastEmittedAlternateCount = passingCandidates.length;
+            clearSoftTimer();
             persistBest(winner, false);
             this.health.recordFirstLyricsLatency(Date.now() - reqStartedAt);
             resolveFirst(
@@ -816,6 +872,8 @@ export class LyricsOrchestrator {
                 if (!best) return;
                 resolvedSoftOrEarly = true;
                 softBestAtReturn = best;
+                lastEmittedWinner = best;
+                lastEmittedAlternateCount = passingCandidates.length;
                 persistBest(best, false);
                 this.health.recordFirstLyricsLatency(Date.now() - reqStartedAt);
                 resolveFirst(
@@ -840,6 +898,8 @@ export class LyricsOrchestrator {
                 if (!resolvedSoftOrEarly) {
                     resolvedSoftOrEarly = true;
                     if (winner) {
+                        lastEmittedWinner = winner;
+                        lastEmittedAlternateCount = passingCandidates.length;
                         persistBest(winner, true);
                         this.health.recordFirstLyricsLatency(Date.now() - reqStartedAt);
                         resolveFirst(
@@ -857,19 +917,7 @@ export class LyricsOrchestrator {
                     }
                 } else if (winner) {
                     persistBest(winner, true);
-                    if (softBestAtReturn && compareCandidates(winner, softBestAtReturn) < 0) {
-                        this.emitUpgrade(
-                            nq.trackKey,
-                            this.buildReadyOrInstrumentalState({
-                                alternates: sortCandidates(passingCandidates),
-                                attempts: { ...attempts },
-                                fromCache: false,
-                                offsetMs: prefs.offsetMs,
-                                selected: winner,
-                                trackKey: nq.trackKey,
-                            }),
-                        );
-                    }
+                    maybeEmitUpgrade(winner, true);
                 }
             }, this.timing.hardDeadlineMs);
         }
@@ -896,6 +944,15 @@ export class LyricsOrchestrator {
                 passingCandidates.push(cand);
                 attempts[provider.id] =
                     `Found (${cand.lyrics.syncLevel}, score ${cand.score.total})`;
+
+                if (resolvedSoftOrEarly) {
+                    const winner = pickWinner();
+                    if (winner) {
+                        persistBest(winner, false);
+                        maybeEmitUpgrade(winner, true);
+                    }
+                    return;
+                }
 
                 // Early exit condition 1: top-priority candidate
                 if (cand.topPriority) {
@@ -933,6 +990,8 @@ export class LyricsOrchestrator {
             if (!resolvedSoftOrEarly) {
                 resolvedSoftOrEarly = true;
                 if (winner) {
+                    lastEmittedWinner = winner;
+                    lastEmittedAlternateCount = passingCandidates.length;
                     persistBest(winner, true);
                     this.health.recordFirstLyricsLatency(Date.now() - reqStartedAt);
                     resolveFirst(
@@ -951,34 +1010,10 @@ export class LyricsOrchestrator {
             } else if (winner) {
                 // Soft deadline or early resolve already returned; update cache with full alternates & emit background upgrade
                 persistBest(winner, true);
-                const upgradeState = this.buildReadyOrInstrumentalState({
-                    alternates: sortCandidates(passingCandidates),
-                    attempts: { ...attempts },
-                    fromCache: false,
-                    offsetMs: prefs.offsetMs,
-                    selected: winner,
-                    trackKey: nq.trackKey,
-                });
-
-                if (
-                    softBestAtReturn &&
-                    (winner.provider !== softBestAtReturn.provider ||
-                        compareCandidates(winner, softBestAtReturn) < 0 ||
-                        (preferredProvider && winner.provider === preferredProvider))
-                ) {
-                    this.emitUpgrade(nq.trackKey, upgradeState);
-                } else if (softBestAtReturn && upgradeState.kind === 'ready') {
-                    // Even without changing primary winner, emit enriched alternates
-                    this.emitUpgrade(nq.trackKey, {
-                        ...upgradeState,
-                        lyrics: softBestAtReturn.lyrics,
-                        selectedCandidate: softBestAtReturn,
-                        selectedProvider: softBestAtReturn.provider,
-                    });
-                } else {
-                    // Winner was chosen early or softBestAtReturn was null: emit full background alternates
-                    this.emitUpgrade(nq.trackKey, upgradeState);
+                if (softBestAtReturn && compareCandidates(winner, softBestAtReturn) < 0) {
+                    softBestAtReturn = winner;
                 }
+                maybeEmitUpgrade(winner, true);
             }
         });
 
@@ -1014,8 +1049,10 @@ export class LyricsOrchestrator {
         provider: LyricsProvider,
         nq: NormalizedTrackQuery,
         opts: {
+            bypassGates?: boolean;
             orderCount: number;
             orderIndex: number;
+            providerId?: string;
             signal?: AbortSignal;
         },
     ): Promise<
@@ -1037,7 +1074,15 @@ export class LyricsOrchestrator {
 
         let rawRes: ProviderResult;
         try {
-            rawRes = await provider.fetch(nq, timeoutCtrl.signal, this.runtimeContext());
+            rawRes =
+                opts.providerId && provider.fetchById
+                    ? await provider.fetchById(
+                          opts.providerId,
+                          nq,
+                          timeoutCtrl.signal,
+                          this.runtimeContext(),
+                      )
+                    : await provider.fetch(nq, timeoutCtrl.signal, this.runtimeContext());
         } catch (err) {
             rawRes = {
                 kind: 'error',
@@ -1072,6 +1117,7 @@ export class LyricsOrchestrator {
         this.health.recordOutcome(provider.id, 'found', latencyMs);
 
         const evaluated = evaluateCandidate(nq, rawRes.candidate, {
+            bypassGates: opts.bypassGates,
             providerOrderCount: opts.orderCount,
             providerOrderIndex: opts.orderIndex,
             providerSuccessRate: this.health.getSuccessRate(provider.id),

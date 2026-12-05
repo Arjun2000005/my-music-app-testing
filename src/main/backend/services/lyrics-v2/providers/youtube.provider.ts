@@ -349,7 +349,8 @@ export const YouTubeSubtitleProvider: LyricsProvider = {
                 lines: parsedLines,
                 provider: this.id,
                 stripLeadingCredits: false,
-                syncLevelHint: hasWords ? 'word' : 'line',
+                // Keep auto-generated speech captions (asr) as line-level so they never outrank real word-synced lyrics
+                syncLevelHint: hasWords && selected.trackType === 'manual' ? 'word' : 'line',
             });
 
             const lengthSec = Number(playerData.videoDetails?.lengthSeconds);

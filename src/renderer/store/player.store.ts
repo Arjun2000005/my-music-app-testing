@@ -2455,7 +2455,9 @@ export const updateQueueSong = (songId: string, updatedSong: Song) => {
                 state.queue.songs[song._uniqueId] = {
                     ...updatedSong,
                     _contextPlaylistId: song._contextPlaylistId,
+                    _isVideo: song._isVideo,
                     _uniqueId: uniqueId,
+                    _videoCategory: song._videoCategory,
                 };
             }
         });

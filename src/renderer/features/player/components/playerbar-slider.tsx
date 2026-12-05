@@ -30,7 +30,7 @@ export const PlayerbarSlider = () => {
     const showTimeRemaining = useAppStore((state) => state.showTimeRemaining);
     const { setShowTimeRemaining } = useAppStoreActions();
     const isPlayerBarHidden = useFullScreenPlayerStore(
-        (state) => state.expanded && state.activeTab === 'lyrics',
+        (state) => state.videoExpanded || (state.expanded && state.activeTab === 'lyrics'),
     );
 
     const songDuration = currentSong?.duration

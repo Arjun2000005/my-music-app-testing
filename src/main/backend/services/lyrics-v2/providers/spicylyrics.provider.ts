@@ -344,6 +344,40 @@ export const SpicyLyricsProvider: LyricsProvider = {
             return { kind: 'not_found' };
         });
     },
+    async fetchById(
+        providerId: string,
+        q: NormalizedTrackQuery,
+        signal: AbortSignal,
+        ctx,
+    ): Promise<ProviderResult> {
+        return safeProviderCall(async () => {
+            const apiKey = ctx?.spicyLyricsApiKey?.trim();
+            const cleanId = providerId.trim();
+            if (!apiKey || !cleanId) return { kind: 'not_found' };
+
+            const res = await fetchSpicyLyricsById(cleanId, apiKey, signal, ctx?.logger);
+            if (res.authErrorStatus) {
+                return {
+                    kind: 'error',
+                    reason: `SpicyLyrics unauthorized (HTTP ${res.authErrorStatus})`,
+                    retryable: false,
+                };
+            }
+            if (!res.payload) return { kind: 'not_found' };
+
+            return tryBuildSpicyResult(
+                res.payload,
+                {
+                    artists: q.artists,
+                    durationMs: q.durationMs,
+                    isrc: q.isrc,
+                    title: q.title,
+                },
+                q,
+                this.id,
+            );
+        });
+    },
     id: 'SpicyLyrics',
     name: 'SpicyLyrics',
 

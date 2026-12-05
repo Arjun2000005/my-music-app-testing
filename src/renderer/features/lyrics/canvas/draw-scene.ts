@@ -150,6 +150,7 @@ interface VisibleLine {
 
 class FrameLoop {
     private lastFrame = 0;
+    private paused = false;
     private pollId: null | number = null;
     private rafId: null | number = null;
 
@@ -166,6 +167,7 @@ class FrameLoop {
     }
 
     poke() {
+        if (this.paused) return;
         if (this.pollId !== null) {
             window.clearTimeout(this.pollId);
             this.pollId = null;
@@ -174,12 +176,27 @@ class FrameLoop {
         this.rafId = requestAnimationFrame(this.onFrame);
     }
 
+    setPaused(paused: boolean) {
+        if (this.paused === paused) return;
+        this.paused = paused;
+        if (paused) {
+            if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+            if (this.pollId !== null) window.clearTimeout(this.pollId);
+            this.rafId = null;
+            this.pollId = null;
+            return;
+        }
+        this.lastFrame = 0;
+        this.poke();
+    }
+
     private readonly onFrame = (now: number) => {
         this.rafId = null;
-        if (document.visibilityState === 'hidden') return;
+        if (this.paused || document.visibilityState === 'hidden') return;
         const elapsed = this.lastFrame === 0 ? 16 : Math.min(100, now - this.lastFrame);
         this.lastFrame = now;
         const demand = this.onTick(now, elapsed);
+        if (this.paused) return;
         if (demand === 'animate') {
             this.rafId = requestAnimationFrame(this.onFrame);
         } else if (demand === 'poll') {
@@ -191,7 +208,7 @@ class FrameLoop {
     };
 
     private readonly onVisibilityChange = () => {
-        if (document.visibilityState === 'visible') {
+        if (!this.paused && document.visibilityState === 'visible') {
             this.poke();
         }
     };
@@ -656,6 +673,17 @@ export class LyricsCanvasRenderer {
         this.snap();
     }
 
+    setPaused(paused: boolean) {
+        if (!paused) {
+            this.instantFocus = true;
+            this.follower.reset();
+            if (this.following) {
+                this.followScroll(null);
+            }
+        }
+        this.loop.setPaused(paused);
+    }
+
     setPinnedTop(pinned: boolean) {
         this.pinnedTop = pinned;
         this.follower.reset();
@@ -703,8 +731,8 @@ export class LyricsCanvasRenderer {
         }
         this.motion.step(now, elapsedMs);
 
-        const atTop = this.motion.atTop();
-        const atBottom = this.motion.atBottom();
+        const atTop = !this.following || this.motion.atTop();
+        const atBottom = !this.following || this.motion.atBottom();
         if (this.fog.track(atTop, atBottom, now)) {
             this.onEdges(atTop, atBottom);
         }
@@ -765,7 +793,8 @@ function collectVisibleLines(frame: SceneFrame): VisibleLine[] {
         const live = scene.timed && isLineAnimating(layout.line, timeMs, now);
         const moving = offset !== 0 || motion.isWheelMoving();
 
-        const dist = scene.timed ? lineFocusDistance(index, activeIndices) : null;
+        const dist =
+            scene.timed && frame.following ? lineFocusDistance(index, activeIndices) : null;
         const target = lineFocusStyle(dist, scene.typography.size);
         const { alpha, blurPx } = focus.resolve(
             index,

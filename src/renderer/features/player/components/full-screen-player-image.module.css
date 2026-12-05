@@ -349,12 +349,6 @@
     will-change: transform;
 }
 
-.slider-fill-volume {
-    transition:
-        transform 100ms ease-out,
-        background-color 150ms ease;
-}
-
 .slider-fill-flowing {
     transition: background-color 150ms ease;
 }
@@ -460,74 +454,6 @@
     justify-content: center;
     width: 42px;
     height: 42px;
-}
-
-.volume-section {
-    display: flex;
-    justify-content: center;
-    width: 100%;
-    margin-top: 22px;
-
-    @media screen and (height < 640px) {
-        margin-top: 12px;
-    }
-}
-
-.volume-picker {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    justify-content: center;
-    width: 74%;
-    max-width: 304px;
-    height: 24px;
-    user-select: none;
-
-    /* Match the 24px speaker icon + gap on the left so only the slider track sits centered */
-    &::after {
-        flex-shrink: 0;
-        width: 24px;
-        height: 24px;
-        pointer-events: none;
-        content: '';
-    }
-}
-
-.volume-icon-button {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    color: #fff;
-    cursor: pointer;
-    background: transparent;
-    border: none;
-    opacity: 0.7;
-    transition:
-        opacity 150ms ease-out,
-        transform 150ms ease-out;
-    -webkit-app-region: no-drag;
-
-    &:hover {
-        opacity: 1;
-        transform: scale(1.08);
-    }
-
-    &:active {
-        transform: scale(0.92);
-    }
-}
-
-.volume-icon-stack {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
 }
 
 @keyframes cover-pulse {

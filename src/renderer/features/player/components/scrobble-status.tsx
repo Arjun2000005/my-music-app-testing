@@ -47,7 +47,7 @@ export const ScrobbleStatus = () => {
     const privateMode = useAppStore((state) => state.privateMode);
     const snapshot = useScrobbleDebugSnapshot();
     const isPlayerBarHidden = useFullScreenPlayerStore(
-        (state) => state.expanded && state.activeTab === 'lyrics',
+        (state) => state.videoExpanded || (state.expanded && state.activeTab === 'lyrics'),
     );
     const formattedTime = formatDuration(usePlayerWholeSeconds(!isPlayerBarHidden) * 1000 || 0);
 

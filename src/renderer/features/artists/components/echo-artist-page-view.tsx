@@ -12,6 +12,7 @@ import {
     fetchEchoArtistPage,
     fetchEchoArtistPortrait,
     prefetchEchoArtistPage,
+    prefetchEchoVideoInfo,
     useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
 import {
@@ -571,8 +572,25 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                         })
                     }
                     onSelectVideo={(videoItem) => {
-                        const song = mapEchoSongToFeishinSong(videoItem as EchoSongItem);
-                        player.addToQueueByData([song], Play.NOW, song.id);
+                        prefetchEchoVideoInfo(videoItem.id);
+                        const videoQueue = videosSection.items
+                            .filter((it): it is EchoSongItem => it.type === 'song')
+                            .map((it, idx) => ({
+                                ...mapEchoSongToFeishinSong(it, idx),
+                                _isVideo: true,
+                                _videoCategory: 'video' as const,
+                            }));
+                        const queueToPlay =
+                            videoQueue.length > 0
+                                ? videoQueue
+                                : [
+                                      {
+                                          ...mapEchoSongToFeishinSong(videoItem as EchoSongItem),
+                                          _isVideo: true,
+                                          _videoCategory: 'video' as const,
+                                      },
+                                  ];
+                        player.addToQueueByData(queueToPlay, Play.NOW, videoItem.id);
                     }}
                     title="Videos"
                 />
@@ -591,8 +609,25 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                         })
                     }
                     onSelectVideo={(liveItem) => {
-                        const song = mapEchoSongToFeishinSong(liveItem as EchoSongItem);
-                        player.addToQueueByData([song], Play.NOW, song.id);
+                        prefetchEchoVideoInfo(liveItem.id);
+                        const liveQueue = liveSection.items
+                            .filter((it): it is EchoSongItem => it.type === 'song')
+                            .map((it, idx) => ({
+                                ...mapEchoSongToFeishinSong(it, idx),
+                                _isVideo: true,
+                                _videoCategory: 'live' as const,
+                            }));
+                        const queueToPlay =
+                            liveQueue.length > 0
+                                ? liveQueue
+                                : [
+                                      {
+                                          ...mapEchoSongToFeishinSong(liveItem as EchoSongItem),
+                                          _isVideo: true,
+                                          _videoCategory: 'live' as const,
+                                      },
+                                  ];
+                        player.addToQueueByData(queueToPlay, Play.NOW, liveItem.id);
                     }}
                     title="Live Performances"
                 />
@@ -910,6 +945,7 @@ const VideoCarousel: FC<VideoCarouselProps> = memo(
                                 className={styles.videoCard}
                                 key={song.id}
                                 onClick={() => onSelectVideo(song)}
+                                onMouseEnter={() => song.id && prefetchEchoVideoInfo(song.id)}
                             >
                                 <div className={styles.videoCardThumbWrap}>
                                     <Image
@@ -1142,9 +1178,9 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
         return { albumIds: albums, singleIds: singles };
     }, [artistPageData?.sections, initialAlbumIds, initialSingleIds]);
 
+    const isExplicitVideoSection = title === 'Videos' || title === 'Live Performances';
     const isVideoSection =
-        title === 'Videos' ||
-        title === 'Live Performances' ||
+        isExplicitVideoSection ||
         (items.length > 0 && items.every((item) => (item as EchoSongItem).isVideoSong));
     const useSongListLayout = useMemo(
         () => items.length > 0 && items.every((item) => item.type === 'song') && !isVideoSection,
@@ -1215,19 +1251,6 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                             <span className={styles.sectionPageCount}>{itemCountLabel}</span>
                         )}
                     </div>
-
-                    {useSongListLayout && sectionSongs.length > 0 && (
-                        <button
-                            className={styles.sectionPagePlayBtn}
-                            onClick={() =>
-                                player.addToQueueByData(sectionSongs, Play.NOW, sectionSongs[0].id)
-                            }
-                            type="button"
-                        >
-                            <Icon icon="mediaPlay" size={13} />
-                            <span>Play</span>
-                        </button>
-                    )}
                 </div>
             </header>
 
@@ -1302,11 +1325,37 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                                     const feishinSong = mapEchoSongToFeishinSong(
                                         item as EchoSongItem,
                                     );
-                                    player.addToQueueByData(
-                                        [feishinSong],
-                                        Play.NOW,
-                                        feishinSong.id,
-                                    );
+                                    if (isExplicitVideoSection) {
+                                        const videoCategory: 'live' | 'video' =
+                                            title === 'Live Performances' ? 'live' : 'video';
+                                        prefetchEchoVideoInfo(feishinSong.id);
+                                        const videoQueue = items
+                                            .filter((it): it is EchoSongItem => it.type === 'song')
+                                            .map((it, songIdx) => ({
+                                                ...mapEchoSongToFeishinSong(it, songIdx),
+                                                _isVideo: true,
+                                                _videoCategory: videoCategory,
+                                            }));
+                                        player.addToQueueByData(
+                                            videoQueue.length > 0
+                                                ? videoQueue
+                                                : [
+                                                      {
+                                                          ...feishinSong,
+                                                          _isVideo: true,
+                                                          _videoCategory: videoCategory,
+                                                      },
+                                                  ],
+                                            Play.NOW,
+                                            feishinSong.id,
+                                        );
+                                    } else {
+                                        player.addToQueueByData(
+                                            [feishinSong],
+                                            Play.NOW,
+                                            feishinSong.id,
+                                        );
+                                    }
                                 } else {
                                     handleOpenAlbum(id);
                                 }
@@ -1317,6 +1366,11 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                                     className={isVideoSection ? styles.videoCard : styles.mediaCard}
                                     key={`${id}_${idx}`}
                                     onClick={handleClick}
+                                    onMouseEnter={
+                                        isExplicitVideoSection && item.type === 'song' && item.id
+                                            ? () => prefetchEchoVideoInfo(item.id)
+                                            : undefined
+                                    }
                                 >
                                     <div
                                         className={

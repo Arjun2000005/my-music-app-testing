@@ -8,6 +8,7 @@ import { useGarbageCollection } from '/@/renderer/hooks/use-garbage-collection';
 import { HotkeyItem, useHotkeys } from '/@/renderer/hooks/use-hotkeys';
 import { useIsMobile } from '/@/renderer/hooks/use-is-mobile';
 import { DefaultLayout } from '/@/renderer/layouts/default-layout';
+import { FullScreenVideoOverlay } from '/@/renderer/layouts/default-layout/full-screen-video-overlay';
 import { MobileLayout } from '/@/renderer/layouts/mobile-layout/mobile-layout';
 import { AppRoute } from '/@/renderer/router/routes';
 import {
@@ -15,6 +16,7 @@ import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
     useLayoutHotkeyBindings,
+    usePlayerSong,
     useSettingsStoreActions,
     useZoomFactor,
 } from '/@/renderer/store';
@@ -39,7 +41,9 @@ export const ResponsiveLayout = ({ shell }: ResponsiveLayoutProps) => {
     return (
         <>
             <ResponsiveLayoutBase shell={shell} />
+            {!shell && <FullScreenVideoOverlay />}
             <LyricsFullScreenSync shell={shell} />
+            <VideoFullScreenSync shell={shell} />
             <LayoutHotkeys />
             <GarbageCollection />
         </>
@@ -55,8 +59,12 @@ const hasWindowFullScreenApi = Boolean(
 );
 
 const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
-    const isLyricsFullScreen = useFullScreenPlayerStore(
-        (state) => !shell && state.expanded && state.activeTab === 'lyrics',
+    const currentSong = usePlayerSong();
+    const isOverlayFullScreen = useFullScreenPlayerStore(
+        (state) =>
+            !shell &&
+            ((state.videoExpanded && Boolean(currentSong?._isVideo)) ||
+                (state.expanded && state.activeTab === 'lyrics')),
     );
     const { setStore } = useFullScreenPlayerStoreActions();
     const enteredOsFullScreenRef = useRef(false);
@@ -67,7 +75,7 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
             let cancelled = false;
 
             const syncOsFullScreen = async () => {
-                if (isLyricsFullScreen) {
+                if (isOverlayFullScreen) {
                     const alreadyFullScreen = await browser.isFullScreen().catch(() => false);
                     if (cancelled) return;
                     if (!alreadyFullScreen) {
@@ -87,7 +95,7 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
             };
         }
 
-        if (isLyricsFullScreen) {
+        if (isOverlayFullScreen) {
             if (!document.fullscreenElement) {
                 enteredWebFullScreenRef.current = true;
                 document.documentElement.requestFullscreen?.().catch(() => {
@@ -100,7 +108,7 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
         }
 
         return undefined;
-    }, [isLyricsFullScreen]);
+    }, [isOverlayFullScreen]);
 
     useEffect(() => {
         if (hasWindowFullScreenApi) return undefined;
@@ -108,8 +116,10 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
         const handleWebFullScreenChange = () => {
             if (enteredWebFullScreenRef.current && !document.fullscreenElement) {
                 enteredWebFullScreenRef.current = false;
-                const { activeTab, expanded } = useFullScreenPlayerStore.getState();
-                if (expanded && activeTab === 'lyrics') {
+                const { activeTab, expanded, videoExpanded } = useFullScreenPlayerStore.getState();
+                if (videoExpanded) {
+                    setStore({ videoExpanded: false });
+                } else if (expanded && activeTab === 'lyrics') {
                     setStore({ expanded: false });
                 }
             }
@@ -137,6 +147,39 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
             }
         };
     }, []);
+
+    return null;
+};
+
+const VideoFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
+    const currentSong = usePlayerSong();
+    const { setStore } = useFullScreenPlayerStoreActions();
+    const lastTrackedUniqueIdRef = useRef<string | undefined>(undefined);
+
+    useEffect(() => {
+        if (shell) return;
+        const uniqueId = currentSong?._uniqueId;
+        if (!uniqueId) {
+            lastTrackedUniqueIdRef.current = undefined;
+            if (useFullScreenPlayerStore.getState().videoExpanded) {
+                setStore({ videoExpanded: false });
+            }
+            return;
+        }
+
+        if (uniqueId !== lastTrackedUniqueIdRef.current) {
+            lastTrackedUniqueIdRef.current = uniqueId;
+            if (currentSong._isVideo) {
+                setStore({
+                    expanded: false,
+                    videoExpanded: true,
+                    visualizerExpanded: false,
+                });
+            } else if (useFullScreenPlayerStore.getState().videoExpanded) {
+                setStore({ videoExpanded: false });
+            }
+        }
+    }, [currentSong?._isVideo, currentSong?._uniqueId, setStore, shell]);
 
     return null;
 };

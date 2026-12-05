@@ -18,7 +18,7 @@ export const PlayerbarSeekSlider = ({ max, min }: PlayerbarSeekSliderProps) => {
     const [isSeeking, setIsSeeking] = useState(false);
     const [seekValue, setSeekValue] = useState(0);
     const isPlayerBarHidden = useFullScreenPlayerStore(
-        (state) => state.expanded && state.activeTab === 'lyrics',
+        (state) => state.videoExpanded || (state.expanded && state.activeTab === 'lyrics'),
     );
     const currentTime = usePlayerTimestamp(!isPlayerBarHidden);
     const { mediaSeekToTimestamp } = usePlayer();

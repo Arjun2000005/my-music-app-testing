@@ -33,6 +33,7 @@ import { Text } from '/@/shared/components/text/text';
 import { useDebouncedValue } from '/@/shared/hooks/use-debounced-value';
 import { useForm } from '/@/shared/hooks/use-form';
 import {
+    FullLyricsMetadata,
     InternetProviderLyricSearchResponse,
     LyricSource,
     LyricsOverride,
@@ -103,7 +104,7 @@ const SearchResult = ({ data, isSelected, onClick }: SearchResultProps) => {
 interface LyricSearchFormProps {
     artist?: string;
     name?: string;
-    onSearchOverride?: (params: LyricsOverride) => void;
+    onSearchOverride?: (params: LyricsOverride, preloadedData?: FullLyricsMetadata | null) => void;
 }
 
 export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearchFormProps) => {
@@ -183,13 +184,16 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
 
     const handleApply = () => {
         if (selectedResult && onSearchOverride) {
-            onSearchOverride({
-                artist: selectedResult.artist,
-                id: selectedResult.id,
-                name: selectedResult.name,
-                remote: true,
-                source: selectedResult.source as LyricSource,
-            });
+            onSearchOverride(
+                {
+                    artist: selectedResult.artist,
+                    id: selectedResult.id,
+                    name: selectedResult.name,
+                    remote: true,
+                    source: selectedResult.source as LyricSource,
+                },
+                previewData,
+            );
             closeAllModals();
         }
     };

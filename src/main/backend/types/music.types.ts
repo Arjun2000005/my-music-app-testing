@@ -235,6 +235,7 @@ export interface SongDetailsResult {
     streamUrl?: string; // Direct /api/stream/:id proxy URL
     thumbnail: string;
     title: string;
+    videoFormats?: VideoStreamFormat[];
 }
 
 export interface SongItem {
@@ -260,6 +261,23 @@ export interface StreamInfoResult {
     streamUrl: string;
     thumbnail?: null | string;
     title: string;
+    videoFormats?: VideoStreamFormat[];
+}
+
+export interface VideoStreamFormat {
+    bitrate: number;
+    codec: string;
+    container: 'mp4' | 'other' | 'webm';
+    contentLength?: string;
+    fps?: number;
+    hasDirectUrl: boolean;
+    height: number;
+    isMuxed?: boolean;
+    itag: number;
+    mimeType: string;
+    qualityLabel: string;
+    url: string;
+    width: number;
 }
 
 export type YTItem = AlbumItem | ArtistItem | PlaylistItem | SongItem;

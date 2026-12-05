@@ -1,17 +1,13 @@
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import styles from './right-sidebar.module.css';
 
 import { Lyrics } from '/@/renderer/features/lyrics/lyrics';
 import { RightSidebarDetails } from '/@/renderer/layouts/default-layout/right-sidebar-details';
-import {
-    useAppStoreActions,
-    useFullScreenPlayerStore,
-    useSidebarRightExpanded,
-} from '/@/renderer/store';
+import { useFullScreenPlayerStore, useSidebarRightExpanded } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 
 type RightSidebarTab = 'details' | 'lyrics';
@@ -22,12 +18,6 @@ const SIDEBAR_TRANSITION = {
     duration: 0.28,
     ease: [0.22, 1, 0.36, 1],
 } as const;
-
-const LYRICS_OVERLAY_TRANSITION = {
-    damping: 32,
-    stiffness: 310,
-    type: 'spring' as const,
-};
 
 function readSavedTab(): RightSidebarTab {
     try {
@@ -42,14 +32,13 @@ function readSavedTab(): RightSidebarTab {
 export const RightSidebar = () => {
     const { t } = useTranslation();
     const rightExpanded = useSidebarRightExpanded();
-    const { setSideBar } = useAppStoreActions();
     const {
         expanded: isFullScreenPlayerExpanded,
+        videoExpanded: isFullScreenVideoExpanded,
         visualizerExpanded: isFullScreenVisualizerExpanded,
     } = useFullScreenPlayerStore();
     const [shouldRender, setShouldRender] = useState(!isFullScreenPlayerExpanded);
     const [activeTab, setActiveTab] = useState<RightSidebarTab>(readSavedTab);
-    const wasExpandedRef = useRef(rightExpanded);
 
     const handleSelectTab = (tab: RightSidebarTab) => {
         setActiveTab(tab);
@@ -65,7 +54,11 @@ export const RightSidebar = () => {
             return undefined;
         }
 
-        if (isFullScreenPlayerExpanded || isFullScreenVisualizerExpanded) {
+        if (
+            isFullScreenPlayerExpanded ||
+            isFullScreenVisualizerExpanded ||
+            isFullScreenVideoExpanded
+        ) {
             setShouldRender(false);
             return undefined;
         }
@@ -77,13 +70,12 @@ export const RightSidebar = () => {
         return () => {
             clearTimeout(timeoutId);
         };
-    }, [isFullScreenPlayerExpanded, isFullScreenVisualizerExpanded, rightExpanded]);
-
-    const openedFreshToLyrics = !wasExpandedRef.current && rightExpanded && activeTab === 'lyrics';
-
-    useEffect(() => {
-        wasExpandedRef.current = rightExpanded;
-    });
+    }, [
+        isFullScreenPlayerExpanded,
+        isFullScreenVideoExpanded,
+        isFullScreenVisualizerExpanded,
+        rightExpanded,
+    ]);
 
     return (
         <AnimatePresence initial={false}>
@@ -97,63 +89,37 @@ export const RightSidebar = () => {
                     key="queue-sidebar"
                     transition={SIDEBAR_TRANSITION}
                 >
-                    <div className={styles.topNotch} role="tablist">
-                        <div className={styles.notchTabs}>
-                            {(
-                                [
-                                    ['details', t('common.details', 'Details')],
-                                    ['lyrics', t('player.lyrics', 'Lyrics')],
-                                ] as const
-                            ).map(([tabId, label]) => (
-                                <button
-                                    aria-selected={activeTab === tabId}
-                                    className={clsx(styles.notchTab, {
-                                        [styles.notchTabActive]: activeTab === tabId,
-                                    })}
-                                    key={tabId}
-                                    onClick={() => handleSelectTab(tabId)}
-                                    role="tab"
-                                    type="button"
-                                >
-                                    {label}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    <ActionIcon
-                        aria-label={t('common.close')}
-                        className={styles.closeButton}
-                        icon="x"
-                        iconProps={{ size: 'sm' }}
-                        onClick={() => setSideBar({ rightExpanded: false })}
-                        size="xs"
-                        tooltip={{ label: t('common.close') }}
-                        variant="subtle"
-                    />
-
                     <div className={styles.panelBody}>
-                        <RightSidebarDetails isActive={shouldRender && activeTab === 'details'} />
+                        <RightSidebarDetails
+                            isActive={shouldRender && activeTab === 'details'}
+                            onExpandLyrics={() => handleSelectTab('lyrics')}
+                            renderLyrics={shouldRender}
+                        />
 
-                        <AnimatePresence>
-                            {activeTab === 'lyrics' && (
-                                <motion.div
-                                    animate={{ y: 0 }}
-                                    className={styles.lyricsSection}
-                                    exit={{ y: '100%' }}
-                                    initial={openedFreshToLyrics ? false : { y: '100%' }}
-                                    key="lyrics-overlay"
-                                    transition={LYRICS_OVERLAY_TRANSITION}
-                                >
-                                    {shouldRender && (
-                                        <Lyrics
-                                            fadeOutNoLyricsMessage={false}
-                                            settingsKey="sidebar"
-                                        />
-                                    )}
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
+                        {shouldRender && (
+                            <div
+                                aria-hidden={activeTab !== 'lyrics'}
+                                className={clsx(styles.lyricsSection, {
+                                    [styles.lyricsSectionOpen]: activeTab === 'lyrics',
+                                })}
+                            >
+                                <ActionIcon
+                                    aria-label={t('common.collapse', 'Collapse')}
+                                    className={styles.lyricsCollapseBtn}
+                                    icon="shrink"
+                                    iconProps={{ size: 'sm' }}
+                                    onClick={() => handleSelectTab('details')}
+                                    size="sm"
+                                    tooltip={{ label: t('common.collapse', 'Collapse') }}
+                                    variant="transparent"
+                                />
+                                <Lyrics
+                                    fadeOutNoLyricsMessage={false}
+                                    paused={activeTab !== 'lyrics'}
+                                    settingsKey="sidebar"
+                                />
+                            </div>
+                        )}
                     </div>
                 </motion.aside>
             )}

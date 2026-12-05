@@ -10,17 +10,11 @@ const HEALTHY_SERVERS = ['https://lyricsplus.binimum.org', 'https://lyricsplus.p
 
 let lastWorkingServer: null | string = null;
 
-function parseDurationMs(totalDuration: number | string | undefined): number | undefined {
-    const num = Number(totalDuration);
-    if (!Number.isFinite(num) || num <= 0) return undefined;
-    // KPOE APIs occasionally return ms (> 1000) or seconds (< 1000)
-    return num > 1800 ? Math.round(num) : Math.round(num * 1000);
-}
-
-async function queryMirror(
+async function fetchMirrorOnce(
     server: string,
     q: NormalizedTrackQuery,
     signal: AbortSignal,
+    includeStrictMeta: boolean,
 ): Promise<null | {
     durationMs?: number;
     lyrics: Lyrics;
@@ -32,13 +26,13 @@ async function queryMirror(
     if (q.searchArtist || q.primaryArtist) {
         url.searchParams.set('artist', q.searchArtist || q.primaryArtist);
     }
-    if (q.searchAlbum || q.album) {
+    if (includeStrictMeta && (q.searchAlbum || q.album)) {
         url.searchParams.set('album', q.searchAlbum || q.album!);
     }
     if (q.durationMs) {
         url.searchParams.set('duration', String(Math.round(q.durationMs / 1000)));
     }
-    if (q.isrc) {
+    if (includeStrictMeta && q.isrc) {
         url.searchParams.set('isrc', q.isrc);
     }
 
@@ -46,7 +40,7 @@ async function queryMirror(
     if (!data) return null;
 
     const totalDurMs = parseDurationMs(data.metadata?.totalDuration);
-    if (q.durationMs && totalDurMs && Math.abs(q.durationMs - totalDurMs) > 10_000) {
+    if (q.durationMs && totalDurMs && Math.abs(q.durationMs - totalDurMs) > 15_000) {
         return null;
     }
 
@@ -75,6 +69,29 @@ async function queryMirror(
         matchedArtist: data.metadata?.artist,
         matchedTitle: data.metadata?.title,
     };
+}
+
+function parseDurationMs(totalDuration: number | string | undefined): number | undefined {
+    const num = Number(totalDuration);
+    if (!Number.isFinite(num) || num <= 0) return undefined;
+    // KPOE APIs occasionally return ms (> 1000) or seconds (< 1000)
+    return num > 1800 ? Math.round(num) : Math.round(num * 1000);
+}
+
+async function queryMirror(
+    server: string,
+    q: NormalizedTrackQuery,
+    signal: AbortSignal,
+): Promise<null | {
+    durationMs?: number;
+    lyrics: Lyrics;
+    matchedArtist?: string;
+    matchedTitle?: string;
+}> {
+    const strictHit = await fetchMirrorOnce(server, q, signal, true);
+    if (strictHit) return strictHit;
+    if (!q.album && !q.isrc) return null;
+    return fetchMirrorOnce(server, q, signal, false);
 }
 
 export const YouLyPlusProvider: LyricsProvider = {

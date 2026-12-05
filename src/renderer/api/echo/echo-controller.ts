@@ -22,6 +22,7 @@ import {
     upgradeThumbnailUrl,
 } from './echo-data-adapter';
 
+import { logger } from '/@/renderer/utils/logger';
 import {
     Album,
     AlbumArtist,
@@ -255,6 +256,14 @@ const inflightArtistItemsRequests = new Map<
 
 export const artistPageDataCache = new Map<string, EchoArtistPageData>();
 
+export interface EchoSongCredits {
+    copyright: null | string;
+    label: null | string;
+    participants: Record<string, string[]>;
+    releaseDate: null | string;
+    source: 'mixed' | 'musicbrainz' | 'none' | 'youtube';
+}
+
 export function applyEchoArtistPortrait(
     ids: Iterable<string>,
     portrait: { kawarpThumbnail: null | string; portraitThumbnail: null | string },
@@ -478,6 +487,33 @@ export async function fetchEchoArtistPortrait(
     return request;
 }
 
+export async function fetchEchoSongCredits(
+    params: { artist?: string; id?: string; title?: string },
+    signal?: AbortSignal,
+): Promise<EchoSongCredits | null> {
+    if (!params.id && !params.title) return null;
+    try {
+        const res = await axios.get<EchoSongCredits>(`${ECHO_API_BASE}/credits`, {
+            params,
+            signal,
+        });
+        return res.data ?? null;
+    } catch (err) {
+        if (axios.isCancel(err) || signal?.aborted) {
+            return null;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        logger.warn('Failed to fetch song credits', {
+            artist: params.artist,
+            error: message,
+            id: params.id,
+            title: params.title,
+        });
+        // Throw plain Error (without Axios response) so React Query does not cache transient 404/network errors as success
+        throw new Error(message);
+    }
+}
+
 export function prefetchEchoArtistPage(artistId: string, artistName?: string): void {
     if (!artistId) return;
     const cleanId = artistId.startsWith('artist_') ? artistId.replace(/^artist_/, '') : artistId;
@@ -658,6 +694,31 @@ export interface EchoAlbumMeta {
 
 const albumMetaCache = new Map<string, EchoAlbumMeta | null>();
 
+export interface EchoStreamInfo {
+    duration?: null | number;
+    id: string;
+    streamUrl: string;
+    thumbnail?: null | string;
+    title: string;
+    videoFormats?: EchoVideoFormat[];
+}
+
+export interface EchoVideoFormat {
+    bitrate: number;
+    codec: string;
+    container: 'mp4' | 'other' | 'webm';
+    contentLength?: string;
+    fps?: number;
+    hasDirectUrl: boolean;
+    height: number;
+    isMuxed?: boolean;
+    itag: number;
+    mimeType: string;
+    qualityLabel: string;
+    url: string;
+    width: number;
+}
+
 export async function fetchEchoAlbumMeta(
     albumTitle?: null | string,
     artistName?: null | string,
@@ -745,8 +806,74 @@ export async function fetchEchoAlbumMeta(
     }
 }
 
+const echoVideoInfoCache = new Map<string, { expiresAt: number; info: EchoStreamInfo }>();
+const echoVideoInfoInflight = new Map<string, Promise<EchoStreamInfo | null>>();
+
+export async function fetchEchoStreamInfo(
+    songId: string,
+    options: { signal?: AbortSignal; video?: boolean } = {},
+): Promise<EchoStreamInfo | null> {
+    if (!songId) return null;
+    const isVideo = Boolean(options.video);
+    const cacheKey = `${songId}:${isVideo ? 'video' : 'audio'}`;
+    const cached = echoVideoInfoCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+        return cached.info;
+    }
+
+    const existing = echoVideoInfoInflight.get(cacheKey);
+    if (existing) {
+        return existing;
+    }
+
+    const request = (async (): Promise<EchoStreamInfo | null> => {
+        try {
+            const res = await axios.get<EchoStreamInfo>(
+                `${ECHO_API_BASE}/stream/info/${encodeURIComponent(songId)}`,
+                {
+                    params: isVideo ? { video: '1' } : undefined,
+                    signal: options.signal,
+                },
+            );
+            const info = res.data;
+            if (info?.id) {
+                if (echoVideoInfoCache.size > 150) {
+                    echoVideoInfoCache.clear();
+                }
+                echoVideoInfoCache.set(cacheKey, {
+                    expiresAt: Date.now() + 1000 * 60 * 15,
+                    info,
+                });
+                return info;
+            }
+            return null;
+        } catch (err) {
+            if (axios.isCancel(err) || options.signal?.aborted) {
+                return null;
+            }
+            const message = err instanceof Error ? err.message : String(err);
+            logger.warn('Failed to fetch stream info for video playback', {
+                error: message,
+                songId,
+            });
+            throw new Error(message);
+        }
+    })().finally(() => {
+        echoVideoInfoInflight.delete(cacheKey);
+    });
+
+    echoVideoInfoInflight.set(cacheKey, request);
+    return request;
+}
+
 export function getEchoStreamUrl(songId: string): string {
     return `${ECHO_API_BASE}/stream/${songId}`;
+}
+
+export function getEchoVideoStreamUrl(songId: string, itag?: number): string {
+    return itag
+        ? `${ECHO_API_BASE}/stream/${encodeURIComponent(songId)}?itag=${itag}`
+        : getEchoStreamUrl(songId);
 }
 
 export function prefetchEchoStreamInfo(songId: string): void {
@@ -758,6 +885,11 @@ export function prefetchEchoStreamInfo(songId: string): void {
     void axios.get(`${ECHO_API_BASE}/stream/info/${songId}`).catch(() => {
         prefetchedStreamIds.delete(songId);
     });
+}
+
+export function prefetchEchoVideoInfo(songId: string): void {
+    if (!songId) return;
+    void fetchEchoStreamInfo(songId, { video: true }).catch(() => {});
 }
 
 function cacheImageUrl(id: string, url: null | string | undefined): void {

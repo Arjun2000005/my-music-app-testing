@@ -78,6 +78,21 @@
     opacity: 1;
 }
 
+.lyrics-container-compact .scroll-container {
+    pointer-events: none;
+}
+
 .lyrics-container-compact .scroll-container > * {
     scrollbar-width: none;
+}
+
+.compact-empty-lottie {
+    width: 176px;
+    height: 176px;
+    margin-bottom: -14px;
+    pointer-events: none;
+}
+
+.compact-empty-label {
+    color: rgb(255 255 255 / 58%);
 }

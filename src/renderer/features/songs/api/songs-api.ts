@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { api } from '/@/renderer/api';
 import { controller } from '/@/renderer/api/controller';
+import { fetchEchoSongCredits, fetchEchoStreamInfo } from '/@/renderer/api/echo/echo-controller';
 import { queryKeys } from '/@/renderer/api/query-keys';
 import { getOptimizedListCount } from '/@/renderer/api/utils-list-count';
 import { QueryHookArgs } from '/@/renderer/lib/react-query';
@@ -44,6 +45,23 @@ export const songsQueries = {
             },
             queryKey: queryKeys.songs.artistRadio(args.serverId, args.query),
             ...args.options,
+        });
+    },
+    credits: (args: {
+        artist?: string;
+        enabled?: boolean;
+        id?: string;
+        serverId: string;
+        title?: string;
+    }) => {
+        const query = { artist: args.artist, id: args.id, title: args.title };
+        return queryOptions({
+            enabled: args.enabled,
+            gcTime: 1000 * 60 * 60,
+            queryFn: ({ signal }) => fetchEchoSongCredits(query, signal),
+            queryKey: queryKeys.songs.credits(args.serverId, query),
+            retry: false,
+            staleTime: 1000 * 60 * 60,
         });
     },
     getQueue: (args: QueryHookArgs<GetQueueQuery>) => {
@@ -127,6 +145,17 @@ export const songsQueries = {
             },
             queryKey: queryKeys.songs.similar(args.serverId, args.query),
             ...args.options,
+        });
+    },
+    streamInfo: (args: { enabled?: boolean; id: string; serverId: string; video?: boolean }) => {
+        return queryOptions({
+            enabled: args.enabled,
+            gcTime: 1000 * 60 * 15,
+            queryFn: ({ signal }) =>
+                fetchEchoStreamInfo(args.id, { signal, video: Boolean(args.video) }),
+            queryKey: queryKeys.songs.streamInfo(args.serverId, args.id, Boolean(args.video)),
+            retry: 1,
+            staleTime: 1000 * 60 * 15,
         });
     },
 };

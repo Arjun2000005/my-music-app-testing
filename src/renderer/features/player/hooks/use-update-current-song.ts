@@ -83,7 +83,9 @@ export const UpdateCurrentSongHook = () => {
 function stripVolatileSongFields(song: QueueSong | Record<string, any>) {
     const copy = { ...song } as Record<string, any>;
     delete copy._contextPlaylistId;
+    delete copy._isVideo;
     delete copy._uniqueId;
+    delete copy._videoCategory;
     delete copy.createdAt;
     delete copy.updatedAt;
     return copy;

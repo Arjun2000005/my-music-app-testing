@@ -1,11 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
 import isElectron from 'is-electron';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import styles from './lyrics-actions.module.css';
 
-import { lyricsQueries } from '/@/renderer/features/lyrics/api/lyrics-api';
 import { openLyricSearchModal } from '/@/renderer/features/lyrics/components/lyrics-search-form';
 import { useLyricsSettings, usePlayerSong } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
@@ -16,12 +14,12 @@ import { Group } from '/@/shared/components/group/group';
 import { AppIcon, Icon } from '/@/shared/components/icon/icon';
 import { NumberInput } from '/@/shared/components/number-input/number-input';
 import { Popover } from '/@/shared/components/popover/popover';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Switch } from '/@/shared/components/switch/switch';
 import { Text } from '/@/shared/components/text/text';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import {
+    FullLyricsMetadata,
     LyricsAlternateMetadata,
     LyricsKind,
     LyricSource,
@@ -51,6 +49,8 @@ const SOURCE_PICKER_ITEMS: { id: LyricSource; label: string }[] = [
     { id: LyricSource.LYRICS_OVH, label: 'lyrics.ovh' },
     { id: LyricSource.YOUTUBE_MUSIC, label: 'YouTube Music' },
     { id: LyricSource.YOUTUBE_SUBTITLE, label: 'YouTube Subtitle' },
+    { id: LyricSource.SIMPMUSIC, label: 'SimpMusic' },
+    { id: LyricSource.GENIUS, label: 'Genius' },
 ];
 
 interface LyricsActionsProps {
@@ -67,7 +67,7 @@ interface LyricsActionsProps {
     onPickSource?: (source: string) => void;
     onRefreshSources?: () => void;
     onRemoveLyric: () => void;
-    onSearchOverride: (params: LyricsOverride) => void;
+    onSearchOverride: (params: LyricsOverride, preloadedData?: FullLyricsMetadata | null) => void;
     onToggleOverlayLayer?: (key: string) => void;
     onTranslateLyric?: () => void;
     onUpdateOffset: (offsetMs: number) => void;
@@ -154,26 +154,6 @@ export const LyricsActions = ({
     const isActionsDisabled = !currentSong;
     const isDesktop = isElectron();
 
-    const [searchTrigger, setSearchTrigger] = useState(0);
-    const searchQuery = useMemo(() => {
-        if (!currentSong) return null;
-        return {
-            album: currentSong.album || undefined,
-            artist: currentSong.artistName || '',
-            duration: currentSong.duration ? Math.round(currentSong.duration / 1000) : undefined,
-            name: currentSong.name || '',
-        };
-    }, [currentSong]);
-
-    const { data: searchResults } = useQuery(
-        lyricsQueries.search({
-            options: {
-                enabled: !!searchQuery && searchTrigger > 0,
-            },
-            query: searchQuery!,
-        }),
-    );
-
     const alternateByProvider = useMemo(() => {
         const map = new Map<string, LyricsAlternateMetadata>();
         for (const alt of alternates) {
@@ -207,15 +187,9 @@ export const LyricsActions = ({
                 return rawStatus;
             }
 
-            if (searchResults?.[source.id]?.length) {
-                const result = searchResults[source.id][0];
-                if (result.isSync === true) return 'line';
-                if (result.isSync === false) return 'none';
-            }
-
             return null;
         },
-        [alternateByProvider, attempts, searchResults],
+        [alternateByProvider, attempts],
     );
 
     const hasServerTranslationLayer = overlayLayers.some((layer) => layer.kind === 'translation');
@@ -448,12 +422,7 @@ export const LyricsActions = ({
         ) : null;
 
     const sourcePickerDropdown = (
-        <DropdownMenu
-            onOpen={() => {
-                if (searchQuery) setSearchTrigger((n) => n + 1);
-            }}
-            position="top"
-        >
+        <DropdownMenu position="top">
             <DropdownMenu.Target>
                 <Button
                     className={styles.sourcePickerButton}
@@ -516,8 +485,6 @@ export const LyricsActions = ({
                         }
                     }
 
-                    const isSearching = searchTrigger > 0 && !searchResults && !rawStatus;
-
                     return (
                         <DropdownMenu.Item
                             isSelected={isSelected}
@@ -531,9 +498,7 @@ export const LyricsActions = ({
                             }
                             onClick={() => onPickSource?.(source.id)}
                             rightSection={
-                                isSearching ? (
-                                    <Spinner size="xs" />
-                                ) : statusText ? (
+                                statusText ? (
                                     <span
                                         className={
                                             isMiss ? styles.sourceStatusMiss : styles.sourceStatus
@@ -628,7 +593,11 @@ export const LyricsActions = ({
                 {sources.length ? (
                     <Button
                         disabled={isActionsDisabled}
-                        onClick={onRemoveLyric}
+                        onClick={
+                            hasLyrics && isDesktop
+                                ? onRemoveLyric
+                                : (onRefreshSources ?? onRemoveLyric)
+                        }
                         uppercase
                         variant="subtle"
                     >

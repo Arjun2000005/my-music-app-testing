@@ -8,7 +8,12 @@ import type {
 import { fetchJson } from '../http';
 import { normalizeCompareString } from '../normalize';
 import { parseLrcToLyrics } from '../parsers/lrc.parser';
-import { buildRawCandidate, foundOrNotFound, safeProviderCall } from './candidate-helper';
+import {
+    buildRawCandidate,
+    foundOrNotFound,
+    foundValidOrNotFound,
+    safeProviderCall,
+} from './candidate-helper';
 
 const QQ_HEADERS = {
     Referer: 'https://y.qq.com/',
@@ -41,6 +46,52 @@ interface QQSongInfoResponse {
         name?: string;
         singer?: Array<{ name?: string }>;
     }>;
+}
+
+async function fetchQQCandidate(
+    songmid: string,
+    matchedMeta: { artists: string[]; durationMs?: number; title: string },
+    q: NormalizedTrackQuery,
+    signal: AbortSignal,
+    ctx?: Parameters<LyricsProvider['fetch']>[2],
+    bypassGates = false,
+): Promise<ProviderResult> {
+    const lyricUrl = new URL('https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg');
+    lyricUrl.searchParams.set('songmid', songmid);
+    lyricUrl.searchParams.set('g_tk', '5381');
+    lyricUrl.searchParams.set('format', 'json');
+    lyricUrl.searchParams.set('inCharset', 'utf-8');
+    lyricUrl.searchParams.set('outCharset', 'utf-8');
+    lyricUrl.searchParams.set('nobase64', '1');
+
+    const lyricRes = await fetchJson<QQLyricResponse>(lyricUrl, {
+        headers: QQ_HEADERS,
+        logger: ctx?.logger,
+        signal,
+        timeoutMs: 4500,
+    });
+    const rawLyric = maybeDecodeBase64(lyricRes.data?.lyric);
+    if (!rawLyric) return { kind: 'not_found' };
+
+    const transLrc =
+        ctx?.enableTranslation !== false ? maybeDecodeBase64(lyricRes.data?.trans) : undefined;
+
+    const lyrics = parseLrcToLyrics(rawLyric, {
+        provider: 'QQMusic',
+        translationLrc: transLrc,
+    });
+
+    const candidate = buildRawCandidate({
+        lyrics,
+        matched: matchedMeta,
+        provider: 'QQMusic',
+        query: q,
+        trust: 'verified',
+    });
+
+    return bypassGates
+        ? foundOrNotFound(candidate)
+        : foundValidOrNotFound(q, candidate, 'verified');
 }
 
 function maybeDecodeBase64(value?: string): string | undefined {
@@ -111,63 +162,65 @@ export const QQMusicProvider: LyricsProvider = {
             const qTitle = normalizeCompareString(q.searchTitle || q.title);
             const qArtist = normalizeCompareString(q.searchArtist || q.primaryArtist);
 
-            let bestItem = items[0];
-            let bestScore = -1;
-            for (const item of items) {
-                const durMs = item.mid ? durationsByMid.get(item.mid) : undefined;
-                if (q.durationMs && durMs && Math.abs(q.durationMs - durMs) > 10_000) continue;
-                let s = 0;
-                if (item.name && normalizeCompareString(item.name) === qTitle) s += 40;
-                if (item.singer && normalizeCompareString(item.singer).includes(qArtist)) s += 30;
-                if (q.durationMs && durMs)
-                    s += Math.max(0, 20 - Math.abs(q.durationMs - durMs) / 500);
-                if (s > bestScore) {
-                    bestScore = s;
-                    bestItem = item;
-                }
+            const ranked = items
+                .map((item) => {
+                    const durMs = item.mid ? durationsByMid.get(item.mid) : undefined;
+                    if (q.durationMs && durMs && Math.abs(q.durationMs - durMs) > 15_000) {
+                        return { item, score: -1 };
+                    }
+                    let s = 0;
+                    if (item.name && normalizeCompareString(item.name) === qTitle) s += 40;
+                    if (item.singer && normalizeCompareString(item.singer).includes(qArtist))
+                        s += 30;
+                    if (q.durationMs && durMs)
+                        s += Math.max(0, 20 - Math.abs(q.durationMs - durMs) / 750);
+                    return { item, score: s };
+                })
+                .filter((x) => x.score >= 0)
+                .sort((a, b) => b.score - a.score)
+                .map((x) => x.item);
+
+            const candidatesToTry = (ranked.length ? ranked : items).slice(0, 3);
+            for (const candidateItem of candidatesToTry) {
+                if (!candidateItem?.mid) continue;
+
+                const res = await fetchQQCandidate(
+                    candidateItem.mid,
+                    {
+                        artists: candidateItem.singer ? [candidateItem.singer] : q.artists,
+                        durationMs: durationsByMid.get(candidateItem.mid),
+                        title: candidateItem.name || q.title,
+                    },
+                    q,
+                    signal,
+                    ctx,
+                );
+                if (res.kind === 'found') return res;
             }
 
-            if (!bestItem?.mid) return { kind: 'not_found' };
-
-            const lyricUrl = new URL('https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg');
-            lyricUrl.searchParams.set('songmid', bestItem.mid);
-            lyricUrl.searchParams.set('g_tk', '5381');
-            lyricUrl.searchParams.set('format', 'json');
-            lyricUrl.searchParams.set('inCharset', 'utf-8');
-            lyricUrl.searchParams.set('outCharset', 'utf-8');
-            lyricUrl.searchParams.set('nobase64', '1');
-
-            const lyricRes = await fetchJson<QQLyricResponse>(lyricUrl, {
-                headers: QQ_HEADERS,
-                logger: ctx?.logger,
+            return { kind: 'not_found' };
+        });
+    },
+    async fetchById(
+        providerId: string,
+        q: NormalizedTrackQuery,
+        signal: AbortSignal,
+        ctx,
+    ): Promise<ProviderResult> {
+        return safeProviderCall(async () => {
+            const mid = providerId.trim();
+            if (!mid) return { kind: 'not_found' };
+            return fetchQQCandidate(
+                mid,
+                {
+                    artists: q.artists,
+                    durationMs: q.durationMs,
+                    title: q.title,
+                },
+                q,
                 signal,
-                timeoutMs: 4500,
-            });
-            const rawLyric = maybeDecodeBase64(lyricRes.data?.lyric);
-            if (!rawLyric) return { kind: 'not_found' };
-
-            const transLrc =
-                ctx?.enableTranslation !== false
-                    ? maybeDecodeBase64(lyricRes.data?.trans)
-                    : undefined;
-
-            const lyrics = parseLrcToLyrics(rawLyric, {
-                provider: this.id,
-                translationLrc: transLrc,
-            });
-
-            return foundOrNotFound(
-                buildRawCandidate({
-                    lyrics,
-                    matched: {
-                        artists: bestItem.singer ? [bestItem.singer] : q.artists,
-                        durationMs: durationsByMid.get(bestItem.mid),
-                        title: bestItem.name || q.title,
-                    },
-                    provider: this.id,
-                    query: q,
-                    trust: this.trust,
-                }),
+                ctx,
+                true,
             );
         });
     },

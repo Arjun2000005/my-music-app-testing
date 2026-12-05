@@ -1,6 +1,11 @@
 import type { Request, Response } from 'express';
 
-import type { AudioStreamFormat, SongDetailsResult, StreamInfoResult } from '../types/music.types';
+import type {
+    AudioStreamFormat,
+    SongDetailsResult,
+    StreamInfoResult,
+    VideoStreamFormat,
+} from '../types/music.types';
 
 import { cache } from '../services/cache/cache.service';
 import { CLIENTS } from '../services/innertube/clients';
@@ -36,13 +41,15 @@ function redactSignedUrl(url: string): string {
 }
 
 const PLAYER_CLIENTS = [CLIENTS.VISIONOS, CLIENTS.ANDROID_VR_1_65_10, CLIENTS.ANDROID];
+const VIDEO_PLAYER_CLIENTS = [CLIENTS.ANDROID, CLIENTS.VISIONOS, CLIENTS.ANDROID_VR_1_65_10];
 const ANDROID_CHUNK_BYTES = 512 * 1024;
+const ANDROID_VIDEO_CHUNK_BYTES = 1024 * 1024;
 const DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
 const STREAM_HEADER_TIMEOUT_MS = 15_000;
 const inflightResolutions = new Map<string, Promise<SongDetailsResult>>();
 
 export class StreamController {
-    // GET /api/stream/info/:id
+    // GET /api/stream/info/:id?video=1
     static async getStreamInfo(req: Request, res: Response): Promise<void> {
         try {
             const id = typeof req.params.id === 'string' ? req.params.id : req.params.id?.[0] || '';
@@ -51,7 +58,8 @@ export class StreamController {
                 return;
             }
 
-            const songDetails = await resolveStreamDetails(id);
+            const preferVideo = req.query.video === '1' || req.query.video === 'true';
+            const songDetails = await resolveStreamDetails(id, false, preferVideo);
 
             const streamInfo: StreamInfoResult = {
                 artists: songDetails.artists,
@@ -62,6 +70,7 @@ export class StreamController {
                 streamUrl: `/api/stream/${id}`,
                 thumbnail: songDetails.thumbnail,
                 title: songDetails.title,
+                videoFormats: songDetails.videoFormats || [],
             };
 
             res.status(200).json(streamInfo);
@@ -99,10 +108,29 @@ export class StreamController {
                 typeof req.query.filename === 'string' ? req.query.filename : undefined;
 
             let songDetails = await resolveStreamDetails(id);
-            let selectedFormat = selectFormat(songDetails.formats, songDetails.bestFormat, {
-                format: formatParam,
-                itag: itagParam,
-            });
+            let selectedFormat = selectFormat(
+                songDetails.formats,
+                songDetails.bestFormat,
+                {
+                    format: formatParam,
+                    itag: itagParam,
+                },
+                songDetails.videoFormats,
+            );
+
+            // If caller requested a video itag missing from cached audio-only resolution, resolve via ANDROID client
+            if (!selectedFormat && itagParam) {
+                songDetails = await resolveStreamDetails(id, true, true);
+                selectedFormat = selectFormat(
+                    songDetails.formats,
+                    songDetails.bestFormat,
+                    {
+                        format: formatParam,
+                        itag: itagParam,
+                    },
+                    songDetails.videoFormats,
+                );
+            }
 
             if (!selectedFormat || !selectedFormat.url) {
                 res.status(404).json({
@@ -119,6 +147,7 @@ export class StreamController {
                 return;
             }
 
+            const isVideoStream = 'height' in selectedFormat;
             // Prepare request headers to upstream GoogleVideo matching the URL client
             const rangeHeader = req.headers.range;
             const parsedRange = parseByteRange(rangeHeader);
@@ -131,6 +160,7 @@ export class StreamController {
                 explicitEnd,
                 rangeHeader,
                 isDownload,
+                isVideoStream,
             );
             let { chunkBytes, initialChunkEnd } = initialPlan;
 
@@ -159,11 +189,16 @@ export class StreamController {
                     `[StreamProxy] Upstream ${upstreamRes.status} on ${redactSignedUrl(selectedFormat.url)}. Refreshing resolution...`,
                 );
                 void upstreamRes.body?.cancel();
-                songDetails = await resolveStreamDetails(id, true);
-                const refreshedFormat = selectFormat(songDetails.formats, songDetails.bestFormat, {
-                    format: formatParam,
-                    itag: itagParam,
-                });
+                songDetails = await resolveStreamDetails(id, true, isVideoStream);
+                const refreshedFormat = selectFormat(
+                    songDetails.formats,
+                    songDetails.bestFormat,
+                    {
+                        format: formatParam,
+                        itag: itagParam,
+                    },
+                    songDetails.videoFormats,
+                );
 
                 if (refreshedFormat?.url) {
                     selectedFormat = refreshedFormat;
@@ -174,6 +209,7 @@ export class StreamController {
                         explicitEnd,
                         rangeHeader,
                         isDownload,
+                        'height' in selectedFormat,
                     );
                     chunkBytes = refreshedPlan.chunkBytes;
                     initialChunkEnd = refreshedPlan.initialChunkEnd;
@@ -344,7 +380,10 @@ export function buildContentDisposition(filename: string): string {
     return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
-export function getFormatExtension(format: AudioStreamFormat): string {
+export function getFormatExtension(format: AudioStreamFormat | VideoStreamFormat): string {
+    if ('height' in format) {
+        return format.container === 'webm' ? 'webm' : 'mp4';
+    }
     if (format.container === 'm4a' || format.container === 'webm') {
         return format.container;
     }
@@ -364,7 +403,7 @@ export function prefetchStreamDetails(id: string): void {
 
 export function resolveDownloadFilename(
     songDetails: SongDetailsResult,
-    format: AudioStreamFormat,
+    format: AudioStreamFormat | VideoStreamFormat,
     requestedFilename?: string,
 ): string {
     const ext = getFormatExtension(format);
@@ -397,33 +436,42 @@ export function resolveDownloadFilename(
 export async function resolveStreamDetails(
     id: string,
     forceFresh = false,
+    preferVideo = false,
 ): Promise<SongDetailsResult> {
     const cacheKey = `stream_info:${id}`;
+    const inflightKey = preferVideo ? `${id}:video` : id;
     if (forceFresh) {
         cache.delete(cacheKey);
         inflightResolutions.delete(id);
+        inflightResolutions.delete(`${id}:video`);
     }
 
     const cached = cache.get<SongDetailsResult>(cacheKey);
-    if (cached) {
+    if (cached && (!preferVideo || cached.videoFormats?.some((f) => f.hasDirectUrl))) {
         return cached;
     }
 
-    const existingPromise = inflightResolutions.get(id);
+    const existingPromise = inflightResolutions.get(inflightKey);
     if (existingPromise) {
         return existingPromise;
     }
 
+    const clients = preferVideo ? VIDEO_PLAYER_CLIENTS : PLAYER_CLIENTS;
     const promise = (async () => {
-        let parsed: null | SongDetailsResult = null;
-        for (const client of PLAYER_CLIENTS) {
+        let parsed: null | SongDetailsResult = cached || null;
+        for (const client of clients) {
             try {
                 const raw = await innertubeService.player(id, client);
                 const candidate = parsePlayerResponse(raw, id);
-                if (!parsed || candidate.formats.some((f) => f.hasDirectUrl)) {
+                const hasPlayableAudio = candidate.formats.some((f) => f.hasDirectUrl);
+                const hasPlayableVideo = Boolean(
+                    candidate.videoFormats?.some((f) => f.hasDirectUrl),
+                );
+
+                if (!parsed || hasPlayableAudio || hasPlayableVideo) {
                     parsed = candidate;
                 }
-                if (candidate.formats.some((f) => f.hasDirectUrl)) {
+                if (preferVideo ? hasPlayableVideo && hasPlayableAudio : hasPlayableAudio) {
                     break;
                 }
             } catch {
@@ -447,12 +495,12 @@ export async function resolveStreamDetails(
         return parsed;
     })();
 
-    inflightResolutions.set(id, promise);
+    inflightResolutions.set(inflightKey, promise);
     try {
         return await promise;
     } finally {
-        if (inflightResolutions.get(id) === promise) {
-            inflightResolutions.delete(id);
+        if (inflightResolutions.get(inflightKey) === promise) {
+            inflightResolutions.delete(inflightKey);
         }
     }
 }
@@ -478,12 +526,17 @@ function buildUpstreamRangePlan(
     explicitEnd: number | undefined,
     rangeHeader: string | undefined,
     isDownload: boolean,
+    isVideo = false,
 ): { chunkBytes: number; fetchHeaders: Record<string, string>; initialChunkEnd?: number } {
     const fetchHeaders: Record<string, string> = {
         'User-Agent': getUserAgentForStreamUrl(streamUrl),
     };
     const isAndroid = isAndroidStreamUrl(streamUrl);
-    const chunkBytes = isAndroid ? ANDROID_CHUNK_BYTES : DOWNLOAD_CHUNK_BYTES;
+    const chunkBytes = isAndroid
+        ? isVideo
+            ? ANDROID_VIDEO_CHUNK_BYTES
+            : ANDROID_CHUNK_BYTES
+        : DOWNLOAD_CHUNK_BYTES;
     const useChunked = isAndroid || isDownload;
 
     if (useChunked && (explicitEnd === undefined || explicitEnd - reqStart + 1 > chunkBytes)) {
@@ -608,12 +661,16 @@ function selectFormat(
     formats: AudioStreamFormat[],
     bestFormat: AudioStreamFormat | null | undefined,
     options: { format?: null | string; itag?: null | number },
-): AudioStreamFormat | null {
+    videoFormats: VideoStreamFormat[] = [],
+): AudioStreamFormat | null | VideoStreamFormat {
     const { format, itag } = options;
 
     if (itag) {
-        const match = formats.find((f) => f.itag === itag && f.hasDirectUrl);
-        if (match) return match;
+        const audioMatch = formats.find((f) => f.itag === itag && f.hasDirectUrl);
+        if (audioMatch) return audioMatch;
+        const videoMatch = videoFormats.find((f) => f.itag === itag && f.hasDirectUrl);
+        if (videoMatch) return videoMatch;
+        return null;
     }
 
     if (format) {
