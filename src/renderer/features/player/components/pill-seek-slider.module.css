@@ -1,0 +1,88 @@
+.slider-container {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 24px;
+    user-select: none;
+}
+
+.slider-container-bar {
+    height: 20px;
+}
+
+.slider-hitbox {
+    position: relative;
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
+    height: 100%;
+    cursor: pointer;
+    outline: none;
+    -webkit-app-region: no-drag;
+}
+
+.slider-hitbox-disabled {
+    cursor: default;
+    opacity: 0.45;
+}
+
+.slider-track {
+    position: relative;
+    width: 100%;
+    height: 8px;
+    overflow: hidden;
+    background-color: rgb(255 255 255 / 16%);
+    border-radius: 9999px;
+    isolation: isolate;
+    transform-origin: center;
+    transition: background-color 150ms ease;
+}
+
+.slider-track-bar {
+    height: 6px;
+}
+
+.slider-track-active {
+    background-color: rgb(255 255 255 / 26%);
+}
+
+.slider-track-theme {
+    background-color: color-mix(in srgb, var(--theme-colors-foreground) 16%, transparent);
+}
+
+.slider-track-theme.slider-track-active {
+    background-color: color-mix(in srgb, var(--theme-colors-foreground) 26%, transparent);
+}
+
+.slider-fill {
+    position: absolute;
+    inset: 0;
+    background-color: rgb(255 255 255 / 50%);
+    border-radius: 9999px;
+    transition:
+        transform 160ms linear,
+        background-color 150ms ease;
+    will-change: transform;
+}
+
+.slider-fill-theme {
+    background-color: color-mix(in srgb, var(--theme-colors-foreground) 58%, transparent);
+}
+
+.slider-fill-flowing {
+    transition: background-color 150ms ease;
+}
+
+.slider-fill-active {
+    background-color: rgb(255 255 255 / 72%);
+}
+
+.slider-fill-theme.slider-fill-active {
+    background-color: color-mix(in srgb, var(--theme-colors-foreground) 85%, transparent);
+}
+
+.slider-fill-dragging {
+    transition-duration: 0ms;
+}

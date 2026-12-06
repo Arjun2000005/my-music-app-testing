@@ -41,8 +41,8 @@
     }
 
     .slider-hitbox {
-        flex: 0 0 104px;
-        width: 104px;
+        flex: 0 0 var(--volume-slider-width, 104px);
+        width: var(--volume-slider-width, 104px);
     }
 }
 
@@ -128,4 +128,32 @@
 
 .slider-fill-dragging {
     transition-duration: 0ms;
+}
+
+.volume-picker-theme {
+    .volume-icon-button {
+        color: var(--theme-colors-foreground);
+        opacity: 0.78;
+
+        &:hover {
+            opacity: 1;
+        }
+    }
+
+    .slider-track {
+        height: 6px;
+        background-color: color-mix(in srgb, var(--theme-colors-foreground) 16%, transparent);
+    }
+
+    .slider-track-active {
+        background-color: color-mix(in srgb, var(--theme-colors-foreground) 26%, transparent);
+    }
+
+    .slider-fill {
+        background-color: color-mix(in srgb, var(--theme-colors-foreground) 58%, transparent);
+    }
+
+    .slider-fill-active {
+        background-color: color-mix(in srgb, var(--theme-colors-foreground) 84%, transparent);
+    }
 }

@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { motion, Variants } from 'motion/react';
-import { memo, ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { memo, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 
 import styles from './full-screen-player.module.css';
@@ -30,68 +30,89 @@ const mainBackground = 'var(--theme-colors-background)';
 const containerVariants: Variants = {
     closed: {
         transition: {
-            duration: 0.5,
-            ease: 'easeOut',
+            duration: 0.25,
+            ease: [0.22, 1, 0.36, 1],
         },
         y: '100%',
     },
-    open: (custom) => {
-        const { background, dynamicBackground } = custom;
-        return {
-            backgroundColor: dynamicBackground ? 'transparent' : background || mainBackground,
-            transition: {
-                delay: 0.1,
-                duration: 0.5,
-                ease: 'easeOut',
-            },
-            y: 0,
-        };
+    open: {
+        transition: {
+            duration: 0.42,
+            ease: [0.22, 1, 0.36, 1],
+        },
+        y: 0,
     },
 };
 
 interface PlayerContainerProps {
     children: ReactNode;
     dynamicBackground: boolean | undefined;
+    fullWindow?: boolean;
     opacity: number;
 }
 
-const PlayerContainer = memo(({ children, dynamicBackground, opacity }: PlayerContainerProps) => {
-    const currentSong = usePlayerSong();
-    const isRadioActive = useIsRadioActive();
-    const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
+const PlayerContainer = memo(
+    ({ children, dynamicBackground, fullWindow = false, opacity }: PlayerContainerProps) => {
+        const currentSong = usePlayerSong();
+        const isRadioActive = useIsRadioActive();
+        const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
 
-    const imageId = isRadioActive ? currentRadioStationArt?.imageId : currentSong?.imageId;
-    const currentImageUrl = isRadioActive
-        ? currentRadioStationArt?.imageUrl
-        : currentSong?.imageUrl;
+        const imageId = isRadioActive ? currentRadioStationArt?.imageId : currentSong?.imageId;
+        const currentImageUrl = isRadioActive
+            ? currentRadioStationArt?.imageUrl
+            : currentSong?.imageUrl;
 
-    const imageUrl = useItemImageUrl({
-        id: dynamicBackground ? undefined : imageId || undefined,
-        imageUrl: dynamicBackground ? undefined : currentImageUrl,
-        itemType: LibraryItem.SONG,
-        type: 'itemCard',
-    });
-    const { background } = useFastAverageColor({
-        algorithm: 'dominant',
-        src: imageUrl,
-        srcLoaded: !dynamicBackground,
-    });
+        const imageUrl = useItemImageUrl({
+            id: dynamicBackground ? undefined : imageId || undefined,
+            imageUrl: dynamicBackground ? undefined : currentImageUrl,
+            itemType: LibraryItem.SONG,
+            type: 'itemCard',
+        });
+        const { background } = useFastAverageColor({
+            algorithm: 'dominant',
+            src: imageUrl,
+            srcLoaded: !dynamicBackground,
+        });
+        const [isBackgroundReady, setIsBackgroundReady] = useState(!dynamicBackground);
 
-    return (
-        <motion.div
-            animate="open"
-            className={styles.container}
-            custom={{ background, dynamicBackground }}
-            exit="closed"
-            initial="closed"
-            transition={{ duration: 2 }}
-            variants={containerVariants}
-        >
-            <AppleMusicBackground dynamicBackground={dynamicBackground} opacity={opacity} />
-            {children}
-        </motion.div>
-    );
-});
+        const handleBackgroundReady = useCallback(() => {
+            setIsBackgroundReady(true);
+        }, []);
+
+        useEffect(() => {
+            if (isBackgroundReady) return undefined;
+
+            const timer = setTimeout(() => {
+                setIsBackgroundReady(true);
+            }, 250);
+
+            return () => {
+                clearTimeout(timer);
+            };
+        }, [isBackgroundReady]);
+
+        return (
+            <motion.div
+                animate={isBackgroundReady ? 'open' : 'closed'}
+                className={clsx(styles.container, fullWindow && styles.containerFullWindow)}
+                exit="closed"
+                initial="closed"
+                style={{
+                    backgroundColor: dynamicBackground ? undefined : background || mainBackground,
+                }}
+                variants={containerVariants}
+            >
+                <AppleMusicBackground
+                    dynamicBackground={dynamicBackground}
+                    onReady={handleBackgroundReady}
+                    opacity={opacity}
+                    showFallback={false}
+                />
+                {children}
+            </motion.div>
+        );
+    },
+);
 
 PlayerContainer.displayName = 'PlayerContainer';
 
@@ -142,7 +163,11 @@ export const FullScreenPlayer = () => {
     }, [location, setStore]);
 
     return (
-        <PlayerContainer dynamicBackground={effectiveDynamicBackground} opacity={opacity}>
+        <PlayerContainer
+            dynamicBackground={effectiveDynamicBackground}
+            fullWindow={activeTab === 'lyrics'}
+            opacity={opacity}
+        >
             <Group
                 className="full-screen-player-controls-container"
                 gap="sm"

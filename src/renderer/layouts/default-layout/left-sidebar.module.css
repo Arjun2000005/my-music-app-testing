@@ -1,6 +1,10 @@
 .container {
     position: relative;
     grid-area: sidebar;
-    background: var(--theme-colors-background-alternate);
+    background: color-mix(in srgb, var(--theme-colors-background) 85%, black);
     border-right: 1px solid alpha(var(--theme-colors-border), 0.5);
+
+    @mixin light {
+        background: color-mix(in srgb, var(--theme-colors-background) 97%, black);
+    }
 }

@@ -9,7 +9,7 @@ import {
     useIsRadioActive,
     useRadioPlayer,
 } from '/@/renderer/features/radio/hooks/use-radio-player';
-import { usePlayerSong } from '/@/renderer/store';
+import { useFullScreenPlayerStore, usePlayerSong } from '/@/renderer/store';
 import { LibraryItem } from '/@/shared/types/domain-types';
 
 const KAWARP_FADE_IN_MS = 600;
@@ -19,7 +19,9 @@ const KAWARP_RESIZE_SETTLE_MS = 300;
 
 export interface AppleMusicBackgroundProps {
     dynamicBackground?: boolean;
+    onReady?: () => void;
     opacity?: number;
+    showFallback?: boolean;
 }
 
 export interface KawarpBackgroundProps {
@@ -30,6 +32,7 @@ export interface KawarpBackgroundProps {
     imageUrl?: null | string;
     maxDimension?: number;
     maxFps?: number;
+    onReady?: () => void;
     opacity?: number;
     paused?: boolean;
     pauseWhenOffscreen?: boolean;
@@ -50,6 +53,7 @@ export const KawarpBackground = memo(
         imageUrl,
         maxDimension = KAWARP_MAX_DIMENSION,
         maxFps,
+        onReady,
         paused = false,
         pauseWhenOffscreen = false,
         renderScale = KAWARP_RENDER_SCALE,
@@ -59,6 +63,11 @@ export const KawarpBackground = memo(
         const canvasRef = useRef<HTMLCanvasElement | null>(null);
         const engineRef = useRef<KawarpEngine | null>(null);
         const fadeTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
+        const onReadyRef = useRef(onReady);
+
+        useEffect(() => {
+            onReadyRef.current = onReady;
+        }, [onReady]);
 
         const [kawarpLoaded, setKawarpLoaded] = useState(false);
         const [kawarpShown, setKawarpShown] = useState(false);
@@ -66,11 +75,20 @@ export const KawarpBackground = memo(
         const [isVisible, setIsVisible] = useState(true);
         const [engineVersion, setEngineVersion] = useState(0);
 
+        const isCoveredByFullscreen = useFullScreenPlayerStore(
+            (state) =>
+                pauseWhenOffscreen &&
+                (state.expanded || state.visualizerExpanded || state.videoExpanded),
+        );
+
         const reducedMotion = prefersReducedMotion();
         const shouldAnimate =
-            dynamicBackground && !kawarpFailed && !reducedMotion && !paused && isVisible;
-        const shouldAnimateRef = useRef(shouldAnimate);
-        shouldAnimateRef.current = shouldAnimate;
+            dynamicBackground &&
+            !kawarpFailed &&
+            !reducedMotion &&
+            !paused &&
+            isVisible &&
+            !isCoveredByFullscreen;
 
         useEffect(() => {
             if (!dynamicBackground || kawarpFailed) return;
@@ -96,6 +114,7 @@ export const KawarpBackground = memo(
                     setEngineVersion((v) => v + 1);
                 } catch {
                     setKawarpFailed(true);
+                    onReadyRef.current?.();
                 }
             });
 
@@ -186,26 +205,33 @@ export const KawarpBackground = memo(
         }, [dynamicBackground, engineVersion, kawarpFailed, maxDimension, renderScale]);
 
         useEffect(() => {
-            if (!dynamicBackground || kawarpFailed) return;
-            const engine = engineRef.current;
-            if (!engine) return;
-
+            if (!dynamicBackground || kawarpFailed) {
+                onReadyRef.current?.();
+                return;
+            }
             if (!imageUrl) {
                 setKawarpLoaded(false);
                 setKawarpShown(false);
+                onReadyRef.current?.();
                 return;
             }
+            const engine = engineRef.current;
+            if (!engine) return;
 
             let cancelled = false;
+            let readyRafId: null | number = null;
 
             engine
                 .loadImage(imageUrl)
                 .then(() => {
                     if (cancelled) return;
-                    if (!shouldAnimateRef.current) {
-                        engine.renderSingleFrame();
-                    }
+                    engine.renderSingleFrame();
                     setKawarpLoaded(true);
+                    // Wait one frame for React to flush opacity: 1 onto <canvas> before parent animates in.
+                    readyRafId = requestAnimationFrame(() => {
+                        readyRafId = null;
+                        if (!cancelled) onReadyRef.current?.();
+                    });
                     if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
                     fadeTimerRef.current = setTimeout(() => {
                         fadeTimerRef.current = null;
@@ -216,11 +242,15 @@ export const KawarpBackground = memo(
                     if (!cancelled) {
                         setKawarpLoaded(false);
                         setKawarpShown(false);
+                        onReadyRef.current?.();
                     }
                 });
 
             return () => {
                 cancelled = true;
+                if (readyRafId !== null) {
+                    cancelAnimationFrame(readyRafId);
+                }
             };
         }, [dynamicBackground, engineVersion, imageUrl, kawarpFailed]);
 
@@ -243,7 +273,7 @@ export const KawarpBackground = memo(
                     )}
                     {!kawarpFailed && (
                         <canvas
-                            className={clsx(styles.canvas)}
+                            className={clsx(styles.canvas, !showFallback && styles.canvasInstant)}
                             ref={canvasRef}
                             style={{ opacity: kawarpLoaded ? 1 : 0 }}
                         />
@@ -258,7 +288,12 @@ export const KawarpBackground = memo(
 KawarpBackground.displayName = 'KawarpBackground';
 
 export const AppleMusicBackground = memo(
-    ({ dynamicBackground = true, opacity }: AppleMusicBackgroundProps) => {
+    ({
+        dynamicBackground = true,
+        onReady,
+        opacity,
+        showFallback = true,
+    }: AppleMusicBackgroundProps) => {
         const currentSong = usePlayerSong();
         const isRadioActive = useIsRadioActive();
         const { currentStationArt } = useRadioPlayer();
@@ -278,7 +313,9 @@ export const AppleMusicBackground = memo(
             <KawarpBackground
                 dynamicBackground={dynamicBackground}
                 imageUrl={currentImageUrl}
+                onReady={onReady}
                 opacity={opacity}
+                showFallback={showFallback}
             />
         );
     },

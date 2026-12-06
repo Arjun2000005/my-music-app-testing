@@ -1,10 +1,17 @@
 .container {
     position: absolute;
-    inset: 0;
-    z-index: 200;
+    top: 44px;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 198;
     display: flex;
     justify-content: center;
+    contain: layout style paint;
+    background-color: var(--theme-colors-background, #000);
     isolation: isolate;
+    will-change: transform;
+    -webkit-app-region: no-drag;
 
     @media screen and (orientation: portrait) {
         padding: 2rem 2rem 1rem;
@@ -19,6 +26,11 @@
     &:hover :global(.full-screen-player-controls-container) {
         opacity: 1;
     }
+}
+
+.container-full-window {
+    top: 0;
+    z-index: 600;
 }
 
 .responsive-container {

@@ -1,9 +1,9 @@
 import { t } from 'i18next';
-import { useCallback, useEffect, useState, WheelEvent } from 'react';
+import { useCallback } from 'react';
 
 import { DlnaCastButton } from '/@/renderer/features/player/components/dlna-cast-button';
 import { DlnaVolumeButton } from '/@/renderer/features/player/components/dlna/volume-button';
-import { CustomPlayerbarSlider } from '/@/renderer/features/player/components/playerbar-slider';
+import { FullscreenVolumeControl } from '/@/renderer/features/player/components/fullscreen-volume-control';
 import { SleepTimerButton } from '/@/renderer/features/player/components/sleep-timer-button';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { useAudioDevices } from '/@/renderer/features/settings/components/playback/audio-settings';
@@ -11,17 +11,17 @@ import { useCreateFavorite } from '/@/renderer/features/shared/mutations/create-
 import { useDeleteFavorite } from '/@/renderer/features/shared/mutations/delete-favorite-mutation';
 import { useHotkeys } from '/@/renderer/hooks/use-hotkeys';
 import {
+    useAppStoreActions,
     useFullScreenPlayerStore,
     useHotkeySettings,
     usePlaybackSettings,
     usePlaybackType,
     usePlayerData,
-    usePlayerMuted,
     usePlayerSong,
-    usePlayerVolume,
     useSetFullScreenPlayerStore,
     useSettingsStoreActions,
     useShowFavorites,
+    useSidebarRightExpanded,
     useVolumeWheelStep,
     useVolumeWidth,
 } from '/@/renderer/store';
@@ -32,32 +32,8 @@ import { Flex } from '/@/shared/components/flex/flex';
 import { Group } from '/@/shared/components/group/group';
 import { useMediaQuery } from '/@/shared/hooks/use-media-query';
 import { useThrottledCallback } from '/@/shared/hooks/use-throttled-callback';
-import { useThrottledValue } from '/@/shared/hooks/use-throttled-value';
 import { LibraryItem, QueueSong } from '/@/shared/types/domain-types';
 import { PlayerType } from '/@/shared/types/types';
-
-const calculateVolumeUp = (volume: number, volumeWheelStep: number) => {
-    let volumeToSet: number;
-    const newVolumeGreaterThanHundred = volume + volumeWheelStep > 100;
-    if (newVolumeGreaterThanHundred) {
-        volumeToSet = 100;
-    } else {
-        volumeToSet = volume + volumeWheelStep;
-    }
-
-    return volumeToSet;
-};
-const calculateVolumeDown = (volume: number, volumeWheelStep: number) => {
-    let volumeToSet: number;
-    const newVolumeLessThanZero = volume - volumeWheelStep < 0;
-    if (newVolumeLessThanZero) {
-        volumeToSet = 0;
-    } else {
-        volumeToSet = volume - volumeWheelStep;
-    }
-
-    return volumeToSet;
-};
 
 export const RightControls = () => {
     const showFavorites = useShowFavorites();
@@ -70,6 +46,7 @@ export const RightControls = () => {
                 <VideoButton />
                 <LyricsButton />
                 {showFavorites && <FavoriteButton />}
+                <RightSidebarButton />
                 {playbackType === PlayerType.DLNA ? <DlnaVolumeButton /> : <VolumeButton />}
             </Group>
         </Flex>
@@ -204,6 +181,31 @@ const FavoriteButton = () => {
     );
 };
 
+const RightSidebarButton = () => {
+    const isSidebarRightExpanded = useSidebarRightExpanded();
+    const { setSideBar } = useAppStoreActions();
+
+    return (
+        <ActionIcon
+            icon={isSidebarRightExpanded ? 'panelRightClose' : 'panelRightOpen'}
+            iconProps={{
+                color: isSidebarRightExpanded ? 'primary' : undefined,
+                size: 'lg',
+            }}
+            onClick={(e) => {
+                e.stopPropagation();
+                setSideBar({ rightExpanded: !isSidebarRightExpanded });
+            }}
+            size="sm"
+            tooltip={{
+                label: t('player.rightSidebar', { defaultValue: 'Right sidebar' }),
+                openDelay: 0,
+            }}
+            variant="subtle"
+        />
+    );
+};
+
 const useFavoritePreviousSongHotkeys = ({
     handleAddToFavorites,
     handleRemoveFromFavorites,
@@ -234,11 +236,9 @@ const useFavoritePreviousSongHotkeys = ({
 
 const VolumeButton = () => {
     const { bindings } = useHotkeySettings();
-    const volume = usePlayerVolume();
-    const muted = usePlayerMuted();
     const volumeWheelStep = useVolumeWheelStep();
     const volumeWidth = useVolumeWidth();
-    const { decreaseVolume, increaseVolume, mediaToggleMute, setVolume } = usePlayer();
+    const { decreaseVolume, increaseVolume, mediaToggleMute } = usePlayer();
     const isMinWidth = useMediaQuery('(max-width: 480px)');
 
     const playbackType = usePlaybackType();
@@ -263,20 +263,6 @@ const VolumeButton = () => {
         [playbackType, setSettings],
     );
 
-    const [sliderValue, setSliderValue] = useState(volume);
-
-    const throttledVolume = useThrottledValue(sliderValue, 100);
-
-    // Sync throttled value to actual volume
-    useEffect(() => {
-        setVolume(throttledVolume);
-    }, [throttledVolume, setVolume]);
-
-    // Sync external volume changes to local state
-    useEffect(() => {
-        setSliderValue(volume);
-    }, [volume]);
-
     const handleVolumeDown = useCallback(() => {
         decreaseVolume(volumeWheelStep);
     }, [decreaseVolume, volumeWheelStep]);
@@ -285,27 +271,9 @@ const VolumeButton = () => {
         increaseVolume(volumeWheelStep);
     }, [increaseVolume, volumeWheelStep]);
 
-    const handleVolumeSlider = useCallback((e: number) => {
-        setSliderValue(e);
-    }, []);
-
     const handleMute = useCallback(() => {
         mediaToggleMute();
     }, [mediaToggleMute]);
-
-    const handleVolumeWheel = useCallback(
-        (e: WheelEvent<HTMLButtonElement | HTMLDivElement>) => {
-            let volumeToSet;
-            if (e.deltaY > 0 || e.deltaX > 0) {
-                volumeToSet = calculateVolumeDown(volume, volumeWheelStep);
-            } else {
-                volumeToSet = calculateVolumeUp(volume, volumeWheelStep);
-            }
-
-            setVolume(volumeToSet);
-        },
-        [setVolume, volume, volumeWheelStep],
-    );
 
     const handleVolumeDownThrottled = useThrottledCallback(handleVolumeDown, 100);
     const handleVolumeUpThrottled = useThrottledCallback(handleVolumeUp, 100);
@@ -317,69 +285,42 @@ const VolumeButton = () => {
     ]);
 
     return (
-        <>
-            <ContextMenu>
-                <ContextMenu.Target>
-                    {/*
-                     * ActionIcon renders a Mantine Tooltip wrapper, which does not
-                     * forward the onContextMenu/ref that Radix injects via asChild to
-                     * the underlying button. Wrap in a real DOM node so right-click
-                     * reliably opens the menu.
-                     */}
-                    <div style={{ alignItems: 'center', display: 'flex' }}>
-                        <ActionIcon
-                            icon={muted ? 'volumeMute' : volume > 50 ? 'volumeMax' : 'volumeNormal'}
-                            iconProps={{
-                                color: muted ? 'muted' : undefined,
-                                size: 'xl',
-                            }}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                handleMute();
-                            }}
-                            onWheel={handleVolumeWheel}
-                            size="sm"
-                            tooltip={{
-                                label: muted ? t('player.muted') : volume,
-                                openDelay: 0,
-                            }}
-                            variant="subtle"
-                        />
-                    </div>
-                </ContextMenu.Target>
-                <ContextMenu.Content>
+        <ContextMenu>
+            <FullscreenVolumeControl
+                appearance="theme"
+                compact
+                hideSlider={isMinWidth}
+                renderMuteButton={(button) => (
+                    <ContextMenu.Target>
+                        {/*
+                         * Tooltip does not forward the onContextMenu/ref that Radix
+                         * injects via asChild to the underlying button. Wrap in a
+                         * real DOM node so right-click reliably opens the menu.
+                         */}
+                        <div style={{ alignItems: 'center', display: 'flex' }}>{button}</div>
+                    </ContextMenu.Target>
+                )}
+                showTooltip
+                sliderWidth={volumeWidth}
+            />
+            <ContextMenu.Content>
+                <ContextMenu.Item
+                    isSelected={!currentAudioDeviceId}
+                    onSelect={() => handleSelectAudioDevice(null)}
+                >
+                    {t('setting.audioDeviceDefault', { defaultValue: 'System default' })}
+                </ContextMenu.Item>
+                {audioDevices.length > 0 && <ContextMenu.Divider />}
+                {audioDevices.map((device) => (
                     <ContextMenu.Item
-                        isSelected={!currentAudioDeviceId}
-                        onSelect={() => handleSelectAudioDevice(null)}
+                        isSelected={device.value === currentAudioDeviceId}
+                        key={device.value}
+                        onSelect={() => handleSelectAudioDevice(device.value)}
                     >
-                        {t('setting.audioDeviceDefault', { defaultValue: 'System default' })}
+                        {device.label || device.value}
                     </ContextMenu.Item>
-                    {audioDevices.length > 0 && <ContextMenu.Divider />}
-                    {audioDevices.map((device) => (
-                        <ContextMenu.Item
-                            isSelected={device.value === currentAudioDeviceId}
-                            key={device.value}
-                            onSelect={() => handleSelectAudioDevice(device.value)}
-                        >
-                            {device.label || device.value}
-                        </ContextMenu.Item>
-                    ))}
-                </ContextMenu.Content>
-            </ContextMenu>
-            {!isMinWidth ? (
-                <CustomPlayerbarSlider
-                    max={100}
-                    min={0}
-                    onChange={handleVolumeSlider}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                    }}
-                    onWheel={handleVolumeWheel}
-                    size={6}
-                    value={sliderValue}
-                    w={volumeWidth}
-                />
-            ) : null}
-        </>
+                ))}
+            </ContextMenu.Content>
+        </ContextMenu>
     );
 };

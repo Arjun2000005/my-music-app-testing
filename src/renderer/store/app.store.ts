@@ -185,7 +185,7 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
                     },
                     setSideBar: (options) => {
                         set((state) => {
-                            state.sidebar = { ...state.sidebar, ...options, rightExpanded: true };
+                            state.sidebar = { ...state.sidebar, ...options };
                         });
                     },
                     setTitleBar: (options) => {
@@ -256,10 +256,7 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
         ),
         {
             merge: (persistedState, currentState) => {
-                const merged = merge(currentState, persistedState);
-                // Right side panel stays permanently open
-                merged.sidebar.rightExpanded = true;
-                return merged;
+                return merge(currentState, persistedState);
             },
             migrate: (persistedState, version) => {
                 if (version <= 2) {
@@ -276,14 +273,8 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
             name: 'store_app',
             partialize: (state) => {
                 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- ignore non-persisted state
-                const { globalExpanded: _, latestVersion: __, sidebar, ...rest } = state;
-                return {
-                    ...rest,
-                    sidebar: {
-                        ...sidebar,
-                        rightExpanded: true,
-                    },
-                };
+                const { globalExpanded: _, latestVersion: __, ...rest } = state;
+                return rest;
             },
             version: 5,
         },

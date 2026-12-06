@@ -1,7 +1,7 @@
 .container {
     position: relative;
     width: 100%;
-    padding: 0.9rem 0.3rem;
+    padding: 0.75rem 0;
     color: var(--theme-colors-foreground-muted);
     cursor: pointer;
 
@@ -45,23 +45,11 @@
     }
 }
 
-.text-wrapper {
-    width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    text-align: center;
-    white-space: pre-line;
-}
-
-.text-wrapper.active {
-    color: var(--theme-colors-foreground);
-}
-
 .active-tab-indicator {
     position: absolute;
     inset: 0 0 0 3px;
     width: 2px;
-    height: 80%;
+    height: 60%;
     margin-top: auto;
     margin-bottom: auto;
     background: var(--theme-colors-primary-filled);

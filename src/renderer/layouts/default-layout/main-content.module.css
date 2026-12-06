@@ -14,7 +14,7 @@
 }
 
 .main-content-container.sidebar-collapsed {
-    grid-template-columns: 80px minmax(0, 1fr);
+    grid-template-columns: 84px minmax(0, 1fr);
 }
 
 .main-content-container.sidebar-expanded {

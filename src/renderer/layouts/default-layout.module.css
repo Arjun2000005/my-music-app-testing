@@ -1,25 +1,22 @@
 .layout {
+    position: relative;
     display: grid;
     grid-template-areas:
         'window-bar'
-        'main-content'
-        'player';
-    grid-template-rows: 44px calc(100vh - 134px) 90px;
-    grid-template-rows: 44px calc(100dvh - 134px) 90px;
+        'main-content';
+    grid-template-rows: 44px calc(100vh - 44px);
+    grid-template-rows: 44px calc(100dvh - 44px);
     grid-template-columns: 1fr;
     gap: 0;
-    height: 100%;
+    height: 100vh;
+    height: 100dvh;
     overflow: hidden;
 }
 
-.windows {
-    grid-template-rows: 44px calc(100vh - 134px) 90px;
-    grid-template-rows: 44px calc(100dvh - 134px) 90px;
-}
-
+.windows,
 .macos {
-    grid-template-rows: 44px calc(100vh - 134px) 90px;
-    grid-template-rows: 44px calc(100dvh - 134px) 90px;
+    grid-template-rows: 44px calc(100vh - 44px);
+    grid-template-rows: 44px calc(100dvh - 44px);
 }
 
 .layout.lyrics-fullscreen {
@@ -30,4 +27,13 @@
 
 .layout.lyrics-fullscreen .chrome-hidden {
     display: none;
+}
+
+.chrome-covered {
+    pointer-events: none;
+    -webkit-app-region: no-drag;
+
+    * {
+        -webkit-app-region: no-drag;
+    }
 }

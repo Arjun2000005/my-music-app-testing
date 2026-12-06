@@ -4,10 +4,8 @@ import isElectron from 'is-electron';
 import { AnimatePresence, motion } from 'motion/react';
 import {
     type CSSProperties,
-    type KeyboardEvent,
     memo,
     type MouseEvent,
-    type PointerEvent as ReactPointerEvent,
     useCallback,
     useEffect,
     useLayoutEffect,
@@ -28,6 +26,7 @@ import {
 import { JoinedArtists } from '/@/renderer/features/albums/components/joined-artists';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { FullscreenVolumeControl } from '/@/renderer/features/player/components/fullscreen-volume-control';
+import { PillSeekSlider } from '/@/renderer/features/player/components/pill-seek-slider';
 import { PlayPauseMorphIcon } from '/@/renderer/features/player/components/play-pause-morph-icon';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
@@ -51,8 +50,6 @@ import {
     usePlayerStatus,
     useShowFavorites,
 } from '/@/renderer/store';
-import { subscribePlayerSpeed, usePlayerStoreBase } from '/@/renderer/store/player.store';
-import { subscribePlayerProgress, useTimestampStoreBase } from '/@/renderer/store/timestamp.store';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Skeleton } from '/@/shared/components/skeleton/skeleton';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
@@ -68,20 +65,11 @@ const LAYOUT_TRANSITION = {
     ease: [0.22, 1, 0.36, 1],
 } as const;
 
-const TRACK_SPRING = {
-    damping: 30,
-    mass: 0.8,
-    stiffness: 400,
-    type: 'spring',
-} as const;
-
 const LIKE_SPRING = {
     damping: 28,
     stiffness: 420,
     type: 'spring',
 } as const;
-
-const SEEK_RESOLVE_MS = 900;
 
 const SCROLL_EDGE_FADE_MASK =
     'linear-gradient(to right, black 0px, black calc(100% - 14px), transparent 100%)';
@@ -647,55 +635,21 @@ const FullscreenTrackInfo = memo(({ onContextMenu }: FullscreenTrackInfoProps) =
 
 FullscreenTrackInfo.displayName = 'FullscreenTrackInfo';
 
-const MAX_FLOW_CARRY_SEC = 1.1;
-
 const FullscreenTimeline = memo(() => {
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
-    const status = usePlayerStatus();
-    const { mediaSeekToTimestamp } = usePlayer();
     const showTimeRemaining = useAppStore((state) => state.showTimeRemaining);
     const { setShowTimeRemaining } = useAppStoreActions();
 
-    const [staticTimeSec, setStaticTimeSec] = useState(
-        () => useTimestampStoreBase.getState().timestamp,
-    );
-    const [isHovered, setIsHovered] = useState(false);
-    const [isDragging, setIsDragging] = useState(false);
-    const [scrubSec, setScrubSec] = useState<null | number>(null);
-    const [pendingSeek, setPendingSeek] = useState<null | number>(null);
-    const hitboxRef = useRef<HTMLDivElement | null>(null);
-    const trackRef = useRef<HTMLDivElement | null>(null);
-    const fillRef = useRef<HTMLDivElement | null>(null);
     const elapsedTextRef = useRef<HTMLSpanElement | null>(null);
     const remainingTextRef = useRef<HTMLButtonElement | null>(null);
-    const dragCleanupRef = useRef<(() => void) | null>(null);
-    const seekTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
-    const pendingSeekRef = useRef<null | number>(null);
-    const flowSeekRef = useRef<((targetSec: number) => void) | null>(null);
     const showTimeRemainingRef = useRef(showTimeRemaining);
-    const latestPosSecRef = useRef(staticTimeSec);
+    const isRadioActiveRef = useRef(isRadioActive);
+    const latestPosRef = useRef({ durationSec: 0, posSec: 0 });
+    const lastLabelsRef = useRef({ elapsed: '', remaining: '' });
 
-    pendingSeekRef.current = pendingSeek;
     showTimeRemainingRef.current = showTimeRemaining;
-
-    useEffect(() => {
-        return () => {
-            dragCleanupRef.current?.();
-            if (seekTimerRef.current !== null) {
-                clearTimeout(seekTimerRef.current);
-            }
-        };
-    }, []);
-
-    useEffect(() => {
-        setPendingSeek(null);
-        pendingSeekRef.current = null;
-        if (seekTimerRef.current !== null) {
-            clearTimeout(seekTimerRef.current);
-            seekTimerRef.current = null;
-        }
-    }, [currentSong?.id]);
+    isRadioActiveRef.current = isRadioActive;
 
     const durationSec = currentSong?.duration
         ? currentSong.duration > 1000
@@ -703,316 +657,52 @@ const FullscreenTimeline = memo(() => {
             : currentSong.duration
         : 0;
 
-    const disabled = isRadioActive || durationSec <= 0;
-    const clampedLiveSec = durationSec > 0 ? Math.min(Math.max(0, staticTimeSec), durationSec) : 0;
-    const holdingSeek = pendingSeek !== null && Math.abs(clampedLiveSec - pendingSeek) >= 1.5;
-    const currentPosSec =
-        isDragging && scrubSec !== null ? scrubSec : holdingSeek ? pendingSeek : clampedLiveSec;
-    const percentage =
-        durationSec > 0 ? Math.min(100, Math.max(0, (currentPosSec / durationSec) * 100)) : 0;
+    const handleDisplayPositionChange = useCallback((posSec: number, durSec: number) => {
+        latestPosRef.current = { durationSec: durSec, posSec };
 
-    const remainingSec = Math.max(0, durationSec - currentPosSec);
-    const isFlowing = !disabled && !isDragging && !holdingSeek && status === PlayerStatus.PLAYING;
-
-    if (!isFlowing) {
-        latestPosSecRef.current = currentPosSec;
-    }
-
-    // Keep paused/seeking UI synced without triggering React re-renders during smooth RAF playback
-    useLayoutEffect(() => {
-        if (!isFlowing) {
-            setStaticTimeSec(useTimestampStoreBase.getState().timestamp);
+        if (elapsedTextRef.current) {
+            const wholeSec = Math.floor(Math.max(0, posSec));
+            const nextElapsed = formatDuration(wholeSec * 1000 || 0);
+            if (nextElapsed !== lastLabelsRef.current.elapsed) {
+                lastLabelsRef.current.elapsed = nextElapsed;
+                elapsedTextRef.current.textContent = nextElapsed;
+            }
         }
 
-        const unsubscribe = subscribePlayerProgress(({ timestamp }) => {
-            const target = pendingSeekRef.current;
-            if (target !== null && Math.abs(timestamp - target) < 1.5) {
-                if (seekTimerRef.current !== null) {
-                    clearTimeout(seekTimerRef.current);
-                    seekTimerRef.current = null;
+        if (remainingTextRef.current) {
+            const disabled = isRadioActiveRef.current || durSec <= 0;
+            let nextRemaining = '0:00';
+            if (!disabled) {
+                if (showTimeRemainingRef.current) {
+                    const remWholeSec = Math.floor(Math.max(0, durSec - posSec));
+                    nextRemaining = `-${formatDuration(remWholeSec * 1000 || 0)}`;
+                } else {
+                    nextRemaining = formatDuration(durSec * 1000 || 0);
                 }
-                pendingSeekRef.current = null;
-                setPendingSeek(null);
             }
-            if (!isFlowing) {
-                setStaticTimeSec(timestamp);
+            if (nextRemaining !== lastLabelsRef.current.remaining) {
+                lastLabelsRef.current.remaining = nextRemaining;
+                remainingTextRef.current.textContent = nextRemaining;
             }
-        });
-
-        return () => unsubscribe();
-    }, [currentSong?.id, isFlowing]);
-
-    // Sync remaining/duration label immediately when toggled mid-playback
-    useLayoutEffect(() => {
-        if (!remainingTextRef.current || disabled) return;
-        if (showTimeRemaining) {
-            const rem = Math.max(0, durationSec - latestPosSecRef.current);
-            remainingTextRef.current.textContent = `-${formatDuration(rem * 1000 || 0)}`;
-        } else {
-            remainingTextRef.current.textContent = formatDuration(durationSec * 1000 || 0);
         }
-    }, [disabled, durationSec, showTimeRemaining]);
+    }, []);
 
-    // Phase-locked monotonic RAF loop driving GPU transform directly for jitter-free subpixel slide
     useLayoutEffect(() => {
-        if (!isFlowing || durationSec <= 0) {
-            flowSeekRef.current = null;
-            return undefined;
-        }
-
-        const clampSec = (s: number) => Math.min(Math.max(0, s), durationSec);
-        let speed = usePlayerStoreBase.getState().player.speed || 1;
-        let targetSec = clampSec(useTimestampStoreBase.getState().timestamp);
-        let targetPerf = performance.now();
-        let smoothSec = targetSec;
-        let lastFramePerf = targetPerf;
-        let rafId = 0;
-        let lastFormattedElapsedSec = -1;
-        let lastFormattedRemSec = -1;
-        let lastElapsedStr = '';
-        let lastRemStr = '';
-        let lastAriaSec = -1;
-
-        const renderFrame = (posSec: number) => {
-            latestPosSecRef.current = posSec;
-
-            if (fillRef.current) {
-                const pct = Math.min(100, Math.max(0, (posSec / durationSec) * 100));
-                fillRef.current.style.transform = `translate3d(${pct - 100}%, 0, 0)`;
-            }
-
-            const wholeSec = Math.floor(posSec);
-            if (elapsedTextRef.current && wholeSec !== lastFormattedElapsedSec) {
-                lastFormattedElapsedSec = wholeSec;
-                const nextElapsed = formatDuration(wholeSec * 1000 || 0);
-                if (nextElapsed !== lastElapsedStr) {
-                    lastElapsedStr = nextElapsed;
-                    elapsedTextRef.current.textContent = nextElapsed;
-                }
-            }
-
-            if (showTimeRemainingRef.current && remainingTextRef.current) {
-                const remWholeSec = Math.floor(Math.max(0, durationSec - posSec));
-                if (remWholeSec !== lastFormattedRemSec) {
-                    lastFormattedRemSec = remWholeSec;
-                    const nextRem = `-${formatDuration(remWholeSec * 1000 || 0)}`;
-                    if (nextRem !== lastRemStr) {
-                        lastRemStr = nextRem;
-                        remainingTextRef.current.textContent = nextRem;
-                    }
-                }
-            }
-
-            const roundedSec = Math.round(posSec);
-            if (hitboxRef.current && roundedSec !== lastAriaSec) {
-                lastAriaSec = roundedSec;
-                hitboxRef.current.setAttribute('aria-valuenow', String(roundedSec));
-            }
-        };
-
-        flowSeekRef.current = (seekSec: number) => {
-            const clamped = clampSec(seekSec);
-            targetSec = clamped;
-            smoothSec = clamped;
-            targetPerf = performance.now();
-            lastFramePerf = targetPerf;
-            renderFrame(clamped);
-        };
-
-        const unsubProgress = subscribePlayerProgress(({ timestamp }) => {
-            targetSec = clampSec(timestamp);
-            targetPerf = performance.now();
-        });
-
-        const unsubSpeed = subscribePlayerSpeed(({ speed: nextSpeed }) => {
-            speed = nextSpeed || 1;
-        });
-
-        const tick = (now: number) => {
-            const dtSec = Math.min(0.1, Math.max(0, (now - lastFramePerf) / 1000));
-            lastFramePerf = now;
-
-            const rawSinceTargetSec = Math.max(0, (now - targetPerf) / 1000);
-            const stalled = rawSinceTargetSec > MAX_FLOW_CARRY_SEC;
-            const sinceTargetSec = Math.min(MAX_FLOW_CARRY_SEC, rawSinceTargetSec);
-            const projectedTargetSec = clampSec(targetSec + sinceTargetSec * speed);
-            const drift = projectedTargetSec - smoothSec;
-
-            if (Math.abs(drift) > 1.2) {
-                smoothSec = projectedTargetSec;
-            } else if (!stalled || drift > 0.01) {
-                const correction = Math.max(-0.25, Math.min(0.25, drift * 1.2));
-                const effectiveRate = Math.max(0.2, speed + correction);
-                smoothSec = clampSec(smoothSec + dtSec * effectiveRate);
-            }
-
-            renderFrame(smoothSec);
-            rafId = requestAnimationFrame(tick);
-        };
-
-        renderFrame(smoothSec);
-        rafId = requestAnimationFrame(tick);
-
-        return () => {
-            cancelAnimationFrame(rafId);
-            unsubProgress();
-            unsubSpeed();
-            flowSeekRef.current = null;
-        };
-    }, [currentSong?.id, durationSec, isFlowing]);
-
-    const commitSeek = useCallback(
-        (targetSec: number) => {
-            const clampedTarget = Math.min(Math.max(0, targetSec), durationSec);
-            if (seekTimerRef.current !== null) {
-                clearTimeout(seekTimerRef.current);
-            }
-            pendingSeekRef.current = clampedTarget;
-            setPendingSeek(clampedTarget);
-            seekTimerRef.current = setTimeout(() => {
-                pendingSeekRef.current = null;
-                setPendingSeek(null);
-                seekTimerRef.current = null;
-            }, SEEK_RESOLVE_MS);
-            flowSeekRef.current?.(clampedTarget);
-            mediaSeekToTimestamp(clampedTarget);
-        },
-        [durationSec, mediaSeekToTimestamp],
-    );
-
-    const calcPositionSec = useCallback(
-        (clientX: number): number => {
-            const rect = trackRef.current?.getBoundingClientRect();
-            if (!rect || rect.width === 0 || durationSec <= 0) return latestPosSecRef.current;
-            const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-            return ratio * durationSec;
-        },
-        [durationSec],
-    );
-
-    const handlePointerDown = useCallback(
-        (e: ReactPointerEvent<HTMLDivElement>) => {
-            if (disabled) return;
-            e.stopPropagation();
-            e.preventDefault();
-
-            const target = e.currentTarget;
-            const pointerId = e.pointerId;
-            target.setPointerCapture?.(pointerId);
-
-            setIsDragging(true);
-            pendingSeekRef.current = null;
-            setPendingSeek(null);
-            setScrubSec(calcPositionSec(e.clientX));
-
-            const onPointerMove = (ev: PointerEvent) => {
-                setScrubSec(calcPositionSec(ev.clientX));
-            };
-
-            const cleanup = () => {
-                window.removeEventListener('pointermove', onPointerMove);
-                window.removeEventListener('pointerup', onPointerUp);
-                window.removeEventListener('pointercancel', onPointerUp);
-                try {
-                    target.releasePointerCapture?.(pointerId);
-                } catch {
-                    // Pointer capture may already be released on unmount
-                }
-                dragCleanupRef.current = null;
-            };
-
-            const onPointerUp = (ev: PointerEvent) => {
-                const finalSec = calcPositionSec(ev.clientX);
-                setIsDragging(false);
-                setScrubSec(null);
-                cleanup();
-                commitSeek(finalSec);
-            };
-
-            dragCleanupRef.current = cleanup;
-            window.addEventListener('pointermove', onPointerMove);
-            window.addEventListener('pointerup', onPointerUp);
-            window.addEventListener('pointercancel', onPointerUp);
-        },
-        [calcPositionSec, commitSeek, disabled],
-    );
-
-    const handleKeyDown = useCallback(
-        (e: KeyboardEvent<HTMLDivElement>) => {
-            if (disabled) return;
-            const stepSec = 5;
-            const baseSec = latestPosSecRef.current;
-            if (e.key === 'ArrowRight') {
-                e.preventDefault();
-                e.stopPropagation();
-                commitSeek(baseSec + stepSec);
-            } else if (e.key === 'ArrowLeft') {
-                e.preventDefault();
-                e.stopPropagation();
-                commitSeek(baseSec - stepSec);
-            } else if (e.key === 'Home') {
-                e.preventDefault();
-                e.stopPropagation();
-                commitSeek(0);
-            } else if (e.key === 'End') {
-                e.preventDefault();
-                e.stopPropagation();
-                commitSeek(durationSec);
-            }
-        },
-        [commitSeek, disabled, durationSec],
-    );
-
-    const isActive = !disabled && (isHovered || isDragging);
+        const { durationSec: durSec, posSec } = latestPosRef.current;
+        handleDisplayPositionChange(posSec, durSec);
+    }, [handleDisplayPositionChange, isRadioActive, showTimeRemaining]);
 
     return (
         <div className={styles.timelineSection}>
-            <div
-                className={styles.sliderContainer}
-                onMouseEnter={() => setIsHovered(true)}
-                onMouseLeave={() => setIsHovered(false)}
-            >
-                <div
-                    aria-disabled={disabled}
-                    aria-label="Seek"
-                    aria-valuemax={Math.round(durationSec)}
-                    aria-valuemin={0}
-                    aria-valuenow={Math.round(currentPosSec)}
-                    className={clsx(styles.sliderHitbox, disabled && styles.sliderHitboxDisabled)}
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={handleKeyDown}
-                    onPointerDown={handlePointerDown}
-                    ref={hitboxRef}
-                    role="slider"
-                    tabIndex={disabled ? -1 : 0}
-                >
-                    <motion.div
-                        animate={{ scaleY: isActive ? 1.25 : 1 }}
-                        className={clsx(styles.sliderTrack, isActive && styles.sliderTrackActive)}
-                        initial={false}
-                        ref={trackRef}
-                        transition={TRACK_SPRING}
-                    >
-                        <div
-                            className={clsx(
-                                styles.sliderFill,
-                                isFlowing && styles.sliderFillFlowing,
-                                isActive && styles.sliderFillActive,
-                                isDragging && styles.sliderFillDragging,
-                            )}
-                            ref={fillRef}
-                            style={
-                                isFlowing
-                                    ? undefined
-                                    : { transform: `translate3d(${percentage - 100}%, 0, 0)` }
-                            }
-                        />
-                    </motion.div>
-                </div>
-            </div>
+            <PillSeekSlider
+                appearance="fullscreen"
+                maxDurationSec={durationSec}
+                onDisplayPositionChange={handleDisplayPositionChange}
+                size="fullscreen"
+            />
 
             <div className={styles.timeRow}>
-                <span ref={elapsedTextRef}>{formatDuration(currentPosSec * 1000 || 0)}</span>
+                <span ref={elapsedTextRef}>0:00</span>
                 <button
                     className={styles.timeToggle}
                     onClick={(e) => {
@@ -1022,11 +712,7 @@ const FullscreenTimeline = memo(() => {
                     ref={remainingTextRef}
                     type="button"
                 >
-                    {disabled
-                        ? '0:00'
-                        : showTimeRemaining
-                          ? `-${formatDuration(remainingSec * 1000 || 0)}`
-                          : formatDuration(durationSec * 1000 || 0)}
+                    0:00
                 </button>
             </div>
         </div>

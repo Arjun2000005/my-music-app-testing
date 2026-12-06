@@ -135,7 +135,6 @@ export const LeftControls = () => {
                                 onContextMenu={handleToggleContextMenu}
                                 role="button"
                                 transition={{ duration: 0.2, ease: 'easeOut' }}
-                                whileHover={{ scale: 1.1 }}
                             >
                                 <Tooltip label={t('player.toggleFullscreenPlayer')}>
                                     {isRadioMode && hasRadioStationImage ? (
@@ -182,6 +181,11 @@ export const LeftControls = () => {
                                         />
                                     )}
                                 </Tooltip>
+                                <div aria-hidden="true" className={styles.zoomOverlay}>
+                                    <span className={styles.zoomIcon}>
+                                        <Icon icon="maximize" size={19} />
+                                    </span>
+                                </div>
                                 {!sidebarCollapsed && sidebarImageEnabled && (
                                     <ActionIcon
                                         className={styles.toggleButton}

@@ -1,6 +1,7 @@
 .container {
     z-index: 200;
     grid-area: player;
+    transition: background 0.35s ease;
 
     @mixin light {
         background: darken(var(--theme-colors-background), 5%);
@@ -9,12 +10,57 @@
     @mixin dark {
         background: darken(var(--theme-colors-background), 10%);
     }
-
-    transition: background 0.5s;
 }
 
 .open-drawer {
     &:hover {
         background: darken(var(--theme-colors-background), 20%);
+    }
+}
+
+.floating {
+    position: absolute;
+    right: 14px;
+    bottom: 12px;
+    left: 14px;
+    grid-area: unset;
+    height: 80px;
+    border-radius: 20px;
+    backdrop-filter: blur(30px) saturate(180%);
+    transition:
+        background 0.3s ease,
+        border-color 0.2s ease,
+        box-shadow 0.25s ease;
+
+    @mixin dark {
+        background: color-mix(in srgb, var(--theme-colors-background, #111115) 68%, transparent);
+        border: 1px solid rgb(255 255 255 / 14%);
+        box-shadow:
+            0 14px 36px rgb(0 0 0 / 50%),
+            inset 0 1px 0 rgb(255 255 255 / 8%);
+    }
+
+    @mixin light {
+        background: color-mix(in srgb, var(--theme-colors-background, #fff) 76%, transparent);
+        border: 1px solid rgb(0 0 0 / 10%);
+        box-shadow:
+            0 12px 32px rgb(0 0 0 / 16%),
+            inset 0 1px 0 rgb(255 255 255 / 45%);
+    }
+}
+
+.floating.open-drawer {
+    @mixin dark {
+        &:hover {
+            background: color-mix(in srgb, var(--theme-colors-background, #111115) 78%, transparent);
+            border-color: rgb(255 255 255 / 22%);
+        }
+    }
+
+    @mixin light {
+        &:hover {
+            background: color-mix(in srgb, var(--theme-colors-background, #fff) 84%, transparent);
+            border-color: rgb(0 0 0 / 16%);
+        }
     }
 }

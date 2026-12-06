@@ -471,7 +471,7 @@ async function createWindow(first = true): Promise<void> {
         mainWindow?.unmaximize();
     });
 
-    ipcMain.on('window-set-fullscreen', (_event, fullScreen: boolean) => {
+    const applyWindowFullScreen = (nextFullScreen: boolean) => {
         if (!mainWindow || mainWindow.isDestroyed()) {
             return;
         }
@@ -479,17 +479,12 @@ async function createWindow(first = true): Promise<void> {
             clearTimeout(kioskFallbackTimer);
             kioskFallbackTimer = null;
         }
-        const nextFullScreen = Boolean(fullScreen);
         if (nextFullScreen) {
             if (!mainWindow.isFullScreen() && !mainWindow.isKiosk()) {
                 autoFullScreenFromRenderer = true;
                 wasMaximizedBeforeAutoFs = mainWindow.isMaximized();
                 if (!mainWindow.isFullScreenable()) {
                     mainWindow.setFullScreenable(true);
-                }
-                // On Linux XWayland/Wayland, unmaximize first so GNOME/Mutter honors fullscreen above panels
-                if (isLinux() && wasMaximizedBeforeAutoFs) {
-                    mainWindow.unmaximize();
                 }
                 mainWindow.setFullScreen(true);
                 if (isLinux()) {
@@ -499,32 +494,97 @@ async function createWindow(first = true): Promise<void> {
                             autoFullScreenFromRenderer &&
                             mainWindow &&
                             !mainWindow.isDestroyed() &&
-                            !mainWindow.isFullScreen()
+                            !mainWindow.isFullScreen() &&
+                            !mainWindow.isKiosk()
                         ) {
                             mainWindow.setKiosk(true);
                         }
-                    }, 150);
+                    }, 500);
                 }
             }
         } else {
             autoFullScreenFromRenderer = false;
-            if (mainWindow.isKiosk()) {
+            const wasKiosk = mainWindow.isKiosk();
+            if (wasKiosk) {
                 mainWindow.setKiosk(false);
             }
             if (mainWindow.isFullScreen()) {
                 mainWindow.setFullScreen(false);
             }
-            if (isLinux() && wasMaximizedBeforeAutoFs) {
+            if (isLinux() && wasKiosk && wasMaximizedBeforeAutoFs) {
                 wasMaximizedBeforeAutoFs = false;
                 setImmediate(() => {
                     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMaximized()) {
                         mainWindow.maximize();
                     }
                 });
-            } else {
+            } else if (!mainWindow.isFullScreen()) {
                 wasMaximizedBeforeAutoFs = false;
             }
         }
+    };
+
+    ipcMain.on('window-set-fullscreen', (_event, fullScreen: boolean) => {
+        applyWindowFullScreen(Boolean(fullScreen));
+    });
+
+    ipcMain.handle('window-set-fullscreen-sync', (_event, fullScreen: boolean) => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+            return Promise.resolve(false);
+        }
+        const nextFullScreen = Boolean(fullScreen);
+        if (!nextFullScreen) {
+            applyWindowFullScreen(false);
+            return Promise.resolve(false);
+        }
+        if (mainWindow.isFullScreen() || mainWindow.isKiosk()) {
+            return Promise.resolve(false);
+        }
+
+        return new Promise<boolean>((resolve) => {
+            if (!mainWindow || mainWindow.isDestroyed()) {
+                resolve(false);
+                return;
+            }
+            const win = mainWindow;
+            let settled = false;
+            let settleTimer: null | ReturnType<typeof setTimeout> = null;
+            const cleanup = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(fallbackTimer);
+                if (settleTimer !== null) {
+                    clearTimeout(settleTimer);
+                    settleTimer = null;
+                }
+                win.removeListener('enter-full-screen', onEntered);
+                win.removeListener('closed', onClosed);
+            };
+            const onEntered = () => {
+                clearTimeout(fallbackTimer);
+                win.removeListener('enter-full-screen', onEntered);
+                // Let the compositor swap one clean fullscreen frame before heavy WebGL mounts.
+                settleTimer = setTimeout(() => {
+                    cleanup();
+                    resolve(true);
+                }, 16);
+            };
+            const onClosed = () => {
+                cleanup();
+                resolve(false);
+            };
+            const fallbackTimer = setTimeout(() => {
+                const changed =
+                    autoFullScreenFromRenderer ||
+                    (!win.isDestroyed() && (win.isFullScreen() || win.isKiosk()));
+                cleanup();
+                resolve(changed);
+            }, 220);
+
+            win.on('enter-full-screen', onEntered);
+            win.once('closed', onClosed);
+            applyWindowFullScreen(true);
+        });
     });
 
     ipcMain.handle('window-is-fullscreen', () => {
@@ -658,9 +718,25 @@ async function createWindow(first = true): Promise<void> {
         }
     });
 
+    mainWindow.on('enter-full-screen', () => {
+        if (kioskFallbackTimer !== null) {
+            clearTimeout(kioskFallbackTimer);
+            kioskFallbackTimer = null;
+        }
+    });
+
     mainWindow.on('leave-full-screen', () => {
+        const shouldRestoreMaximized = isLinux() && wasMaximizedBeforeAutoFs;
         autoFullScreenFromRenderer = false;
         wasMaximizedBeforeAutoFs = false;
+        if (
+            shouldRestoreMaximized &&
+            mainWindow &&
+            !mainWindow.isDestroyed() &&
+            !mainWindow.isMaximized()
+        ) {
+            mainWindow.maximize();
+        }
     });
 
     mainWindow.on('closed', () => {
@@ -671,6 +747,7 @@ async function createWindow(first = true): Promise<void> {
         }
         ipcMain.removeHandler('window-clear-cache');
         ipcMain.removeHandler('window-is-fullscreen');
+        ipcMain.removeHandler('window-set-fullscreen-sync');
         ipcMain.removeAllListeners('window-set-fullscreen');
         autoFullScreenFromRenderer = false;
         wasMaximizedBeforeAutoFs = false;

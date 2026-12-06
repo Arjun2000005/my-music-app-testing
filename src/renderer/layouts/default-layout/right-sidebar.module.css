@@ -168,7 +168,7 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
-    padding: 0 16px 28px;
+    padding: 0 16px 112px;
     margin-top: -20px;
 }
 
@@ -647,7 +647,11 @@
     contain: layout style paint;
     overflow: hidden;
     pointer-events: none;
-    background: var(--theme-colors-background-alternate);
+    background: color-mix(
+        in srgb,
+        var(--theme-colors-background) 80%,
+        var(--theme-colors-background-alternate)
+    );
     transform: translate3d(0, 100%, 0);
     transition:
         transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),

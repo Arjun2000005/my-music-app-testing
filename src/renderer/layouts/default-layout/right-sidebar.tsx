@@ -37,7 +37,7 @@ export const RightSidebar = () => {
         videoExpanded: isFullScreenVideoExpanded,
         visualizerExpanded: isFullScreenVisualizerExpanded,
     } = useFullScreenPlayerStore();
-    const [shouldRender, setShouldRender] = useState(!isFullScreenPlayerExpanded);
+    const [shouldRender, setShouldRender] = useState(rightExpanded);
     const [activeTab, setActiveTab] = useState<RightSidebarTab>(readSavedTab);
 
     const handleSelectTab = (tab: RightSidebarTab) => {
@@ -49,33 +49,27 @@ export const RightSidebar = () => {
         }
     };
 
+    const isFullscreenActive =
+        isFullScreenPlayerExpanded || isFullScreenVisualizerExpanded || isFullScreenVideoExpanded;
+
     useEffect(() => {
         if (!rightExpanded) {
+            setShouldRender(false);
             return undefined;
         }
 
-        if (
-            isFullScreenPlayerExpanded ||
-            isFullScreenVisualizerExpanded ||
-            isFullScreenVideoExpanded
-        ) {
-            setShouldRender(false);
+        if (shouldRender) {
             return undefined;
         }
 
         const timeoutId = setTimeout(() => {
             setShouldRender(true);
-        }, 500);
+        }, 280);
 
         return () => {
             clearTimeout(timeoutId);
         };
-    }, [
-        isFullScreenPlayerExpanded,
-        isFullScreenVideoExpanded,
-        isFullScreenVisualizerExpanded,
-        rightExpanded,
-    ]);
+    }, [rightExpanded, shouldRender]);
 
     return (
         <AnimatePresence initial={false}>
@@ -91,36 +85,38 @@ export const RightSidebar = () => {
                 >
                     <div className={styles.panelBody}>
                         <RightSidebarDetails
-                            isActive={shouldRender && activeTab === 'details'}
+                            isActive={
+                                !isFullscreenActive && shouldRender && activeTab === 'details'
+                            }
                             onExpandLyrics={() => handleSelectTab('lyrics')}
                             renderLyrics={shouldRender}
                         />
 
-                        {shouldRender && (
-                            <div
-                                aria-hidden={activeTab !== 'lyrics'}
-                                className={clsx(styles.lyricsSection, {
-                                    [styles.lyricsSectionOpen]: activeTab === 'lyrics',
-                                })}
-                            >
-                                <ActionIcon
-                                    aria-label={t('common.collapse', 'Collapse')}
-                                    className={styles.lyricsCollapseBtn}
-                                    icon="shrink"
-                                    iconProps={{ size: 15 }}
-                                    onClick={() => handleSelectTab('details')}
-                                    size="sm"
-                                    tooltip={{ label: t('common.collapse', 'Collapse') }}
-                                    variant="transparent"
-                                />
+                        <div
+                            aria-hidden={activeTab !== 'lyrics'}
+                            className={clsx(styles.lyricsSection, {
+                                [styles.lyricsSectionOpen]: activeTab === 'lyrics',
+                            })}
+                        >
+                            <ActionIcon
+                                aria-label={t('common.collapse', 'Collapse')}
+                                className={styles.lyricsCollapseBtn}
+                                icon="shrink"
+                                iconProps={{ size: 15 }}
+                                onClick={() => handleSelectTab('details')}
+                                size="sm"
+                                tooltip={{ label: t('common.collapse', 'Collapse') }}
+                                variant="transparent"
+                            />
+                            {shouldRender && (
                                 <Lyrics
                                     fadeOutNoLyricsMessage={false}
-                                    paused={activeTab !== 'lyrics'}
+                                    paused={isFullscreenActive || activeTab !== 'lyrics'}
                                     settingsKey="sidebar"
                                     showSettings={false}
                                 />
-                            </div>
-                        )}
+                            )}
+                        </div>
                     </div>
                 </motion.aside>
             )}

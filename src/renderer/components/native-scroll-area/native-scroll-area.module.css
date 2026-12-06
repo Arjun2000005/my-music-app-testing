@@ -1,5 +1,9 @@
 .scroll-area {
-    height: calc(100vh - 90px);
+    height: 100%;
+}
+
+.scroll-area > [data-overlayscrollbars-contents] {
+    padding-bottom: 108px;
 }
 
 .drag-container {

@@ -22,7 +22,9 @@ interface FullScreenPlayerState {
     dynamicImageBlur: number;
     dynamicIsImage?: boolean;
     expanded: boolean;
+    fullScreenMounted: boolean;
     opacity: number;
+    osFullScreenReady: boolean;
     playerItemAlignment: FullScreenPlayerItemAlignment;
     titleDisplayType: FullScreenPlayerTitleDisplayType;
     titleLineCount: number;
@@ -48,7 +50,9 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
                 dynamicImageBlur: 6,
                 dynamicIsImage: false,
                 expanded: false,
+                fullScreenMounted: false,
                 opacity: 25,
+                osFullScreenReady: false,
                 playerItemAlignment: 'center',
                 titleDisplayType: 'scroll',
                 titleLineCount: 1,
@@ -88,7 +92,13 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
             // `visualizerReturnToPlayer` is transient navigation intent used only to route
             // the "shrink visualizer" action back to the full-screen player; it isn't
             // meaningful across app restarts, so it's excluded from persistence.
-            partialize: (state) => omit(state, ['videoExpanded', 'visualizerReturnToPlayer']),
+            partialize: (state) =>
+                omit(state, [
+                    'fullScreenMounted',
+                    'osFullScreenReady',
+                    'videoExpanded',
+                    'visualizerReturnToPlayer',
+                ]),
             version: 5,
         },
     ),

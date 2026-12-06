@@ -24,6 +24,10 @@ const setFullScreen = (fullScreen: boolean) => {
     ipcRenderer.send('window-set-fullscreen', fullScreen);
 };
 
+const setFullScreenAsync = (fullScreen: boolean): Promise<boolean> => {
+    return ipcRenderer.invoke('window-set-fullscreen-sync', fullScreen);
+};
+
 const quit = () => {
     ipcRenderer.send('window-quit');
 };
@@ -45,6 +49,7 @@ export const browser = {
     minimize,
     quit,
     setFullScreen,
+    setFullScreenAsync,
     unmaximize,
 };
 

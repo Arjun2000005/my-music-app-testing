@@ -76,15 +76,35 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
 
             const syncOsFullScreen = async () => {
                 if (isOverlayFullScreen) {
+                    const setFullScreenAsync = browser.setFullScreenAsync;
+                    if (typeof setFullScreenAsync === 'function') {
+                        const entered = await setFullScreenAsync(true).catch(() => false);
+                        if (cancelled) {
+                            if (entered) {
+                                browser.setFullScreen(false);
+                            }
+                            return;
+                        }
+                        if (entered) {
+                            enteredOsFullScreenRef.current = true;
+                        }
+                        setStore({ osFullScreenReady: true });
+                        return;
+                    }
+
                     const alreadyFullScreen = await browser.isFullScreen().catch(() => false);
                     if (cancelled) return;
                     if (!alreadyFullScreen) {
                         enteredOsFullScreenRef.current = true;
                         browser.setFullScreen(true);
                     }
-                } else if (enteredOsFullScreenRef.current) {
-                    enteredOsFullScreenRef.current = false;
-                    browser.setFullScreen(false);
+                    setStore({ osFullScreenReady: true });
+                } else {
+                    setStore({ osFullScreenReady: false });
+                    if (enteredOsFullScreenRef.current) {
+                        enteredOsFullScreenRef.current = false;
+                        browser.setFullScreen(false);
+                    }
                 }
             };
 
@@ -108,7 +128,7 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
         }
 
         return undefined;
-    }, [isOverlayFullScreen]);
+    }, [isOverlayFullScreen, setStore]);
 
     useEffect(() => {
         if (hasWindowFullScreenApi) return undefined;

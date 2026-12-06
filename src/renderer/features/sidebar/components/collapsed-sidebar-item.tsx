@@ -5,7 +5,7 @@ import { useMatch } from 'react-router';
 import styles from './collapsed-sidebar-item.module.css';
 
 import { Flex } from '/@/shared/components/flex/flex';
-import { Text } from '/@/shared/components/text/text';
+import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { createPolymorphicComponent } from '/@/shared/utils/create-polymorphic-component';
 
 interface CollapsedSidebarItemProps {
@@ -22,32 +22,25 @@ const _CollapsedSidebarItem = forwardRef<HTMLDivElement, CollapsedSidebarItemPro
         const isMatch = Boolean(match);
 
         return (
-            <Flex
-                align="center"
-                className={clsx({
-                    [styles.active]: isMatch,
-                    [styles.container]: true,
-                    [styles.disabled]: disabled,
-                })}
-                direction="column"
-                ref={ref}
-                tabIndex={0}
-                {...props}
-            >
-                {isMatch ? <div className={styles.activeTabIndicator} /> : null}
-                {isMatch ? activeIcon : icon}
-                <Text
+            <Tooltip label={label} openDelay={0} position="right" withinPortal>
+                <Flex
+                    align="center"
+                    aria-label={label}
                     className={clsx({
                         [styles.active]: isMatch,
-                        [styles.textWrapper]: true,
+                        [styles.container]: true,
+                        [styles.disabled]: disabled,
                     })}
-                    fw="600"
-                    isMuted={!isMatch}
-                    size="xs"
+                    direction="column"
+                    justify="center"
+                    ref={ref}
+                    tabIndex={0}
+                    {...props}
                 >
-                    {label}
-                </Text>
-            </Flex>
+                    {isMatch ? <div className={styles.activeTabIndicator} /> : null}
+                    {isMatch ? activeIcon : icon}
+                </Flex>
+            </Tooltip>
         );
     },
 );

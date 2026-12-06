@@ -47,14 +47,14 @@
 }
 
 .slider-container {
-    --slider-value-width: 4.75rem;
+    --slider-value-width: 3.75rem;
     --slider-value-gap: var(--theme-spacing-sm);
 
     display: grid;
     grid-template-columns: var(--slider-value-width) minmax(0, 1fr) var(--slider-value-width);
     gap: var(--slider-value-gap);
     align-items: center;
-    width: 95%;
+    width: 100%;
     height: 20px;
 }
 

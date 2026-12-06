@@ -11,9 +11,13 @@
     align-items: center;
     width: 100%;
     height: 100%;
-    background: var(--theme-colors-background);
+    background: color-mix(in srgb, var(--theme-colors-background) 85%, black);
     border-bottom: 1px solid alpha(var(--theme-colors-border), 0.5);
     -webkit-app-region: drag;
+
+    @mixin light {
+        background: color-mix(in srgb, var(--theme-colors-background) 97%, black);
+    }
 }
 
 .center-search-container {
@@ -127,9 +131,13 @@
     align-items: center;
     width: 100%;
     height: 100%;
-    background: var(--theme-colors-background);
+    background: color-mix(in srgb, var(--theme-colors-background) 85%, black);
     border-bottom: 1px solid alpha(var(--theme-colors-border), 0.5);
     -webkit-app-region: drag;
+
+    @mixin light {
+        background: color-mix(in srgb, var(--theme-colors-background) 97%, black);
+    }
 }
 
 .macos-container .player-status-container {

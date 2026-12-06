@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { motion } from 'motion/react';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet } from 'react-router';
 import { shallow } from 'zustand/shallow';
 
@@ -9,7 +9,6 @@ import styles from './main-content.module.css';
 import { ExpandedListContainer } from '/@/renderer/components/item-list/expanded-list-container';
 import { ExpandedListItem } from '/@/renderer/components/item-list/expanded-list-item';
 import { PageContainerSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
-import { FullScreenOverlay } from '/@/renderer/layouts/default-layout/full-screen-overlay';
 import { FullScreenVisualizerOverlay } from '/@/renderer/layouts/default-layout/full-screen-visualizer-overlay';
 import { LeftSidebar } from '/@/renderer/layouts/default-layout/left-sidebar';
 import { RightSidebar } from '/@/renderer/layouts/default-layout/right-sidebar';
@@ -18,7 +17,7 @@ import { constrainSidebarWidth } from '/@/renderer/utils';
 
 const MINIMUM_SIDEBAR_WIDTH = 260;
 
-export const MainContent = ({ shell }: { shell?: boolean }) => {
+export const MainContent = ({ playerBar, shell }: { playerBar?: ReactNode; shell?: boolean }) => {
     const { collapsed, leftWidth, rightExpanded } = useAppStore(
         (state) => ({
             collapsed: state.sidebar.collapsed,
@@ -108,13 +107,13 @@ export const MainContent = ({ shell }: { shell?: boolean }) => {
             {!shell && (
                 <>
                     <FullScreenVisualizerOverlay />
-                    <FullScreenOverlay />
                     <LeftSidebar isResizing={isResizing} startResizing={startResizing} />
                 </>
             )}
             <div className={styles.mainContentStage}>
                 <MainContentBody rightExpanded={!shell && rightExpanded} />
                 {!shell && <RightSidebar />}
+                {playerBar}
             </div>
         </motion.div>
     );

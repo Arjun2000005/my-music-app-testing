@@ -6,7 +6,6 @@ import { createContext, memo, MouseEvent, useCallback, useContext, useMemo, useS
 import { useTranslation } from 'react-i18next';
 import { generatePath, Link } from 'react-router';
 
-import collapsedSidebarItemStyles from './collapsed-sidebar-item.module.css';
 import styles from './sidebar-playlist-list.module.css';
 
 import { ItemImage, useItemImageUrl } from '/@/renderer/components/item-image/item-image';
@@ -22,6 +21,7 @@ import {
     LONG_PRESS_PLAY_BEHAVIOR,
     PlayTooltip,
 } from '/@/renderer/features/shared/components/play-button-group';
+import { CollapsedSidebarItem } from '/@/renderer/features/sidebar/components/collapsed-sidebar-item';
 import {
     collectFolderPaths,
     PlaylistFolderDragExpandProvider,
@@ -31,6 +31,7 @@ import {
     usePlaylistFolderViewState,
     usePlaylistNavigationState,
 } from '/@/renderer/features/sidebar/components/playlist-folder-tree';
+import { SidebarIcon } from '/@/renderer/features/sidebar/components/sidebar-icon';
 import { useDragDrop } from '/@/renderer/hooks/use-drag-drop';
 import { useDragMonitor } from '/@/renderer/hooks/use-drag-monitor';
 import { AppRoute } from '/@/renderer/router/routes';
@@ -511,6 +512,7 @@ const useSidebarPlaylistItems = (scope: 'owned' | 'shared') => {
     }, [
         playlistsQuery.data?.items,
         scope,
+        server?.id,
         server?.type,
         server?.username,
         sidebarPlaylistSorting,
@@ -767,16 +769,14 @@ export const CollapsedSidebarPlaylistList = () => {
         <SidebarPlaylistAddDragContext.Provider value={isAddDragActive}>
             <div className={styles.collapsedList}>
                 <Divider mx="md" />
-                <Link className={styles.collapsedHeader} to={AppRoute.PLAYLISTS}>
-                    <Text
-                        className={collapsedSidebarItemStyles.textWrapper}
-                        fw="600"
-                        isMuted
-                        size="xs"
-                    >
-                        {t('page.sidebar.playlists')}
-                    </Text>
-                </Link>
+                <CollapsedSidebarItem
+                    activeIcon={<SidebarIcon active route={AppRoute.PLAYLISTS} size="25" />}
+                    component={Link}
+                    icon={<SidebarIcon route={AppRoute.PLAYLISTS} size="25" />}
+                    label={t('page.sidebar.playlists')}
+                    route={AppRoute.PLAYLISTS}
+                    to={AppRoute.PLAYLISTS}
+                />
                 <Group gap="xs" justify="center" wrap="nowrap">
                     <ActionIcon
                         icon={isOpen ? 'arrowUpS' : 'arrowDownS'}

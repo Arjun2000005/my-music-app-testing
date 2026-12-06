@@ -1,8 +1,10 @@
 import clsx from 'clsx';
 import { motion } from 'motion/react';
 import {
+    type CSSProperties,
     type KeyboardEvent,
     memo,
+    type ReactNode,
     type PointerEvent as ReactPointerEvent,
     useCallback,
     useEffect,
@@ -21,9 +23,14 @@ import { usePlayerStoreBase } from '/@/renderer/store/player.store';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 
 export interface FullscreenVolumeProps {
+    appearance?: 'fullscreen' | 'theme';
     compact?: boolean;
+    hideSlider?: boolean;
     onDraggingChange?: (dragging: boolean) => void;
     onInteract?: () => void;
+    renderMuteButton?: (button: ReactNode) => ReactNode;
+    showTooltip?: boolean;
+    sliderWidth?: number | string;
 }
 
 const TRACK_SPRING = {
@@ -94,7 +101,16 @@ const VolumeMorphIcon = ({
 
 /** Fullscreen pill volume slider and morphing mute control shared between lyrics and video players. */
 export const FullscreenVolumeControl = memo(
-    ({ compact = false, onDraggingChange, onInteract }: FullscreenVolumeProps) => {
+    ({
+        appearance = 'fullscreen',
+        compact = false,
+        hideSlider = false,
+        onDraggingChange,
+        onInteract,
+        renderMuteButton,
+        showTooltip,
+        sliderWidth,
+    }: FullscreenVolumeProps) => {
         const { t } = useTranslation();
         const volume = usePlayerVolume();
         const muted = usePlayerMuted();
@@ -293,58 +309,82 @@ export const FullscreenVolumeControl = memo(
             </button>
         );
 
+        const shouldShowTooltip = showTooltip ?? !compact;
+
+        const muteControl = shouldShowTooltip ? (
+            <Tooltip
+                label={muted ? t('player.muted') : `${roundedVolume}%`}
+                openDelay={appearance === 'theme' ? 0 : 300}
+            >
+                {muteButton}
+            </Tooltip>
+        ) : (
+            muteButton
+        );
+
+        const pickerStyle: CSSProperties | undefined =
+            sliderWidth !== undefined
+                ? ({
+                      '--volume-slider-width':
+                          typeof sliderWidth === 'number' ? `${sliderWidth}px` : sliderWidth,
+                  } as CSSProperties)
+                : undefined;
+
         const picker = (
             <div
-                className={clsx(styles.volumePicker, compact && styles.volumePickerCompact)}
+                className={clsx(
+                    styles.volumePicker,
+                    compact && styles.volumePickerCompact,
+                    appearance === 'theme' && styles.volumePickerTheme,
+                )}
                 onMouseEnter={() => setIsHovered(true)}
                 onMouseLeave={() => setIsHovered(false)}
                 onWheel={handleWheel}
+                style={pickerStyle}
             >
-                {compact ? (
-                    muteButton
-                ) : (
-                    <Tooltip
-                        label={muted ? t('player.muted') : `${roundedVolume}%`}
-                        openDelay={300}
-                    >
-                        {muteButton}
-                    </Tooltip>
-                )}
+                {renderMuteButton ? renderMuteButton(muteControl) : muteControl}
 
-                <div
-                    aria-label="Volume"
-                    aria-valuemax={100}
-                    aria-valuemin={0}
-                    aria-valuenow={roundedVolume}
-                    className={styles.sliderHitbox}
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={handleKeyDown}
-                    onPointerDown={handlePointerDown}
-                    role="slider"
-                    tabIndex={0}
-                >
-                    <motion.div
-                        animate={{ scaleY: isActive ? 1.25 : 1 }}
-                        className={clsx(styles.sliderTrack, isActive && styles.sliderTrackActive)}
-                        initial={false}
-                        ref={trackRef}
-                        transition={TRACK_SPRING}
+                {!hideSlider && (
+                    <div
+                        aria-label="Volume"
+                        aria-valuemax={100}
+                        aria-valuemin={0}
+                        aria-valuenow={roundedVolume}
+                        className={styles.sliderHitbox}
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={handleKeyDown}
+                        onPointerDown={handlePointerDown}
+                        role="slider"
+                        tabIndex={0}
                     >
-                        <div
+                        <motion.div
+                            animate={{ scaleY: isActive ? 1.25 : 1 }}
                             className={clsx(
-                                styles.sliderFill,
-                                isActive && styles.sliderFillActive,
-                                isDragging && styles.sliderFillDragging,
+                                styles.sliderTrack,
+                                isActive && styles.sliderTrackActive,
                             )}
-                            ref={fillRef}
-                            style={
-                                isDragging
-                                    ? undefined
-                                    : { transform: `translate3d(${effectiveVolume - 100}%, 0, 0)` }
-                            }
-                        />
-                    </motion.div>
-                </div>
+                            initial={false}
+                            ref={trackRef}
+                            transition={TRACK_SPRING}
+                        >
+                            <div
+                                className={clsx(
+                                    styles.sliderFill,
+                                    isActive && styles.sliderFillActive,
+                                    isDragging && styles.sliderFillDragging,
+                                )}
+                                ref={fillRef}
+                                style={
+                                    isDragging
+                                        ? undefined
+                                        : {
+                                              transform: `translate3d(${effectiveVolume - 100}%, 0, 0)`,
+                                          }
+                                }
+                            />
+                        </motion.div>
+                    </div>
+                )}
             </div>
         );
 

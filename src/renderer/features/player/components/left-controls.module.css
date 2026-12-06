@@ -3,13 +3,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: var(--theme-spacing-md) var(--theme-spacing-md) var(--theme-spacing-md) 0;
+    padding: 0 12px 0 0;
 }
 
 .metadata-stack {
     display: flex;
     flex-direction: column;
-    gap: var(--theme-spacing-xs);
+    gap: 2px;
     justify-content: center;
     width: 100%;
     overflow: hidden;
@@ -27,9 +27,11 @@
 
 .image {
     position: relative;
-    width: 60px;
-    height: 60px;
+    width: 56px;
+    height: 56px;
+    overflow: hidden;
     cursor: pointer;
+    border-radius: 11px;
     animation: fadein 0.2s ease-in-out;
 
     button {
@@ -39,6 +41,39 @@
     &:hover button {
         display: block;
     }
+
+    &:hover .zoom-overlay,
+    &:focus-visible .zoom-overlay {
+        opacity: 1;
+    }
+
+    &:hover .zoom-icon,
+    &:focus-visible .zoom-icon {
+        transform: scale(1);
+    }
+}
+
+.zoom-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    background: rgb(0 0 0 / 34%);
+    opacity: 0;
+    transition: opacity 160ms ease;
+}
+
+.zoom-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    filter: drop-shadow(0 1px 4px rgb(0 0 0 / 55%));
+    transform: scale(0.88);
+    transition: transform 160ms ease;
 }
 
 .toggle-button {
@@ -93,9 +128,10 @@
 
 .left-controls-container {
     display: flex;
+    align-items: center;
     width: 100%;
     height: 100%;
-    padding-left: 1rem;
+    padding-left: 12px;
 
     @media (width < 640px) {
         .image-wrapper {

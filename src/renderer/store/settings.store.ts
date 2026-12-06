@@ -1452,7 +1452,7 @@ const initialState: SettingsState = {
         useThemeAccentColor: false,
         useThemePrimaryShade: true,
         volumeWheelStep: 5,
-        volumeWidth: 70,
+        volumeWidth: 100,
         zoomFactor: 100,
     },
     hotkeys: {
@@ -3007,10 +3007,14 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     );
                 }
 
+                if (version < 39 && state.general?.volumeWidth === 70) {
+                    state.general.volumeWidth = 100;
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 38,
+            version: 39,
         },
     ),
 );

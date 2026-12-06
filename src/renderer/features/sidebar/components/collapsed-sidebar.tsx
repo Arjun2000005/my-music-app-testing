@@ -64,7 +64,6 @@ export const CollapsedSidebar = () => {
                             label={t('common.menu')}
                             style={{
                                 cursor: 'pointer',
-                                padding: 'var(--theme-spacing-md) 0',
                             }}
                         />
                     </DropdownMenu.Target>
