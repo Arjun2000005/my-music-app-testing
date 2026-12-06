@@ -16,9 +16,9 @@ import {
     SynchronizedLyricsProps,
 } from '/@/renderer/features/lyrics/synchronized-lyrics';
 import {
-    UnsynchronizedLyrics,
-    UnsynchronizedLyricsProps,
-} from '/@/renderer/features/lyrics/unsynchronized-lyrics';
+    LyricsLinesSkeleton,
+    MediaRowsSkeleton,
+} from '/@/renderer/features/shared/components/page-skeletons';
 import { useLyricsSettings, usePlayerSong } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Button } from '/@/shared/components/button/button';
@@ -26,7 +26,6 @@ import { Center } from '/@/shared/components/center/center';
 import { Divider } from '/@/shared/components/divider/divider';
 import { Group } from '/@/shared/components/group/group';
 import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Stack } from '/@/shared/components/stack/stack';
 import { TextInput } from '/@/shared/components/text-input/text-input';
 import { Text } from '/@/shared/components/text/text';
@@ -53,9 +52,6 @@ const SearchResult = ({ data, isSelected, onClick }: SearchResultProps) => {
         return ((1 - score) * 100).toFixed(2);
     }, [score]);
 
-    const cleanId =
-        source === LyricSource.GENIUS ? id.replace(/^((http[s]?|ftp):\/)?\/?([^:/\s]+)/g, '') : id;
-
     const durationLabel = useMemo(() => {
         if (!data.duration) return null;
         const mins = Math.floor(data.duration / 60);
@@ -66,9 +62,6 @@ const SearchResult = ({ data, isSelected, onClick }: SearchResultProps) => {
     const syncStatus = useMemo(() => {
         if (isSync === true) {
             return t('page.fullscreenPlayer.config.synchronized');
-        }
-        if (isSync === false) {
-            return t('page.fullscreenPlayer.config.unsynchronized');
         }
 
         return t('common.unknown');
@@ -89,9 +82,7 @@ const SearchResult = ({ data, isSelected, onClick }: SearchResultProps) => {
                     <Text isMuted>{artist}</Text>
                     <Group gap="sm" wrap="nowrap">
                         <Text isMuted size="sm">
-                            {[source, durationLabel, cleanId, syncStatus]
-                                .filter(Boolean)
-                                .join(' - ')}
+                            {[source, durationLabel, id, syncStatus].filter(Boolean).join(' - ')}
                         </Text>
                     </Group>
                 </Stack>
@@ -159,7 +150,11 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
 
         const results: InternetProviderLyricSearchResponse[] = [];
         Object.keys(data).forEach((key) => {
-            (data[key as keyof typeof data] || []).forEach((result) => results.push(result));
+            (data[key as keyof typeof data] || []).forEach((result) => {
+                if (result.isSync === true) {
+                    results.push(result);
+                }
+            });
         });
 
         const scoredResults = [...results].sort((a, b) => {
@@ -254,7 +249,7 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
                         }}
                     >
                         {isLoading ? (
-                            <Spinner container />
+                            <MediaRowsSkeleton compact count={6} withThumb={false} />
                         ) : (
                             <Stack gap="md">
                                 {searchResults.map((result) => (
@@ -281,45 +276,29 @@ export const LyricsSearchForm = ({ artist, name, onSearchOverride }: LyricSearch
                             }}
                         >
                             {isPreviewLoading ? (
-                                <Spinner container />
-                            ) : previewData ? (
-                                Array.isArray(previewData.lyrics) ? (
-                                    lyricsHasWordCues(previewData.lyrics) ? (
-                                        <SynchronizedKaraokeLyrics
-                                            preview
-                                            {...({
-                                                artist: selectedResult.artist,
-                                                lyrics: previewData.lyrics,
-                                                name: selectedResult.name,
-                                                remote: true,
-                                                source: selectedResult.source,
-                                            } as SynchronizedLyricsProps)}
-                                        />
-                                    ) : (
-                                        <SynchronizedLyrics
-                                            preview
-                                            {...({
-                                                artist: selectedResult.artist,
-                                                lyrics: previewData.lyrics,
-                                                name: selectedResult.name,
-                                                remote: true,
-                                                source: selectedResult.source,
-                                            } as SynchronizedLyricsProps)}
-                                        />
-                                    )
-                                ) : (
-                                    <UnsynchronizedLyrics
+                                <LyricsLinesSkeleton compact />
+                            ) : previewData && Array.isArray(previewData.lyrics) ? (
+                                lyricsHasWordCues(previewData.lyrics) ? (
+                                    <SynchronizedKaraokeLyrics
                                         preview
                                         {...({
                                             artist: selectedResult.artist,
-                                            lyrics:
-                                                typeof previewData.lyrics === 'string'
-                                                    ? previewData.lyrics
-                                                    : '',
+                                            lyrics: previewData.lyrics,
                                             name: selectedResult.name,
                                             remote: true,
                                             source: selectedResult.source,
-                                        } as UnsynchronizedLyricsProps)}
+                                        } as SynchronizedLyricsProps)}
+                                    />
+                                ) : (
+                                    <SynchronizedLyrics
+                                        preview
+                                        {...({
+                                            artist: selectedResult.artist,
+                                            lyrics: previewData.lyrics,
+                                            name: selectedResult.name,
+                                            remote: true,
+                                            source: selectedResult.source,
+                                        } as SynchronizedLyricsProps)}
                                     />
                                 )
                             ) : (

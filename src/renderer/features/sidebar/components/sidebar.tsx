@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import isElectron from 'is-electron';
 import { AnimatePresence, motion } from 'motion/react';
 import { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -19,6 +20,8 @@ import {
     SidebarPlaylistList,
     useSidebarPlaylistAddDragMonitor,
 } from '/@/renderer/features/sidebar/components/sidebar-playlist-list';
+import { openSystemMonitorModal } from '/@/renderer/features/system-monitor/components/system-monitor-modal';
+import { AppRoute } from '/@/renderer/router/routes';
 import {
     useAppStore,
     useAppStoreActions,
@@ -44,7 +47,6 @@ import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { useImageHashUrl } from '/@/shared/hooks/use-image-hash-url';
 import { ExplicitStatus, LibraryItem } from '/@/shared/types/domain-types';
 import { Platform } from '/@/shared/types/types';
-import { AppRoute } from '/@/renderer/router/routes';
 
 const SidebarPlaylistSection = () => {
     const isAddDragActive = useSidebarPlaylistAddDragMonitor();
@@ -106,7 +108,9 @@ export const Sidebar = () => {
                         </Group>
                     </SidebarItem>
 
-                    <div className={styles.sectionHeader}>{t('page.sidebar.library', 'Library')}</div>
+                    <div className={styles.sectionHeader}>
+                        {t('page.sidebar.library', 'Library')}
+                    </div>
 
                     <SidebarItem to={AppRoute.HOME}>
                         <Group gap="md">
@@ -133,7 +137,9 @@ export const Sidebar = () => {
                         </Group>
                     </SidebarItem>
 
-                    <div className={styles.sectionHeader}>{t('page.sidebar.playlists', 'Playlists')}</div>
+                    <div className={styles.sectionHeader}>
+                        {t('page.sidebar.playlists', 'Playlists')}
+                    </div>
 
                     <SidebarItem to={AppRoute.PLAYLISTS}>
                         <Group gap="md">
@@ -164,9 +170,22 @@ export const Sidebar = () => {
                 )}
             </ScrollArea>
 
-            <div className={styles.userBadge}>
-                <div className={styles.userAvatar}>VK</div>
-                <div className={styles.userName}>Vishnu Karthick</div>
+            <div className={styles.bottomActions}>
+                <div className={styles.userBadge}>
+                    <div className={styles.userAvatar}>VK</div>
+                    <div className={styles.userName}>Vishnu Karthick</div>
+                </div>
+                {isElectron() ? (
+                    <button
+                        aria-label={t('page.sidebar.monitor', 'Monitor')}
+                        className={styles.monitorButton}
+                        onClick={openSystemMonitorModal}
+                        type="button"
+                    >
+                        <Icon color="primary" icon="activity" size="md" />
+                        <span>{t('page.sidebar.monitor', 'Monitor')}</span>
+                    </button>
+                ) : null}
             </div>
             <AnimatePresence initial={false} mode="popLayout">
                 {showImage && <SidebarImage />}

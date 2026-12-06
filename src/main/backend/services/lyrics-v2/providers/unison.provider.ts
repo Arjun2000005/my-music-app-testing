@@ -78,7 +78,7 @@ function entryToProviderResult(
     );
 }
 
-function mapUnisonSyncLevel(entry: UnisonEntry): SyncLevel {
+function mapUnisonSyncLevel(entry: UnisonEntry): null | SyncLevel {
     const st = (entry.syncType || '').toLowerCase();
     const fmt = (entry.format || '').toLowerCase();
     if (st === 'richsync' || st === 'word' || st === 'syllable' || fmt === 'ttml') {
@@ -87,11 +87,13 @@ function mapUnisonSyncLevel(entry: UnisonEntry): SyncLevel {
     if (st === 'line' || st === 'synced' || fmt === 'lrc' || fmt === 'elrc') {
         return 'line';
     }
-    return 'plain';
+    return null;
 }
 
 function scoreValidatedSearchHit(hit: UnisonEntry, q: NormalizedTrackQuery): number {
     if (!hit.song) return -1;
+    const sync = mapUnisonSyncLevel(hit);
+    if (!sync) return -1;
     const titleSim = computeTitleSimilarity(q, hit.song);
     if (titleSim < HARD_GATE_MIN_TITLE_SIM) return -1;
 
@@ -109,8 +111,7 @@ function scoreValidatedSearchHit(hit: UnisonEntry, q: NormalizedTrackQuery): num
         durScore = Math.max(0, 20 * (1 - diffMs / HARD_GATE_MAX_DURATION_DIFF_MS));
     }
 
-    const sync = mapUnisonSyncLevel(hit);
-    const syncBonus = sync === 'word' || sync === 'syllable' ? 30 : sync === 'line' ? 15 : 0;
+    const syncBonus = sync === 'word' || sync === 'syllable' ? 30 : 15;
     const conf =
         typeof hit.effectiveScore === 'number' ? Math.min(10, Math.max(0, hit.effectiveScore)) : 0;
 
@@ -301,7 +302,7 @@ export const UnisonProvider: LyricsProvider = {
                 if (!items.length) continue;
 
                 return items
-                    .filter((item) => Boolean(item.song))
+                    .filter((item) => Boolean(item.song && mapUnisonSyncLevel(item)))
                     .slice(0, 15)
                     .map((item) => ({
                         album: item.album,
@@ -312,7 +313,7 @@ export const UnisonProvider: LyricsProvider = {
                                 : undefined,
                         id: item.videoId || String(item.id || `${item.song}-${item.artist}`),
                         provider: this.id,
-                        syncLevel: mapUnisonSyncLevel(item),
+                        syncLevel: mapUnisonSyncLevel(item) ?? undefined,
                         title: item.song!,
                     }));
             } catch {

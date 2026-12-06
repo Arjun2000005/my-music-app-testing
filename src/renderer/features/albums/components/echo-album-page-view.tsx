@@ -8,18 +8,24 @@ import { generatePath, useNavigate } from 'react-router';
 
 import styles from './echo-album-page-view.module.css';
 
-import { fetchEchoAlbumMeta, prefetchEchoArtistPage } from '/@/renderer/api/echo/echo-controller';
+import {
+    fetchEchoAlbumMeta,
+    prefetchEchoAlbumPage,
+    prefetchEchoArtistPage,
+} from '/@/renderer/api/echo/echo-controller';
 import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import {
+    DetailPageSkeleton,
+    MediaRowsSkeleton,
+} from '/@/renderer/features/shared/components/page-skeletons';
 import { AppRoute } from '/@/renderer/router/routes';
 import { useFullScreenPlayerStore, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
-import { Center } from '/@/shared/components/center/center';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { TiltedCard } from '/@/shared/components/tilted-card/tilted-card';
 import { useDisclosure } from '/@/shared/hooks/use-disclosure';
 import {
@@ -36,6 +42,7 @@ interface EchoAlbumPageViewProps {
     albumId: string;
     headerRef?: React.Ref<HTMLDivElement>;
     isLoading?: boolean;
+    isLoadingTracks?: boolean;
 }
 
 export const EchoAlbumPageView = ({
@@ -43,6 +50,7 @@ export const EchoAlbumPageView = ({
     albumId,
     headerRef,
     isLoading,
+    isLoadingTracks,
 }: EchoAlbumPageViewProps) => {
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -141,14 +149,26 @@ export const EchoAlbumPageView = ({
                 generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
                     albumArtistId: targetId,
                 }),
+                artistName
+                    ? {
+                          state: {
+                              item: {
+                                  id: targetId,
+                                  name: artistName,
+                              },
+                          },
+                      }
+                    : undefined,
             );
         },
         [navigate],
     );
 
     const handleOpenAlbum = useCallback(
-        (targetAlbumId: string) => {
-            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId: targetAlbumId }));
+        (targetAlbum: Album) => {
+            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId: targetAlbum.id }), {
+                state: { item: targetAlbum },
+            });
         },
         [navigate],
     );
@@ -177,13 +197,7 @@ export const EchoAlbumPageView = ({
     );
 
     if (isLoading && !album) {
-        return (
-            <div className={styles.container}>
-                <Center py="xl">
-                    <Spinner container />
-                </Center>
-            </div>
-        );
+        return <DetailPageSkeleton />;
     }
 
     const coverUrl = album?.imageUrl || '';
@@ -365,7 +379,7 @@ export const EchoAlbumPageView = ({
                 </div>
             </section>
 
-            {songs.length > 0 && (
+            {songs.length > 0 ? (
                 <section className={styles.tracksSection}>
                     <div className={styles.trackList}>
                         {songs.map((song, idx) => {
@@ -397,7 +411,11 @@ export const EchoAlbumPageView = ({
                         })}
                     </div>
                 </section>
-            )}
+            ) : isLoadingTracks ? (
+                <section className={styles.tracksSection}>
+                    <MediaRowsSkeleton count={6} withThumb={false} />
+                </section>
+            ) : null}
 
             {copyrightText && (
                 <footer className={styles.footerMeta}>
@@ -622,7 +640,7 @@ AlbumTrackRow.displayName = 'AlbumTrackRow';
 
 interface EchoAlbumCarouselProps {
     items: Album[];
-    onSelectAlbum: (albumId: string) => void;
+    onSelectAlbum: (album: Album) => void;
     title: string;
 }
 
@@ -635,7 +653,8 @@ const EchoAlbumCarousel = memo(({ items, onSelectAlbum, title }: EchoAlbumCarous
                     <div
                         className={styles.mediaCard}
                         key={item.id}
-                        onClick={() => onSelectAlbum(item.id)}
+                        onClick={() => onSelectAlbum(item)}
+                        onMouseEnter={() => prefetchEchoAlbumPage(item.id, item.imageUrl)}
                     >
                         <div className={styles.mediaCardImageWrap}>
                             <Image

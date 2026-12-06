@@ -54,8 +54,11 @@
     min-height: 0;
     padding: 1rem;
     overflow: hidden;
+    opacity: 1;
     transform: translateX(0%);
-    transition: transform 0.5s ease-out;
+    transition:
+        transform 0.5s ease-out,
+        opacity 0.3s ease-out;
 
     @media screen and (orientation: portrait) {
         top: auto;
@@ -79,14 +82,11 @@
 }
 
 .grid-container-collapsed {
+    pointer-events: none;
+    opacity: 0;
     transform: translateX(100%);
 
     @media screen and (orientation: portrait) {
         transform: translateY(100%);
     }
-}
-
-.controls-container {
-    right: 0;
-    bottom: 0;
 }

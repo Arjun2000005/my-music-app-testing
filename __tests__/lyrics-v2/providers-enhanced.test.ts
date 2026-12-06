@@ -155,8 +155,7 @@ describe('Enhanced Provider Parsers, Fallbacks, Validation & Faults', () => {
                 },
                 'SpicyLyrics',
             );
-            expect(staticMode?.syncLevel).toBe('plain');
-            expect(staticMode?.lines.map((l) => l.text)).toEqual(['Plain one', 'Plain two']);
+            expect(staticMode).toBeNull();
 
             const translated = parseSpicyLyricsToLyrics(
                 {

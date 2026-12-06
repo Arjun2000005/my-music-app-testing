@@ -8,6 +8,7 @@ import {
     ReactNode,
     useCallback,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -22,12 +23,13 @@ import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import {
     MotionCover,
+    MotionCoverToggle,
     useMotionCoverEnabled,
 } from '/@/renderer/components/motion-cover/motion-cover';
 import { JoinedArtists } from '/@/renderer/features/albums/components/joined-artists';
 import { artistsQueries } from '/@/renderer/features/artists/api/artists-api';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
-import { Lyrics } from '/@/renderer/features/lyrics/lyrics';
+import { Lyrics, type LyricsAvailabilityStatus } from '/@/renderer/features/lyrics/lyrics';
 import { ScrollableText } from '/@/renderer/features/player/components/full-screen-player-image';
 import {
     useIsRadioActive,
@@ -45,6 +47,7 @@ import { sanitize } from '/@/renderer/utils/sanitize';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
+import { Skeleton } from '/@/shared/components/skeleton/skeleton';
 import {
     ExplicitStatus,
     LibraryItem,
@@ -349,6 +352,12 @@ const CreditsCard = memo(
                             <div className={styles.detailsCreditRole}>{row.role}</div>
                         </div>
                     ))}
+                    {creditsQuery.isLoading && !remoteCredits && (
+                        <>
+                            <Skeleton height="0.85rem" width="70%" />
+                            <Skeleton height="0.85rem" width="55%" />
+                        </>
+                    )}
                 </div>
 
                 {remoteCredits?.copyright && (isExpanded || !canCollapse) && (
@@ -518,11 +527,13 @@ const AboutArtistCard = memo(
                         <h4 className={styles.aboutArtistNameHeading}>{displayName}</h4>
                     )}
 
-                    {statsParts.length > 0 && (
+                    {statsParts.length > 0 ? (
                         <div className={styles.aboutArtistStats}>{statsParts.join(' · ')}</div>
+                    ) : (
+                        detailQuery.isLoading && <Skeleton height="0.75rem" width="48%" />
                     )}
 
-                    {cleanBio && (
+                    {cleanBio ? (
                         <>
                             <div
                                 className={clsx(styles.aboutArtistBio, {
@@ -544,6 +555,10 @@ const AboutArtistCard = memo(
                                 </button>
                             )}
                         </>
+                    ) : (
+                        (detailQuery.isLoading || infoQuery.isLoading) && (
+                            <Skeleton count={2} height="0.75rem" width="92%" />
+                        )
                     )}
                 </div>
             </div>
@@ -608,6 +623,17 @@ const SidebarStillArtwork = memo(({ alt, coverUrl }: { alt: string; coverUrl: st
         key: '',
         src: null,
     });
+    const [loadedUrl, setLoadedUrl] = useState<null | string>(null);
+    const imgRef = useRef<HTMLImageElement | null>(null);
+
+    useLayoutEffect(() => {
+        const el = imgRef.current;
+        if (el?.complete && el.naturalWidth > 0) {
+            setLoadedUrl(coverUrl);
+        } else {
+            setLoadedUrl(null);
+        }
+    }, [coverUrl]);
 
     useEffect(() => {
         if (!sourceKey) return undefined;
@@ -654,20 +680,33 @@ const SidebarStillArtwork = memo(({ alt, coverUrl }: { alt: string; coverUrl: st
     }, [sourceKey, sources]);
 
     const upgraded = resolved.key === sourceKey ? resolved.src : null;
+    const isCoverReady = loadedUrl === coverUrl;
 
     return (
         <>
+            <div
+                className={clsx(styles.detailsHeroSkeleton, {
+                    [styles.detailsHeroSkeletonHidden]: isCoverReady,
+                })}
+            >
+                <Skeleton borderRadius="0px" />
+            </div>
             <img
                 alt={alt}
-                className={styles.detailsHeroImg}
+                className={clsx(
+                    styles.detailsHeroImg,
+                    isCoverReady ? styles.detailsHeroImgVisible : styles.detailsHeroImgPending,
+                )}
                 decoding="async"
                 key={coverUrl}
+                onLoad={() => setLoadedUrl(coverUrl)}
+                ref={imgRef}
                 src={coverUrl}
             />
             {upgraded && upgraded !== coverUrl && (
                 <img
                     alt=""
-                    className={styles.detailsHeroImg}
+                    className={clsx(styles.detailsHeroImg, styles.detailsHeroImgVisible)}
                     decoding="async"
                     key={upgraded}
                     src={upgraded}
@@ -688,11 +727,12 @@ export const RightSidebarDetails = memo(
         const { metadata: radioMetadata, stationName } = useRadioPlayer();
         const showFavorites = useShowFavorites();
         const setFavorite = useSetFavorite();
-        const [motionCoversEnabled, toggleMotionCovers] = useMotionCoverEnabled();
+        const [motionCoversEnabled] = useMotionCoverEnabled();
 
         const [burst, setBurst] = useState<null | { id: number; kind: 'like' | 'unlike' }>(null);
         const [heroHeight, setHeroHeight] = useState(420);
         const [availableMotionKey, setAvailableMotionKey] = useState('');
+        const [hasLyrics, setHasLyrics] = useState(false);
         const heroRef = useRef<HTMLDivElement | null>(null);
         const burstTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
 
@@ -741,6 +781,10 @@ export const RightSidebarDetails = memo(
             !currentSong.albumId.startsWith('album_') &&
             currentSong.album,
         );
+
+        const handleLyricsAvailabilityChange = useCallback((status: LyricsAvailabilityStatus) => {
+            setHasLyrics(status === 'available');
+        }, []);
 
         const handleOpenAlbum = useCallback(() => {
             if (!currentSong?.albumId || !hasNavigableAlbum) return;
@@ -928,41 +972,7 @@ export const RightSidebarDetails = memo(
                                             />
                                         )}
                                     </div>
-                                    {hasAnimatedCover && isElectron() && (
-                                        <button
-                                            aria-checked={motionCoversEnabled}
-                                            aria-label={t(
-                                                'player.animatedCovers',
-                                                'Animated covers',
-                                            )}
-                                            className={clsx(styles.motionToggle, {
-                                                [styles.motionToggleActive]: motionCoversEnabled,
-                                            })}
-                                            onClick={toggleMotionCovers}
-                                            role="switch"
-                                            title={
-                                                motionCoversEnabled
-                                                    ? t(
-                                                          'player.animatedCoversOn',
-                                                          'Animated covers: On',
-                                                      )
-                                                    : t(
-                                                          'player.animatedCoversOff',
-                                                          'Animated covers: Off',
-                                                      )
-                                            }
-                                            type="button"
-                                        >
-                                            <Icon
-                                                className={styles.motionToggleIcon}
-                                                icon="related"
-                                                size={11}
-                                            />
-                                            <span className={styles.motionToggleTrack}>
-                                                <span className={styles.motionToggleThumb} />
-                                            </span>
-                                        </button>
-                                    )}
+                                    {hasAnimatedCover && isElectron() && <MotionCoverToggle />}
                                 </div>
                             )}
                         </div>
@@ -972,12 +982,12 @@ export const RightSidebarDetails = memo(
                                 <div className={styles.detailsLyricsCard}>
                                     {renderLyrics && !isRadioActive && (
                                         <>
-                                            {onExpandLyrics && (
+                                            {onExpandLyrics && hasLyrics && (
                                                 <ActionIcon
                                                     aria-label={t('common.expand', 'Expand')}
                                                     className={styles.detailsLyricsExpandBtn}
                                                     icon="expand"
-                                                    iconProps={{ size: 'sm' }}
+                                                    iconProps={{ size: 15 }}
                                                     onClick={onExpandLyrics}
                                                     size="sm"
                                                     stopsPropagation
@@ -990,6 +1000,9 @@ export const RightSidebarDetails = memo(
                                             <Lyrics
                                                 compact
                                                 fadeOutNoLyricsMessage={false}
+                                                onAvailabilityChange={
+                                                    handleLyricsAvailabilityChange
+                                                }
                                                 paused={!isActive}
                                                 settingsKey="sidebar"
                                             />

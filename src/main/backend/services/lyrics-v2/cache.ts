@@ -5,21 +5,24 @@ import path from 'node:path';
 import type { HealthPersistence } from './health';
 import type { Candidate, LyricsLogger, SyncLevel } from './types';
 
-import { stripCandidateLeadingMetadata } from './parsers/model-utils';
+import {
+    calibrateLyricsSyncLevel,
+    hasUsableLyrics,
+    stripCandidateLeadingMetadata,
+} from './parsers/model-utils';
 import { sortCandidates } from './scoring';
 
-export const LYRICS_CACHE_SCHEMA_VERSION = 2;
+export const LYRICS_CACHE_SCHEMA_VERSION = 4;
 export const L1_LRU_MAX_ENTRIES = 250;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_MS = 60 * 1000;
 
 export const CACHE_TTL_MS = {
-    error: 5 * MIN_MS,
+    error: MIN_MS,
     instrumental: 90 * DAY_MS,
     line: 7 * DAY_MS,
-    miss: 30 * MIN_MS,
-    plain: 3 * DAY_MS,
+    miss: 5 * MIN_MS,
     syllable: 30 * DAY_MS,
     word: 30 * DAY_MS,
 } as const;
@@ -76,10 +79,20 @@ export class LyricsCache implements HealthPersistence {
         }
     }
 
+    public checkpointWal(): void {
+        if (!this.db) return;
+        try {
+            this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        } catch (err) {
+            this.logger?.warn('Failed to checkpoint lyrics SQLite WAL', err);
+        }
+    }
+
     public clearAllCacheKeepingPrefs(): void {
         this.l1.clear();
         if (this.db) {
             this.db.exec('DELETE FROM lyrics_cache; DELETE FROM lyrics_candidates;');
+            this.checkpointWal();
         }
     }
 
@@ -128,6 +141,43 @@ export class LyricsCache implements HealthPersistence {
                 trackKey,
             }
         );
+    }
+
+    public getStats(): {
+        candidatesCount: number;
+        l1Count: number;
+        l1MaxEntries: number;
+        prefsCount: number;
+        tracksCount: number;
+    } {
+        let tracksCount = 0;
+        let candidatesCount = 0;
+        let prefsCount = 0;
+        if (this.db) {
+            try {
+                const c1 = this.db.prepare('SELECT COUNT(*) as cnt FROM lyrics_cache').get() as
+                    | undefined
+                    | { cnt?: number };
+                const c2 = this.db
+                    .prepare('SELECT COUNT(*) as cnt FROM lyrics_candidates')
+                    .get() as undefined | { cnt?: number };
+                const c3 = this.db.prepare('SELECT COUNT(*) as cnt FROM track_prefs').get() as
+                    | undefined
+                    | { cnt?: number };
+                tracksCount = Number(c1?.cnt) || 0;
+                candidatesCount = Number(c2?.cnt) || 0;
+                prefsCount = Number(c3?.cnt) || 0;
+            } catch {
+                // Ignore read failure
+            }
+        }
+        return {
+            candidatesCount,
+            l1Count: this.l1.size,
+            l1MaxEntries: L1_LRU_MAX_ENTRIES,
+            prefsCount,
+            tracksCount,
+        };
     }
 
     public invalidateNegativeAndErrors(): void {
@@ -218,10 +268,22 @@ export class LyricsCache implements HealthPersistence {
             try {
                 const parsed = JSON.parse(r.payload) as Candidate;
                 if (parsed?.lyrics && parsed.provider) {
-                    const cleanedLyrics = stripCandidateLeadingMetadata(
-                        parsed.lyrics,
-                        parsed.matched,
-                        parsed.provider,
+                    if (
+                        (parsed.lyrics.syncLevel as string) === 'plain' ||
+                        !hasUsableLyrics(
+                            parsed.lyrics.lines,
+                            parsed.lyrics.plainText,
+                            parsed.lyrics.isInstrumental,
+                        )
+                    ) {
+                        continue;
+                    }
+                    const cleanedLyrics = calibrateLyricsSyncLevel(
+                        stripCandidateLeadingMetadata(
+                            parsed.lyrics,
+                            parsed.matched,
+                            parsed.provider,
+                        ),
                     );
                     candidates.push(
                         cleanedLyrics === parsed.lyrics
@@ -440,14 +502,13 @@ export function ttlForState(state: CachedStateKind, syncLevel?: SyncLevel): numb
     if (state === 'miss') return CACHE_TTL_MS.miss;
     if (state === 'error') return CACHE_TTL_MS.error;
     switch (syncLevel) {
-        case 'line':
-            return CACHE_TTL_MS.line;
         case 'syllable':
             return CACHE_TTL_MS.syllable;
         case 'word':
             return CACHE_TTL_MS.word;
+        case 'line':
         default:
-            return CACHE_TTL_MS.plain;
+            return CACHE_TTL_MS.line;
     }
 }
 

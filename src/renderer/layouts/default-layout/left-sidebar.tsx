@@ -2,6 +2,7 @@ import { lazy, Suspense, useRef } from 'react';
 
 import styles from './left-sidebar.module.css';
 
+import { SidebarSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { ResizeHandle } from '/@/renderer/features/shared/components/resize-handle';
 import { useAppStore } from '/@/renderer/store';
 
@@ -37,7 +38,9 @@ export const LeftSidebar = ({ isResizing, startResizing }: LeftSidebarProps) => 
                 placement="right"
                 ref={sidebarRef}
             />
-            <Suspense fallback={<></>}>{collapsed ? <CollapsedSidebar /> : <Sidebar />}</Suspense>
+            <Suspense fallback={<SidebarSkeleton collapsed={collapsed} />}>
+                {collapsed ? <CollapsedSidebar /> : <Sidebar />}
+            </Suspense>
         </aside>
     );
 };

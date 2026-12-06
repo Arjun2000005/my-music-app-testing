@@ -3,7 +3,6 @@ import type { Line, LyricsProvider, NormalizedTrackQuery, ProviderResult, Word }
 import { CLIENTS } from '../../innertube/clients';
 import { innertubeService } from '../../innertube/innertube.service';
 import { fetchText } from '../http';
-import { parseLrcToLyrics } from '../parsers/lrc.parser';
 import { buildLyricsModel } from '../parsers/model-utils';
 import { decodeXmlEntities } from '../parsers/ttml.parser';
 import { buildRawCandidate, foundOrNotFound, safeProviderCall } from './candidate-helper';
@@ -240,27 +239,7 @@ export const YouTubeProvider: LyricsProvider = {
                 if (signal.aborted) throw err;
             }
 
-            if (signal.aborted) return { kind: 'error', reason: 'Aborted', retryable: true };
-            const plain = await innertubeService.getPlainLyrics(
-                endpoint.browseId,
-                endpoint.params,
-                signal,
-            );
-            if (!plain?.text?.trim()) return { kind: 'not_found' };
-
-            const lyrics = parseLrcToLyrics(plain.text, {
-                attribution: plain.footer || 'YouTube Music',
-                provider: this.id,
-                syncLevelHint: 'plain',
-            });
-            return foundOrNotFound(
-                buildRawCandidate({
-                    lyrics,
-                    provider: this.id,
-                    query: q,
-                    trust: this.trust,
-                }),
-            );
+            return { kind: 'not_found' };
         });
     },
     id: 'YouTubeMusic',

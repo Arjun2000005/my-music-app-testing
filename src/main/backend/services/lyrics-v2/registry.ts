@@ -5,11 +5,9 @@ import {
     BetterLyricsProvider,
     BetterLyricsQQProvider,
     BiniLyricsProvider,
-    GeniusProvider,
     KuGouProvider,
     LocalFileProvider,
     LrcLibProvider,
-    LyricsOvhProvider,
     NetEaseProvider,
     PaxsenixProvider,
     QQMusicProvider,
@@ -34,10 +32,8 @@ export const DEFAULT_PROVIDER_ORDER: string[] = [
     'NetEase',
     'QQMusic',
     'Unison',
-    'LyricsOvh',
     'YouTubeMusic',
     'YouTubeSubtitle',
-    'Genius',
     'SimpMusic',
 ];
 
@@ -49,7 +45,6 @@ export const DEFAULT_ENABLED_PROVIDERS: Set<string> = new Set([
     'KuGou',
     'LocalFile',
     'lrclib.net',
-    'LyricsOvh',
     'NetEase',
     'Paxsenix',
     'QQMusic',
@@ -175,6 +170,9 @@ export class ProviderRegistry {
             if (!p) continue;
             const caps = p.capabilities;
 
+            if (caps.maxSync !== 'line' && caps.maxSync !== 'syllable' && caps.maxSync !== 'word') {
+                continue;
+            }
             if (caps.needsLocalFile && !q.filePath) continue;
             if (caps.needsDuration && !q.durationMs) continue;
             if (caps.needsIsrc && !q.isrc) continue;
@@ -245,10 +243,8 @@ export function createDefaultRegistry(settings: LyricsEngineSettings = {}): Prov
         NetEaseProvider,
         QQMusicProvider,
         UnisonProvider,
-        LyricsOvhProvider,
         YouTubeProvider,
         YouTubeSubtitleProvider,
-        GeniusProvider,
         SimpMusicProvider,
         PaxsenixProvider,
     ]);

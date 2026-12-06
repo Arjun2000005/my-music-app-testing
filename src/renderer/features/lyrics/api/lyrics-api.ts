@@ -26,18 +26,20 @@ import {
     SynchronizedLyricLine,
 } from '/@/shared/types/domain-types';
 import { ServerFeature } from '/@/shared/types/features-types';
-import { resolveSongVideoId } from '/@/shared/utils/youtube-video-id';
+import { ECHO_SERVER_ID, resolveSongVideoId } from '/@/shared/utils/youtube-video-id';
 
 const lyricsIpc = isElectron() ? window.api.lyrics : null;
 
 const MAX_PENDING_UPGRADES = 25;
+const MAX_TRACKED_QUERIES = 30;
 const SYNC_LEVEL_PRIORITY: Record<string, number> = {
     line: 1,
-    plain: 0,
     syllable: 2,
     word: 3,
 };
 const pendingUpgradesByTrackKey = new Map<string, FullLyricsMetadata>();
+const trackedQueriesByKey = new Map<string, TrackedLyricsQuery>();
+let backgroundUpgradeUnsubscribe: (() => void) | null = null;
 
 export type LyricsQueryResult = {
     local: FullLyricsMetadata | null | StructuredLyric[];
@@ -51,6 +53,12 @@ export type LyricsQueryResult = {
     suppressRemoteAuto: boolean;
 };
 
+type TrackedLyricsQuery = {
+    lyricsKey: ReturnType<typeof queryKeys.songs.lyrics>;
+    song: QueueSong;
+    trackKey?: string;
+};
+
 export function alternateToMetadata(
     alt: LyricsAlternateMetadata,
     base: {
@@ -61,18 +69,15 @@ export function alternateToMetadata(
     },
 ): FullLyricsMetadata {
     const syncLevel = alt.lyrics.syncLevel;
-    const isSynced = syncLevel !== 'plain';
     const isWord = syncLevel === 'word' || syncLevel === 'syllable';
-    const syncedLines = isSynced
-        ? normalizeUiSyncedLines(
-              alt.lyrics.lines.map((l) => ({
-                  ...l,
-                  isBackground: l.background,
-                  timeMs: l.startMs,
-              })),
-          )
-        : undefined;
-    const plain =
+    const syncedLines = normalizeUiSyncedLines(
+        alt.lyrics.lines.map((l) => ({
+            ...l,
+            isBackground: l.background,
+            timeMs: l.startMs,
+        })),
+    );
+    const lrcText =
         alt.lyrics.plainText ||
         alt.lyrics.lines
             .filter((l) => !l.isGap)
@@ -84,14 +89,14 @@ export function alternateToMetadata(
         attempts: base.attempts ?? {},
         id: base.song.id?.toString() || base.trackKey || 'v2',
         isInstrumental: alt.lyrics.isInstrumental,
-        lyrics: syncedLines && syncedLines.length > 0 ? syncedLines : plain,
+        lyrics: syncedLines,
         name: base.song.name || '',
         offsetMs: base.offsetMs ?? null,
-        rawLrc: plain,
+        rawLrc: lrcText,
         remote: alt.provider !== 'LocalFile',
         score: alt.score,
         source: alt.provider,
-        synced: Boolean(syncedLines && syncedLines.length > 0),
+        synced: syncedLines.length > 0,
         syncedLyrics: syncedLines,
         syncLevel,
         trackKey: base.trackKey,
@@ -110,7 +115,7 @@ export function computeSelectedFromResult(
     const { local, overrideData, overrideSelection, remoteAuto, selectedOffsetMs } = result;
 
     // 1. User manually searched and picked an explicit override / provider
-    if (overrideSelection && overrideData) {
+    if (overrideSelection && overrideData && isSyncedOrInstrumental(overrideData)) {
         const syncedOverride =
             Boolean(overrideData.synced) ||
             Array.isArray(overrideData.lyrics) ||
@@ -131,7 +136,7 @@ export function computeSelectedFromResult(
     }
 
     // 2. LocalFile top-priority remoteAuto always wins over server tags
-    if (remoteAuto?.source === 'LocalFile') {
+    if (remoteAuto?.source === 'LocalFile' && isSyncedOrInstrumental(remoteAuto)) {
         return {
             selected: remoteAuto,
             selectedSynced: Boolean(remoteAuto.synced || remoteAuto.syncedLyrics?.length),
@@ -142,16 +147,23 @@ export function computeSelectedFromResult(
     if (preferLocalLyrics && hasLocalLyrics(local)) {
         if (Array.isArray(local) && local.length > 0) {
             const item = local[Math.min(selectedStructuredIndex, local.length - 1)];
-            return { selected: item, selectedSynced: item.synced };
+            if (isSyncedOrInstrumental(item)) {
+                return { selected: item, selectedSynced: item.synced };
+            }
         }
 
-        if (local != null && !Array.isArray(local) && 'lyrics' in local && local.lyrics) {
+        if (
+            local != null &&
+            !Array.isArray(local) &&
+            'lyrics' in local &&
+            isSyncedOrInstrumental(local)
+        ) {
             return { selected: local, selectedSynced: Array.isArray(local.lyrics) };
         }
     }
 
     // 4. Engine remoteAuto
-    if (remoteAuto) {
+    if (remoteAuto && isSyncedOrInstrumental(remoteAuto)) {
         return {
             selected: remoteAuto,
             selectedSynced: Boolean(
@@ -168,10 +180,17 @@ export function computeSelectedFromResult(
         const isSynced =
             item.synced ||
             (Array.isArray(item.lyrics) && item.lyrics.length > 0 && 'startMs' in item.lyrics[0]);
-        return { selected: item, selectedSynced: isSynced };
+        if (isSynced && isSyncedOrInstrumental(item)) {
+            return { selected: item, selectedSynced: isSynced };
+        }
     }
 
-    if (local != null && !Array.isArray(local) && 'lyrics' in local && local.lyrics) {
+    if (
+        local != null &&
+        !Array.isArray(local) &&
+        'lyrics' in local &&
+        isSyncedOrInstrumental(local)
+    ) {
         return {
             selected: local,
             selectedSynced: Boolean(local.synced || Array.isArray(local.lyrics)),
@@ -190,6 +209,65 @@ export function consumePendingLyricsUpgrade(trackKey?: string): FullLyricsMetada
     return found;
 }
 
+export function ensureBackgroundUpgradeListener(): void {
+    if (backgroundUpgradeUnsubscribe || !lyricsIpc?.onBackgroundUpgradeV2) {
+        return;
+    }
+
+    backgroundUpgradeUnsubscribe = lyricsIpc.onBackgroundUpgradeV2(({ payload, trackKey }) => {
+        if (!trackKey || !payload) return;
+
+        const preferLocalLyrics = useSettingsStore.getState().lyrics.preferLocalLyrics;
+        let matchedAny = false;
+
+        for (const entry of trackedQueriesByKey.values()) {
+            if (!doesTrackKeyMatchEntry(trackKey, entry)) continue;
+            matchedAny = true;
+            entry.trackKey = trackKey;
+
+            const upgraded = v2PayloadToMetadata(payload, entry.song);
+            if (!upgraded) continue;
+
+            const existing = queryClient.getQueryData<LyricsQueryResult>(entry.lyricsKey);
+            if (!existing) {
+                recordPendingLyricsUpgrade(trackKey, upgraded);
+                continue;
+            }
+
+            queryClient.setQueryData<LyricsQueryResult>(entry.lyricsKey, (prev) => {
+                if (!prev || prev.overrideSelection) return prev;
+                if (prev.remoteAuto?.trackKey && prev.remoteAuto.trackKey !== trackKey) {
+                    return prev;
+                }
+                const nextRemoteAuto = mergeUpgradedRemoteAuto(prev.remoteAuto, upgraded);
+                if (!nextRemoteAuto) return prev;
+
+                const { selected: nextSelected, selectedSynced: nextSynced } =
+                    computeSelectedFromResult(
+                        { ...prev, remoteAuto: nextRemoteAuto },
+                        preferLocalLyrics,
+                        prev.selectedStructuredIndex,
+                    );
+
+                return {
+                    ...prev,
+                    remoteAuto: nextRemoteAuto,
+                    selected: nextSelected,
+                    selectedSynced: nextSynced,
+                };
+            });
+        }
+
+        if (!matchedAny) {
+            const fallbackSong = { artistName: '', artists: [], id: '', name: '' };
+            const upgraded = v2PayloadToMetadata(payload, fallbackSong);
+            if (upgraded) {
+                recordPendingLyricsUpgrade(trackKey, upgraded);
+            }
+        }
+    });
+}
+
 export async function fetchLocalLyrics(params: {
     serverId: string;
     signal?: AbortSignal;
@@ -198,7 +276,12 @@ export async function fetchLocalLyrics(params: {
     const { serverId, signal, song } = params;
 
     const server = getServerById(serverId);
-    if (hasFeature(server, ServerFeature.LYRICS_MULTIPLE_STRUCTURED)) {
+    // Echo has no local embedded library lyrics; in Electron it runs through IPC lyrics-v2.
+    // Treating its HTTP /api/lyrics proxy as local causes preferLocalLyrics to lock out upgrades.
+    const isEchoDesktop = Boolean(
+        lyricsIpc && (serverId === ECHO_SERVER_ID || server?.id === ECHO_SERVER_ID),
+    );
+    if (!isEchoDesktop && hasFeature(server, ServerFeature.LYRICS_MULTIPLE_STRUCTURED)) {
         const subsonicLyrics = await api.controller
             .getStructuredLyrics({
                 apiClientProps: { serverId, signal },
@@ -206,10 +289,13 @@ export async function fetchLocalLyrics(params: {
             })
             .catch(() => null);
 
-        if (subsonicLyrics?.length) {
-            return subsonicLyrics;
+        const syncedSubsonic = subsonicLyrics?.filter(
+            (item) => item.synced && Array.isArray(item.lyrics) && item.lyrics.length > 0,
+        );
+        if (syncedSubsonic?.length) {
+            return syncedSubsonic;
         }
-    } else if (hasFeature(server, ServerFeature.LYRICS_SINGLE_STRUCTURED)) {
+    } else if (!isEchoDesktop && hasFeature(server, ServerFeature.LYRICS_SINGLE_STRUCTURED)) {
         const jfLyrics = await api.controller
             .getLyrics({
                 apiClientProps: { serverId, signal },
@@ -217,23 +303,28 @@ export async function fetchLocalLyrics(params: {
             })
             .catch(() => null);
 
-        if (jfLyrics) {
+        if (Array.isArray(jfLyrics) && jfLyrics.length > 0) {
             return {
                 artist: song.artists?.[0]?.name,
                 lyrics: jfLyrics,
                 name: song.name,
                 remote: false,
                 source: server?.name ?? 'music server',
+                synced: true,
             };
         }
     } else if (song.lyrics) {
-        return {
-            artist: song.artists?.[0]?.name,
-            lyrics: formatLyrics(song.lyrics),
-            name: song.name,
-            remote: false,
-            source: server?.name ?? 'music server',
-        };
+        const parsed = formatLyrics(song.lyrics);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+            return {
+                artist: song.artists?.[0]?.name,
+                lyrics: parsed,
+                name: song.name,
+                remote: false,
+                source: server?.name ?? 'music server',
+                synced: true,
+            };
+        }
     }
     return null;
 }
@@ -279,10 +370,15 @@ export async function fetchLyricsFromSource(
         song,
     } as any);
     if (result) {
+        const formatted = formatLyrics(result.lyrics);
+        if (!Array.isArray(formatted) || formatted.length === 0) {
+            return null;
+        }
         return {
             ...result,
-            lyrics: formatLyrics(result.lyrics),
+            lyrics: formatted,
             remote: true,
+            synced: true,
         };
     }
     return null;
@@ -290,7 +386,11 @@ export async function fetchLyricsFromSource(
 
 export async function fetchRemoteLyricsAuto(
     song: QueueSong,
-    opts?: { bypassCache?: boolean; signal?: AbortSignal },
+    opts?: {
+        bypassCache?: boolean;
+        onTrackKeyResolved?: (trackKey: string) => void;
+        signal?: AbortSignal;
+    },
 ): Promise<FullLyricsMetadata | null> {
     const { fetch } = useSettingsStore.getState().lyrics;
     if (!fetch || !lyricsIpc) return null;
@@ -306,10 +406,17 @@ export async function fetchRemoteLyricsAuto(
         return null;
     }
 
+    if (remoteLyricsResult?.trackKey) {
+        opts?.onTrackKeyResolved?.(remoteLyricsResult.trackKey);
+    }
+
     const parsed = v2PayloadToMetadata(remoteLyricsResult, song);
     const pending = consumePendingLyricsUpgrade(parsed?.trackKey ?? remoteLyricsResult?.trackKey);
     if (pending) {
-        return parsed ? (mergeUpgradedRemoteAuto(parsed, pending) ?? parsed) : pending;
+        const pendingWithSong = withSongIdentity(pending, song);
+        return parsed
+            ? (mergeUpgradedRemoteAuto(parsed, pendingWithSong) ?? parsed)
+            : pendingWithSong;
     }
     return parsed;
 }
@@ -373,10 +480,15 @@ export async function fetchRemoteLyricsById(params: {
                 name: result.name || songName,
             });
         }
+        const formatted = formatLyrics(result.lyrics);
+        if (!Array.isArray(formatted) || formatted.length === 0) {
+            return null;
+        }
         return {
             ...result,
-            lyrics: formatLyrics(result.lyrics),
+            lyrics: formatted,
             remote: true,
+            synced: true,
         };
     }
     return null;
@@ -408,9 +520,13 @@ export function getDisplayOffset(
 }
 
 export function hasLocalLyrics(local: FullLyricsMetadata | null | StructuredLyric[]): boolean {
-    return (
-        (Array.isArray(local) && local.length > 0) ||
-        (local != null && !Array.isArray(local) && 'lyrics' in local && Boolean(local.lyrics))
+    if (Array.isArray(local)) {
+        return local.some(
+            (item) => item.synced && Array.isArray(item.lyrics) && item.lyrics.length > 0,
+        );
+    }
+    return Boolean(
+        local && 'lyrics' in local && Array.isArray(local.lyrics) && local.lyrics.length > 0,
     );
 }
 
@@ -463,6 +579,7 @@ export function mergeUpgradedRemoteAuto(
 export function prefetchQueueLyrics(nextSongs: QueueSong[]): void {
     if (!lyricsIpc?.prefetchLyricsV2 || !nextSongs.length) return;
     if (!useSettingsStore.getState().lyrics.fetch) return;
+    ensureBackgroundUpgradeListener();
     const queries = nextSongs.slice(0, 2).map((s) => songToV2Query(s));
     void lyricsIpc.prefetchLyricsV2(queries);
 }
@@ -543,31 +660,31 @@ export function v2PayloadToMetadata(
             score: payload.score ?? null,
             source: payload.provider || 'none',
             synced: false,
-            syncLevel: payload.syncLevel ?? 'plain',
+            syncLevel: undefined,
             trackKey: payload.trackKey,
             wordSynced: false,
         };
     }
 
-    if (!payload.lyrics && !payload.syncedLyrics?.length && !payload.plainLyrics) {
+    const parsedLrc =
+        !payload.synced && typeof payload.lyrics === 'string'
+            ? parseLrcToSynchronizedLyrics(payload.lyrics)
+            : [];
+    const syncedLines: SynchronizedLyricLine[] =
+        payload.synced && Array.isArray(payload.syncedLyrics) && payload.syncedLyrics.length > 0
+            ? normalizeUiSyncedLines(payload.syncedLyrics)
+            : Array.isArray(parsedLrc) && parsedLrc.length > 0
+              ? normalizeUiSyncedLines(parsedLrc)
+              : [];
+
+    if (syncedLines.length === 0) {
         return null;
     }
 
-    const syncedLines =
-        payload.synced && Array.isArray(payload.syncedLyrics) && payload.syncedLyrics.length > 0
-            ? normalizeUiSyncedLines(payload.syncedLyrics)
-            : undefined;
-
     const rawText =
         payload.rawLrc ||
-        payload.lyrics ||
-        payload.plainLyrics ||
-        (syncedLines
-            ? syncedLines.map((l) => `${formatTimeMs(l.startMs)}${l.text}`).join('\n')
-            : '');
-
-    const returnLyrics: LyricsResponse =
-        payload.synced && syncedLines && syncedLines.length > 0 ? syncedLines : rawText;
+        (typeof payload.lyrics === 'string' ? payload.lyrics : '') ||
+        syncedLines.map((l) => `${formatTimeMs(l.startMs)}${l.text}`).join('\n');
 
     return {
         alternates: payload.alternates,
@@ -575,17 +692,16 @@ export function v2PayloadToMetadata(
         attempts: payload.attempts ?? {},
         id: song.id?.toString() || payload.trackKey || 'v2',
         isInstrumental: false,
-        lyrics: returnLyrics,
+        lyrics: syncedLines,
         name: song.name || '',
         offsetMs: typeof payload.offsetMs === 'number' ? payload.offsetMs : null,
         rawLrc: rawText,
         remote: payload.provider !== 'LocalFile',
         score: payload.score ?? null,
         source: payload.provider || 'none',
-        synced: Boolean(payload.synced && syncedLines && syncedLines.length > 0),
+        synced: true,
         syncedLyrics: syncedLines,
-        syncLevel:
-            payload.syncLevel ?? (payload.wordSynced ? 'word' : payload.synced ? 'line' : 'plain'),
+        syncLevel: payload.syncLevel ?? (payload.wordSynced ? 'word' : 'line'),
         trackKey: payload.trackKey,
         wordSynced: Boolean(payload.wordSynced),
     };
@@ -597,6 +713,19 @@ function formatTimeMs(timeMs: number): string {
     const sec = totalSec % 60;
     const ms = Math.floor((timeMs % 1000) / 10);
     return `[${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(ms).padStart(2, '0')}]`;
+}
+
+function isSyncedOrInstrumental(meta: FullLyricsMetadata | StructuredLyric): boolean {
+    if ('isInstrumental' in meta && meta.isInstrumental) return true;
+    if (Array.isArray(meta.lyrics) && meta.lyrics.length > 0) return true;
+    if (
+        'syncedLyrics' in meta &&
+        Array.isArray(meta.syncedLyrics) &&
+        meta.syncedLyrics.length > 0
+    ) {
+        return true;
+    }
+    return false;
 }
 
 function normalizeUiSyncedLines(rawLines: any[]): SynchronizedLyricLine[] {
@@ -678,6 +807,14 @@ export const lyricsQueries = {
             queryFn: async ({ signal }): Promise<LyricsQueryResult> => {
                 if (!song) return emptyResult();
 
+                ensureBackgroundUpgradeListener();
+                registerTrackedLyricsQuery(lyricsKey, song);
+                let resolvedTrackKey: string | undefined;
+                const onTrackKeyResolved = (tk: string) => {
+                    resolvedTrackKey = tk;
+                    registerTrackedLyricsQuery(lyricsKey, song, tk);
+                };
+
                 const prev = queryClient.getQueryData<LyricsQueryResult>(lyricsKey);
                 const overrideSelection = prev?.overrideSelection ?? null;
                 const suppressRemoteAuto = prev?.suppressRemoteAuto ?? false;
@@ -710,7 +847,7 @@ export const lyricsQueries = {
                         remoteAuto = null;
                     } else {
                         const remoteAutoPromise = canFetchRemote
-                            ? fetchRemoteLyricsAuto(song, { signal })
+                            ? fetchRemoteLyricsAuto(song, { onTrackKeyResolved, signal })
                             : null;
                         [remoteAuto, overrideData] = await Promise.all([
                             remoteAutoPromise,
@@ -719,7 +856,7 @@ export const lyricsQueries = {
                     }
                 } else {
                     const remoteAutoPromise = canFetchRemote
-                        ? fetchRemoteLyricsAuto(song, { signal })
+                        ? fetchRemoteLyricsAuto(song, { onTrackKeyResolved, signal })
                         : null;
                     [local, remoteAuto, overrideData] = await Promise.all([
                         localPromise,
@@ -729,11 +866,15 @@ export const lyricsQueries = {
                 }
 
                 // Drain any upgrade that arrived while local/override promises were settling
-                const latePending = consumePendingLyricsUpgrade(remoteAuto?.trackKey);
+                const trackedKey = trackedQueriesByKey.get(JSON.stringify(lyricsKey))?.trackKey;
+                const latePending = consumePendingLyricsUpgrade(
+                    remoteAuto?.trackKey ?? resolvedTrackKey ?? trackedKey,
+                );
                 if (latePending) {
+                    const pendingWithSong = withSongIdentity(latePending, song);
                     remoteAuto = remoteAuto
-                        ? (mergeUpgradedRemoteAuto(remoteAuto, latePending) ?? remoteAuto)
-                        : latePending;
+                        ? (mergeUpgradedRemoteAuto(remoteAuto, pendingWithSong) ?? remoteAuto)
+                        : pendingWithSong;
                 }
 
                 if (selectedOffsetMs == null && remoteAuto?.offsetMs != null) {
@@ -777,7 +918,7 @@ export const lyricsQueries = {
                 };
             },
             queryKey: lyricsKey,
-            staleTime: Infinity,
+            staleTime: (query) => (query.state.data?.selected ? Infinity : 15_000),
             ...args.options,
         });
     },
@@ -801,6 +942,39 @@ export const lyricsQueries = {
     },
 };
 
+function doesTrackKeyMatchEntry(trackKey: string, entry: TrackedLyricsQuery): boolean {
+    if (!trackKey) return false;
+    if (entry.trackKey && entry.trackKey === trackKey) {
+        return true;
+    }
+    const cachedTrackKey = queryClient.getQueryData<LyricsQueryResult>(entry.lyricsKey)?.remoteAuto
+        ?.trackKey;
+    if (cachedTrackKey && cachedTrackKey === trackKey) {
+        return true;
+    }
+    const rawSong = entry.song as QueueSong & {
+        isrc?: string;
+        shareLink?: string;
+        videoId?: string;
+    };
+    const cleanIsrc = rawSong.isrc
+        ?.trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '');
+    if (cleanIsrc && cleanIsrc.length >= 10 && trackKey === `isrc:${cleanIsrc}`) {
+        return true;
+    }
+    const cleanId = entry.song.id?.toString().trim();
+    if (cleanId && trackKey === `id:${cleanId}`) {
+        return true;
+    }
+    const videoId = resolveSongVideoId(rawSong);
+    if (videoId && trackKey === `yt:${videoId}`) {
+        return true;
+    }
+    return false;
+}
+
 function formatLyrics(lyrics: LyricsResponse | string): LyricsResponse {
     if (Array.isArray(lyrics)) {
         return lyrics;
@@ -814,4 +988,37 @@ function formatLyrics(lyrics: LyricsResponse | string): LyricsResponse {
     }
 
     return lyrics;
+}
+
+function registerTrackedLyricsQuery(
+    lyricsKey: ReturnType<typeof queryKeys.songs.lyrics>,
+    song: QueueSong,
+    trackKey?: string,
+): void {
+    const mapKey = JSON.stringify(lyricsKey);
+    const existing = trackedQueriesByKey.get(mapKey);
+    if (existing) {
+        trackedQueriesByKey.delete(mapKey);
+    }
+    trackedQueriesByKey.set(mapKey, {
+        lyricsKey,
+        song,
+        trackKey: trackKey ?? existing?.trackKey,
+    });
+    while (trackedQueriesByKey.size > MAX_TRACKED_QUERIES) {
+        const oldestKey = trackedQueriesByKey.keys().next().value;
+        if (!oldestKey) break;
+        trackedQueriesByKey.delete(oldestKey);
+    }
+}
+
+function withSongIdentity(meta: FullLyricsMetadata, song: QueueSong): FullLyricsMetadata {
+    const artist =
+        meta.artist || song.artistName || song.artists?.map((a) => a.name).join(', ') || '';
+    const name = meta.name || song.name || '';
+    const id = meta.id && meta.id !== 'v2' ? meta.id : song.id?.toString() || meta.trackKey || 'v2';
+    if (artist === meta.artist && name === meta.name && id === meta.id) {
+        return meta;
+    }
+    return { ...meta, artist, id, name };
 }

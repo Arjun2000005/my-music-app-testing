@@ -20,7 +20,7 @@ import { useCurrentServer, useCurrentServerId } from '/@/renderer/store';
 import { Checkbox } from '/@/shared/components/checkbox/checkbox';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { Icon } from '/@/shared/components/icon/icon';
-import { Spinner } from '/@/shared/components/spinner/spinner';
+import { Skeleton } from '/@/shared/components/skeleton/skeleton';
 import { TextInput } from '/@/shared/components/text-input/text-input';
 import { toast } from '/@/shared/components/toast/toast';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
@@ -391,7 +391,7 @@ export const AddToPlaylistAction = ({ items, itemType }: AddToPlaylistActionProp
             <ContextMenu.SubmenuContent stickyContent={searchInput}>
                 {playlistsQuery.isLoading && (
                     <ContextMenu.Item disabled>
-                        <Spinner container />
+                        <Skeleton count={4} height="22px" />
                     </ContextMenu.Item>
                 )}
                 {playlistsQuery.isError && (

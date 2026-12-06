@@ -11,7 +11,13 @@ import { useFullScreenPlayerStore, useFullScreenPlayerStoreActions } from '/@/re
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { ItemListKey, ListDisplayType } from '/@/shared/types/types';
 
-export const SharedFullscreenPlayerSettings = () => {
+interface SharedFullscreenPlayerSettingsProps {
+    showListConfig?: boolean;
+}
+
+export const SharedFullscreenPlayerSettings = ({
+    showListConfig = true,
+}: SharedFullscreenPlayerSettingsProps) => {
     const { t } = useTranslation();
     const { expanded } = useFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
@@ -42,23 +48,25 @@ export const SharedFullscreenPlayerSettings = () => {
                 tooltip={{ label: t('common.configure') }}
                 variant="subtle"
             />
-            <ListConfigMenu
-                buttonProps={{
-                    variant: 'subtle',
-                }}
-                displayTypes={[
-                    { hidden: true, value: ListDisplayType.GRID },
-                    ...SONG_DISPLAY_TYPES,
-                ]}
-                listKey={ItemListKey.FULL_SCREEN}
-                optionsConfig={{
-                    table: {
-                        itemsPerPage: { hidden: true },
-                        pagination: { hidden: true },
-                    },
-                }}
-                tableColumnsData={SONG_TABLE_COLUMNS}
-            />
+            {showListConfig && (
+                <ListConfigMenu
+                    buttonProps={{
+                        variant: 'subtle',
+                    }}
+                    displayTypes={[
+                        { hidden: true, value: ListDisplayType.GRID },
+                        ...SONG_DISPLAY_TYPES,
+                    ]}
+                    listKey={ItemListKey.FULL_SCREEN}
+                    optionsConfig={{
+                        table: {
+                            itemsPerPage: { hidden: true },
+                            pagination: { hidden: true },
+                        },
+                    }}
+                    tableColumnsData={SONG_TABLE_COLUMNS}
+                />
+            )}
         </>
     );
 };

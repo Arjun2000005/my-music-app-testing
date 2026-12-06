@@ -120,7 +120,7 @@ function rankSongs(songs: NetEaseSong[], q: NormalizedTrackQuery): NetEaseSong[]
         .sort((a, b) => b.score - a.score)
         .map((x) => x.song);
 
-    return scored.length ? scored : songs;
+    return scored;
 }
 
 export const NetEaseProvider: LyricsProvider = {

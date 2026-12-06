@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { LineLayout, LyricLineModel } from '../src/renderer/features/lyrics/canvas/types';
 
-import { synthesizeWordCuesForSyncedLyrics } from '../src/renderer/features/lyrics/api/lyrics-utils';
+import {
+    hasSingableLyrics,
+    synthesizeWordCuesForSyncedLyrics,
+} from '../src/renderer/features/lyrics/api/lyrics-utils';
 import { buildFeishinLines } from '../src/renderer/features/lyrics/canvas/build-lines';
 import {
     backgroundFont,
@@ -287,5 +290,95 @@ describe('Canvas Lyrics Engine (Liner animation in Inter font)', () => {
         expect(scrolling.blurPx).toBe(0);
         expect(scrolling.alpha).toBe(ACTIVE_BASE_ALPHA);
         expect(scrolling.alpha).toBeGreaterThan(playingDistant.alpha);
+    });
+
+    it('aligns all duet and group agents to start when disableAgentAlignment is enabled', () => {
+        const model = buildFeishinLines({
+            alignment: 'left',
+            disableAgentAlignment: true,
+            isRealWordSynced: true,
+            lyrics: [
+                {
+                    cueLines: [
+                        {
+                            agentId: 'v1',
+                            endMs: 2000,
+                            index: 0,
+                            startMs: 1000,
+                            value: 'First',
+                            words: [],
+                        },
+                    ],
+                    startMs: 1000,
+                    text: 'First',
+                },
+                {
+                    cueLines: [
+                        {
+                            agentId: 'v2',
+                            endMs: 4000,
+                            index: 0,
+                            startMs: 2500,
+                            value: 'Second',
+                            words: [],
+                        },
+                    ],
+                    startMs: 2500,
+                    text: 'Second',
+                },
+                {
+                    cueLines: [
+                        {
+                            agentId: 'v3',
+                            endMs: 6000,
+                            index: 0,
+                            startMs: 4500,
+                            value: 'Third',
+                            words: [],
+                        },
+                    ],
+                    startMs: 4500,
+                    text: 'Third',
+                },
+                {
+                    cueLines: [
+                        {
+                            agentId: 'v1000',
+                            endMs: 8000,
+                            index: 0,
+                            startMs: 6500,
+                            value: 'All',
+                            words: [],
+                        },
+                    ],
+                    startMs: 6500,
+                    text: 'All',
+                },
+            ],
+        });
+
+        expect(model.lines.map((line) => line.align)).toEqual(['start', 'start', 'start', 'start']);
+    });
+
+    it('treats gap-only, note-only, and instrumental-marker lines as non-singable lyrics', () => {
+        expect(hasSingableLyrics([])).toBe(false);
+        expect(hasSingableLyrics([{ isGap: true, startMs: 0, text: '' }])).toBe(false);
+        expect(
+            hasSingableLyrics([
+                { startMs: 0, text: '♪' },
+                { startMs: 5000, text: '♫ ♪' },
+                { startMs: 10000, text: '[Instrumental]' },
+                { startMs: 15000, text: '(Music)' },
+                { startMs: 20000, text: '<i>♪</i>' },
+            ]),
+        ).toBe(false);
+
+        expect(
+            hasSingableLyrics([
+                { isGap: true, startMs: 0, text: '' },
+                { startMs: 5000, text: '♪' },
+                { startMs: 12000, text: 'Real vocal line' },
+            ]),
+        ).toBe(true);
     });
 });

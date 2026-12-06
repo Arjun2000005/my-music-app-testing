@@ -1406,7 +1406,7 @@ export type FullLyricsMetadata = Omit<InternetProviderLyricResponse, 'id' | 'lyr
     source: string;
     synced?: boolean;
     syncedLyrics?: SynchronizedLyrics;
-    syncLevel?: 'line' | 'plain' | 'syllable' | 'word';
+    syncLevel?: 'line' | 'syllable' | 'word';
     trackKey?: string;
     wordSynced?: boolean;
 };
@@ -1462,7 +1462,7 @@ export type LyricsAlternateMetadata = {
         }>;
         plainText?: string;
         provider: string;
-        syncLevel: 'line' | 'plain' | 'syllable' | 'word';
+        syncLevel: 'line' | 'syllable' | 'word';
     };
     provider: string;
     provisional?: boolean;
@@ -1642,6 +1642,10 @@ export enum LyricSource {
     YOUTUBE_MUSIC = 'YouTubeMusic',
     YOUTUBE_SUBTITLE = 'YouTubeSubtitle',
 }
+
+export const SYNCED_LYRIC_SOURCES: LyricSource[] = Object.values(LyricSource).filter(
+    (source) => source !== LyricSource.GENIUS && source !== LyricSource.LYRICS_OVH,
+);
 
 export type AlbumRadioArgs = BaseEndpointArgs & {
     query: AlbumRadioQuery;

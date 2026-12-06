@@ -8,13 +8,13 @@ import styles from './main-content.module.css';
 
 import { ExpandedListContainer } from '/@/renderer/components/item-list/expanded-list-container';
 import { ExpandedListItem } from '/@/renderer/components/item-list/expanded-list-item';
+import { PageContainerSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { FullScreenOverlay } from '/@/renderer/layouts/default-layout/full-screen-overlay';
 import { FullScreenVisualizerOverlay } from '/@/renderer/layouts/default-layout/full-screen-visualizer-overlay';
 import { LeftSidebar } from '/@/renderer/layouts/default-layout/left-sidebar';
 import { RightSidebar } from '/@/renderer/layouts/default-layout/right-sidebar';
 import { useAppStore, useAppStoreActions, useGlobalExpanded } from '/@/renderer/store';
 import { constrainSidebarWidth } from '/@/renderer/utils';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 
 const MINIMUM_SIDEBAR_WIDTH = 260;
 
@@ -166,7 +166,7 @@ function MainContentBody({ rightExpanded }: { rightExpanded: boolean }) {
             ref={bodyRef}
         >
             <div className={styles.mainContentBodyScroll}>
-                <Suspense fallback={<Spinner container />}>
+                <Suspense fallback={<PageContainerSkeleton />}>
                     <Outlet />
                 </Suspense>
             </div>

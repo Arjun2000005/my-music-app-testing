@@ -185,7 +185,7 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
                     },
                     setSideBar: (options) => {
                         set((state) => {
-                            state.sidebar = { ...state.sidebar, ...options };
+                            state.sidebar = { ...state.sidebar, ...options, rightExpanded: true };
                         });
                     },
                     setTitleBar: (options) => {
@@ -243,7 +243,7 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
                     expanded: [],
                     image: false,
                     leftWidth: '400px',
-                    rightExpanded: false,
+                    rightExpanded: true,
                     rightHeight: '320px',
                     rightWidth: '600px',
                 },
@@ -257,8 +257,8 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
         {
             merge: (persistedState, currentState) => {
                 const merged = merge(currentState, persistedState);
-                // Side lyrics panel starts closed on launch so it only opens on user action
-                merged.sidebar.rightExpanded = false;
+                // Right side panel stays permanently open
+                merged.sidebar.rightExpanded = true;
                 return merged;
             },
             migrate: (persistedState, version) => {
@@ -281,7 +281,7 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
                     ...rest,
                     sidebar: {
                         ...sidebar,
-                        rightExpanded: false,
+                        rightExpanded: true,
                     },
                 };
             },

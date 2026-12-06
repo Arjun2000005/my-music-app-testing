@@ -14,7 +14,7 @@ import { PasswordInput } from '/@/shared/components/password-input/password-inpu
 import { Select } from '/@/shared/components/select/select';
 import { Switch } from '/@/shared/components/switch/switch';
 import { TextInput } from '/@/shared/components/text-input/text-input';
-import { LyricSource } from '/@/shared/types/domain-types';
+import { LyricSource, SYNCED_LYRIC_SOURCES } from '/@/shared/types/domain-types';
 
 const localSettings = isElectron() ? window.api.localSettings : null;
 
@@ -133,7 +133,7 @@ export const LyricSettings = memo(() => {
                 <MultiSelect
                     aria-label="Lyric providers"
                     clearable
-                    data={Object.values(LyricSource)}
+                    data={SYNCED_LYRIC_SOURCES}
                     defaultValue={settings.sources}
                     onChange={(e: string[]) => {
                         localSettings?.set('lyrics', e);

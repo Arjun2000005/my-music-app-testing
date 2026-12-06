@@ -200,19 +200,12 @@ async function readEmbeddedLyrics(
         }
     }
 
-    if (cleaned[0]) {
-        return {
-            isrc,
-            lyrics: parseLrcToLyrics(cleaned[0], { provider, syncLevelHint: 'plain' }),
-        };
-    }
-
     return { isrc, lyrics: null };
 }
 
 async function readSidecarLyrics(audioPath: string, provider: string): Promise<Lyrics | null> {
     const parsedPath = path.parse(audioPath);
-    const exts = ['.ttml', '.elrc', '.lrc', '.txt'] as const;
+    const exts = ['.ttml', '.elrc', '.lrc'] as const;
 
     for (const ext of exts) {
         const candidatePath = path.join(parsedPath.dir, `${parsedPath.name}${ext}`);
@@ -226,12 +219,10 @@ async function readSidecarLyrics(audioPath: string, provider: string): Promise<L
             } else {
                 const parsed = parseLrcToLyrics(content, {
                     provider,
-                    syncLevelHint: ext === '.txt' ? 'plain' : undefined,
                 });
                 if (parsed.lines.length > 0 && !isFlatTimestamps(parsed.lines)) {
                     return parsed;
                 }
-                if (parsed.lines.length > 0) return parsed;
             }
         } catch {
             // Try next sidecar extension

@@ -8,6 +8,7 @@ import {
     ReactNode,
     useCallback,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -62,10 +63,10 @@ const getNextFallbackCandidate = (
     currentUrl: string,
     originalSrc: string | undefined,
     triedUrls: Set<string>,
-): string | null => {
+): null | string => {
     if (!currentUrl) return null;
 
-    const tryCandidate = (cand: string | null | undefined): string | null => {
+    const tryCandidate = (cand: null | string | undefined): null | string => {
         if (!cand) return null;
         const trimmed = cand.trim();
         if (!trimmed || triedUrls.has(trimmed)) return null;
@@ -182,32 +183,39 @@ export function BaseImage({
         () => imageRequest ?? (src ? { cacheKey: src, url: src } : undefined),
         [imageRequest, src],
     );
-    const isInSessionCache = Boolean(
-        rawImageRequest?.cacheKey && loadedImageCacheKeys.has(rawImageRequest.cacheKey),
+    const isSessionCached = Boolean(
+        (rawImageRequest?.cacheKey && loadedImageCacheKeys.has(rawImageRequest.cacheKey)) ||
+        (src && loadedImageCacheKeys.has(src)),
     );
     const [debouncedImageRequest] = useDebouncedValue(rawImageRequest, 100, {
         waitForInitial: true,
     });
     const effectiveImageRequest =
-        isInSessionCache || !enableDebounce ? rawImageRequest : debouncedImageRequest;
+        isSessionCached || !enableDebounce ? rawImageRequest : debouncedImageRequest;
 
-    const [hasLoadedInInstance, setHasLoadedInInstance] = useState(false);
+    const [hasLoadedInInstance, setHasLoadedInInstance] = useState(isSessionCached);
+    const [shouldAnimateReveal, setShouldAnimateReveal] = useState(!isSessionCached);
+    const [loaderMounted, setLoaderMounted] = useState(!isSessionCached && Boolean(src));
     const [hasFailed, setHasFailed] = useState(false);
-    const [fallbackSrc, setFallbackSrc] = useState<string | null>(null);
+    const [fallbackSrc, setFallbackSrc] = useState<null | string>(null);
 
+    const imgRef = useRef<HTMLImageElement | null>(null);
     const failedUrlsRef = useRef<Set<string>>(new Set());
+    const cacheKey = effectiveImageRequest?.cacheKey;
 
     // Reset state only when cacheKey or src actually changes
     useEffect(() => {
         failedUrlsRef.current.clear();
-        setHasLoadedInInstance(false);
+        setHasLoadedInInstance(isSessionCached);
+        setShouldAnimateReveal(!isSessionCached);
+        setLoaderMounted(!isSessionCached && Boolean(src));
         setHasFailed(false);
         setFallbackSrc(null);
-    }, [effectiveImageRequest?.cacheKey, src]);
+    }, [effectiveImageRequest?.cacheKey, isSessionCached, src]);
 
     const shouldLoadImage = Boolean(
         effectiveImageRequest &&
-        (!enableViewport || isInSessionCache || inViewport || hasLoadedInInstance),
+        (!enableViewport || isSessionCached || inViewport || hasLoadedInInstance),
     );
 
     const nativeImage = useNativeImage({
@@ -226,44 +234,86 @@ export function BaseImage({
             return;
         }
 
-        loadedImageCacheKeys.add(effectiveImageRequest.cacheKey);
-        setHasLoadedInInstance(true);
-    }, [effectiveImageRequest?.cacheKey, nativeImage.isLoaded]);
+        if (nativeImage.displaySrc && nativeImage.displaySrc !== src) {
+            loadedImageCacheKeys.add(effectiveImageRequest.cacheKey);
+            setHasLoadedInInstance(true);
+        }
+    }, [effectiveImageRequest?.cacheKey, nativeImage.displaySrc, nativeImage.isLoaded, src]);
 
     const activeDisplaySrc = !hasFailed
         ? fallbackSrc || nativeImage.displaySrc || src || undefined
         : undefined;
 
-    const handleImgError = useCallback((e: React.SyntheticEvent<HTMLImageElement, Event>) => {
-        const currentSrc = (e.target as HTMLImageElement)?.src || activeDisplaySrc || '';
-        if (currentSrc) {
-            failedUrlsRef.current.add(currentSrc);
+    useLayoutEffect(() => {
+        if (hasLoadedInInstance) return;
+        const imgEl = imgRef.current;
+        if (activeDisplaySrc && imgEl?.complete && imgEl.naturalWidth > 0) {
+            setHasLoadedInInstance(true);
+            setShouldAnimateReveal(false);
+            setLoaderMounted(false);
+            if (effectiveImageRequest?.cacheKey) {
+                loadedImageCacheKeys.add(effectiveImageRequest.cacheKey);
+            }
+            if (src) {
+                loadedImageCacheKeys.add(src);
+            }
+            if (activeDisplaySrc) {
+                loadedImageCacheKeys.add(activeDisplaySrc);
+            }
         }
+    }, [activeDisplaySrc, effectiveImageRequest?.cacheKey, hasLoadedInInstance, src]);
 
-        const nextFallback = getNextFallbackCandidate(currentSrc, src, failedUrlsRef.current);
+    useEffect(() => {
+        if (!hasLoadedInInstance || !loaderMounted) {
+            return undefined;
+        }
+        const timer = setTimeout(() => {
+            setLoaderMounted(false);
+        }, 340);
+        return () => clearTimeout(timer);
+    }, [hasLoadedInInstance, loaderMounted]);
 
-        if (nextFallback && !failedUrlsRef.current.has(nextFallback)) {
-            setFallbackSrc(nextFallback);
-        } else {
-            setFallbackSrc(null);
-            setHasFailed(true);
-            onError?.(e);
-        }
-    }, [activeDisplaySrc, onError, src]);
+    const handleImgError = useCallback(
+        (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
+            const currentSrc = (e.target as HTMLImageElement)?.src || activeDisplaySrc || '';
+            if (currentSrc) {
+                failedUrlsRef.current.add(currentSrc);
+            }
 
-    const handleImgLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement, Event>) => {
-        setHasLoadedInInstance(true);
-        if (effectiveImageRequest?.cacheKey) {
-            loadedImageCacheKeys.add(effectiveImageRequest.cacheKey);
-        }
-        if (src) {
-            loadedImageCacheKeys.add(src);
-        }
-        if (activeDisplaySrc) {
-            loadedImageCacheKeys.add(activeDisplaySrc);
-        }
-        onLoad?.(e);
-    }, [activeDisplaySrc, effectiveImageRequest?.cacheKey, onLoad, src]);
+            const nextFallback = getNextFallbackCandidate(currentSrc, src, failedUrlsRef.current);
+
+            if (nextFallback && !failedUrlsRef.current.has(nextFallback)) {
+                setFallbackSrc(nextFallback);
+            } else {
+                setFallbackSrc(null);
+                setHasFailed(true);
+                setLoaderMounted(false);
+                onError?.(e);
+            }
+        },
+        [activeDisplaySrc, onError, src],
+    );
+
+    const handleImgLoad = useCallback(
+        (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
+            setHasLoadedInInstance(true);
+            if (cacheKey) {
+                loadedImageCacheKeys.add(cacheKey);
+            }
+            if (src) {
+                loadedImageCacheKeys.add(src);
+            }
+            if (activeDisplaySrc) {
+                loadedImageCacheKeys.add(activeDisplaySrc);
+            }
+            onLoad?.(e);
+        },
+        [activeDisplaySrc, cacheKey, onLoad, src],
+    );
+
+    const showUnloader = (hasFailed || (!src && !activeDisplaySrc)) && includeUnloader;
+    const showLoaderOverlay =
+        includeLoader && !hashUrl && !showUnloader && !hasFailed && loaderMounted;
 
     return (
         <ImageContainer
@@ -273,24 +323,34 @@ export function BaseImage({
             isExplicit={isExplicit}
             ref={ref}
         >
+            {showLoaderOverlay && (
+                <div
+                    className={clsx(styles.loaderOverlay, {
+                        [styles.loaderOverlayHidden]: hasLoadedInInstance,
+                    })}
+                >
+                    <ImageLoader className={className} />
+                </div>
+            )}
             {activeDisplaySrc ? (
                 <img
                     className={clsx(styles.image, className, {
-                        [styles.animated]: enableAnimation || Boolean(hashUrl),
+                        [styles.animated]:
+                            (enableAnimation || Boolean(hashUrl)) && !shouldAnimateReveal,
+                        [styles.imagePending]: shouldAnimateReveal && !hasLoadedInInstance,
+                        [styles.imageTransition]: shouldAnimateReveal,
+                        [styles.imageVisible]: shouldAnimateReveal && hasLoadedInInstance,
                     })}
                     decoding="async"
                     fetchPriority={fetchPriority}
                     onError={handleImgError}
                     onLoad={handleImgLoad}
+                    ref={imgRef}
                     referrerPolicy="no-referrer"
                     src={activeDisplaySrc}
                     {...props}
                 />
-            ) : hasFailed || (!src && !activeDisplaySrc) ? (
-                includeUnloader ? <ImageUnloader className={className} icon={unloaderIcon} /> : null
-            ) : hashUrl ? null : includeLoader ? (
-                <ImageLoader className={className} />
-            ) : includeUnloader ? (
+            ) : showUnloader ? (
                 <ImageUnloader className={className} icon={unloaderIcon} />
             ) : null}
         </ImageContainer>

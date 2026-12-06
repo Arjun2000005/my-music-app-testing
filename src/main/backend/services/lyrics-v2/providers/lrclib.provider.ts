@@ -32,7 +32,7 @@ interface LrcLibTrack {
 }
 
 function hasUsableContent(t: LrcLibTrack): boolean {
-    return Boolean(t.instrumental || t.syncedLyrics?.trim() || t.plainLyrics?.trim());
+    return Boolean(t.instrumental || t.syncedLyrics?.trim());
 }
 
 function scoreTrack(t: LrcLibTrack, q: NormalizedTrackQuery): number {
@@ -55,7 +55,6 @@ function scoreTrack(t: LrcLibTrack, q: NormalizedTrackQuery): number {
         score += 15;
 
     if (t.syncedLyrics?.trim()) score += 25;
-    else if (t.plainLyrics?.trim()) score += 5;
     return score;
 }
 
@@ -92,13 +91,12 @@ function toCandidateResult(
         );
     }
 
-    const raw = track.syncedLyrics?.trim() || track.plainLyrics?.trim() || '';
+    const raw = track.syncedLyrics?.trim() || '';
     if (!raw) return { kind: 'not_found' };
 
     return buildAndCheck(
         parseLrcToLyrics(raw, {
             provider: 'lrclib.net',
-            syncLevelHint: track.syncedLyrics?.trim() ? undefined : 'plain',
         }),
     );
 }
@@ -230,9 +228,9 @@ export const LrcLibProvider: LyricsProvider = {
                     artists: t.artistName ? [t.artistName] : [],
                     durationMs: t.duration ? Math.round(t.duration * 1000) : undefined,
                     id: String(t.id),
-                    preview: (t.syncedLyrics || t.plainLyrics || '').slice(0, 200),
+                    preview: (t.syncedLyrics || '').slice(0, 200),
                     provider: this.id,
-                    syncLevel: t.syncedLyrics ? 'line' : 'plain',
+                    syncLevel: 'line',
                     title: t.trackName || q.title,
                 }));
         } catch {

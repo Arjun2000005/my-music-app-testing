@@ -1851,13 +1851,11 @@ export class LyricsService {
                 name: 'SpicyLyrics',
                 run: () => this.querySpicyLyrics(title, artist, duration, isrc),
             },
-            { name: 'LyricsOvh', run: () => this.queryLyricsOvhResult(title, artist) },
             { name: 'Paxsenix', run: () => this.queryPaxsenix(title, artist, duration) },
             { name: 'SimpMusic', run: () => this.querySimpMusic(videoId, duration, title, artist) },
             ...(videoId
                 ? [{ name: 'YouTubeSubtitle', run: () => this.queryYouTubeTranscript(videoId) }]
                 : []),
-            { name: 'Genius', run: () => this.queryGeniusResult(title, artist) },
         ];
 
         const matchProviderAlias = (provName: string, queryStr: string) => {
@@ -1922,7 +1920,6 @@ export class LyricsService {
                 );
             if (hasWords) return 3; // Syllable / word-by-word
             if (res.synced && res.syncedLyrics && res.syncedLyrics.length > 0) return 2; // Line-synced
-            if (res.plainLyrics || res.rawLrc) return 1; // Unsynced plain text
             return 0;
         };
 
@@ -2012,7 +2009,6 @@ export class LyricsService {
         // Only return immediately for syllable/word-synced (rank 3).
         // For line-synced (rank 2), keep checking other providers that might return syllable-synced.
         let bestLineSynced: LyricsResult | null = null;
-        let firstPlain: LyricsResult | null = null;
 
         // Providers that CAN return syllable/word-synced lyrics (rank 3)
         const syllableCapableProviders = new Set([
@@ -2041,9 +2037,6 @@ export class LyricsService {
                         bestLineSynced = res;
                     }
                 }
-                if (rank === 1 && !firstPlain && res) {
-                    firstPlain = res;
-                }
             } catch {
                 // Ignore
             }
@@ -2052,10 +2045,6 @@ export class LyricsService {
         // Return best line-synced if found
         if (bestLineSynced) {
             return this.postProcessLyrics({ ...bestLineSynced, attempts });
-        }
-
-        if (firstPlain) {
-            return this.postProcessLyrics({ ...firstPlain, attempts });
         }
 
         return this.postProcessLyrics({
@@ -2180,7 +2169,7 @@ export class LyricsService {
 
         // 5. Retry with album artist if the first search fails.
         if (
-            (!res || (!res.synced && !res.plainLyrics)) &&
+            (!res || !res.synced) &&
             cleanAlbumArtist &&
             cleanAlbumArtist.toLowerCase() !== searchArtist.toLowerCase()
         ) {
@@ -2196,7 +2185,7 @@ export class LyricsService {
                 searchArtist,
             );
 
-            if (fallbackRes && (fallbackRes.synced || fallbackRes.plainLyrics)) {
+            if (fallbackRes && fallbackRes.synced) {
                 return fallbackRes;
             }
         }

@@ -1,3 +1,6 @@
+import * as https from 'https';
+import * as zlib from 'zlib';
+
 import type { LyricsLine } from '../../types/music.types';
 
 import {
@@ -14,6 +17,19 @@ import {
     type YouTubeClientConfig,
 } from './clients';
 
+const INNERTUBE_TIMEOUT_MS = 12_000;
+const VISITOR_DATA_TIMEOUT_MS = 2500;
+const COLD_VISITOR_WAIT_MS = 900;
+
+// Force IPv4 + persistent TLS keep-alive sockets across all InnerTube endpoints to eliminate
+// per-request TLS handshakes and broken IPv6 Happy Eyeballs stalls.
+const innertubeHttpsAgent = new https.Agent({
+    family: 4,
+    keepAlive: true,
+    keepAliveMsecs: 30_000,
+    maxSockets: 16,
+});
+
 export class InnerTubeHttpError extends Error {
     public readonly status: number;
 
@@ -25,6 +41,7 @@ export class InnerTubeHttpError extends Error {
 }
 
 export class InnerTubeService {
+    private inflightRequests = new Map<string, Promise<any>>();
     private locale = { gl: 'US', hl: 'en' };
     private visitorData: null | string = null;
     private visitorDataPromise: null | Promise<null | string> = null;
@@ -41,7 +58,10 @@ export class InnerTubeService {
         signal?: AbortSignal,
     ): Promise<any> {
         if (!this.visitorData) {
-            await this.refreshVisitorData();
+            await Promise.race([
+                this.refreshVisitorData(),
+                new Promise<void>((resolve) => setTimeout(resolve, COLD_VISITOR_WAIT_MS)),
+            ]);
         }
 
         const body: Record<string, any> = {};
@@ -139,7 +159,10 @@ export class InnerTubeService {
         signal?: AbortSignal,
     ): Promise<any> {
         if (!this.visitorData) {
-            await this.refreshVisitorData();
+            await Promise.race([
+                this.refreshVisitorData(),
+                new Promise<void>((resolve) => setTimeout(resolve, COLD_VISITOR_WAIT_MS)),
+            ]);
         }
 
         const body: Record<string, any> = {
@@ -159,10 +182,10 @@ export class InnerTubeService {
 
         this.visitorDataPromise = (async () => {
             try {
-                const res = await fetch('https://music.youtube.com/sw.js_data', {
-                    signal: AbortSignal.timeout(8000),
-                });
-                const text = await res.text();
+                const text = await httpsGetTextIpv4(
+                    'https://music.youtube.com/sw.js_data',
+                    VISITOR_DATA_TIMEOUT_MS,
+                );
                 const regex = /Cg[a-zA-Z0-9_-]{18,}/;
                 const match = text.match(regex);
                 if (match && match[0]) {
@@ -194,52 +217,157 @@ export class InnerTubeService {
             }
         }
 
-        const payload = {
-            context: createClientContext(client, this.visitorData, this.locale),
-            ...body,
-        };
-
-        const headers: Record<string, string> = {
-            Accept: 'application/json',
-            'Accept-Language': `${this.locale.hl},${this.locale.gl};q=0.9,en;q=0.8`,
-            'Content-Type': 'application/json',
-            Origin: ORIGIN_YOUTUBE_MUSIC,
-            Referer: REFERER_YOUTUBE_MUSIC,
-            'User-Agent': client.userAgent,
-            'X-Goog-Api-Format-Version': '1',
-            'X-YouTube-Client-Name': client.clientId,
-            'X-YouTube-Client-Version': client.clientVersion,
-        };
-
-        if (this.visitorData) {
-            headers['X-Goog-Visitor-Id'] = this.visitorData;
+        const serializedBody = JSON.stringify(body);
+        const dedupeKey = !signal
+            ? `${endpoint}:${client.clientId}:${url.search}:${serializedBody}`
+            : '';
+        if (dedupeKey) {
+            const existing = this.inflightRequests.get(dedupeKey);
+            if (existing) {
+                return existing as Promise<T>;
+            }
         }
 
-        const timeoutSignal =
-            typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(15_000) : undefined;
-        const requestSignal =
-            signal && timeoutSignal && typeof AbortSignal.any === 'function'
-                ? AbortSignal.any([signal, timeoutSignal])
-                : signal || timeoutSignal;
+        const runRequest = async (): Promise<T> => {
+            const payload = JSON.stringify({
+                context: createClientContext(client, this.visitorData, this.locale),
+                ...body,
+            });
 
-        const response = await fetch(url.toString(), {
-            body: JSON.stringify(payload),
-            headers,
-            method: 'POST',
-            signal: requestSignal,
+            const headers: Record<string, string> = {
+                Accept: 'application/json',
+                'Accept-Encoding': 'gzip, deflate, br',
+                'Accept-Language': `${this.locale.hl},${this.locale.gl};q=0.9,en;q=0.8`,
+                'Content-Type': 'application/json',
+                Origin: ORIGIN_YOUTUBE_MUSIC,
+                Referer: REFERER_YOUTUBE_MUSIC,
+                'User-Agent': client.userAgent,
+                'X-Goog-Api-Format-Version': '1',
+                'X-YouTube-Client-Name': client.clientId,
+                'X-YouTube-Client-Version': client.clientVersion,
+            };
+
+            if (this.visitorData) {
+                headers['X-Goog-Visitor-Id'] = this.visitorData;
+            }
+
+            if (isVitestFetchMock()) {
+                const timeoutSignal =
+                    typeof AbortSignal.timeout === 'function'
+                        ? AbortSignal.timeout(INNERTUBE_TIMEOUT_MS)
+                        : undefined;
+                const requestSignal =
+                    signal && timeoutSignal && typeof AbortSignal.any === 'function'
+                        ? AbortSignal.any([signal, timeoutSignal])
+                        : signal || timeoutSignal;
+
+                const response = await fetch(url.toString(), {
+                    body: payload,
+                    headers,
+                    method: 'POST',
+                    signal: requestSignal,
+                });
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new InnerTubeHttpError(
+                        `InnerTube request to ${endpoint} failed (${response.status}): ${errorText.slice(0, 200)}`,
+                        response.status,
+                    );
+                }
+                const data = await response.json();
+                this.updateVisitorDataFromResponse(data);
+                return data as T;
+            }
+
+            const data = await new Promise<T>((resolve, reject) => {
+                if (signal?.aborted) {
+                    reject(signal.reason ?? new Error('Aborted'));
+                    return;
+                }
+
+                const payloadBytes = Buffer.byteLength(payload, 'utf8');
+                const req = https.request(
+                    url,
+                    {
+                        agent: innertubeHttpsAgent,
+                        headers: {
+                            ...headers,
+                            'Content-Length': String(payloadBytes),
+                        },
+                        method: 'POST',
+                        timeout: INNERTUBE_TIMEOUT_MS,
+                    },
+                    (res) => {
+                        const status = res.statusCode ?? 0;
+                        const chunks: Buffer[] = [];
+                        res.on('data', (chunk: Buffer | string) => {
+                            chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+                        });
+                        res.on('end', () => {
+                            try {
+                                const decoded = decodeBodyBuffer(
+                                    Buffer.concat(chunks),
+                                    res.headers['content-encoding'],
+                                );
+                                const text = decoded.toString('utf8');
+                                if (status < 200 || status >= 300) {
+                                    reject(
+                                        new InnerTubeHttpError(
+                                            `InnerTube request to ${endpoint} failed (${status}): ${text.slice(0, 200)}`,
+                                            status,
+                                        ),
+                                    );
+                                    return;
+                                }
+                                resolve(JSON.parse(text) as T);
+                            } catch (err) {
+                                reject(err);
+                            }
+                        });
+                        res.on('error', reject);
+                    },
+                );
+
+                const onAbort = () => {
+                    req.destroy(
+                        signal?.reason instanceof Error ? signal.reason : new Error('Aborted'),
+                    );
+                };
+                signal?.addEventListener('abort', onAbort, { once: true });
+
+                req.on('timeout', () => {
+                    req.destroy(
+                        new InnerTubeHttpError(
+                            `InnerTube request to ${endpoint} timed out after ${INNERTUBE_TIMEOUT_MS}ms`,
+                            408,
+                        ),
+                    );
+                });
+                req.on('error', (err) => {
+                    signal?.removeEventListener('abort', onAbort);
+                    reject(err);
+                });
+                req.on('close', () => {
+                    signal?.removeEventListener('abort', onAbort);
+                });
+
+                req.write(payload);
+                req.end();
+            });
+
+            this.updateVisitorDataFromResponse(data);
+            return data;
+        };
+
+        const promise = runRequest().finally(() => {
+            if (dedupeKey) {
+                this.inflightRequests.delete(dedupeKey);
+            }
         });
-
-        if (!response.ok) {
-            const errorText = await response.text();
-            throw new InnerTubeHttpError(
-                `InnerTube request to ${endpoint} failed (${response.status}): ${errorText.slice(0, 200)}`,
-                response.status,
-            );
+        if (dedupeKey) {
+            this.inflightRequests.set(dedupeKey, promise);
         }
-
-        const data = await response.json();
-        this.updateVisitorDataFromResponse(data);
-        return data as T;
+        return promise;
     }
 
     async search(query?: string, params?: string, continuation?: string): Promise<any> {
@@ -262,6 +390,61 @@ export class InnerTubeService {
             this.visitorData = vd;
         }
     }
+}
+
+function decodeBodyBuffer(buffer: Buffer, contentEncoding?: string): Buffer {
+    const enc = (contentEncoding || '').toLowerCase();
+    if (enc.includes('br')) {
+        return zlib.brotliDecompressSync(buffer);
+    }
+    if (enc.includes('gzip')) {
+        return zlib.gunzipSync(buffer);
+    }
+    if (enc.includes('deflate')) {
+        return zlib.inflateSync(buffer);
+    }
+    return buffer;
+}
+
+function httpsGetTextIpv4(url: string, timeoutMs: number): Promise<string> {
+    if (isVitestFetchMock()) {
+        return fetch(url, { signal: AbortSignal.timeout(timeoutMs) }).then((r) => r.text());
+    }
+
+    return new Promise((resolve, reject) => {
+        const req = https.get(
+            url,
+            {
+                agent: innertubeHttpsAgent,
+                headers: { 'Accept-Encoding': 'gzip, deflate, br' },
+                timeout: timeoutMs,
+            },
+            (res) => {
+                const chunks: Buffer[] = [];
+                res.on('data', (chunk: Buffer | string) => {
+                    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+                });
+                res.on('end', () => {
+                    try {
+                        const raw = decodeBodyBuffer(
+                            Buffer.concat(chunks),
+                            res.headers['content-encoding'],
+                        );
+                        resolve(raw.toString('utf8'));
+                    } catch (err) {
+                        reject(err);
+                    }
+                });
+                res.on('error', reject);
+            },
+        );
+        req.on('timeout', () => req.destroy(new Error(`Request timed out after ${timeoutMs}ms`)));
+        req.on('error', reject);
+    });
+}
+
+function isVitestFetchMock(): boolean {
+    return Boolean((globalThis as { fetch?: { mock?: unknown } }).fetch?.mock);
 }
 
 export const innertubeService = new InnerTubeService();

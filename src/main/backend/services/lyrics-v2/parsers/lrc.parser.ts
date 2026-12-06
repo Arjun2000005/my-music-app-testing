@@ -95,37 +95,30 @@ export function parseAnyLrc(input: string): LyricsResult {
     if (hasEnhanced) {
         const lines = parseEnhancedLrc(input);
         const anyWords = lines.some((l) => (l.words?.length ?? 0) > 0);
-        return {
-            isEnhanced: anyWords,
-            lines,
-            raw: input,
-            type: anyWords ? 'word' : hasSyncedLyrics(lines) ? 'line' : 'plain',
-        };
+        if (anyWords || hasSyncedLyrics(lines)) {
+            return {
+                isEnhanced: anyWords,
+                lines,
+                raw: input,
+                type: anyWords ? 'word' : 'line',
+            };
+        }
     }
 
     const lines = parseStandardLrc(input);
-    if (lines.length > 0) {
+    if (lines.length > 0 && hasSyncedLyrics(lines)) {
         return {
             isEnhanced: false,
             lines,
             raw: input,
-            type: hasSyncedLyrics(lines) ? 'line' : 'plain',
+            type: 'line',
         };
     }
 
-    // Fallback plain-text lines
-    const plainLines: LyricsEntry[] = input
-        .replace(/\r\n?/g, '\n')
-        .split('\n')
-        .map((line) => line.trim())
-        .filter((line) => Boolean(line) && !META_TAG_REGEX.test(line))
-        .map((text) => ({ text, timeMs: 0 }));
-
     return {
         isEnhanced: false,
-        lines: plainLines,
+        lines: [],
         raw: input,
-        type: 'plain',
     };
 }
 
@@ -372,16 +365,13 @@ export function parseLrcToLyrics(
         }
     }
 
-    const syncHint: SyncLevel =
-        opts.syncLevelHint ??
-        (result.type === 'word' ? 'word' : result.type === 'line' ? 'line' : 'plain');
+    const syncHint: SyncLevel = opts.syncLevelHint ?? (result.type === 'word' ? 'word' : 'line');
 
     const model = buildLyricsModel({
         attribution: opts.attribution,
         isInstrumental: false,
         language: opts.language,
         lines,
-        plainText: syncHint === 'plain' ? raw : undefined,
         provider: opts.provider,
         syncLevelHint: syncHint,
     });

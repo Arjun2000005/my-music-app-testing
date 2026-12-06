@@ -35,6 +35,13 @@ const CREDIT_LINE_PATTERNS: RegExp[] = [
     /^op\s*\/\s*sp\s*[:：]/i,
 ];
 
+const CORRUPT_OR_NOISE_LINE_PATTERNS: RegExp[] = [
+    /<\/?(?:div|span|p|br|font|script|style|html|body)\b/i,
+    /\uFFFD/,
+    /^https?:\/\/\S+$/i,
+    /^[[(]\s*(?:music|applause|laughter|cheering|singing|instrumental|subtitles?|captions?)\s*[\])]$/i,
+];
+
 const HAS_DASH_SEPARATOR_RE = /\s+[-–—]\s+/;
 const BANNER_NOISE_RE =
     /\b(?:explicit|clean|bonus\s+track|extended\s+mix|remix|remastered?|version)\b\)?/gi;
@@ -69,7 +76,7 @@ export function buildLyricsModel(params: {
             lines: [],
             plainText: '',
             provider: params.provider,
-            syncLevel: 'plain',
+            syncLevel: 'line',
         };
     }
 
@@ -97,6 +104,37 @@ export function buildLyricsModel(params: {
         provider: params.provider,
         syncLevel,
     };
+}
+
+export function calibrateLyricsSyncLevel(lyrics: Lyrics): Lyrics {
+    if (lyrics.isInstrumental) return lyrics;
+    if (lyrics.syncLevel !== 'word' && lyrics.syncLevel !== 'syllable') {
+        return lyrics;
+    }
+
+    const sungLines = lyrics.lines.filter((l) => !l.isGap && l.text.trim().length > 0);
+    if (!sungLines.length) return lyrics;
+
+    const linesWithWordCues = sungLines.filter((l) => {
+        if (!l.words || l.words.length === 0) return false;
+        if (l.words.length === 1) {
+            const wordTokens = l.text.trim().split(/\s+/).length;
+            if (sungLines.length >= 4 && wordTokens > 1) return false;
+            return l.words[0].startMs > 0 || l.words[0].endMs > 0;
+        }
+        const minStart = l.words[0].startMs;
+        return l.words.some((w) => w.startMs > minStart || w.endMs > minStart);
+    });
+
+    const ratio = linesWithWordCues.length / sungLines.length;
+    if (linesWithWordCues.length === 0 || (sungLines.length >= 4 && ratio < 0.35)) {
+        return {
+            ...lyrics,
+            syncLevel: 'line',
+        };
+    }
+
+    return lyrics;
 }
 
 export function extractVoiceAndBgFromText(rawText: string): {
@@ -144,17 +182,21 @@ export function extractVoiceAndBgFromText(rawText: string): {
 }
 
 export function hasUsableLyrics(
-    lines: Pick<Line, 'isGap' | 'text'>[],
-    plainText?: string,
+    lines: (Partial<Pick<Line, 'startMs' | 'words'>> & Pick<Line, 'isGap' | 'text'>)[],
+    _plainText?: string,
     isInstrumental?: boolean,
 ): boolean {
     if (isInstrumental) return true;
     const contentLines = lines.filter((l) => !l.isGap && l.text.trim().length > 0);
     if (contentLines.length === 0) {
-        const cleanPlain = (plainText || '').trim();
-        if (!cleanPlain) return false;
-        if (isPlaceholderText(cleanPlain)) return false;
-        return /[a-z0-9\p{L}\p{N}]/iu.test(cleanPlain);
+        return false;
+    }
+
+    const hasTimedSync = contentLines.some(
+        (l) => (l.startMs ?? 0) > 0 || (l.words?.length ?? 0) > 0,
+    );
+    if (!hasTimedSync) {
+        return false;
     }
 
     const nonMetadata = contentLines.filter((l) => !isMetadataCreditLine(l.text));
@@ -163,7 +205,11 @@ export function hasUsableLyrics(
     const nonPlaceholder = nonMetadata.filter((l) => !isPlaceholderText(l.text));
     if (nonPlaceholder.length === 0) return false;
 
-    const totalChars = nonPlaceholder.reduce((sum, l) => sum + l.text.trim().length, 0);
+    const cleanLines = nonPlaceholder.filter((l) => !isNoiseOrCorruptLine(l.text));
+    if (cleanLines.length === 0) return false;
+    if (cleanLines.length / nonPlaceholder.length < 0.6) return false;
+
+    const totalChars = cleanLines.reduce((sum, l) => sum + l.text.trim().length, 0);
     return totalChars >= 2;
 }
 
@@ -198,6 +244,12 @@ export function isMetadataCreditLine(text: string): boolean {
     const clean = text.trim();
     if (!clean) return true;
     return CREDIT_LINE_PATTERNS.some((re) => re.test(clean));
+}
+
+export function isNoiseOrCorruptLine(text: string): boolean {
+    const clean = text.trim();
+    if (!clean) return true;
+    return CORRUPT_OR_NOISE_LINE_PATTERNS.some((re) => re.test(clean));
 }
 
 export function isPlaceholderText(text: string): boolean {
@@ -292,7 +344,7 @@ export function normalizeLines(
     }
 
     if (!prepared.length) {
-        return { lines: [], syncLevel: opts.syncLevelHint ?? 'plain' };
+        return { lines: [], syncLevel: opts.syncLevelHint ?? 'line' };
     }
 
     const sorted = prepared.sort((a, b) => a.startMs - b.startMs);
@@ -317,15 +369,14 @@ export function normalizeLines(
         deduped.push(line);
     }
 
-    let resolvedSync: SyncLevel = opts.syncLevelHint ?? 'plain';
     const hasWordLevel = deduped.some((l) => (l.words?.length ?? 0) > 0);
     const hasAnyNonZeroSync = hasWordLevel || deduped.some((l) => !l.isGap && l.startMs > 0);
-
-    if (opts.syncLevelHint === undefined && hasAnyNonZeroSync && !isFlatTimestamps(deduped)) {
-        resolvedSync = hasWordLevel ? 'word' : 'line';
-    } else if (resolvedSync !== 'plain' && (!hasAnyNonZeroSync || isFlatTimestamps(deduped))) {
-        resolvedSync = 'plain';
+    if (!hasAnyNonZeroSync || isFlatTimestamps(deduped)) {
+        // Untimed or flat timestamps are plain text; only line/word synced lyrics are supported.
+        return { lines: [], syncLevel: 'line' };
     }
+
+    const resolvedSync: SyncLevel = opts.syncLevelHint ?? (hasWordLevel ? 'word' : 'line');
 
     // Fill endMs monotonically and normalize word spans
     for (let i = 0; i < deduped.length; i++) {
@@ -359,7 +410,7 @@ export function normalizeLines(
         }
     }
 
-    if (resolvedSync === 'plain' || opts.insertGaps === false) {
+    if (opts.insertGaps === false) {
         return { lines: deduped.filter((l) => !l.isGap), syncLevel: resolvedSync };
     }
 
@@ -431,7 +482,7 @@ export function stripCandidateLeadingMetadata(
 
     const { lines, syncLevel } = normalizeLines(lyrics.lines, {
         headerMeta: meta,
-        insertGaps: lyrics.syncLevel !== 'plain',
+        insertGaps: true,
         stripLeadingCredits: true,
         syncLevelHint: lyrics.syncLevel,
     });

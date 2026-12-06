@@ -25,6 +25,7 @@ const LTR_RE =
 export interface FeishinCanvasLyricsInput {
     agents?: LyricAgent[];
     alignment?: 'center' | 'left' | 'right';
+    disableAgentAlignment?: boolean;
     extraOverlayLyrics?: SynchronizedLyrics[];
     isRealWordSynced: boolean;
     lyrics: (RuntimeLyricLine | SynchronizedLyricLine)[];
@@ -56,6 +57,8 @@ type RuntimeCueLine = SyncedCueLine & { isBg?: boolean };
 export function buildFeishinLines(input: FeishinCanvasLyricsInput): LyricsModel {
     const normalized = normalizeLyrics(input.lyrics) as RuntimeLyricLine[];
     const defaultAlign = settingAlignToLineAlign(input.alignment);
+    const resolveLineAlign = (agentId: string | undefined): LineAlign =>
+        input.disableAgentAlignment ? defaultAlign : alignForLine(agentId, defaultAlign);
     const translatedSplit = input.translatedLyrics ? input.translatedLyrics.split('\n') : null;
     const bgAgentIds = new Set(
         (input.agents ?? []).filter((a) => a.role === 'bg').map((a) => a.id),
@@ -86,7 +89,7 @@ export function buildFeishinLines(input: FeishinCanvasLyricsInput): LyricsModel 
             }
 
             models.push({
-                align: alignForLine(lineAgentId, defaultAlign),
+                align: resolveLineAlign(lineAgentId),
                 durationMs: gapMs,
                 endMs: line.startMs + gapMs,
                 instrumental: true,
@@ -114,7 +117,7 @@ export function buildFeishinLines(input: FeishinCanvasLyricsInput): LyricsModel 
         const subtitle = buildSubtitle(input, rawText, line.startMs, index, translatedSplit);
 
         models.push({
-            align: alignForLine(lineAgentId, defaultAlign),
+            align: resolveLineAlign(lineAgentId),
             durationMs: Math.max(0, endMs - line.startMs),
             endMs,
             instrumental: false,

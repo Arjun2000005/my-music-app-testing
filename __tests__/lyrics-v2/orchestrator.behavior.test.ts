@@ -18,7 +18,6 @@ import { ProviderRegistry } from '../../src/main/backend/services/lyrics-v2/regi
 const ENHANCED =
     '[00:01.00]<00:01.00>Hello <00:01.50>world\n[00:05.00]<00:05.00>Second <00:05.50>line';
 const LINE = '[00:01.00]Hello\n[00:05.00]World';
-const PLAIN = 'Just some words\nand some more words';
 
 const QUERY = { artist: 'Artist', durationSec: 200, id: 't1', title: 'Song' };
 
@@ -42,11 +41,7 @@ function makeFakeProvider(opts: {
         aborted: false,
         calls: 0,
         capabilities: {
-            maxSync: opts.rawLyrics?.includes('<00:')
-                ? 'word'
-                : opts.rawLyrics?.includes('[00:')
-                  ? 'line'
-                  : 'plain',
+            maxSync: opts.rawLyrics?.includes('<00:') ? 'word' : 'line',
             needsDuration: false,
             needsIsrc: false,
         },
@@ -86,9 +81,7 @@ function makeFakeProvider(opts: {
                         provider: opts.id,
                         syncLevelHint: raw.includes('<00:')
                             ? ('word' as SyncLevel)
-                            : raw.includes('[00:')
-                              ? ('line' as SyncLevel)
-                              : ('plain' as SyncLevel),
+                            : ('line' as SyncLevel),
                     });
 
                     resolve({
@@ -181,7 +174,7 @@ describe('orchestrator behavior', () => {
             delayMs: 10,
             id: 'Top',
             outcome: 'found',
-            rawLyrics: PLAIN,
+            rawLyrics: LINE,
             topPriority: true,
         });
         const slowWord = makeFakeProvider({

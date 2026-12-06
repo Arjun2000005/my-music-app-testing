@@ -129,23 +129,16 @@ export function exportLyricsFromModel(
     if (meta?.album) header.push(`[al:${meta.album}]`);
     if (lyrics.provider) header.push(`[by:${lyrics.provider}]`);
 
-    const isPlain = lyrics.syncLevel === 'plain';
-    const wantEnhanced = format === 'elrc' && !isPlain;
+    const wantEnhanced = format === 'elrc';
 
     const bodyLines: string[] = [];
     for (const line of lyrics.lines) {
         if (line.isGap) {
-            if (!isPlain && line.startMs > 0) bodyLines.push(formatTimeMs(line.startMs));
+            if (line.startMs > 0) bodyLines.push(formatTimeMs(line.startMs));
             continue;
         }
         const txt = formatLineTextWithBg(line);
         if (!txt) continue;
-
-        if (isPlain) {
-            bodyLines.push(txt);
-            if (line.translation) bodyLines.push(line.translation);
-            continue;
-        }
 
         const stamp = formatTimeMs(line.startMs);
         if (wantEnhanced && line.words?.length) {

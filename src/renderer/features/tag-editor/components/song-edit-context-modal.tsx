@@ -2,10 +2,9 @@ import { ContextModalProps } from '@mantine/modals';
 import { useEffect, useState } from 'react';
 
 import { controller } from '/@/renderer/api/controller';
+import { ModalContentSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { SongEditModal } from '/@/renderer/features/tag-editor/components/song-edit-modal';
 import { useCurrentServer } from '/@/renderer/store';
-import { Spinner } from '/@/shared/components/spinner/spinner';
-import { Stack } from '/@/shared/components/stack/stack';
 import { Song } from '/@/shared/types/domain-types';
 
 type SongEditInnerProps = {
@@ -41,11 +40,7 @@ export const SongEditContextModal = ({ innerProps }: ContextModalProps<SongEditI
     }, [innerProps.albumIds, innerProps.songs, server?.id]);
 
     if (resolvedSongs === null) {
-        return (
-            <Stack align="center" p="xl">
-                <Spinner />
-            </Stack>
-        );
+        return <ModalContentSkeleton />;
     }
 
     return <SongEditModal songs={resolvedSongs} />;

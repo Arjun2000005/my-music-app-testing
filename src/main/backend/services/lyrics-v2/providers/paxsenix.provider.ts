@@ -27,13 +27,6 @@ interface PaxsenixContentItem {
     timestamp?: number;
 }
 
-interface PaxsenixGeniusResponse {
-    artist?: string;
-    lyrics?: string;
-    ok?: boolean;
-    title?: string;
-}
-
 interface PaxsenixLrcGetResponse {
     lyrics?: string[];
     ok?: boolean;
@@ -47,7 +40,6 @@ interface PaxsenixLyricsResponse {
     lrc?: string;
     message?: string;
     ok?: boolean;
-    plain?: string;
     ttml?: string;
     ttmlContent?: string;
     type?: string;
@@ -158,12 +150,6 @@ export function parsePaxsenixPayloadToLyrics(
         return parseLrcToLyrics(payload.elrcMultiPerson, { provider: providerId });
     if (payload.elrc) return parseLrcToLyrics(payload.elrc, { provider: providerId });
     if (payload.lrc) return parseLrcToLyrics(payload.lrc, { provider: providerId });
-    if (payload.plain) {
-        return parseLrcToLyrics(payload.plain, {
-            provider: providerId,
-            syncLevelHint: 'plain',
-        });
-    }
 
     return null;
 }
@@ -243,50 +229,6 @@ function extractSearchResults(
 
     if (!list) return { kind: 'malformed' };
     return { hits: list as PaxsenixSearchResult[], kind: 'ok' };
-}
-
-async function fetchGeniusFallback(
-    q: NormalizedTrackQuery,
-    searchQuery: string,
-    headers: Record<string, string>,
-    signal: AbortSignal,
-    ctx: undefined | { logger?: LyricsLogger },
-): Promise<null | ProviderResult> {
-    const url = `${BASE_URL}/lyrics/genius?q=${encodeURIComponent(searchQuery)}`;
-    const res = await fetchJson<PaxsenixGeniusResponse>(url, {
-        headers,
-        logger: ctx?.logger,
-        signal,
-        timeoutMs: 4500,
-    });
-    const payload = res.data;
-    if (!payload || payload.ok === false || typeof payload.lyrics !== 'string') return null;
-
-    const titleSim = payload.title ? computeTitleSimilarity(q, payload.title) : 1;
-    const artistSim =
-        payload.artist && q.artists.length ? computeArtistSimilarity(q, [payload.artist]) : 1;
-    if (titleSim < 0.6 || artistSim < 0.5) return null;
-
-    const parsed = parseLrcToLyrics(payload.lyrics, {
-        attribution: 'Genius (via Paxsenix)',
-        provider: 'Paxsenix',
-        syncLevelHint: 'plain',
-    });
-    if (!parsed) return null;
-
-    const found = foundOrNotFound(
-        buildRawCandidate({
-            lyrics: parsed,
-            matched: {
-                artists: payload.artist ? [payload.artist] : q.artists,
-                title: payload.title || q.title,
-            },
-            provider: 'Paxsenix',
-            query: q,
-            trust: 'provisional',
-        }),
-    );
-    return found.kind === 'found' ? found : null;
 }
 
 async function fetchLrcGetFallback(
@@ -584,9 +526,6 @@ export const PaxsenixProvider: LyricsProvider = {
                 ranked[0],
             );
             if (lrcRes) return lrcRes;
-
-            const geniusRes = await fetchGeniusFallback(q, searchQuery, headers, signal, ctx);
-            if (geniusRes) return geniusRes;
 
             return { kind: 'not_found' };
         });

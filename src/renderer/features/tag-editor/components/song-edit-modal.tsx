@@ -11,13 +11,13 @@ import { TagFieldRow } from './tag-field-row';
 
 import { ItemImage } from '/@/renderer/components/item-image/item-image';
 import { PathSettings } from '/@/renderer/features/settings/components/general/path-settings';
+import { ModalContentSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { useCurrentServer } from '/@/renderer/store';
 import { Button } from '/@/shared/components/button/button';
 import { Checkbox } from '/@/shared/components/checkbox/checkbox';
 import { Group } from '/@/shared/components/group/group';
 import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
 import { Select } from '/@/shared/components/select/select';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Table } from '/@/shared/components/table/table';
 import { Tabs } from '/@/shared/components/tabs/tabs';
@@ -115,13 +115,13 @@ export const SongEditModal = ({ songs }: { songs: Song[] }) => {
         });
     };
 
-    // While loading, shows a spinner
+    // While loading, shows a skeleton placeholder
     if (editor.isLoading) {
         return (
-            <Stack align="center" gap="xs" p="xl">
-                <Spinner />
+            <Stack align="stretch" gap="xs" p="md">
+                <ModalContentSkeleton />
                 {editor.loadProgress && editor.loadProgress.total > 1 && (
-                    <Text c="dimmed" size="sm">
+                    <Text c="dimmed" size="sm" ta="center">
                         {editor.loadProgress.processed} / {editor.loadProgress.total}
                     </Text>
                 )}

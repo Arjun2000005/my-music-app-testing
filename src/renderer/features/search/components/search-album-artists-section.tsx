@@ -8,6 +8,7 @@ import { searchQueries } from '/@/renderer/features/search/api/search-api';
 import { CollapsibleCommandGroup } from '/@/renderer/features/search/components/collapsible-command-group';
 import { CommandItemSelectable } from '/@/renderer/features/search/components/command-item-selectable';
 import { LibraryCommandItem } from '/@/renderer/features/search/components/library-command-item';
+import { MediaRowsSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { FILTER_KEYS } from '/@/renderer/features/shared/utils';
 import { AppRoute } from '/@/renderer/router/routes';
 import { useCurrentServer } from '/@/renderer/store';
@@ -98,7 +99,7 @@ export function SearchAlbumArtistsSection({
         >
             {isLoading ? (
                 <Box p="md">
-                    <Spinner container />
+                    <MediaRowsSkeleton compact count={5} />
                 </Box>
             ) : (
                 <>

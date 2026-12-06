@@ -264,6 +264,19 @@ export interface EchoSongCredits {
     source: 'mixed' | 'musicbrainz' | 'none' | 'youtube';
 }
 
+interface CachedEchoEntry<T> {
+    data: T;
+    fetchedAt: number;
+}
+
+const DETAIL_CACHE_TTL_MS = 1000 * 60 * 5;
+const DETAIL_CACHE_MAX_ENTRIES = 80;
+
+const albumDetailCache = new Map<string, CachedEchoEntry<AlbumDetailResponse>>();
+const inflightAlbumDetailRequests = new Map<string, Promise<AlbumDetailResponse>>();
+const playlistRawCache = new Map<string, CachedEchoEntry<any>>();
+const inflightPlaylistRawRequests = new Map<string, Promise<any>>();
+
 export function applyEchoArtistPortrait(
     ids: Iterable<string>,
     portrait: { kawarpThumbnail: null | string; portraitThumbnail: null | string },
@@ -355,9 +368,7 @@ export async function fetchEchoArtistPage(artistId: string): Promise<EchoArtistP
             if (!data || !data.artist) return null;
 
             const resolvedCover = resolveEchoArtistCover(data.artist);
-            const portraitReadyPromise = preloadPortraitUrl(
-                data.artist.portraitThumbnail || resolvedCover,
-            );
+            void preloadPortraitUrl(data.artist.portraitThumbnail || resolvedCover);
             void preloadPortraitUrl(data.artist.kawarpThumbnail);
 
             const artist = mapEchoArtistToFeishinAlbumArtist(data.artist);
@@ -399,16 +410,6 @@ export async function fetchEchoArtistPage(artistId: string): Promise<EchoArtistP
                 artistTopSongsCache.set(artistId, songs);
             }
 
-            if (
-                data.artist.portraitThumbnail &&
-                !settledPortraitUrls.has(data.artist.portraitThumbnail)
-            ) {
-                await Promise.race([
-                    portraitReadyPromise,
-                    new Promise<void>((resolve) => setTimeout(resolve, 350)),
-                ]);
-            }
-
             artistPageDataCache.set(artistId, data);
             if (cleanId !== artistId) {
                 artistPageDataCache.set(cleanId, data);
@@ -437,11 +438,13 @@ export async function fetchEchoArtistPage(artistId: string): Promise<EchoArtistP
     return request;
 }
 
+const WEEKND_CHANNEL_IDS = new Set(['UC0WP5P-ufpRfjbNrmOWwLBQ', 'UClYV6hHlupm_S_ObS1W-DYw']);
+
 export async function fetchEchoArtistPortrait(
     artistName: string,
     channelId?: string,
 ): Promise<{ kawarpThumbnail: null | string; portraitThumbnail: null | string }> {
-    if (!artistName && !channelId) {
+    if (!isWeekndArtist(artistName, channelId)) {
         return { kawarpThumbnail: null, portraitThumbnail: null };
     }
 
@@ -514,6 +517,21 @@ export async function fetchEchoSongCredits(
     }
 }
 
+export function isWeekndArtist(artistName?: null | string, channelId?: null | string): boolean {
+    const cleanId = channelId?.startsWith('artist_')
+        ? channelId.replace(/^artist_/, '')
+        : channelId || '';
+    if (cleanId && WEEKND_CHANNEL_IDS.has(cleanId)) {
+        return true;
+    }
+    const cleanName = (artistName || '')
+        .replace(/\s*-\s*topic$/i, '')
+        .replace(/\s+vevo$/i, '')
+        .trim()
+        .toLowerCase();
+    return cleanName === 'the weeknd';
+}
+
 export function prefetchEchoArtistPage(artistId: string, artistName?: string): void {
     if (!artistId) return;
     const cleanId = artistId.startsWith('artist_') ? artistId.replace(/^artist_/, '') : artistId;
@@ -525,8 +543,8 @@ export function prefetchEchoArtistPage(artistId: string, artistName?: string): v
         return;
     }
 
-    if (artistName && !existing && cleanId.startsWith('UC')) {
-        void fetchEchoArtistPortrait(artistName, cleanId);
+    if (!existing && isWeekndArtist(artistName, cleanId)) {
+        void fetchEchoArtistPortrait(artistName || '', cleanId);
     }
 
     void fetchEchoArtistPage(artistId).then(async (data) => {
@@ -550,7 +568,7 @@ export function prefetchEchoArtistPage(artistId: string, artistName?: string): v
 
         const resolvedName = data.artist.title || artistName || '';
         const resolvedChannelId = data.artist.id || cleanId;
-        if (!resolvedName || resolvedName === 'Artist') return;
+        if (!isWeekndArtist(resolvedName, resolvedChannelId)) return;
 
         const portrait = await fetchEchoArtistPortrait(resolvedName, resolvedChannelId);
         applyEchoArtistPortrait([artistId, cleanId, resolvedChannelId], portrait);
@@ -611,12 +629,12 @@ export function useEchoArtistCover(
             }
         });
         if (
-            cleanId.startsWith('UC') &&
-            artistTitle &&
+            cleanId &&
             !artist?.portraitThumbnail &&
-            !settledPortraitIds.has(cleanId)
+            !settledPortraitIds.has(cleanId) &&
+            isWeekndArtist(artistTitle, cleanId)
         ) {
-            enqueueEchoArtistPortrait(cleanId, artistTitle);
+            enqueueEchoArtistPortrait(cleanId, artistTitle || 'The Weeknd');
         }
         return unsubscribe;
     }, [cleanId, artistTitle, artist?.portraitThumbnail]);
@@ -866,6 +884,11 @@ export async function fetchEchoStreamInfo(
     return request;
 }
 
+export function getCachedEchoAlbumDetail(albumId?: string): AlbumDetailResponse | undefined {
+    if (!albumId) return undefined;
+    return getFreshCacheEntry(albumDetailCache, albumId);
+}
+
 export function getEchoStreamUrl(songId: string): string {
     return `${ECHO_API_BASE}/stream/${songId}`;
 }
@@ -874,6 +897,22 @@ export function getEchoVideoStreamUrl(songId: string, itag?: number): string {
     return itag
         ? `${ECHO_API_BASE}/stream/${encodeURIComponent(songId)}?itag=${itag}`
         : getEchoStreamUrl(songId);
+}
+
+export function prefetchEchoAlbumPage(albumId?: string, coverUrl?: null | string): void {
+    if (coverUrl) {
+        preloadEchoImageUrl(coverUrl);
+    }
+    if (!albumId) return;
+    void fetchEchoAlbumDetailData(albumId).catch(() => {});
+}
+
+export function prefetchEchoPlaylistPage(playlistId?: string, coverUrl?: null | string): void {
+    if (coverUrl) {
+        preloadEchoImageUrl(coverUrl);
+    }
+    if (!playlistId || playlistId.startsWith('pl_')) return;
+    void fetchEchoPlaylistRaw(playlistId).catch(() => {});
 }
 
 export function prefetchEchoStreamInfo(songId: string): void {
@@ -892,6 +931,23 @@ export function prefetchEchoVideoInfo(songId: string): void {
     void fetchEchoStreamInfo(songId, { video: true }).catch(() => {});
 }
 
+export function prefetchNextTrackAssets(
+    song?: null | { _serverId?: string; id?: string; imageUrl?: null | string },
+): void {
+    if (!song) return;
+    if (song.imageUrl) {
+        preloadEchoImageUrl(song.imageUrl);
+    }
+    if (song._serverId === SERVER_ID_ECHO && song.id) {
+        prefetchEchoStreamInfo(song.id);
+    }
+}
+
+export function preloadEchoImageUrl(url?: null | string): void {
+    if (!url) return;
+    void preloadPortraitUrl(upgradeThumbnailUrl(url) || url);
+}
+
 function cacheImageUrl(id: string, url: null | string | undefined): void {
     if (!id || !url) return;
     if (memoryImageCache.get(id) === url) return;
@@ -905,6 +961,143 @@ function cacheImageUrl(id: string, url: null | string | undefined): void {
     if (imageCacheFlushTimer === null) {
         imageCacheFlushTimer = setTimeout(flushImageCache, 1000);
     }
+}
+
+async function fetchEchoAlbumDetailData(id: string): Promise<AlbumDetailResponse> {
+    const cached = getFreshCacheEntry(albumDetailCache, id);
+    if (cached) {
+        if (cached.imageUrl) {
+            preloadEchoImageUrl(cached.imageUrl);
+        }
+        return cached;
+    }
+
+    const inflight = inflightAlbumDetailRequests.get(id);
+    if (inflight) {
+        return inflight;
+    }
+
+    const request = (async (): Promise<AlbumDetailResponse> => {
+        const res = await axios.get(`${ECHO_API_BASE}/album/${id}`);
+        const data = res.data;
+        const albumItem: EchoAlbumItem = data.album || {
+            browseId: id,
+            id,
+            playlistId: id,
+            title: 'Album',
+        };
+        const album = mapEchoAlbumToFeishinAlbum(albumItem);
+        const songs: Song[] = (data.songs || []).map((s: EchoSongItem, idx: number) => {
+            const song = mapEchoSongToFeishinSong(s, idx);
+            song.album = album.name;
+            song.albumId = album.id;
+            if (album.imageUrl) {
+                song.imageUrl = album.imageUrl;
+                song.imageId = album.imageUrl;
+            }
+            cachedSongs.set(song.id, song);
+            return song;
+        });
+
+        const otherVersions: Album[] = (data.otherVersions || []).map((a: EchoAlbumItem) => {
+            const mapped = mapEchoAlbumToFeishinAlbum(a);
+            cachedAlbums.set(mapped.id, mapped);
+            return mapped;
+        });
+
+        const releasesForYou: Album[] = (data.releasesForYou || []).map((a: EchoAlbumItem) => {
+            const mapped = mapEchoAlbumToFeishinAlbum(a);
+            cachedAlbums.set(mapped.id, mapped);
+            return mapped;
+        });
+
+        const totalDuration = songs.reduce((acc, s) => acc + (s.duration || 0), 0);
+        if (totalDuration > 0) {
+            album.duration = totalDuration;
+        }
+
+        const yearText = album.releaseYear ? `, released in ${album.releaseYear}` : '';
+        const fallbackDescription =
+            album.name && album.albumArtistName
+                ? `${album.name} is an album by ${album.albumArtistName}${yearText}. This collection features ${songs.length} tracks showcasing their musical artistry.`
+                : null;
+        album.comment = data.description || album.comment || fallbackDescription;
+
+        album.songs = songs;
+        album.songCount = songs.length;
+        if (songs.some((s) => s.explicitStatus === ExplicitStatus.EXPLICIT)) {
+            album.explicitStatus = ExplicitStatus.EXPLICIT;
+        }
+        album.otherVersions = otherVersions;
+        album.releasesForYou = releasesForYou;
+        if (songs.length > 0) {
+            cachedAlbums.set(album.id, album);
+            if (id !== album.id) {
+                cachedAlbums.set(id, album);
+            }
+        }
+
+        if (album.imageUrl) {
+            cacheImageUrl(album.id, album.imageUrl);
+            if (id !== album.id) {
+                cacheImageUrl(id, album.imageUrl);
+            }
+            preloadEchoImageUrl(album.imageUrl);
+        }
+        for (const s of songs) {
+            if (s.imageUrl) {
+                cacheImageUrl(s.id, s.imageUrl);
+            }
+        }
+
+        const detail: AlbumDetailResponse = {
+            ...album,
+            otherVersions,
+            releasesForYou,
+            songs,
+        };
+        setBoundedCacheEntry(albumDetailCache, id, detail);
+        if (album.id && album.id !== id) {
+            setBoundedCacheEntry(albumDetailCache, album.id, detail);
+        }
+        return detail;
+    })().finally(() => {
+        inflightAlbumDetailRequests.delete(id);
+    });
+
+    inflightAlbumDetailRequests.set(id, request);
+    return request;
+}
+
+async function fetchEchoPlaylistRaw(id: string): Promise<any> {
+    const cached = getFreshCacheEntry(playlistRawCache, id);
+    if (cached) {
+        return cached;
+    }
+
+    const inflight = inflightPlaylistRawRequests.get(id);
+    if (inflight) {
+        return inflight;
+    }
+
+    const request = axios
+        .get(`${ECHO_API_BASE}/playlist/${id}`)
+        .then((res) => {
+            if (res.data) {
+                setBoundedCacheEntry(playlistRawCache, id, res.data);
+                const thumb = res.data.playlist?.thumbnail;
+                if (thumb) {
+                    preloadEchoImageUrl(thumb);
+                }
+            }
+            return res.data;
+        })
+        .finally(() => {
+            inflightPlaylistRawRequests.delete(id);
+        });
+
+    inflightPlaylistRawRequests.set(id, request);
+    return request;
 }
 
 function flushImageCache(): void {
@@ -934,6 +1127,16 @@ function getCachedImageUrl(id: string): null | string {
     return null;
 }
 
+function getFreshCacheEntry<T>(map: Map<string, CachedEchoEntry<T>>, key: string): T | undefined {
+    const entry = map.get(key);
+    if (!entry) return undefined;
+    if (Date.now() - entry.fetchedAt > DETAIL_CACHE_TTL_MS) {
+        map.delete(key);
+        return undefined;
+    }
+    return entry.data;
+}
+
 function loadImageCache(): Record<string, string> {
     if (parsedImageCache) {
         return parsedImageCache;
@@ -957,6 +1160,16 @@ function normalizeAlbumMetaText(value: string): string {
         .replace(/[^\p{L}\p{N}\s]/gu, ' ')
         .replace(/\s+/g, ' ')
         .trim();
+}
+
+function setBoundedCacheEntry<T>(map: Map<string, CachedEchoEntry<T>>, key: string, data: T): void {
+    if (map.size >= DETAIL_CACHE_MAX_ENTRIES) {
+        const oldestKey = map.keys().next().value;
+        if (oldestKey !== undefined) {
+            map.delete(oldestKey);
+        }
+    }
+    map.set(key, { data, fetchedAt: Date.now() });
 }
 
 const defaultGenres: Genre[] = [
@@ -1257,83 +1470,7 @@ export const EchoController: InternalControllerEndpoint = {
     getAlbumDetail: async ({ query }): Promise<AlbumDetailResponse> => {
         const id = query.id;
         try {
-            const res = await axios.get(`${ECHO_API_BASE}/album/${id}`);
-            const data = res.data;
-            const albumItem: EchoAlbumItem = data.album || {
-                browseId: id,
-                id,
-                playlistId: id,
-                title: 'Album',
-            };
-            const album = mapEchoAlbumToFeishinAlbum(albumItem);
-            const songs: Song[] = (data.songs || []).map((s: EchoSongItem, idx: number) => {
-                const song = mapEchoSongToFeishinSong(s, idx);
-                song.album = album.name;
-                song.albumId = album.id;
-                if (album.imageUrl) {
-                    song.imageUrl = album.imageUrl;
-                    song.imageId = album.imageUrl;
-                }
-                cachedSongs.set(song.id, song);
-                return song;
-            });
-
-            const otherVersions: Album[] = (data.otherVersions || []).map((a: EchoAlbumItem) => {
-                const mapped = mapEchoAlbumToFeishinAlbum(a);
-                cachedAlbums.set(mapped.id, mapped);
-                return mapped;
-            });
-
-            const releasesForYou: Album[] = (data.releasesForYou || []).map((a: EchoAlbumItem) => {
-                const mapped = mapEchoAlbumToFeishinAlbum(a);
-                cachedAlbums.set(mapped.id, mapped);
-                return mapped;
-            });
-
-            const totalDuration = songs.reduce((acc, s) => acc + (s.duration || 0), 0);
-            if (totalDuration > 0) {
-                album.duration = totalDuration;
-            }
-
-            const yearText = album.releaseYear ? `, released in ${album.releaseYear}` : '';
-            const fallbackDescription =
-                album.name && album.albumArtistName
-                    ? `${album.name} is an album by ${album.albumArtistName}${yearText}. This collection features ${songs.length} tracks showcasing their musical artistry.`
-                    : null;
-            album.comment = data.description || album.comment || fallbackDescription;
-
-            album.songs = songs;
-            album.songCount = songs.length;
-            if (songs.some((s) => s.explicitStatus === ExplicitStatus.EXPLICIT)) {
-                album.explicitStatus = ExplicitStatus.EXPLICIT;
-            }
-            album.otherVersions = otherVersions;
-            album.releasesForYou = releasesForYou;
-            if (songs.length > 0) {
-                cachedAlbums.set(album.id, album);
-                if (id !== album.id) {
-                    cachedAlbums.set(id, album);
-                }
-            }
-
-            if (album.imageUrl) {
-                cacheImageUrl(album.id, album.imageUrl);
-                if (id !== album.id) {
-                    cacheImageUrl(id, album.imageUrl);
-                }
-            }
-            for (const s of songs) {
-                if (s.imageUrl) {
-                    cacheImageUrl(s.id, s.imageUrl);
-                }
-            }
-
-            return {
-                ...album,
-                otherVersions,
-                releasesForYou,
-                songs,
-            };
+            return await fetchEchoAlbumDetailData(id);
         } catch {
             const fallback = cachedAlbums.get(id) || {
                 _itemType: LibraryItem.ALBUM,
@@ -1390,10 +1527,10 @@ export const EchoController: InternalControllerEndpoint = {
 
     getAlbumInfo: async ({ query }): Promise<AlbumInfo> => {
         try {
-            const res = await axios.get(`${ECHO_API_BASE}/album/${query.id}`);
+            const detail = await fetchEchoAlbumDetailData(query.id);
             return {
-                imageUrl: res.data.album?.thumbnail || null,
-                notes: res.data.description || null,
+                imageUrl: detail.imageUrl || null,
+                notes: detail.comment || null,
             };
         } catch {
             return { imageUrl: null, notes: null };
@@ -1813,6 +1950,8 @@ export const EchoController: InternalControllerEndpoint = {
                     albumArtist,
                     artist: artistName,
                     duration: durationSec,
+                    id: song?.id || query.songId,
+                    isrc: (song as (Song & { isrc?: string }) | undefined)?.isrc || undefined,
                     sources: configuredSources?.length ? configuredSources.join(',') : undefined,
                     title: song?.name || '',
                     videoId,
@@ -1857,8 +1996,7 @@ export const EchoController: InternalControllerEndpoint = {
         }
 
         try {
-            const res = await axios.get(`${ECHO_API_BASE}/playlist/${id}`);
-            const data = res.data;
+            const data = await fetchEchoPlaylistRaw(id);
             const playlistItem: EchoPlaylistItem = data.playlist || { id, title: 'Playlist' };
             const playlist = mapEchoPlaylistToFeishinPlaylist(playlistItem);
             (data.songs || []).forEach((s: EchoSongItem, idx: number) => {
@@ -1984,8 +2122,8 @@ export const EchoController: InternalControllerEndpoint = {
         }
 
         try {
-            const res = await axios.get(`${ECHO_API_BASE}/playlist/${query.id}`);
-            const songs = (res.data?.songs || []).map((s: EchoSongItem, idx: number) => {
+            const data = await fetchEchoPlaylistRaw(query.id);
+            const songs = (data?.songs || []).map((s: EchoSongItem, idx: number) => {
                 const song = mapEchoSongToFeishinSong(s, idx);
                 cachedSongs.set(song.id, song);
                 return song;
@@ -2320,6 +2458,8 @@ export const EchoController: InternalControllerEndpoint = {
                     albumArtist,
                     artist: artistName,
                     duration: durationSec,
+                    id: song?.id || query.songId,
+                    isrc: (song as (Song & { isrc?: string }) | undefined)?.isrc || undefined,
                     sources: configuredSources?.length ? configuredSources.join(',') : undefined,
                     title: song?.name || '',
                     videoId,

@@ -6,8 +6,7 @@ import { useTranslation } from 'react-i18next';
 
 import { playerHandoff } from './engine/player-handoff';
 
-import { prefetchEchoStreamInfo } from '/@/renderer/api/echo/echo-controller';
-import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
+import { prefetchNextTrackAssets } from '/@/renderer/api/echo/echo-controller';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
 import {
     WebPlayerEngine,
@@ -554,10 +553,9 @@ export function WebPlayer() {
     }, [activeSong?._uniqueId, num, readyTrackUniqueId]);
 
     useEffect(() => {
-        if (isActiveTrackReady && inactiveSong?._serverId === SERVER_ID_ECHO && inactiveSong.id) {
-            prefetchEchoStreamInfo(inactiveSong.id);
-        }
-    }, [inactiveSong?._serverId, inactiveSong?.id, isActiveTrackReady]);
+        if (!isActiveTrackReady || !inactiveSong) return;
+        prefetchNextTrackAssets(inactiveSong);
+    }, [inactiveSong, isActiveTrackReady]);
 
     const player1Url = useSongUrl(player1, num === 1, transcode, num === 1 || isActiveTrackReady);
     const player2Url = useSongUrl(player2, num === 2, transcode, num === 2 || isActiveTrackReady);

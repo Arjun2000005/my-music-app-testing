@@ -1,7 +1,8 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { Suspense, useRef } from 'react';
-import { useParams } from 'react-router';
+import { useLocation, useParams } from 'react-router';
 
+import { getCachedEchoAlbumDetail } from '/@/renderer/api/echo/echo-controller';
 import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { NativeScrollArea } from '/@/renderer/components/native-scroll-area/native-scroll-area';
@@ -17,10 +18,10 @@ import {
 import { LibraryContainer } from '/@/renderer/features/shared/components/library-container';
 import { LibraryHeaderBar } from '/@/renderer/features/shared/components/library-header-bar';
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
+import { DetailPageSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { useFastAverageColor } from '/@/renderer/hooks';
 import { useAlbumBackground, useCurrentServer, useCurrentServerId } from '/@/renderer/store';
-import { Spinner } from '/@/shared/components/spinner/spinner';
-import { LibraryItem } from '/@/shared/types/domain-types';
+import { Album, LibraryItem } from '/@/shared/types/domain-types';
 
 const ALBUM_DETAIL_BG_FALLBACK = 'var(--theme-colors-foreground-muted)';
 
@@ -28,8 +29,16 @@ const EchoAlbumDetailRouteContent = ({ albumId }: { albumId: string }) => {
     const scrollAreaRef = useRef<HTMLDivElement>(null);
     const headerRef = useRef<HTMLDivElement>(null);
     const serverId = useCurrentServerId();
+    const location = useLocation();
+    const locationAlbum = (location.state as null | { item?: Partial<Album> })?.item;
+    const seedAlbum =
+        locationAlbum && locationAlbum.id === albumId ? (locationAlbum as Album) : undefined;
 
-    const detailQuery = useQuery(albumQueries.detail({ query: { id: albumId }, serverId }));
+    const detailQuery = useQuery({
+        ...albumQueries.detail({ query: { id: albumId }, serverId }),
+        initialData: () => getCachedEchoAlbumDetail(albumId),
+        placeholderData: seedAlbum,
+    });
 
     return (
         <AnimatedPage key={`album-detail-${albumId}`}>
@@ -58,6 +67,7 @@ const EchoAlbumDetailRouteContent = ({ albumId }: { albumId: string }) => {
                     albumId={albumId}
                     headerRef={headerRef as React.Ref<HTMLDivElement>}
                     isLoading={detailQuery.isLoading}
+                    isLoadingTracks={detailQuery.isPlaceholderData && detailQuery.isFetching}
                 />
             </NativeScrollArea>
         </AnimatedPage>
@@ -141,7 +151,7 @@ const AlbumDetailRoute = () => {
     }
 
     return (
-        <Suspense fallback={<Spinner container />} key={`album-detail-suspense-${albumId}`}>
+        <Suspense fallback={<DetailPageSkeleton />} key={`album-detail-suspense-${albumId}`}>
             <StandardAlbumDetailRoute />
         </Suspense>
     );

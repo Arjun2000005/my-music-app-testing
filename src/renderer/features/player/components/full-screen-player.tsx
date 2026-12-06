@@ -1,17 +1,15 @@
 import clsx from 'clsx';
 import { motion, Variants } from 'motion/react';
-import { memo, ReactNode, useLayoutEffect, useRef } from 'react';
+import { memo, ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 
 import styles from './full-screen-player.module.css';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
+import { type LyricsAvailabilityStatus } from '/@/renderer/features/lyrics/lyrics';
 import { AppleMusicBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { FullScreenPlayerImage } from '/@/renderer/features/player/components/full-screen-player-image';
-import {
-    FullScreenPlayerControls,
-    FullScreenPlayerQueue,
-} from '/@/renderer/features/player/components/full-screen-player-queue';
+import { FullScreenPlayerQueue } from '/@/renderer/features/player/components/full-screen-player-queue';
 import { SharedFullscreenPlayerSettings } from '/@/renderer/features/player/components/shared-full-screen-player-settings';
 import {
     useIsRadioActive,
@@ -21,6 +19,7 @@ import { useFastAverageColor } from '/@/renderer/hooks';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
+    usePlaybackSettings,
     usePlayerSong,
 } from '/@/renderer/store';
 import { Group } from '/@/shared/components/group/group';
@@ -101,11 +100,29 @@ export const FullScreenPlayer = () => {
     const dynamicBackground = useFullScreenPlayerStore((state) => state.dynamicBackground);
     const opacity = useFullScreenPlayerStore((state) => state.opacity);
     const { setStore } = useFullScreenPlayerStoreActions();
-    const hasActiveModule =
+    const { webAudio } = usePlaybackSettings();
+    const [hasLyricsPanel, setHasLyricsPanel] = useState(true);
+
+    useLayoutEffect(() => {
+        if (activeTab !== 'lyrics') {
+            setHasLyricsPanel(true);
+        }
+    }, [activeTab]);
+
+    const handleLyricsAvailabilityChange = useCallback((status: LyricsAvailabilityStatus) => {
+        // Keep the current layout during background fetches so consecutive tracks do not jump.
+        if (status === 'available') {
+            setHasLyricsPanel(true);
+        } else if (status === 'none') {
+            setHasLyricsPanel(false);
+        }
+    }, []);
+
+    const showSidePanel =
         activeTab === 'queue' ||
         activeTab === 'related' ||
-        activeTab === 'lyrics' ||
-        activeTab === 'visualizer';
+        (activeTab === 'lyrics' && hasLyricsPanel) ||
+        (activeTab === 'visualizer' && webAudio);
 
     const isRadioActive = useIsRadioActive();
     const { isPlaying: isRadioPlaying } = useRadioPlayer();
@@ -137,19 +154,21 @@ export const FullScreenPlayer = () => {
                     top: 0,
                 }}
             >
-                <SharedFullscreenPlayerSettings />
+                <SharedFullscreenPlayerSettings showListConfig={false} />
             </Group>
             <div className={styles.responsiveContainer}>
                 <div
                     className={clsx(styles.imageColumn, {
-                        [styles.imageColumnFull]: !hasActiveModule,
+                        [styles.imageColumnFull]: !showSidePanel,
                     })}
                 >
-                    <FullScreenPlayerImage layout={hasActiveModule ? 'vertical' : 'horizontal'} />
+                    <FullScreenPlayerImage layout={showSidePanel ? 'vertical' : 'horizontal'} />
                 </div>
-                <FullScreenPlayerQueue />
+                <FullScreenPlayerQueue
+                    isPanelVisible={showSidePanel}
+                    onLyricsAvailabilityChange={handleLyricsAvailabilityChange}
+                />
             </div>
-            <FullScreenPlayerControls />
         </PlayerContainer>
     );
 };

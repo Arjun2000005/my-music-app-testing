@@ -20,7 +20,7 @@ import { ProviderHealthTracker } from './health';
 import { normalizeTrackQuery } from './normalize';
 import { exportLyricsFromModel } from './parsers/export';
 import { linesToLrc } from './parsers/lrc.parser';
-import { internalLyricsToEntries } from './parsers/model-utils';
+import { calibrateLyricsSyncLevel, internalLyricsToEntries } from './parsers/model-utils';
 import { canonicalProviderId, createDefaultRegistry, ProviderRegistry } from './registry';
 import { compareCandidates, evaluateCandidate, sortCandidates } from './scoring';
 
@@ -301,7 +301,7 @@ export class LyricsOrchestrator {
     }
 
     /**
-     * Legacy-compatible method returning stringified LRC/plain text alongside rich `state`.
+     * Legacy-compatible method returning stringified LRC alongside rich `state`.
      */
     public async getLyrics(
         query: TrackQuery,
@@ -309,16 +309,13 @@ export class LyricsOrchestrator {
     ): Promise<LegacyOrchestratedResult | null> {
         const state = await this.getLyricsState(query, opts);
         if (state.kind === 'ready') {
-            const text =
-                state.lyrics.syncLevel === 'plain'
-                    ? state.lyrics.plainText || state.lyrics.lines.map((l) => l.text).join('\n')
-                    : linesToLrc(internalLyricsToEntries(state.lyrics));
+            const text = linesToLrc(internalLyricsToEntries(state.lyrics));
             return {
                 alternates: state.alternates,
                 lyrics: text,
                 provider: state.selectedProvider,
                 state,
-                synced: state.lyrics.syncLevel !== 'plain',
+                synced: true,
             };
         }
         return null;
@@ -423,8 +420,15 @@ export class LyricsOrchestrator {
                     (preferredProvider && sorted.find((c) => c.provider === preferredProvider)) ||
                     sorted[0];
 
+                const lowConfidenceCached =
+                    Boolean(selected) &&
+                    !selected.lyrics.isInstrumental &&
+                    selected.score.total < 70 &&
+                    !opts.isPrefetch;
+                const shouldRevalidate = lookup.freshness === 'stale' || lowConfidenceCached;
+
                 if (selected) {
-                    if (lookup.freshness === 'stale') {
+                    if (shouldRevalidate) {
                         this.triggerStaleRefresh(nq, prefs, preferredProvider);
                     }
                     this.health.recordFirstLyricsLatency(Date.now() - reqStartedAt);
@@ -434,7 +438,7 @@ export class LyricsOrchestrator {
                         fromCache: true,
                         offsetMs: prefs.offsetMs,
                         selected,
-                        stale: lookup.freshness === 'stale',
+                        stale: shouldRevalidate,
                         trackKey: nq.trackKey,
                     });
                 }
@@ -583,7 +587,11 @@ export class LyricsOrchestrator {
             const hits: ProviderSearchHit[] = [];
             for (const r of results) {
                 if (r.status === 'fulfilled' && Array.isArray(r.value)) {
-                    hits.push(...r.value);
+                    for (const hit of r.value) {
+                        if (hit.syncLevel) {
+                            hits.push(hit);
+                        }
+                    }
                 }
             }
             return hits;
@@ -682,6 +690,12 @@ export class LyricsOrchestrator {
         reqStartedAt: number,
     ): Promise<LyricsState> {
         const now = Date.now();
+        const allEligible = this.registry
+            .planForQuery(nq, {
+                now,
+                preferredProvider,
+            })
+            .filter((p) => p.id !== 'LocalFile');
         const planned = this.registry
             .planForQuery(nq, {
                 health: this.health,
@@ -689,6 +703,7 @@ export class LyricsOrchestrator {
                 preferredProvider,
             })
             .filter((p) => p.id !== 'LocalFile');
+        const skippedByHealth = allEligible.length > planned.length;
 
         if (!planned.length) {
             const errState: LyricsState = {
@@ -756,7 +771,7 @@ export class LyricsOrchestrator {
         };
 
         const buildNoCandidateTerminal = (timedOut: boolean): LyricsState => {
-            if (sawError || timedOut) {
+            if (sawError || timedOut || skippedByHealth) {
                 this.cache.save({
                     attempts,
                     bestProvider: null,
@@ -771,7 +786,9 @@ export class LyricsOrchestrator {
                     offsetMs: prefs.offsetMs,
                     reason: timedOut
                         ? 'Timed out waiting for providers'
-                        : 'Providers returned errors',
+                        : sawError
+                          ? 'Providers returned errors'
+                          : 'Some providers temporarily in cooldown',
                     retryable: true,
                     trackKey: nq.trackKey,
                 };
@@ -960,13 +977,14 @@ export class LyricsOrchestrator {
                     return;
                 }
 
-                // Early exit condition 2: verified word-synced candidate with match >= 0.9
+                // Early exit condition 2: verified word/syllable-synced candidate with match >= 0.9
                 const minMatchSim = Math.min(cand.score.titleSim, cand.score.artistSim);
                 const preferredDone = !preferredProvider || Boolean(attempts[preferredProvider]);
                 if (
                     !cand.provisional &&
-                    cand.lyrics.syncLevel === 'word' &&
+                    (cand.lyrics.syncLevel === 'word' || cand.lyrics.syncLevel === 'syllable') &&
                     minMatchSim >= 0.9 &&
+                    cand.score.total >= 88 &&
                     (preferredDone || cand.provider === preferredProvider)
                 ) {
                     finishEarly(cand);
@@ -1099,6 +1117,7 @@ export class LyricsOrchestrator {
         if (rawRes.kind === 'error') {
             // Cancelled due to winning fast candidate is NOT a provider error
             if (opts.signal?.aborted) {
+                this.health.releaseProbe(provider.id);
                 return { kind: 'error', reason: 'Cancelled', retryable: false };
             }
             this.health.recordOutcome(provider.id, 'error', latencyMs, {
@@ -1134,6 +1153,7 @@ export class LyricsOrchestrator {
 
         const scoredCandidate: Candidate = {
             ...rawRes.candidate,
+            lyrics: calibrateLyricsSyncLevel(rawRes.candidate.lyrics),
             provisional: provider.trust === 'provisional',
             score: evaluated.score,
         };

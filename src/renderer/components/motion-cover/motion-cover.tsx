@@ -1,10 +1,13 @@
 import clsx from 'clsx';
 import isElectron from 'is-electron';
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import styles from './motion-cover.module.css';
 
 import { logger } from '/@/renderer/utils/logger';
+import { Icon } from '/@/shared/components/icon/icon';
+import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 
 interface MotionCoverProps {
     album?: null | string;
@@ -25,6 +28,12 @@ interface MotionCoverResult {
     source: string;
     tall: boolean;
     url: string;
+}
+
+interface MotionCoverToggleProps {
+    className?: string;
+    stopPropagation?: boolean;
+    variant?: 'default' | 'fullscreen';
 }
 
 const MOTION_STORAGE_KEY = 'feishin-motion-cover-enabled';
@@ -347,3 +356,50 @@ export const MotionCover = memo(
 );
 
 MotionCover.displayName = 'MotionCover';
+
+export const MotionCoverToggle = memo(
+    ({ className, stopPropagation = false, variant = 'default' }: MotionCoverToggleProps) => {
+        const { t } = useTranslation();
+        const [motionCoversEnabled, toggleMotionCovers] = useMotionCoverEnabled();
+
+        const label = motionCoversEnabled
+            ? t('player.animatedCoversOn', 'Animated covers: On')
+            : t('player.animatedCoversOff', 'Animated covers: Off');
+
+        return (
+            <Tooltip label={label} openDelay={300}>
+                <button
+                    aria-checked={motionCoversEnabled}
+                    aria-label={t('player.animatedCovers', 'Animated covers')}
+                    className={clsx(
+                        styles.motionToggle,
+                        variant === 'fullscreen'
+                            ? styles.motionToggleFullscreen
+                            : styles.motionToggleThemed,
+                        motionCoversEnabled && styles.motionToggleActive,
+                        className,
+                    )}
+                    onClick={(e) => {
+                        if (stopPropagation) {
+                            e.stopPropagation();
+                        }
+                        toggleMotionCovers();
+                    }}
+                    role="switch"
+                    type="button"
+                >
+                    <Icon
+                        className={styles.motionToggleIcon}
+                        icon="related"
+                        size={variant === 'fullscreen' ? 13 : 11}
+                    />
+                    <span className={styles.motionToggleTrack}>
+                        <span className={styles.motionToggleThumb} />
+                    </span>
+                </button>
+            </Tooltip>
+        );
+    },
+);
+
+MotionCoverToggle.displayName = 'MotionCoverToggle';

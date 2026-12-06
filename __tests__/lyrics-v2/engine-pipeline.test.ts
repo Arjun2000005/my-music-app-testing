@@ -134,7 +134,8 @@ describe('Lyrics Engine Core Pipeline', () => {
             const flat = parseLrcToLyrics('[00:00.00]A\n[00:00.00]B\n[00:00.00]C\n[00:00.00]D', {
                 provider: 'test',
             });
-            expect(flat.syncLevel).toBe('plain');
+            expect(flat.lines).toEqual([]);
+            expect(hasUsableLyrics(flat.lines)).toBe(false);
             expect(
                 isFlatTimestamps([
                     { isGap: false, startMs: 0, text: 'A' },

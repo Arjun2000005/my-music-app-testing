@@ -1,8 +1,7 @@
-export type SyncLevel = 'line' | 'plain' | 'syllable' | 'word';
+export type SyncLevel = 'line' | 'syllable' | 'word';
 
 export const SYNC_LEVEL_RANK: Record<SyncLevel, number> = {
     line: 1,
-    plain: 0,
     syllable: 2,
     word: 3,
 };
@@ -152,7 +151,7 @@ export interface LyricsResult {
     lines: LyricsEntry[];
     metadata?: LyricsMetadata;
     raw?: string;
-    type?: 'line' | 'plain' | 'word';
+    type?: 'line' | 'word';
 }
 
 export type LyricsState =

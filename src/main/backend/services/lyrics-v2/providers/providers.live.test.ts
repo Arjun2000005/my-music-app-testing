@@ -6,10 +6,8 @@ import {
     BetterLyricsProvider,
     BetterLyricsQQProvider,
     BiniLyricsProvider,
-    GeniusProvider,
     KuGouProvider,
     LrcLibProvider,
-    LyricsOvhProvider,
     NetEaseProvider,
     PaxsenixProvider,
     QQMusicProvider,
@@ -47,12 +45,10 @@ describe('Live Provider Matrix Smoke Check', () => {
             KuGouProvider,
             NetEaseProvider,
             QQMusicProvider,
-            LyricsOvhProvider,
             UnisonProvider,
             YouTubeProvider,
             YouTubeSubtitleProvider,
             SpicyLyricsProvider, // no key -> not_found cleanly
-            GeniusProvider, // expected Cloudflare block or found
             SimpMusicProvider, // expected Cloudflare block or found
             PaxsenixProvider, // no key -> not_found cleanly (uses api.paxsenix.org Bearer auth)
         ];
@@ -107,7 +103,6 @@ describe('Live Provider Matrix Smoke Check', () => {
             'KuGou',
             'NetEase',
             'QQMusic',
-            'LyricsOvh',
             'YouTubeMusic',
             'YouTubeSubtitle',
         ]) {

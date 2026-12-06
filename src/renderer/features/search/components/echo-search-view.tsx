@@ -1,13 +1,16 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import isElectron from 'is-electron';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useSearchParams } from 'react-router';
+import { NavigateFunction, useNavigate, useSearchParams } from 'react-router';
 
 import styles from './echo-search-view.module.css';
 
 import {
+    prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
+    prefetchEchoPlaylistPage,
     prefetchEchoVideoInfo,
     useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
@@ -20,10 +23,13 @@ import {
     mapEchoSongToFeishinSong,
     upgradeThumbnailUrl,
 } from '/@/renderer/api/echo/echo-data-adapter';
+import {
+    MediaRowsSkeleton,
+    SearchViewSkeleton,
+} from '/@/renderer/features/shared/components/page-skeletons';
 import { usePlayerActions, usePlayerSong } from '/@/renderer/store';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Play } from '/@/shared/types/types';
 
 const ECHO_API_BASE =
@@ -55,6 +61,11 @@ const FILTER_OPTIONS: SearchFilterOption[] = [
     { id: 'featured_playlists', label: 'Featured Playlist' },
 ];
 
+interface FilteredSearchData {
+    continuation: null | string;
+    items: any[];
+}
+
 interface SearchSummaryResponse {
     summaries: {
         items: any[];
@@ -63,21 +74,33 @@ interface SearchSummaryResponse {
     topResult: any | null;
 }
 
+function buildSearchAlbumSeed(album: EchoAlbumItem) {
+    return {
+        albumArtistName: album.artists?.map((a) => a.name).join(', ') || undefined,
+        id: album.id || album.browseId,
+        imageUrl: getSearchAlbumThumbnail(album) || null,
+        name: album.title,
+        releaseYear: album.year ? Number(album.year) || null : null,
+    };
+}
+
+function getSearchAlbumThumbnail(album: { id?: string; thumbnail?: null | string }): string {
+    return upgradeThumbnailUrl(album.thumbnail) || album.thumbnail || '';
+}
+
 export const EchoSearchView = () => {
     const { t } = useTranslation();
     const navigate = useNavigate();
+    const queryClient = useQueryClient();
     const [searchParams, setSearchParams] = useSearchParams();
     const { addToQueueByType } = usePlayerActions();
     const currentSong = usePlayerSong();
 
     const query = searchParams.get('query') || '';
+    const trimmedQuery = query.trim();
     const activeFilter = (searchParams.get('filter') as FilterKey) || 'all';
 
-    const [loading, setLoading] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
-    const [continuation, setContinuation] = useState<null | string>(null);
-    const [summaryData, setSummaryData] = useState<null | SearchSummaryResponse>(null);
-    const [filteredItems, setFilteredItems] = useState<any[]>([]);
     const [favoritesState, setFavoritesState] = useState<Record<string, boolean>>({});
 
     const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -130,66 +153,49 @@ export const EchoSearchView = () => {
         [addToQueueByType],
     );
 
-    // Initial search fetch when query or activeFilter changes
+    const summaryQuery = useQuery<SearchSummaryResponse>({
+        enabled: Boolean(trimmedQuery) && activeFilter === 'all',
+        gcTime: 1000 * 60 * 20,
+        queryFn: async () => {
+            const res = await axios.get<SearchSummaryResponse>(`${ECHO_API_BASE}/search/summary`, {
+                params: { q: trimmedQuery },
+            });
+            return res.data;
+        },
+        queryKey: ['echo-search', 'summary', trimmedQuery],
+        staleTime: 1000 * 60 * 5,
+    });
+
+    const filteredQuery = useQuery<FilteredSearchData>({
+        enabled: Boolean(trimmedQuery) && activeFilter !== 'all',
+        gcTime: 1000 * 60 * 20,
+        queryFn: async () => {
+            const res = await axios.get(`${ECHO_API_BASE}/search`, {
+                params: {
+                    filter: activeFilter,
+                    q: trimmedQuery,
+                },
+            });
+            return {
+                continuation: res.data?.continuation || null,
+                items: res.data?.items || [],
+            };
+        },
+        queryKey: ['echo-search', activeFilter, trimmedQuery],
+        staleTime: 1000 * 60 * 5,
+    });
+
+    const summaryData = summaryQuery.data ?? null;
+    const filteredItems = useMemo(
+        () => filteredQuery.data?.items ?? [],
+        [filteredQuery.data?.items],
+    );
+    const continuation = filteredQuery.data?.continuation ?? null;
+    const loading = activeFilter === 'all' ? summaryQuery.isLoading : filteredQuery.isLoading;
+
     useEffect(() => {
-        if (!query.trim()) {
-            setSummaryData(null);
-            setFilteredItems([]);
-            setContinuation(null);
-            setLoading(false);
-            setLoadingMore(false);
-            return;
-        }
-
-        let isCancelled = false;
-        setLoading(true);
-        setContinuation(null);
         setLoadingMore(false);
-
-        const fetchData = async () => {
-            try {
-                if (activeFilter === 'all') {
-                    const res = await axios.get(`${ECHO_API_BASE}/search/summary`, {
-                        params: { q: query.trim() },
-                    });
-                    if (!isCancelled) {
-                        setSummaryData(res.data);
-                        setFilteredItems([]);
-                        setContinuation(null);
-                    }
-                } else {
-                    const res = await axios.get(`${ECHO_API_BASE}/search`, {
-                        params: {
-                            filter: activeFilter,
-                            q: query.trim(),
-                        },
-                    });
-                    if (!isCancelled) {
-                        setFilteredItems(res.data?.items || []);
-                        setContinuation(res.data?.continuation || null);
-                        setSummaryData(null);
-                    }
-                }
-            } catch (err) {
-                console.error('Search request failed', err);
-                if (!isCancelled) {
-                    setSummaryData(null);
-                    setFilteredItems([]);
-                    setContinuation(null);
-                }
-            } finally {
-                if (!isCancelled) {
-                    setLoading(false);
-                }
-            }
-        };
-
-        fetchData();
-
-        return () => {
-            isCancelled = true;
-        };
-    }, [query, activeFilter]);
+    }, [activeFilter, trimmedQuery]);
 
     useEffect(() => {
         const artistsToWarm: Array<{ id: string; title?: string }> = [];
@@ -225,44 +231,52 @@ export const EchoSearchView = () => {
         }
     }, [activeFilter, filteredItems, summaryData]);
 
-    // Infinite scroll loadMore handler for paginated results (e.g. next 10, next 20 songs)
-    const loadMore = useCallback(async () => {
-        if (!continuation || loadingMore || loading || activeFilter === 'all') return;
-        setLoadingMore(true);
-        try {
-            const res = await axios.get(`${ECHO_API_BASE}/search`, {
-                params: {
-                    continuation,
-                    filter: activeFilter,
-                    q: query.trim(),
-                },
-            });
-            const newItems: any[] = res.data?.items || [];
-            if (newItems.length > 0) {
-                setFilteredItems((prev) => {
-                    const seenIds = new Set(prev.map((i) => i.id));
-                    const uniqueNew = newItems.filter((i) => !seenIds.has(i.id));
-                    return [...prev, ...uniqueNew];
-                });
-            }
-            setContinuation(res.data?.continuation || null);
-        } catch (err) {
-            console.error('Failed to load more search results', err);
-        } finally {
-            setLoadingMore(false);
-        }
-    }, [continuation, loadingMore, loading, activeFilter, query]);
-
     // IntersectionObserver observing bottom sentinel to dynamically trigger loadMore
     useEffect(() => {
         if (!continuation || loadingMore || loading || activeFilter === 'all') return;
         const currentSentinel = sentinelRef.current;
         if (!currentSentinel) return;
 
+        let cancelled = false;
+        const triggerLoadMore = async () => {
+            setLoadingMore(true);
+            try {
+                const res = await axios.get(`${ECHO_API_BASE}/search`, {
+                    params: {
+                        continuation,
+                        filter: activeFilter,
+                        q: trimmedQuery,
+                    },
+                });
+                if (cancelled) return;
+                const newItems: any[] = res.data?.items || [];
+                const nextContinuation: null | string = res.data?.continuation || null;
+                queryClient.setQueryData<FilteredSearchData>(
+                    ['echo-search', activeFilter, trimmedQuery],
+                    (prev) => {
+                        const prevItems = prev?.items ?? [];
+                        const seenIds = new Set(prevItems.map((i) => i.id));
+                        const uniqueNew = newItems.filter((i) => !seenIds.has(i.id));
+                        return {
+                            continuation: nextContinuation,
+                            items: [...prevItems, ...uniqueNew],
+                        };
+                    },
+                );
+            } catch (err) {
+                console.error('Failed to load more search results', err);
+            } finally {
+                if (!cancelled) {
+                    setLoadingMore(false);
+                }
+            }
+        };
+
         const observer = new IntersectionObserver(
             (entries) => {
                 if (entries[0]?.isIntersecting) {
-                    loadMore();
+                    observer.disconnect();
+                    void triggerLoadMore();
                 }
             },
             { rootMargin: '400px' },
@@ -270,9 +284,10 @@ export const EchoSearchView = () => {
 
         observer.observe(currentSentinel);
         return () => {
+            cancelled = true;
             observer.disconnect();
         };
-    }, [continuation, loadingMore, loading, activeFilter, loadMore]);
+    }, [continuation, loadingMore, loading, activeFilter, trimmedQuery, queryClient]);
 
     if (!query.trim()) {
         return (
@@ -320,11 +335,7 @@ export const EchoSearchView = () => {
                 })}
             </div>
 
-            {loading && (
-                <div className={styles.emptyState}>
-                    <Spinner container />
-                </div>
-            )}
+            {loading && <SearchViewSkeleton />}
 
             {!loading && activeFilter === 'all' && summaryData && (
                 <AllResultsView
@@ -363,7 +374,7 @@ export const EchoSearchView = () => {
                         width: '100%',
                     }}
                 >
-                    {loadingMore && <Spinner container />}
+                    {loadingMore && <MediaRowsSkeleton compact count={3} />}
                 </div>
             )}
 
@@ -397,7 +408,7 @@ export const EchoSearchView = () => {
 interface AllResultsViewProps {
     currentSongId?: string;
     favoritesState: Record<string, boolean>;
-    navigate: (path: string) => void;
+    navigate: NavigateFunction;
     onPlaySong: (song: EchoSongItem, allSongs?: EchoSongItem[], asVideo?: boolean) => void;
     onSelectFilter: (filterKey: FilterKey) => void;
     onToggleFavorite: (e: React.MouseEvent, song: EchoSongItem) => void;
@@ -431,9 +442,20 @@ const AllResultsView = ({
         if (item.type === 'song') {
             onPlaySong(item);
         } else if (item.type === 'artist') {
-            navigate(`/library/artists/${item.id}`);
+            navigate(`/library/artists/${item.id}`, {
+                state: {
+                    item: {
+                        id: item.id,
+                        imageUrl: upgradeThumbnailUrl(item.thumbnail) || item.thumbnail || null,
+                        name: item.title,
+                    },
+                },
+            });
         } else if (item.type === 'album') {
-            navigate(`/library/albums/${item.id || item.browseId}`);
+            const albumSeed = buildSearchAlbumSeed(item as EchoAlbumItem);
+            navigate(`/library/albums/${albumSeed.id}`, {
+                state: { item: albumSeed },
+            });
         } else if (item.type === 'playlist') {
             navigate(`/playlists/${item.id}/songs`);
         }
@@ -454,6 +476,13 @@ const AllResultsView = ({
                             onMouseEnter={() => {
                                 if (topResult.type === 'artist') {
                                     prefetchEchoArtistPage(topResult.id, topResult.title);
+                                } else if (topResult.type === 'album') {
+                                    prefetchEchoAlbumPage(
+                                        topResult.id || topResult.browseId,
+                                        getSearchAlbumThumbnail(topResult),
+                                    );
+                                } else if (topResult.type === 'playlist') {
+                                    prefetchEchoPlaylistPage(topResult.id, topResult.thumbnail);
                                 }
                             }}
                             role="button"
@@ -661,7 +690,11 @@ const AllResultsView = ({
                                     <SearchArtistCard
                                         artist={artist}
                                         key={artist.id}
-                                        onNavigate={(id) => navigate(`/library/artists/${id}`)}
+                                        onNavigate={(id, seed) =>
+                                            navigate(`/library/artists/${id}`, {
+                                                state: { item: seed },
+                                            })
+                                        }
                                     />
                                 ))}
                             </div>
@@ -670,34 +703,42 @@ const AllResultsView = ({
                         {/* Albums Shelf */}
                         {!isVideoShelf && !isSongShelf && !isArtistShelf && isAlbumShelf && (
                             <div className={styles.cardGrid}>
-                                {shelf.items.map((al: EchoAlbumItem) => (
-                                    <div
-                                        className={styles.itemCard}
-                                        key={al.id}
-                                        onClick={() =>
-                                            navigate(`/library/albums/${al.id || al.browseId}`)
-                                        }
-                                        role="button"
-                                    >
-                                        <div className={styles.itemCardArtworkWrapper}>
-                                            <Image
-                                                alt={al.title}
-                                                className={styles.itemCardArtwork}
-                                                containerClassName={styles.itemCardArtwork}
-                                                src={
-                                                    upgradeThumbnailUrl(al.thumbnail) ||
-                                                    al.thumbnail ||
-                                                    ''
-                                                }
-                                                unloaderIcon="emptyAlbumImage"
-                                            />
+                                {shelf.items.map((al: EchoAlbumItem) => {
+                                    const albumSeed = buildSearchAlbumSeed(al);
+                                    return (
+                                        <div
+                                            className={styles.itemCard}
+                                            key={al.id}
+                                            onClick={() =>
+                                                navigate(`/library/albums/${albumSeed.id}`, {
+                                                    state: { item: albumSeed },
+                                                })
+                                            }
+                                            onMouseEnter={() =>
+                                                prefetchEchoAlbumPage(
+                                                    albumSeed.id,
+                                                    albumSeed.imageUrl,
+                                                )
+                                            }
+                                            role="button"
+                                        >
+                                            <div className={styles.itemCardArtworkWrapper}>
+                                                <Image
+                                                    alt={al.title}
+                                                    className={styles.itemCardArtwork}
+                                                    containerClassName={styles.itemCardArtwork}
+                                                    src={getSearchAlbumThumbnail(al)}
+                                                    unloaderIcon="emptyAlbumImage"
+                                                />
+                                            </div>
+                                            <h4 className={styles.itemCardTitle}>{al.title}</h4>
+                                            <span className={styles.itemCardSubtitle}>
+                                                {al.artists?.map((a) => a.name).join(', ') ||
+                                                    'Album'}
+                                            </span>
                                         </div>
-                                        <h4 className={styles.itemCardTitle}>{al.title}</h4>
-                                        <span className={styles.itemCardSubtitle}>
-                                            {al.artists?.map((a) => a.name).join(', ') || 'Album'}
-                                        </span>
-                                    </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         )}
 
@@ -709,6 +750,9 @@ const AllResultsView = ({
                                         className={styles.itemCard}
                                         key={pl.id}
                                         onClick={() => navigate(`/playlists/${pl.id}/songs`)}
+                                        onMouseEnter={() =>
+                                            prefetchEchoPlaylistPage(pl.id, pl.thumbnail)
+                                        }
                                         role="button"
                                     >
                                         <div className={styles.itemCardArtworkWrapper}>
@@ -744,7 +788,7 @@ interface FilteredResultsViewProps {
     currentSongId?: string;
     favoritesState: Record<string, boolean>;
     items: any[];
-    navigate: (path: string) => void;
+    navigate: NavigateFunction;
     onPlaySong: (song: EchoSongItem, allSongs?: EchoSongItem[], asVideo?: boolean) => void;
     onToggleFavorite: (e: React.MouseEvent, song: EchoSongItem) => void;
 }
@@ -838,7 +882,11 @@ const FilteredResultsView = ({
                     <SearchArtistCard
                         artist={artist}
                         key={artist.id}
-                        onNavigate={(id) => navigate(`/library/artists/${id}`)}
+                        onNavigate={(id, seed) =>
+                            navigate(`/library/artists/${id}`, {
+                                state: { item: seed },
+                            })
+                        }
                     />
                 ))}
             </div>
@@ -856,28 +904,38 @@ const FilteredResultsView = ({
 
         return (
             <div className={styles.cardGrid}>
-                {displayAlbums.map((album: EchoAlbumItem) => (
-                    <div
-                        className={styles.itemCard}
-                        key={album.id}
-                        onClick={() => navigate(`/library/albums/${album.id || album.browseId}`)}
-                        role="button"
-                    >
-                        <div className={styles.itemCardArtworkWrapper}>
-                            <Image
-                                alt={album.title}
-                                className={styles.itemCardArtwork}
-                                containerClassName={styles.itemCardArtwork}
-                                src={upgradeThumbnailUrl(album.thumbnail) || album.thumbnail || ''}
-                                unloaderIcon="emptyAlbumImage"
-                            />
+                {displayAlbums.map((album: EchoAlbumItem) => {
+                    const albumSeed = buildSearchAlbumSeed(album);
+                    return (
+                        <div
+                            className={styles.itemCard}
+                            key={album.id}
+                            onClick={() =>
+                                navigate(`/library/albums/${albumSeed.id}`, {
+                                    state: { item: albumSeed },
+                                })
+                            }
+                            onMouseEnter={() =>
+                                prefetchEchoAlbumPage(albumSeed.id, albumSeed.imageUrl)
+                            }
+                            role="button"
+                        >
+                            <div className={styles.itemCardArtworkWrapper}>
+                                <Image
+                                    alt={album.title}
+                                    className={styles.itemCardArtwork}
+                                    containerClassName={styles.itemCardArtwork}
+                                    src={getSearchAlbumThumbnail(album)}
+                                    unloaderIcon="emptyAlbumImage"
+                                />
+                            </div>
+                            <h4 className={styles.itemCardTitle}>{album.title}</h4>
+                            <span className={styles.itemCardSubtitle}>
+                                {album.artists?.map((a) => a.name).join(', ') || 'Album'}
+                            </span>
                         </div>
-                        <h4 className={styles.itemCardTitle}>{album.title}</h4>
-                        <span className={styles.itemCardSubtitle}>
-                            {album.artists?.map((a) => a.name).join(', ') || 'Album'}
-                        </span>
-                    </div>
-                ))}
+                    );
+                })}
             </div>
         );
     }
@@ -894,6 +952,7 @@ const FilteredResultsView = ({
                     className={styles.itemCard}
                     key={pl.id}
                     onClick={() => navigate(`/playlists/${pl.id}/songs`)}
+                    onMouseEnter={() => prefetchEchoPlaylistPage(pl.id, pl.thumbnail)}
                     role="button"
                 >
                     <div className={styles.itemCardArtworkWrapper}>
@@ -915,7 +974,7 @@ const FilteredResultsView = ({
 
 interface SearchArtistCardProps {
     artist: EchoArtistItem;
-    onNavigate: (id: string) => void;
+    onNavigate: (id: string, seed: { id: string; imageUrl: null | string; name: string }) => void;
 }
 
 const SearchArtistCard = ({ artist, onNavigate }: SearchArtistCardProps) => {
@@ -923,7 +982,13 @@ const SearchArtistCard = ({ artist, onNavigate }: SearchArtistCardProps) => {
     return (
         <div
             className={styles.itemCard}
-            onClick={() => onNavigate(artist.id)}
+            onClick={() =>
+                onNavigate(artist.id, {
+                    id: artist.id,
+                    imageUrl: artistCover || null,
+                    name: artist.title,
+                })
+            }
             onMouseEnter={() => prefetchEchoArtistPage(artist.id, artist.title)}
             role="button"
         >

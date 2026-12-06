@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router';
 
 import { ShuffleAllContextModal } from '/@/renderer/features/player/components/shuffle-all-modal';
 import { SettingsContextModal } from '/@/renderer/features/settings/components/settings-modal';
+import { ModalContentSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { RouterErrorBoundary } from '/@/renderer/features/shared/components/router-error-boundary';
 import { AuthenticationOutlet } from '/@/renderer/layouts/authentication-outlet';
 import { ResponsiveLayout } from '/@/renderer/layouts/responsive-layout';
@@ -10,7 +11,6 @@ import { AppOutlet } from '/@/renderer/router/app-outlet';
 import { AppRoute } from '/@/renderer/router/routes';
 import { TitlebarOutlet } from '/@/renderer/router/titlebar-outlet';
 import { BaseContextModal, ModalsProvider } from '/@/shared/components/modal/modal';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 
 const NowPlayingRoute = lazy(
     () => import('/@/renderer/features/now-playing/routes/now-playing-route'),
@@ -87,7 +87,7 @@ const LazyLyricsSettingsContextModal = lazy(() =>
 );
 
 const LyricsSettingsContextModal = (props: any) => (
-    <Suspense fallback={<Spinner container />}>
+    <Suspense fallback={<ModalContentSkeleton />}>
         <LazyLyricsSettingsContextModal {...props} />
     </Suspense>
 );
@@ -99,7 +99,7 @@ const LazyListConfigSettingsContextModal = lazy(() =>
 );
 
 const ListConfigSettingsContextModal = (props: any) => (
-    <Suspense fallback={<Spinner container />}>
+    <Suspense fallback={<ModalContentSkeleton />}>
         <LazyListConfigSettingsContextModal {...props} />
     </Suspense>
 );
@@ -113,7 +113,7 @@ const LazyAddToPlaylistContextModal = lazy(() =>
 );
 
 const AddToPlaylistContextModal = (props: any) => (
-    <Suspense fallback={<Spinner container />}>
+    <Suspense fallback={<ModalContentSkeleton />}>
         <LazyAddToPlaylistContextModal {...props} />
     </Suspense>
 );
@@ -127,7 +127,7 @@ const LazySaveAndReplaceContextModal = lazy(() =>
 );
 
 const SaveAndReplaceContextModal = (props: any) => (
-    <Suspense fallback={<Spinner container />}>
+    <Suspense fallback={<ModalContentSkeleton />}>
         <LazySaveAndReplaceContextModal {...props} />
     </Suspense>
 );
@@ -139,7 +139,7 @@ const LazyUpdatePlaylistContextModal = lazy(() =>
 );
 
 const UpdatePlaylistContextModal = (props: any) => (
-    <Suspense fallback={<Spinner container />}>
+    <Suspense fallback={<ModalContentSkeleton />}>
         <LazyUpdatePlaylistContextModal {...props} />
     </Suspense>
 );
@@ -151,7 +151,7 @@ const LazyShareItemContextModal = lazy(() =>
 );
 
 const ShareItemContextModal = (props: any) => (
-    <Suspense fallback={<Spinner container />}>
+    <Suspense fallback={<ModalContentSkeleton />}>
         <LazyShareItemContextModal {...props} />
     </Suspense>
 );
@@ -165,7 +165,7 @@ const LazyVisualizerSettingsContextModal = lazy(() =>
 );
 
 const VisualizerSettingsContextModal = (props: any) => (
-    <Suspense fallback={<Spinner container />}>
+    <Suspense fallback={<ModalContentSkeleton />}>
         <LazyVisualizerSettingsContextModal {...props} />
     </Suspense>
 );
@@ -177,7 +177,7 @@ const LazySongEditContextModal = lazy(() =>
 );
 
 const SongEditContextModal = (props: any) => (
-    <Suspense fallback={<Spinner container />}>
+    <Suspense fallback={<ModalContentSkeleton />}>
         <LazySongEditContextModal {...props} />
     </Suspense>
 );
@@ -191,7 +191,7 @@ const LazyFullScreenPlayerSettingsContextModal = lazy(() =>
 );
 
 const FullScreenPlayerSettingsContextModal = (props: any) => (
-    <Suspense fallback={<Spinner container />}>
+    <Suspense fallback={<ModalContentSkeleton />}>
         <LazyFullScreenPlayerSettingsContextModal {...props} />
     </Suspense>
 );

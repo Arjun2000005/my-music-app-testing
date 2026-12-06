@@ -1,6 +1,6 @@
 import { useQuery, useSuspenseQueries } from '@tanstack/react-query';
 import { Suspense, useRef } from 'react';
-import { useParams } from 'react-router';
+import { useLocation, useParams } from 'react-router';
 
 import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
@@ -19,10 +19,10 @@ import {
 import { LibraryContainer } from '/@/renderer/features/shared/components/library-container';
 import { LibraryHeaderBar } from '/@/renderer/features/shared/components/library-header-bar';
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
+import { DetailPageSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { useFastAverageColor } from '/@/renderer/hooks';
 import { useArtistBackground, useCurrentServer, useCurrentServerId } from '/@/renderer/store';
-import { Spinner } from '/@/shared/components/spinner/spinner';
-import { AlbumListSort, LibraryItem, SortOrder } from '/@/shared/types/domain-types';
+import { AlbumArtist, AlbumListSort, LibraryItem, SortOrder } from '/@/shared/types/domain-types';
 
 const AlbumArtistDetailRouteContent = () => {
     const scrollAreaRef = useRef<HTMLDivElement>(null);
@@ -152,12 +152,19 @@ const EchoArtistDetailRouteContent = ({ routeId }: { routeId: string }) => {
     const scrollAreaRef = useRef<HTMLDivElement>(null);
     const headerRef = useRef<HTMLDivElement>(null);
     const server = useCurrentServer();
+    const location = useLocation();
+    const locationArtist = (location.state as null | { item?: Partial<AlbumArtist> })?.item;
+    const seedArtist =
+        locationArtist && locationArtist.id === routeId
+            ? (locationArtist as AlbumArtist)
+            : undefined;
 
     useNativeScrollPersist({ enabled: true, scrollRef: scrollAreaRef });
 
-    const detailQuery = useQuery(
-        artistsQueries.albumArtistDetail({ query: { id: routeId }, serverId: server?.id }),
-    );
+    const detailQuery = useQuery({
+        ...artistsQueries.albumArtistDetail({ query: { id: routeId }, serverId: server?.id }),
+        placeholderData: seedArtist,
+    });
 
     return (
         <AnimatedPage key={`album-artist-detail-${routeId}`}>
@@ -205,7 +212,10 @@ const AlbumArtistDetailRoute = () => {
     }
 
     return (
-        <Suspense fallback={<Spinner container />} key={`album-artist-detail-suspense-${routeId}`}>
+        <Suspense
+            fallback={<DetailPageSkeleton avatarShape="circle" />}
+            key={`album-artist-detail-suspense-${routeId}`}
+        >
             <AlbumArtistDetailRouteContent />
         </Suspense>
     );

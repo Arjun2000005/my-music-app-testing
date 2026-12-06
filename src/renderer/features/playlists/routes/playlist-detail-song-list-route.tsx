@@ -19,6 +19,10 @@ import { useUpdatePlaylist } from '/@/renderer/features/playlists/mutations/upda
 import { AnimatedPage } from '/@/renderer/features/shared/components/animated-page';
 import { ListWithSidebarContainer } from '/@/renderer/features/shared/components/list-with-sidebar-container';
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
+import {
+    FilterSidebarSkeleton,
+    MediaRowsSkeleton,
+} from '/@/renderer/features/shared/components/page-skeletons';
 import { AppRoute } from '/@/renderer/router/routes';
 import {
     PlaylistTarget,
@@ -32,7 +36,6 @@ import { Group } from '/@/shared/components/group/group';
 import { Icon } from '/@/shared/components/icon/icon';
 import { ConfirmModal } from '/@/shared/components/modal/modal';
 import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
 import { toast } from '/@/shared/components/toast/toast';
@@ -277,11 +280,11 @@ const PlaylistDetailSongListRoute = () => {
 
                 <ListWithSidebarContainer>
                     <ListWithSidebarContainer.SidebarPortal>
-                        <Suspense fallback={<Spinner container />}>
+                        <Suspense fallback={<FilterSidebarSkeleton />}>
                             <PlaylistSongListFiltersSidebar />
                         </Suspense>
                     </ListWithSidebarContainer.SidebarPortal>
-                    <Suspense fallback={<Spinner container />}>
+                    <Suspense fallback={<MediaRowsSkeleton count={10} />}>
                         <PlaylistDetailSongListContent />
                     </Suspense>
                 </ListWithSidebarContainer>

@@ -41,9 +41,7 @@ function pickBestSimpItem(
     items: SimpMusicLyricsData[],
     targetDurationSec?: number,
 ): null | SimpMusicLyricsData {
-    const valid = items.filter(
-        (it) => it.richSyncLyrics || it.syncedLyrics || it.plainLyric || it.plainLyrics,
-    );
+    const valid = items.filter((it) => it.richSyncLyrics || it.syncedLyrics);
     if (!valid.length) return null;
 
     return valid.sort((a, b) => {
@@ -113,10 +111,7 @@ export const SimpMusicProvider: LyricsProvider = {
                 ? parseRichSyncJsonToLyrics(best.richSyncLyrics, this.id)
                 : best.syncedLyrics
                   ? parseLrcToLyrics(best.syncedLyrics, { provider: this.id })
-                  : parseLrcToLyrics(best.plainLyric || best.plainLyrics || '', {
-                        provider: this.id,
-                        syncLevelHint: 'plain',
-                    });
+                  : null;
 
             if (!lyrics) return { kind: 'not_found' };
 

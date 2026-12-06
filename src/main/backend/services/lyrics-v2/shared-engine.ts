@@ -10,19 +10,12 @@ let sharedOrchestrator: LyricsOrchestrator | null = null;
 
 export function formatLyricsStatePayload(state: LyricsState) {
     if (state.kind === 'ready') {
-        const isPlain = state.lyrics.syncLevel === 'plain';
-        const lrcOrText = isPlain
-            ? state.lyrics.plainText ||
-              state.lyrics.lines
-                  .filter((l) => !l.isGap)
-                  .map((l) => l.text)
-                  .join('\n')
-            : exportLyricsFromModel(
-                  state.lyrics,
-                  state.lyrics.syncLevel === 'word' || state.lyrics.syncLevel === 'syllable'
-                      ? 'elrc'
-                      : 'lrc',
-              );
+        const lrcText = exportLyricsFromModel(
+            state.lyrics,
+            state.lyrics.syncLevel === 'word' || state.lyrics.syncLevel === 'syllable'
+                ? 'elrc'
+                : 'lrc',
+        );
 
         return {
             alternates: state.alternates,
@@ -31,69 +24,61 @@ export function formatLyricsStatePayload(state: LyricsState) {
             isInstrumental: false,
             kind: 'ready' as const,
             lines: state.lyrics.lines,
-            lyrics: lrcOrText,
+            lyrics: lrcText,
             lyricsModel: state.lyrics,
             offsetMs: state.offsetMs,
-            plainLyrics: isPlain
-                ? state.lyrics.plainText ||
-                  state.lyrics.lines
-                      .filter((l) => !l.isGap)
-                      .map((l) => l.text)
-                      .join('\n')
-                : null,
+            plainLyrics: null,
             provider: state.selectedProvider,
-            rawLrc: lrcOrText,
+            rawLrc: lrcText,
             score: state.selectedCandidate.score,
             selectedCandidate: state.selectedCandidate,
             selectedProvider: state.selectedProvider,
             source: state.selectedProvider,
             stale: Boolean(state.stale),
-            synced: !isPlain,
-            syncedLyrics: !isPlain
-                ? state.lyrics.lines
-                      .filter((l) => !l.isGap)
-                      .map((l, idx) => ({
-                          agent: l.agent,
-                          bgText: l.bgText,
-                          bgWords: l.bgWords?.map((w) => ({
-                              endMs: w.endMs,
-                              startMs: w.startMs,
-                              text: w.text,
-                          })),
-                          cueLines: l.words?.length
-                              ? [
-                                    {
-                                        agentId: l.agent,
-                                        endMs: l.endMs || l.words[l.words.length - 1].endMs,
-                                        index: idx,
-                                        startMs: l.startMs,
-                                        value: l.text,
-                                        words: l.words.map((w) => ({
-                                            endMs: w.endMs,
-                                            startMs: w.startMs,
-                                            text: w.text,
-                                        })),
-                                    },
-                                ]
-                              : undefined,
-                          endMs: l.endMs,
-                          isBackground: l.background,
-                          romanization: l.romanization,
-                          side: l.side,
-                          startMs: l.startMs,
-                          text: l.text,
-                          timeMs: l.startMs,
-                          translation: l.translation,
-                          words: l.words?.map((w) => ({
-                              endMs: w.endMs,
-                              isBg: w.isBg,
-                              startMs: w.startMs,
-                              text: w.text,
-                              timeMs: w.startMs,
-                              word: w.text,
-                          })),
-                      }))
-                : undefined,
+            synced: true,
+            syncedLyrics: state.lyrics.lines
+                .filter((l) => !l.isGap)
+                .map((l, idx) => ({
+                    agent: l.agent,
+                    bgText: l.bgText,
+                    bgWords: l.bgWords?.map((w) => ({
+                        endMs: w.endMs,
+                        startMs: w.startMs,
+                        text: w.text,
+                    })),
+                    cueLines: l.words?.length
+                        ? [
+                              {
+                                  agentId: l.agent,
+                                  endMs: l.endMs || l.words[l.words.length - 1].endMs,
+                                  index: idx,
+                                  startMs: l.startMs,
+                                  value: l.text,
+                                  words: l.words.map((w) => ({
+                                      endMs: w.endMs,
+                                      startMs: w.startMs,
+                                      text: w.text,
+                                  })),
+                              },
+                          ]
+                        : undefined,
+                    endMs: l.endMs,
+                    isBackground: l.background,
+                    romanization: l.romanization,
+                    side: l.side,
+                    startMs: l.startMs,
+                    text: l.text,
+                    timeMs: l.startMs,
+                    translation: l.translation,
+                    words: l.words?.map((w) => ({
+                        endMs: w.endMs,
+                        isBg: w.isBg,
+                        startMs: w.startMs,
+                        text: w.text,
+                        timeMs: w.startMs,
+                        word: w.text,
+                    })),
+                })),
             syncLevel: state.lyrics.syncLevel,
             trackKey: state.trackKey,
             wordSynced: state.lyrics.syncLevel === 'word' || state.lyrics.syncLevel === 'syllable',
@@ -118,7 +103,7 @@ export function formatLyricsStatePayload(state: LyricsState) {
             selectedProvider: state.provider ?? 'none',
             stale: false,
             synced: false,
-            syncLevel: 'plain' as const,
+            syncLevel: undefined,
             trackKey: state.trackKey,
             wordSynced: false,
         };
@@ -144,7 +129,7 @@ export function formatLyricsStatePayload(state: LyricsState) {
             selectedProvider: 'none',
             stale: false,
             synced: false,
-            syncLevel: 'plain' as const,
+            syncLevel: undefined,
             trackKey: state.trackKey,
             wordSynced: false,
         };
@@ -167,7 +152,7 @@ export function formatLyricsStatePayload(state: LyricsState) {
         selectedProvider: 'none',
         stale: false,
         synced: false,
-        syncLevel: 'plain' as const,
+        syncLevel: undefined,
         trackKey: state.kind === 'not_found' ? state.trackKey : '',
         wordSynced: false,
     };

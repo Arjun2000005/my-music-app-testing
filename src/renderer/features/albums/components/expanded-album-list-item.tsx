@@ -19,6 +19,7 @@ import {
 import { ItemListItem } from '/@/renderer/components/item-list/types';
 import { albumQueries } from '/@/renderer/features/albums/api/album-api';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import { DetailPageSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { PlayButtonGroup } from '/@/renderer/features/shared/components/play-button-group';
 import { useFastAverageColor } from '/@/renderer/hooks';
 import { useDragDrop } from '/@/renderer/hooks/use-drag-drop';
@@ -27,7 +28,6 @@ import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Group } from '/@/shared/components/group/group';
 import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
 import { Separator } from '/@/shared/components/separator/separator';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { TextTitle } from '/@/shared/components/text-title/text-title';
 import { Text } from '/@/shared/components/text/text';
 import { useMergedRef } from '/@/shared/hooks/use-merged-ref';
@@ -245,7 +245,7 @@ const ExpandedAlbumListItemContent = ({ albumData }: ExpandedAlbumListItemConten
     );
 
     if (color.isLoading) {
-        return <Spinner container />;
+        return <DetailPageSkeleton rowCount={4} />;
     }
 
     const songs = albumData.songs ?? null;
@@ -369,7 +369,7 @@ export const ExpandedAlbumListItem = (props: ExpandedAlbumListItemProps) => {
         }
 
         return (
-            <Suspense fallback={<Spinner container />}>
+            <Suspense fallback={<DetailPageSkeleton rowCount={4} />}>
                 <ExpandedAlbumListItemWithFetch item={props.item} />
             </Suspense>
         );

@@ -110,6 +110,28 @@ export const cleanLyricsString = (text: string): string => {
         .replace(PUA_CHAR_REGEX, '');
 };
 
+const NON_SINGABLE_LINE_RE =
+    /^(?:[\u266A\u266B\u266C\u2669\u{1D11E}\u{1F3B5}\u{1F3B6}\s.\u2022\u00B7\-_*~]+|[[(]?\s*(?:music|instrumental|inst\.?|applause|cheering|laughter)\s*[\])]?)$/iu;
+
+/**
+ * Returns true when synced lyrics contain at least one vocal/singable line
+ * rather than only gaps, empty timestamps, music-note glyphs, or [Instrumental] markers.
+ */
+export const hasSingableLyrics = (
+    lyrics: Array<(SynchronizedLyricLine & { isGap?: boolean }) | SynchronizedLyricsLineTuple>,
+): boolean =>
+    lyrics.some((rawLine) => {
+        const line = normalizeLyricsLine(rawLine);
+        if ('isGap' in line && line.isGap) return false;
+        const cueText = line.cueLines
+            ?.map((c) => c.words.map((w) => w.text).join('') || c.value)
+            .join(' ');
+        const text = cleanLyricsString(line.text || cueText || '')
+            .replace(/<[^>]+>/g, '')
+            .trim();
+        return text.length > 0 && !NON_SINGABLE_LINE_RE.test(text);
+    });
+
 export const lyricsHasWordCues = (lyrics: SynchronizedLyrics): boolean =>
     lyrics.some((line) => line.cueLines?.some((cueLine) => cueLine.words.length > 0));
 

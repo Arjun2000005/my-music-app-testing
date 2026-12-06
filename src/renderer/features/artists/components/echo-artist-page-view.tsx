@@ -11,7 +11,10 @@ import {
     fetchEchoArtistItems,
     fetchEchoArtistPage,
     fetchEchoArtistPortrait,
+    isWeekndArtist,
+    prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
+    prefetchEchoPlaylistPage,
     prefetchEchoVideoInfo,
     useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
@@ -28,13 +31,16 @@ import { ContextMenuController } from '/@/renderer/features/context-menu/context
 import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { FramedCoverArt } from '/@/renderer/features/player/components/full-screen-player-image';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import {
+    DetailPageSkeleton,
+    MediaGridSkeleton,
+    MediaRowsSkeleton,
+} from '/@/renderer/features/shared/components/page-skeletons';
 import { AppRoute } from '/@/renderer/router/routes';
 import { useFullScreenPlayerStore, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
-import { Center } from '/@/shared/components/center/center';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { AlbumArtist, ExplicitStatus, LibraryItem, Song } from '/@/shared/types/domain-types';
 import { Play, PlayerStatus } from '/@/shared/types/types';
 
@@ -84,6 +90,8 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
 }) => {
     const location = useLocation();
     const navigate = useNavigate();
+    const locationArtist = (location.state as null | { item?: AlbumArtist })?.item || null;
+    const seedArtist = initialArtist || locationArtist;
     const player = usePlayer();
     const currentSong = usePlayerSong();
     const playerStatus = usePlayerStatus();
@@ -105,12 +113,12 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         staleTime: 1000 * 60 * 5,
     });
 
+    const portraitChannelId = pageData?.artist?.id || artistId;
     const needsAsyncPortrait = Boolean(
         pageData?.artist?.title &&
-        pageData.artist.title !== 'Artist' &&
-        pageData.artist.portraitThumbnail === undefined,
+        pageData.artist.portraitThumbnail === undefined &&
+        isWeekndArtist(pageData.artist.title, portraitChannelId),
     );
-    const portraitChannelId = pageData?.artist?.id || artistId;
     const { data: resolvedPortrait } = useQuery({
         enabled: needsAsyncPortrait,
         queryFn: async () => {
@@ -125,14 +133,14 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         staleTime: Infinity,
     });
 
-    const artistName = pageData?.artist?.title || initialArtist?.name || 'Artist';
+    const artistName = pageData?.artist?.title || seedArtist?.name || 'Artist';
     const liveCover = useEchoArtistCover(
         pageData?.artist ||
-            (initialArtist
+            (seedArtist
                 ? {
                       id: artistId,
-                      imageUrl: initialArtist.imageUrl,
-                      name: initialArtist.name,
+                      imageUrl: seedArtist.imageUrl,
+                      name: seedArtist.name,
                   }
                 : null),
     );
@@ -147,7 +155,7 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
             liveCover,
             upgradeThumbnailUrl(pageData?.artist?.thumbnail, 'square') || '',
             pageData?.artist?.thumbnail || '',
-            initialArtist?.imageUrl || '',
+            seedArtist?.imageUrl || '',
         ];
         return candidates.filter(
             (url, idx, arr) =>
@@ -155,7 +163,7 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         );
     }, [
         artistPortraitSrc,
-        initialArtist?.imageUrl,
+        seedArtist?.imageUrl,
         liveCover,
         pageData?.artist?.kawarpThumbnail,
         pageData?.artist?.thumbnail,
@@ -296,10 +304,21 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
     );
 
     const handleOpenAlbum = useCallback(
-        (albumId: string) => {
-            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId }));
+        (albumId: string, albumName?: string, imageUrl?: null | string) => {
+            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId }), {
+                state: albumName
+                    ? {
+                          item: {
+                              albumArtistName: artistName,
+                              id: albumId,
+                              imageUrl: imageUrl || null,
+                              name: albumName,
+                          },
+                      }
+                    : undefined,
+            });
         },
-        [navigate],
+        [artistName, navigate],
     );
 
     const handleOpenCollection = useCallback(
@@ -313,13 +332,27 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                 return;
             }
             const alb = item as EchoAlbumItem;
+            const targetId = alb.browseId || alb.id;
+            const thumb = upgradeThumbnailUrl(alb.thumbnail) || alb.thumbnail || null;
             navigate(
                 generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, {
-                    albumId: alb.browseId || alb.id,
+                    albumId: targetId,
                 }),
+                {
+                    state: {
+                        item: {
+                            albumArtistName:
+                                alb.artists?.map((a) => a.name).join(', ') || artistName,
+                            id: targetId,
+                            imageUrl: thumb,
+                            name: alb.title,
+                            releaseYear: alb.year ? Number(alb.year) || null : null,
+                        },
+                    },
+                },
             );
         },
-        [navigate],
+        [artistName, navigate],
     );
 
     const handleSongContextMenu = useCallback(
@@ -360,14 +393,10 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         [albumIds, artistId, location.pathname, navigate, singleIds],
     );
 
-    if (isLoading && !pageData) {
-        return (
-            <div className={styles.container}>
-                <Center py="xl">
-                    <Spinner container />
-                </Center>
-            </div>
-        );
+    const hasSeedHero = Boolean(seedArtist?.name && seedArtist.name !== 'Artist');
+
+    if (isLoading && !pageData && !hasSeedHero) {
+        return <DetailPageSkeleton avatarShape="circle" />;
     }
 
     const displayedSongs = showAllTopSongs
@@ -428,6 +457,12 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
             </div>
 
             {/* 2. TOP SONGS SECTION */}
+            {isLoading && !pageData && (
+                <section className={styles.sectionBlock}>
+                    <MediaRowsSkeleton compact count={6} />
+                </section>
+            )}
+
             {topFeishinSongs.length > 0 && (
                 <section className={styles.sectionBlock}>
                     <div className={styles.sectionHeader}>
@@ -682,11 +717,20 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                                   })
                             : undefined
                     }
-                    onSelectArtist={(targetId) =>
+                    onSelectArtist={(targetArtist) =>
                         navigate(
                             generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
-                                albumArtistId: targetId,
+                                albumArtistId: targetArtist.id,
                             }),
+                            {
+                                state: {
+                                    item: {
+                                        id: targetArtist.id,
+                                        imageUrl: targetArtist.thumbnail || null,
+                                        name: targetArtist.title,
+                                    },
+                                },
+                            },
                         )
                     }
                     title="Fans Might Also Like"
@@ -704,7 +748,7 @@ interface TopSongRowProps {
     isPlaybackPaused?: boolean;
     isPlaying: boolean;
     onContextMenu: (e: React.MouseEvent<HTMLElement>) => void;
-    onOpenAlbum: (albumId: string) => void;
+    onOpenAlbum: (albumId: string, albumName?: string, imageUrl?: null | string) => void;
     onPlay: () => void;
     singleIds?: Set<string>;
     song: Song;
@@ -783,8 +827,15 @@ const TopSongRow: FC<TopSongRowProps> = memo(
                                     className={styles.topSongAlbumLink}
                                     onClick={(e) => {
                                         e.stopPropagation();
-                                        onOpenAlbum(song.albumId!);
+                                        onOpenAlbum(
+                                            song.albumId!,
+                                            song.album || albumDisplayName,
+                                            song.imageUrl,
+                                        );
                                     }}
+                                    onMouseEnter={() =>
+                                        prefetchEchoAlbumPage(song.albumId!, song.imageUrl)
+                                    }
                                     title={albumDisplayName}
                                     type="button"
                                 >
@@ -870,6 +921,13 @@ const SectionCarousel: FC<SectionCarouselProps> = memo(
                                 className={styles.mediaCard}
                                 key={id}
                                 onClick={() => onSelectAlbum(item)}
+                                onMouseEnter={() => {
+                                    if (item.type === 'playlist') {
+                                        prefetchEchoPlaylistPage(id, thumb);
+                                    } else {
+                                        prefetchEchoAlbumPage(id, thumb);
+                                    }
+                                }}
                             >
                                 <div className={styles.mediaCardImageWrap}>
                                     <Image
@@ -983,13 +1041,13 @@ VideoCarousel.displayName = 'VideoCarousel';
 // Similar Artists Carousel (Circular Avatars)
 const SimilarArtistCard: FC<{
     artist: EchoArtistItem;
-    onSelect: (id: string) => void;
+    onSelect: (artist: EchoArtistItem) => void;
 }> = memo(({ artist, onSelect }) => {
     const thumb = useEchoArtistCover(artist);
     return (
         <div
             className={styles.artistCard}
-            onClick={() => onSelect(artist.id)}
+            onClick={() => onSelect({ ...artist, thumbnail: thumb || artist.thumbnail })}
             onMouseEnter={() => prefetchEchoArtistPage(artist.id, artist.title)}
         >
             <div className={styles.artistCardAvatarWrap}>
@@ -1016,7 +1074,7 @@ SimilarArtistCard.displayName = 'SimilarArtistCard';
 interface SimilarArtistsCarouselProps {
     items: EchoArtistItem[];
     onOpenMore?: () => void;
-    onSelectArtist: (id: string) => void;
+    onSelectArtist: (artist: EchoArtistItem) => void;
     title: string;
 }
 
@@ -1215,21 +1273,40 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
     const isArtistRoute = location.pathname.startsWith('/library/artists/');
 
     const handleOpenArtist = useCallback(
-        (targetId: string) => {
+        (targetArtist: EchoArtistItem) => {
             navigate(
                 isArtistRoute
-                    ? generatePath(AppRoute.LIBRARY_ARTISTS_DETAIL, { artistId: targetId })
+                    ? generatePath(AppRoute.LIBRARY_ARTISTS_DETAIL, { artistId: targetArtist.id })
                     : generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
-                          albumArtistId: targetId,
+                          albumArtistId: targetArtist.id,
                       }),
+                {
+                    state: {
+                        item: {
+                            id: targetArtist.id,
+                            imageUrl: targetArtist.thumbnail || null,
+                            name: targetArtist.title,
+                        },
+                    },
+                },
             );
         },
         [isArtistRoute, navigate],
     );
 
     const handleOpenAlbum = useCallback(
-        (albumId: string) => {
-            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId }));
+        (albumId: string, albumName?: string, imageUrl?: null | string) => {
+            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId }), {
+                state: albumName
+                    ? {
+                          item: {
+                              id: albumId,
+                              imageUrl: imageUrl || null,
+                              name: albumName,
+                          },
+                      }
+                    : undefined,
+            });
         },
         [navigate],
     );
@@ -1256,9 +1333,11 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
 
             <div className={styles.sectionPageContent}>
                 {isLoading && items.length === 0 ? (
-                    <div className={styles.sectionPageState}>
-                        <Spinner container />
-                    </div>
+                    useSongListLayout ? (
+                        <MediaRowsSkeleton count={10} />
+                    ) : (
+                        <MediaGridSkeleton count={10} />
+                    )
                 ) : items.length === 0 ? (
                     <div className={styles.sectionPageState}>No items found.</div>
                 ) : useSongListLayout ? (
@@ -1357,7 +1436,7 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                                         );
                                     }
                                 } else {
-                                    handleOpenAlbum(id);
+                                    handleOpenAlbum(id, (item as EchoAlbumItem).title, thumb);
                                 }
                             };
 
@@ -1366,11 +1445,19 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                                     className={isVideoSection ? styles.videoCard : styles.mediaCard}
                                     key={`${id}_${idx}`}
                                     onClick={handleClick}
-                                    onMouseEnter={
-                                        isExplicitVideoSection && item.type === 'song' && item.id
-                                            ? () => prefetchEchoVideoInfo(item.id)
-                                            : undefined
-                                    }
+                                    onMouseEnter={() => {
+                                        if (
+                                            isExplicitVideoSection &&
+                                            item.type === 'song' &&
+                                            item.id
+                                        ) {
+                                            prefetchEchoVideoInfo(item.id);
+                                        } else if (item.type === 'playlist') {
+                                            prefetchEchoPlaylistPage(item.id, thumb);
+                                        } else if (item.type !== 'song') {
+                                            prefetchEchoAlbumPage(id, thumb);
+                                        }
+                                    }}
                                 >
                                     <div
                                         className={

@@ -46,10 +46,7 @@ async function fetchMirrorOnce(
 
     let lyrics = parseKpoeToLyrics(data, 'YouLyPlus');
     if (!lyrics) {
-        const fallbackRaw =
-            typeof data.lyrics === 'string'
-                ? data.lyrics
-                : data.syncedLyrics || data.plainLyrics || '';
+        const fallbackRaw = typeof data.lyrics === 'string' ? data.lyrics : data.syncedLyrics || '';
         if (fallbackRaw) {
             lyrics = parseLrcToLyrics(fallbackRaw, {
                 attribution: data.metadata?.source,

@@ -87,10 +87,12 @@
 }
 
 .compact-empty-lottie {
-    width: 176px;
-    height: 176px;
-    margin-bottom: -14px;
+    width: 196px;
+    height: 196px;
+    margin-top: -36px;
+    margin-bottom: -26px;
     pointer-events: none;
+    transform: translateX(-11px);
 }
 
 .compact-empty-label {

@@ -1,0 +1,172 @@
+.page-container {
+    display: flex;
+    flex-direction: column;
+    gap: 1.75rem;
+    width: 100%;
+    padding: 1.5rem clamp(1rem, 2.5vw, 2rem);
+}
+
+.detail-page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.75rem;
+    width: 100%;
+    padding: 2.5rem clamp(1.5rem, 4vw, 3rem) 4rem;
+}
+
+.detail-hero {
+    display: flex;
+    flex-wrap: wrap;
+    gap: clamp(1.25rem, 3vw, 2.25rem);
+    align-items: flex-end;
+}
+
+.detail-hero-art {
+    flex-shrink: 0;
+    width: clamp(160px, 19vw, 232px);
+    height: clamp(160px, 19vw, 232px);
+}
+
+.detail-hero-meta {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 220px;
+}
+
+.detail-actions {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    margin-top: 0.5rem;
+}
+
+.card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 1rem;
+    width: 100%;
+}
+
+.card-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+}
+
+.card-art {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+}
+
+.rows-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    width: 100%;
+}
+
+.row-item {
+    display: flex;
+    gap: 0.875rem;
+    align-items: center;
+    width: 100%;
+    padding: 0.375rem 0.25rem;
+}
+
+.row-item-compact {
+    gap: 0.625rem;
+    padding: 0.25rem;
+}
+
+.row-thumb {
+    flex-shrink: 0;
+    width: 44px;
+    height: 44px;
+}
+
+.row-thumb-compact {
+    width: 36px;
+    height: 36px;
+}
+
+.row-meta {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.375rem;
+    min-width: 0;
+}
+
+.row-end {
+    flex-shrink: 0;
+    width: 44px;
+}
+
+.feature-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1rem;
+    width: 100%;
+}
+
+.feature-card {
+    height: 220px;
+}
+
+.genre-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.625rem;
+    width: 100%;
+}
+
+.lyrics-container {
+    display: flex;
+    flex-direction: column;
+    gap: 1.125rem;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 1.5rem;
+}
+
+.lyrics-container-compact {
+    gap: 0.75rem;
+    padding: 1rem;
+}
+
+.sidebar-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    width: 100%;
+    height: 100%;
+    padding: 1rem 0.75rem;
+}
+
+.sidebar-skeleton-collapsed {
+    align-items: center;
+    padding: 1rem 0.5rem;
+}
+
+.search-top-grid {
+    display: grid;
+    grid-template-columns: minmax(260px, 360px) 1fr;
+    gap: 1.25rem;
+    width: 100%;
+}
+
+@media (width <= 900px) {
+    .search-top-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.monitor-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.75rem;
+    width: 100%;
+}

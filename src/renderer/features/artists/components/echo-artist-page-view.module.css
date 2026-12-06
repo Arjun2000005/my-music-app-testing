@@ -1,5 +1,15 @@
 /* stylelint-disable selector-class-pattern */
 
+@keyframes artist-content-reveal {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
 .container {
     position: relative;
     z-index: 0;
@@ -9,6 +19,7 @@
     gap: 36px;
     width: 100%;
     padding: 0 0 80px;
+    animation: artist-content-reveal 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .heroBackdrop {

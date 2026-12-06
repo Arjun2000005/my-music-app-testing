@@ -1,7 +1,9 @@
 .motion-layer {
     position: absolute;
     inset: 0;
+    z-index: 3;
     pointer-events: none;
+    isolation: isolate;
     transition: opacity 320ms ease;
 }
 
@@ -12,4 +14,132 @@
     height: 100%;
     pointer-events: none;
     object-fit: cover;
+}
+
+.motion-toggle {
+    box-sizing: border-box;
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 5px;
+    align-items: center;
+    justify-content: center;
+    height: 22px;
+    padding: 0 7px;
+    color: rgb(255 255 255 / 58%);
+    cursor: pointer;
+    background: rgb(255 255 255 / 10%);
+    border: 1px solid rgb(255 255 255 / 12%);
+    border-radius: 9999px;
+    transition:
+        background-color 0.16s ease,
+        border-color 0.16s ease,
+        color 0.16s ease,
+        transform 0.15s ease-out;
+    -webkit-app-region: no-drag;
+
+    &:hover {
+        color: #fff;
+        background: rgb(255 255 255 / 16%);
+    }
+
+    &:active {
+        transform: scale(0.94);
+    }
+}
+
+.motion-toggle-fullscreen {
+    gap: 6px;
+    height: 28px;
+    padding: 0 9px;
+    color: rgb(255 255 255 / 70%);
+}
+
+.motion-toggle-themed {
+    @mixin light {
+        color: rgb(0 0 0 / 56%);
+        background: rgb(0 0 0 / 6%);
+        border-color: rgb(0 0 0 / 10%);
+
+        &:hover {
+            color: #000;
+            background: rgb(0 0 0 / 10%);
+        }
+    }
+}
+
+.motion-toggle-icon {
+    flex-shrink: 0;
+}
+
+.motion-toggle-track {
+    position: relative;
+    box-sizing: border-box;
+    display: inline-block;
+    flex-shrink: 0;
+    width: 24px;
+    height: 14px;
+    background: rgb(255 255 255 / 22%);
+    border-radius: 9999px;
+    transition: background-color 0.18s ease;
+}
+
+.motion-toggle-themed .motion-toggle-track {
+    @mixin light {
+        background: rgb(0 0 0 / 18%);
+    }
+}
+
+.motion-toggle-thumb {
+    position: absolute;
+    top: 50%;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    background: rgb(255 255 255 / 85%);
+    border-radius: 50%;
+    transform: translate(0, -50%);
+    transition:
+        transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 0.18s ease;
+}
+
+.motion-toggle-themed .motion-toggle-thumb {
+    @mixin light {
+        background: #fff;
+    }
+}
+
+.motion-toggle-active {
+    color: #fff;
+    background: rgb(255 255 255 / 16%);
+    border-color: rgb(255 255 255 / 22%);
+
+    .motion-toggle-track {
+        background: rgb(255 255 255 / 88%);
+    }
+
+    .motion-toggle-thumb {
+        background: #111;
+        transform: translate(10px, -50%);
+    }
+}
+
+.motion-toggle-themed.motion-toggle-active {
+    .motion-toggle-track {
+        @mixin light {
+            background: #111;
+        }
+    }
+
+    .motion-toggle-thumb {
+        @mixin light {
+            background: #fff;
+        }
+    }
+
+    @mixin light {
+        color: #111;
+        background: rgb(0 0 0 / 10%);
+        border-color: rgb(0 0 0 / 18%);
+    }
 }

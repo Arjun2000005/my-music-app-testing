@@ -1,14 +1,16 @@
 import clsx from 'clsx';
-import { type CSSProperties, memo, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, memo, useEffect, useState } from 'react';
 
 import styles from './skeleton.module.css';
 
 interface SkeletonProps {
     baseColor?: string;
     borderRadius?: string;
+    circle?: boolean;
     className?: string;
     containerClassName?: string;
     count?: number;
+    delayMs?: number;
     direction?: 'ltr' | 'rtl';
     enableAnimation?: boolean;
     height?: number | string;
@@ -21,9 +23,11 @@ interface SkeletonProps {
 export function BaseSkeleton({
     baseColor,
     borderRadius,
+    circle,
     className,
     containerClassName,
     count = 1,
+    delayMs = 120,
     direction = 'ltr',
     enableAnimation = true,
     height,
@@ -32,8 +36,6 @@ export function BaseSkeleton({
     style,
     width,
 }: SkeletonProps) {
-    const containerRef = useRef<HTMLDivElement>(null);
-    const [isInViewport, setIsInViewport] = useState(false);
     const [isDocumentVisible, setIsDocumentVisible] = useState(
         typeof document === 'undefined' ? true : document.visibilityState === 'visible',
     );
@@ -54,46 +56,18 @@ export function BaseSkeleton({
         };
     }, [enableAnimation]);
 
-    useEffect(() => {
-        if (!enableAnimation) {
-            setIsInViewport(false);
+    const shouldAnimate = enableAnimation && isDocumentVisible;
+    const effectiveRadius = circle ? '9999px' : borderRadius;
 
-            return;
-        }
-
-        const element = containerRef.current;
-
-        if (!element) {
-            return;
-        }
-
-        if (typeof IntersectionObserver === 'undefined') {
-            setIsInViewport(true);
-
-            return;
-        }
-
-        const observer = new IntersectionObserver(
-            (entries) => {
-                const [entry] = entries;
-                setIsInViewport(Boolean(entry?.isIntersecting));
-            },
-            { threshold: 0.01 },
-        );
-
-        observer.observe(element);
-
-        return () => {
-            observer.disconnect();
-        };
-    }, [enableAnimation, count, inline, isCentered, direction]);
-
-    const shouldAnimate = enableAnimation && isDocumentVisible && isInViewport;
+    const containerStyle: CSSProperties | undefined =
+        delayMs > 0
+            ? ({ ['--skeleton-delay' as string]: `${delayMs}ms` } as CSSProperties)
+            : undefined;
 
     const skeletonStyle: CSSProperties = {
         ...style,
         ...(baseColor && { ['--base-color' as string]: baseColor }),
-        ...(borderRadius && { ['--skeleton-border-radius' as string]: borderRadius }),
+        ...(effectiveRadius && { ['--skeleton-border-radius' as string]: effectiveRadius }),
         ...(height !== undefined && {
             height: typeof height === 'number' ? `${height}px` : height,
         }),
@@ -102,6 +76,7 @@ export function BaseSkeleton({
 
     const containerClasses = clsx(styles.skeletonContainer, containerClassName, {
         [styles.centered]: isCentered,
+        [styles.delayed]: delayMs > 0,
         [styles.inline]: inline,
         [styles.rtl]: direction === 'rtl',
     });
@@ -112,7 +87,7 @@ export function BaseSkeleton({
 
     if (count <= 1) {
         return (
-            <div className={containerClasses} ref={containerRef}>
+            <div aria-hidden="true" className={containerClasses} style={containerStyle}>
                 <div className={skeletonClasses} style={skeletonStyle} />
             </div>
         );
@@ -120,9 +95,10 @@ export function BaseSkeleton({
 
     return (
         <div
+            aria-hidden="true"
             className={clsx(containerClasses, styles.skeletonWrapper)}
             dir={direction}
-            ref={containerRef}
+            style={containerStyle}
         >
             {Array.from({ length: count }, (_, i) => (
                 <div className={skeletonClasses} key={i} style={skeletonStyle} />

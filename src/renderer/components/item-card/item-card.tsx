@@ -6,6 +6,12 @@ import { generatePath, Link } from 'react-router';
 import styles from './item-card.module.css';
 
 import i18n from '/@/i18n/i18n';
+import {
+    prefetchEchoAlbumPage,
+    prefetchEchoArtistPage,
+    prefetchEchoPlaylistPage,
+} from '/@/renderer/api/echo/echo-controller';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { ItemCardControls } from '/@/renderer/components/item-card/item-card-controls';
 import { ItemImage } from '/@/renderer/components/item-image/item-image';
 import { getDraggedItems } from '/@/renderer/components/item-list/helpers/get-dragged-items';
@@ -16,8 +22,12 @@ import {
     useItemSelectionState,
 } from '/@/renderer/components/item-list/helpers/item-list-state';
 import { ItemControls } from '/@/renderer/components/item-list/types';
+import { albumQueries } from '/@/renderer/features/albums/api/album-api';
 import { JoinedArtists } from '/@/renderer/features/albums/components/joined-artists';
+import { artistsQueries } from '/@/renderer/features/artists/api/artists-api';
+import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { useDragDrop } from '/@/renderer/hooks/use-drag-drop';
+import { queryClient } from '/@/renderer/lib/react-query';
 import { AppRoute } from '/@/renderer/router/routes';
 import { useShowFavorites, useShowRatings } from '/@/renderer/store';
 import {
@@ -176,6 +186,38 @@ export interface ItemCardDerivativeProps extends Omit<ItemCardProps, 'type'> {
 
 type ItemCardData = NonNullable<ItemCardProps['data']>;
 
+function prefetchItemCardTarget(itemType: LibraryItem, data: ItemCardData): void {
+    const id = 'id' in data && typeof data.id === 'string' ? data.id : '';
+    const serverId =
+        '_serverId' in data && typeof data._serverId === 'string' ? data._serverId : '';
+    if (!id || !serverId) return;
+
+    const imageUrl =
+        'imageUrl' in data && typeof data.imageUrl === 'string' ? data.imageUrl : undefined;
+    const isEcho = serverId === SERVER_ID_ECHO;
+
+    if (itemType === LibraryItem.ALBUM) {
+        if (isEcho) {
+            prefetchEchoAlbumPage(id, imageUrl);
+        }
+        void queryClient.prefetchQuery(albumQueries.detail({ query: { id }, serverId }));
+    } else if (itemType === LibraryItem.ALBUM_ARTIST || itemType === LibraryItem.ARTIST) {
+        const name = 'name' in data && typeof data.name === 'string' ? data.name : undefined;
+        if (isEcho) {
+            prefetchEchoArtistPage(id, name);
+        }
+        void queryClient.prefetchQuery(
+            artistsQueries.albumArtistDetail({ query: { id }, serverId }),
+        );
+    } else if (itemType === LibraryItem.PLAYLIST) {
+        if (isEcho) {
+            prefetchEchoPlaylistPage(id, imageUrl);
+        }
+        void queryClient.prefetchQuery(playlistsQueries.detail({ query: { id }, serverId }));
+        void queryClient.prefetchQuery(playlistsQueries.songList({ query: { id }, serverId }));
+    }
+}
+
 const ItemCardStandardImageArea = memo(function ItemCardStandardImageArea({
     controls,
     data,
@@ -220,6 +262,9 @@ const ItemCardStandardImageArea = memo(function ItemCardStandardImageArea({
     const handleMouseEnter = () => {
         if (withControls) {
             setShowControls(true);
+        }
+        if (enableNavigation && navigationPath) {
+            prefetchItemCardTarget(itemType, data);
         }
     };
 
@@ -359,6 +404,9 @@ const CompactItemCardImageArea = memo(function CompactItemCardImageArea({
     const handleMouseEnter = () => {
         if (withControls) {
             setShowControls(true);
+        }
+        if (enableNavigation && navigationPath) {
+            prefetchItemCardTarget(itemType, data);
         }
     };
 

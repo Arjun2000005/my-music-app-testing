@@ -183,7 +183,9 @@ export function parseKpoeToLyrics(data: KpoeResponse, provider: string): Lyrics 
 
         if (lines.length > 0) {
             const typeLower = (data.type || '').toLowerCase();
+            if (typeLower === 'plain') return null;
             const hasWords = lines.some((l) => (l.words?.length ?? 0) > 0);
+            if (!hasWords && !lines.some((l) => l.startMs > 0)) return null;
             return buildLyricsModel({
                 attribution: data.metadata?.source,
                 language: data.metadata?.language,
@@ -194,9 +196,7 @@ export function parseKpoeToLyrics(data: KpoeResponse, provider: string): Lyrics 
                     ? typeLower.includes('syllable')
                         ? 'syllable'
                         : 'word'
-                    : typeLower === 'plain'
-                      ? 'plain'
-                      : 'line',
+                    : 'line',
             });
         }
     }
@@ -296,33 +296,7 @@ export function parseSpicyLyricsToLyrics(
     if (!rawItems.length) return null;
 
     if (kindLower === 'static') {
-        const plainLines: Line[] = [];
-        for (const item of rawItems) {
-            if (typeof item === 'string') {
-                const text = item.trim();
-                if (text) plainLines.push({ endMs: 0, startMs: 0, text });
-                continue;
-            }
-            const obj = item as SpicyStaticLineObj | undefined;
-            const text = String(obj?.Text ?? '').trim();
-            if (!text) continue;
-            plainLines.push({
-                endMs: 0,
-                romanization: obj?.TransliteratedText?.trim() || undefined,
-                startMs: 0,
-                text,
-                translation: obj?.TranslatedText?.trim() || undefined,
-            });
-        }
-
-        if (!plainLines.length) return null;
-        return buildLyricsModel({
-            attribution: formatSpicyAttribution(body),
-            lines: plainLines,
-            provider,
-            stripLeadingCredits: false,
-            syncLevelHint: 'plain',
-        });
+        return null;
     }
 
     const scaleMs = detectSpicyTimeScaleMs(rawItems as Array<SpicyLine | string>);

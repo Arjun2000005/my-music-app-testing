@@ -4,11 +4,11 @@ import { useParams } from 'react-router';
 import { AlbumListView } from '/@/renderer/features/albums/components/album-list-content';
 import { ListFilters, ListFiltersTitle } from '/@/renderer/features/shared/components/list-filters';
 import { ListWithSidebarContainer } from '/@/renderer/features/shared/components/list-with-sidebar-container';
+import { ListViewSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { SaveAsCollectionButton } from '/@/renderer/features/shared/components/save-as-collection-button';
 import { SongListView } from '/@/renderer/features/songs/components/song-list-content';
 import { GenreTarget, useGenreTarget, useListSettings } from '/@/renderer/store';
 import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Stack } from '/@/shared/components/stack/stack';
 import { LibraryItem } from '/@/shared/types/domain-types';
 import { ItemListKey } from '/@/shared/types/types';
@@ -74,7 +74,7 @@ function GenreDetailContentAlbums() {
     }, [genreId]);
 
     return (
-        <Suspense fallback={<Spinner container />}>
+        <Suspense fallback={<ListViewSkeleton display={display} />}>
             <AlbumListView
                 display={display}
                 grid={grid}
@@ -98,7 +98,7 @@ function GenreDetailContentSongs() {
     }, [genreId]);
 
     return (
-        <Suspense fallback={<Spinner container />}>
+        <Suspense fallback={<ListViewSkeleton display={display} />}>
             <SongListView
                 display={display}
                 grid={grid}

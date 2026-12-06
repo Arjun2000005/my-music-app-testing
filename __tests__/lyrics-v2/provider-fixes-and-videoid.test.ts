@@ -9,7 +9,6 @@ import {
 } from '../../src/main/backend/services/lyrics-v2/health';
 import { normalizeTrackQuery } from '../../src/main/backend/services/lyrics-v2/normalize';
 import { LyricsOrchestrator } from '../../src/main/backend/services/lyrics-v2/orchestrator';
-import { GeniusProvider } from '../../src/main/backend/services/lyrics-v2/providers/genius.provider';
 import {
     parsePaxsenixPayloadToLyrics,
     PaxsenixProvider,
@@ -158,146 +157,6 @@ describe('Video ID propagation, 3-provider fixes, and fault handling', () => {
             expect(overlaySong?.type).toBe('song');
             if (overlaySong?.type === 'song') {
                 expect(overlaySong.id).toBe('dQw4w9WgXcQ');
-            }
-        });
-    });
-
-    describe('GeniusProvider', () => {
-        const query = normalizeTrackQuery({
-            artist: 'Ed Sheeran',
-            durationSec: 233,
-            title: 'Shape of You',
-        });
-
-        it('classifies Cloudflare HTML 403 and cf-mitigated challenge header as non-retryable error', async () => {
-            vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-                new Response(
-                    '<!doctype html><html><title>Just a moment...</title><script>window._cf_chl_opt={}</script></html>',
-                    {
-                        headers: { 'content-type': 'text/html' },
-                        status: 403,
-                    },
-                ),
-            );
-
-            const htmlCf = await GeniusProvider.fetch(query, new AbortController().signal);
-            expect(htmlCf.kind).toBe('error');
-            if (htmlCf.kind === 'error') {
-                expect(htmlCf.retryable).toBe(false);
-            }
-
-            vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-                new Response('', {
-                    headers: { 'cf-mitigated': 'challenge' },
-                    status: 403,
-                }),
-            );
-
-            const headerCf = await GeniusProvider.fetch(query, new AbortController().signal);
-            expect(headerCf.kind).toBe('error');
-            if (headerCf.kind === 'error') {
-                expect(headerCf.retryable).toBe(false);
-            }
-        });
-
-        it('classifies HTML 403 as non-retryable, 503 as retryable, and malformed JSON as retryable', async () => {
-            // Search succeeds, HTML returns 403 -> non-retryable
-            vi.spyOn(globalThis, 'fetch')
-                .mockResolvedValueOnce(
-                    new Response(
-                        JSON.stringify({
-                            response: {
-                                sections: [
-                                    {
-                                        hits: [
-                                            {
-                                                result: {
-                                                    primary_artist: { name: 'Ed Sheeran' },
-                                                    title: 'Shape of You',
-                                                    url: 'https://genius.com/Ed-sheeran-shape-of-you-lyrics',
-                                                },
-                                            },
-                                        ],
-                                    },
-                                ],
-                            },
-                        }),
-                        { status: 200 },
-                    ),
-                )
-                .mockResolvedValueOnce(new Response('Forbidden', { status: 403 }));
-
-            const htmlForbidden = await GeniusProvider.fetch(query, new AbortController().signal);
-            expect(htmlForbidden.kind).toBe('error');
-            if (htmlForbidden.kind === 'error') {
-                expect(htmlForbidden.retryable).toBe(false);
-            }
-
-            // 503 -> retryable
-            vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-                new Response('Service Unavailable', { status: 503 }),
-            );
-            const unavailable = await GeniusProvider.fetch(query, new AbortController().signal);
-            expect(unavailable.kind).toBe('error');
-            if (unavailable.kind === 'error') {
-                expect(unavailable.retryable).toBe(true);
-            }
-
-            // Malformed search payload -> retryable
-            vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-                new Response('not-json', { status: 200 }),
-            );
-            const malformed = await GeniusProvider.fetch(query, new AbortController().signal);
-            expect(malformed.kind).toBe('error');
-            if (malformed.kind === 'error') {
-                expect(malformed.retryable).toBe(true);
-            }
-        });
-
-        it('ranks artist+title hits and strips [data-exclude-from-selection="true"] chrome on success', async () => {
-            vi.spyOn(globalThis, 'fetch')
-                .mockResolvedValueOnce(
-                    new Response(
-                        JSON.stringify({
-                            response: {
-                                sections: [
-                                    {
-                                        hits: [
-                                            {
-                                                result: {
-                                                    primary_artist: { name: 'Cover Band' },
-                                                    title: 'Shape of You',
-                                                    url: 'https://genius.com/Cover-band-shape-of-you-lyrics',
-                                                },
-                                            },
-                                            {
-                                                result: {
-                                                    primary_artist: { name: 'Ed Sheeran' },
-                                                    title: 'Shape of You',
-                                                    url: 'https://genius.com/Ed-sheeran-shape-of-you-lyrics',
-                                                },
-                                            },
-                                        ],
-                                    },
-                                ],
-                            },
-                        }),
-                        { status: 200 },
-                    ),
-                )
-                .mockResolvedValueOnce(
-                    new Response(
-                        '<html><body><div data-lyrics-container="true"><div data-exclude-from-selection="true">62 ContributorsTranslations</div>The club is not the best place<br/>So the bar is where I go</div></body></html>',
-                        { status: 200 },
-                    ),
-                );
-
-            const res = await GeniusProvider.fetch(query, new AbortController().signal);
-            expect(res.kind).toBe('found');
-            if (res.kind === 'found') {
-                expect(res.candidate.matched.artists).toEqual(['Ed Sheeran']);
-                expect(res.candidate.lyrics.plainText).toContain('The club is not the best place');
-                expect(res.candidate.lyrics.plainText).not.toContain('62 Contributors');
             }
         });
     });
@@ -708,11 +567,12 @@ describe('Video ID propagation, 3-provider fixes, and fault handling', () => {
             expect(calls).toBe(2);
         });
 
-        it('keeps YouTubeProvider non-fragile and enabled by default', () => {
+        it('keeps YouTubeProvider non-fragile, excludes plain-only providers, and enables synced providers by default', () => {
             expect(YouTubeProvider.capabilities.isFragileScraper).toBeUndefined();
             expect(DEFAULT_ENABLED_PROVIDERS.has('YouTubeMusic')).toBe(true);
             expect(DEFAULT_ENABLED_PROVIDERS.has('Paxsenix')).toBe(true);
             expect(DEFAULT_ENABLED_PROVIDERS.has('Genius')).toBe(false);
+            expect(DEFAULT_ENABLED_PROVIDERS.has('LyricsOvh')).toBe(false);
             expect(DEFAULT_ENABLED_PROVIDERS.has('SimpMusic')).toBe(false);
         });
     });

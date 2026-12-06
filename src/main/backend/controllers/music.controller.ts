@@ -25,7 +25,6 @@ import {
 import {
     fetchArtistPortrait,
     getCachedArtistPortrait,
-    warmSpotifyIdForChannel,
 } from '../services/metadata/artist-portrait.service';
 import { fetchSongCredits } from '../services/metadata/credits.service';
 import { resolveStreamDetails } from './stream.controller';
@@ -223,15 +222,13 @@ export class MusicController {
                 }
             }
 
-            if (channelId.startsWith('UC')) {
-                // Start P2397 -> Spotify oEmbed chain while InnerTube browse resolves the artist page
-                warmSpotifyIdForChannel(channelId);
-            } else {
-                const cleanName = id.replace(/^artist_/, '').replace(/_/g, ' ');
-                if (cleanName) {
-                    void fetchArtistPortrait(cleanName);
-                }
-            }
+            const initialNameHint = id.startsWith('UC')
+                ? ''
+                : id.replace(/^artist_/, '').replace(/_/g, ' ');
+            const prePortraitPromise = fetchArtistPortrait(
+                initialNameHint,
+                channelId.startsWith('UC') ? channelId : undefined,
+            );
 
             const cacheKey = `artist:${channelId}`;
             const result = await cache.getOrFetch(cacheKey, 3600, async () => {
@@ -258,20 +255,19 @@ export class MusicController {
             });
 
             const resolvedChannelId = result.artist.id || channelId;
-            const trackHints = MusicController.extractArtistTrackHints(result);
             let portrait = getCachedArtistPortrait(result.artist.title, resolvedChannelId);
 
             if (!portrait) {
-                const portraitPromise = fetchArtistPortrait(
-                    result.artist.title,
-                    resolvedChannelId,
-                    trackHints,
-                );
-                if (trackHints.length > 0) {
-                    portrait = await Promise.race([
-                        portraitPromise,
-                        new Promise<null>((resolve) => setTimeout(() => resolve(null), 650)),
-                    ]);
+                const candidate = await Promise.race([
+                    prePortraitPromise.then((res) =>
+                        res.portraitUrl
+                            ? res
+                            : fetchArtistPortrait(result.artist.title, resolvedChannelId),
+                    ),
+                    new Promise<null>((resolve) => setTimeout(() => resolve(null), 650)),
+                ]);
+                if (candidate?.portraitUrl) {
+                    portrait = candidate;
                 }
             }
 
@@ -336,13 +332,12 @@ export class MusicController {
         }
     }
 
-    // GET /api/artist/portrait?name=...&channelId=...&track=...
+    // GET /api/artist/portrait?name=...&channelId=...
     static async getArtistPortrait(req: Request, res: Response): Promise<void> {
         try {
             const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
             const channelId =
                 typeof req.query.channelId === 'string' ? req.query.channelId.trim() : '';
-            const queryTrack = typeof req.query.track === 'string' ? req.query.track.trim() : '';
 
             if (!name && !channelId) {
                 res.status(400).json({ error: 'Artist name or channelId is required' });
@@ -358,29 +353,7 @@ export class MusicController {
                 return;
             }
 
-            let trackHints = queryTrack ? [queryTrack] : [];
-            let resolvedName = name;
-            if (channelId.startsWith('UC')) {
-                const cachedPage = cache.get<any>(`artist:${channelId}`);
-                const page =
-                    cachedPage ||
-                    (trackHints.length === 0
-                        ? await MusicController.warmArtistPageCache(channelId)
-                        : null);
-                if (page) {
-                    if (!resolvedName && page.artist?.title) {
-                        resolvedName = page.artist.title;
-                    }
-                    const pageHints = MusicController.extractArtistTrackHints(page);
-                    trackHints = [...new Set([...pageHints, ...trackHints])].slice(0, 4);
-                }
-            }
-
-            const portrait = await fetchArtistPortrait(
-                resolvedName || channelId,
-                channelId || undefined,
-                trackHints,
-            );
+            const portrait = await fetchArtistPortrait(name || channelId, channelId || undefined);
             res.status(200).json({
                 kawarpThumbnail: portrait.kawarpUrl,
                 portraitThumbnail: portrait.portraitUrl,
@@ -580,12 +553,7 @@ export class MusicController {
                 return parseSearchResult(raw);
             });
 
-            // Warm-start top artist browse page + track-anchored portrait in background while user views search results
             const enrichedItems = MusicController.attachCachedPortraitsToList(result.items);
-            const topArtists = (enrichedItems || [])
-                .filter((item: any) => item?.type === 'artist' && item?.title)
-                .slice(0, 1);
-            topArtists.forEach((artist: any) => MusicController.warmArtistHint(artist));
 
             res.status(200).json({ ...result, items: enrichedItems });
         } catch (err: any) {
@@ -629,7 +597,6 @@ export class MusicController {
                 return parseSearchSummary(raw);
             });
 
-            // Warm-start top artist browse page + track-anchored portrait in background while user picks from search summary
             const enrichedTopResult = result.topResult
                 ? MusicController.attachCachedArtistPortrait(result.topResult)
                 : result.topResult;
@@ -639,14 +606,6 @@ export class MusicController {
                       items: MusicController.attachCachedPortraitsToList(summary.items),
                   }))
                 : result.summaries;
-
-            const summaryArtists = [
-                ...(enrichedTopResult?.type === 'artist' ? [enrichedTopResult] : []),
-                ...(enrichedSummaries?.flatMap((summary) => summary.items || []) || []).filter(
-                    (item: any) => item?.type === 'artist' && item?.title,
-                ),
-            ].slice(0, 1);
-            summaryArtists.forEach((artist: any) => MusicController.warmArtistHint(artist));
 
             res.status(200).json({
                 ...result,
@@ -678,36 +637,6 @@ export class MusicController {
     ): T[] | undefined {
         if (!Array.isArray(items)) return items;
         return items.map((item) => MusicController.attachCachedArtistPortrait(item));
-    }
-
-    private static extractArtistTrackHints(page: any): string[] {
-        const sections = Array.isArray(page?.sections) ? page.sections : [];
-        const prioritized = [
-            ...sections.filter(
-                (s: any) =>
-                    s?.type === 'top_songs' || /songs|tracks|top/i.test(String(s?.title || '')),
-            ),
-            ...sections.filter(
-                (s: any) => s?.type === 'singles' || /single|ep/i.test(String(s?.title || '')),
-            ),
-            ...sections.filter(
-                (s: any) => s?.type === 'albums' || /album/i.test(String(s?.title || '')),
-            ),
-        ];
-        const hints: string[] = [];
-        const seen = new Set<string>();
-        for (const sec of prioritized) {
-            for (const item of sec?.items || []) {
-                const rawTitle = typeof item?.title === 'string' ? item.title.trim() : '';
-                if (!rawTitle || item?.type === 'artist') continue;
-                const key = rawTitle.toLowerCase();
-                if (seen.has(key)) continue;
-                seen.add(key);
-                hints.push(rawTitle);
-                if (hints.length >= 4) return hints;
-            }
-        }
-        return hints;
     }
 
     // Resolve an album ID for a song or video (Echo Music AlbumPage / YouTube.kt pattern)
@@ -771,23 +700,5 @@ export class MusicController {
         }
 
         return `MPREb_${videoId}`;
-    }
-
-    private static warmArtistHint(artist?: { id?: string; title?: string }): void {
-        if (!artist?.title || !artist.id?.startsWith('UC')) return;
-        void MusicController.warmArtistPageCache(artist.id).then((page) => {
-            const hints = page ? MusicController.extractArtistTrackHints(page) : [];
-            void fetchArtistPortrait(artist.title!, artist.id, hints);
-        });
-    }
-
-    private static warmArtistPageCache(channelId: string): Promise<any> {
-        if (!channelId || !channelId.startsWith('UC')) return Promise.resolve(null);
-        return cache
-            .getOrFetch(`artist:${channelId}`, 3600, async () => {
-                const raw = await innertubeService.browse(channelId);
-                return parseArtistPage(raw, channelId);
-            })
-            .catch(() => null);
     }
 }

@@ -651,7 +651,13 @@ const LyricsSettingsSchema = z.object({
     preferLocalLyrics: z.boolean(),
     showMatch: z.boolean(),
     showProvider: z.boolean(),
-    sources: z.array(z.nativeEnum(LyricSource)),
+    sources: z.preprocess(
+        (val) =>
+            Array.isArray(val)
+                ? val.filter((s) => s !== LyricSource.GENIUS && s !== LyricSource.LYRICS_OVH)
+                : val,
+        z.array(z.nativeEnum(LyricSource)),
+    ),
     spicyLyricsApiKey: z.string().optional(),
     translationApiKey: z.string(),
     translationApiProvider: z.string().nullable(),
@@ -2084,7 +2090,6 @@ const initialState: SettingsState = {
             LyricSource.NETEASE,
             LyricSource.QQ_MUSIC,
             LyricSource.UNISON,
-            LyricSource.LYRICS_OVH,
             LyricSource.YOUTUBE_MUSIC,
             LyricSource.YOUTUBE_SUBTITLE,
         ],
@@ -2996,10 +3001,16 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     }
                 }
 
+                if (version < 38 && state.lyrics?.sources) {
+                    state.lyrics.sources = state.lyrics.sources.filter(
+                        (s) => s !== LyricSource.GENIUS && s !== LyricSource.LYRICS_OVH,
+                    );
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 37,
+            version: 38,
         },
     ),
 );

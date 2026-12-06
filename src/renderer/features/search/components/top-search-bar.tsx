@@ -15,7 +15,12 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import styles from './top-search-bar.module.css';
 
-import { prefetchEchoArtistPage, useEchoArtistCover } from '/@/renderer/api/echo/echo-controller';
+import {
+    prefetchEchoAlbumPage,
+    prefetchEchoArtistPage,
+    prefetchEchoPlaylistPage,
+    useEchoArtistCover,
+} from '/@/renderer/api/echo/echo-controller';
 import {
     EchoSongItem,
     mapEchoSongToFeishinSong,
@@ -31,6 +36,21 @@ const ECHO_API_BASE =
         : 'http://127.0.0.1:5000/api';
 
 const RECENT_SEARCHES_KEY = 'echo_recent_searches';
+const SUGGESTION_CACHE_MAX = 60;
+const searchSuggestionCache = new Map<string, { queries: string[]; recommendedItems: any[] }>();
+
+function cacheSearchSuggestion(
+    key: string,
+    value: { queries: string[]; recommendedItems: any[] },
+): void {
+    if (searchSuggestionCache.size >= SUGGESTION_CACHE_MAX) {
+        const oldestKey = searchSuggestionCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            searchSuggestionCache.delete(oldestKey);
+        }
+    }
+    searchSuggestionCache.set(key, value);
+}
 
 export const TopSearchBar = () => {
     const { t } = useTranslation();
@@ -110,7 +130,7 @@ export const TopSearchBar = () => {
         }
     };
 
-    // Fetch live suggestions (debounced 200ms)
+    // Fetch live suggestions (0ms cache hit, otherwise debounced 80ms)
     useEffect(() => {
         const trimmed = query.trim();
         if (!trimmed) {
@@ -120,21 +140,41 @@ export const TopSearchBar = () => {
             return;
         }
 
+        const cacheKey = trimmed.toLowerCase();
+        const cached = searchSuggestionCache.get(cacheKey);
+        if (cached) {
+            setQueries(cached.queries);
+            setRecommendedItems(cached.recommendedItems);
+            setSelectedIndex(-1);
+            return;
+        }
+
+        const controller = new AbortController();
         const timer = setTimeout(async () => {
             try {
                 const res = await axios.get(`${ECHO_API_BASE}/search/suggestions`, {
                     params: { q: trimmed },
+                    signal: controller.signal,
                 });
-                setQueries(res.data?.queries || []);
-                setRecommendedItems(res.data?.recommendedItems || []);
+                const nextValue = {
+                    queries: res.data?.queries || [],
+                    recommendedItems: res.data?.recommendedItems || [],
+                };
+                cacheSearchSuggestion(cacheKey, nextValue);
+                setQueries(nextValue.queries);
+                setRecommendedItems(nextValue.recommendedItems);
                 setSelectedIndex(-1);
-            } catch {
+            } catch (err) {
+                if (axios.isCancel(err)) return;
                 setQueries([]);
                 setRecommendedItems([]);
             }
-        }, 120);
+        }, 80);
 
-        return () => clearTimeout(timer);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
     }, [query]);
 
     // Handle clicks outside the container to dismiss dropdown
@@ -179,9 +219,29 @@ export const TopSearchBar = () => {
             const feishinSong = mapEchoSongToFeishinSong(item as EchoSongItem, 0);
             addToQueueByType([feishinSong], Play.NOW, feishinSong.id);
         } else if (item.type === 'artist') {
-            navigate(`/library/artists/${item.id}`);
+            navigate(`/library/artists/${item.id}`, {
+                state: {
+                    item: {
+                        id: item.id,
+                        imageUrl: upgradeThumbnailUrl(item.thumbnail) || item.thumbnail || null,
+                        name: item.title,
+                    },
+                },
+            });
         } else if (item.type === 'album') {
-            navigate(`/library/albums/${item.id || item.browseId}`);
+            const targetId = item.id || item.browseId;
+            navigate(`/library/albums/${targetId}`, {
+                state: {
+                    item: {
+                        albumArtistName:
+                            item.artists?.map((a: any) => a.name).join(', ') || undefined,
+                        id: targetId,
+                        imageUrl: upgradeThumbnailUrl(item.thumbnail) || item.thumbnail || null,
+                        name: item.title,
+                        releaseYear: item.year ? Number(item.year) || null : null,
+                    },
+                },
+            });
         } else if (item.type === 'playlist') {
             navigate(`/playlists/${item.id}/songs`);
         }
@@ -500,7 +560,15 @@ const SuggestedRecommendationRow = ({
         <div
             className={`${styles.suggestionItem} ${isSelected ? styles.suggestionItemActive : ''}`}
             onClick={() => onSelect(item)}
-            onMouseEnter={() => isArtist && prefetchEchoArtistPage(item.id, item.title)}
+            onMouseEnter={() => {
+                if (isArtist) {
+                    prefetchEchoArtistPage(item.id, item.title);
+                } else if (item.type === 'album') {
+                    prefetchEchoAlbumPage(item.id || item.browseId, thumb);
+                } else if (item.type === 'playlist') {
+                    prefetchEchoPlaylistPage(item.id, thumb);
+                }
+            }}
             role="button"
             tabIndex={0}
         >

@@ -12,6 +12,7 @@ import {
 import { IconBaseProps } from 'react-icons';
 import { CgSpinnerTwoAlt } from 'react-icons/cg';
 import {
+    LuActivity,
     LuAlignCenter,
     LuAlignLeft,
     LuAlignRight,
@@ -50,6 +51,8 @@ import {
     LuCloudDownload,
     LuCornerDownRight,
     LuCornerUpRight,
+    LuCpu,
+    LuDatabase,
     LuDisc,
     LuDisc3,
     LuDownload,
@@ -278,6 +281,7 @@ const LinerNextIcon = forwardRef<SVGSVGElement, SvgGlyphProps>(
 );
 
 export const AppIcon = {
+    activity: LuActivity,
     add: LuPlus,
     album: LuDisc3,
     alignCenter: LuAlignCenter,
@@ -314,6 +318,8 @@ export const AppIcon = {
     clipboardCopy: LuClipboardCopy,
     collapseAll: LuChevronsDownUp,
     collection: LuPackage2,
+    cpu: LuCpu,
+    database: LuDatabase,
     delete: LuTrash,
     disc: LuDisc,
     download: LuDownload,
@@ -342,6 +348,7 @@ export const AppIcon = {
     genre: LuFlag,
     goToItem: LuCornerDownRight,
     group: LuGroup,
+    hardDrive: LuHardDrive,
     hash: LuHash,
     home: LuSquareMenu,
     image: LuImage,

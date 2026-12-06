@@ -24,10 +24,10 @@ const queryConfig: DefaultOptions = {
         retry: process.env.NODE_ENV === 'production' ? 3 : false,
     },
     queries: {
-        gcTime: 1000 * 20, // 20 seconds
+        gcTime: 1000 * 60 * 30, // 30 minutes - keep visited routes/data warm across navigation
         refetchOnWindowFocus: false,
         retry: process.env.NODE_ENV === 'production',
-        staleTime: 1000 * 10, // 10 seconds
+        staleTime: 1000 * 60 * 3, // 3 minutes - avoid redundant refetches while back/forward navigating
         throwOnError: (error: any) => {
             return error?.response?.status >= 500;
         },

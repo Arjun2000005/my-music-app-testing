@@ -57,7 +57,7 @@ export function parseTTML(ttml: string): LyricsResult {
         isEnhanced: hasWords,
         lines,
         raw: ttml,
-        type: hasWords ? 'word' : hasSync ? 'line' : 'plain',
+        type: hasWords ? 'word' : hasSync ? 'line' : undefined,
     };
 }
 
@@ -189,12 +189,12 @@ export function parseTtmlToLyrics(
 
     const anyTimed = lines.some((l) => l.startMs > 0 || (l.words?.length ?? 0) > 0);
     const anyWords = lines.some((l) => (l.words?.length ?? 0) > 0);
-    let syncHint: SyncLevel = 'plain';
-    if (anyWords) {
-        syncHint = timingAttr === 'syllable' ? 'syllable' : 'word';
-    } else if (anyTimed) {
-        syncHint = 'line';
-    }
+    if (!anyWords && !anyTimed) return null;
+    const syncHint: SyncLevel = anyWords
+        ? timingAttr === 'syllable'
+            ? 'syllable'
+            : 'word'
+        : 'line';
 
     return buildLyricsModel({
         attribution: opts.attribution,

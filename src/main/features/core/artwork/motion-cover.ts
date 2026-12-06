@@ -39,8 +39,11 @@ const M8TEC_URL = 'https://artwork.m8tec.top/api/v1/artwork/search';
 
 const HIT_TTL_MS = 30 * 24 * 3600 * 1000;
 const MISS_TTL_MS = 3 * 24 * 3600 * 1000;
-const MAX_CACHE_BYTES = 250 * 1024 * 1024;
+const DEFAULT_MAX_CACHE_MB = 250;
+const MIN_CACHE_MB = 25;
+const MAX_CACHE_MB = 2048;
 const MAX_INDEX_ENTRIES = 2000;
+let configuredMaxCacheMb = DEFAULT_MAX_CACHE_MB;
 
 const SAFE_FILENAME_RE = /^[a-f0-9]{20}\.mp4$/;
 const DIACRITICS_RE = /[\u0300-\u036f]/g;
@@ -173,6 +176,27 @@ function decodeJwtPayload(
 const MIN_CLIP_BYTES = 1024;
 const ISO_BMFF_BOXES = new Set(['free', 'ftyp', 'moof', 'moov', 'skip', 'styp', 'wide']);
 
+export async function clearMotionCoverCache(): Promise<{ freedBytes: number }> {
+    let freedBytes = 0;
+    try {
+        const dir = motionCacheDir();
+        const entries = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+        for (const entry of entries) {
+            if (!entry.isFile()) continue;
+            // Remove completed clips and index JSON; skip active partial downloads
+            if (entry.name.endsWith('.part.mp4')) continue;
+            const filePath = path.join(dir, entry.name);
+            const stat = await fsp.stat(filePath).catch(() => null);
+            await fsp.unlink(filePath).catch(() => {});
+            if (stat) freedBytes += stat.size;
+        }
+    } catch {
+        // Ignore directory errors
+    }
+    cacheIndex = new Map();
+    return { freedBytes };
+}
+
 export function coalesceFmp4Chunks(chunks: readonly Fmp4Chunk[]): Fmp4Chunk[] {
     const merged: Fmp4Chunk[] = [];
     for (const chunk of chunks) {
@@ -229,6 +253,10 @@ export async function downloadFmp4HlsVariant(
     } finally {
         clearTimeout(timer);
     }
+}
+
+export function getMotionCoverCacheLimitMb(): number {
+    return configuredMaxCacheMb;
 }
 
 export function parseFmp4HlsPlaylist(text: string, playlistUrl: string): Fmp4Chunk[] | null {
@@ -351,6 +379,13 @@ export function resolveFfmpegBinary(): null | string {
 
     resolvedFfmpegPath = null;
     return null;
+}
+
+export async function setMotionCoverCacheLimitMb(limitMb: number): Promise<number> {
+    const cleanMb = Math.min(MAX_CACHE_MB, Math.max(MIN_CACHE_MB, Math.round(limitMb)));
+    configuredMaxCacheMb = cleanMb;
+    await trimMotionCache('');
+    return cleanMb;
 }
 
 async function downloadFile(url: string, dest: string, timeoutMs = 60_000): Promise<void> {
@@ -925,10 +960,11 @@ async function trimMotionCache(keepFile: string): Promise<void> {
             stats.push({ filePath, mtimeMs: stat.mtimeMs, size: stat.size });
         }
 
-        if (totalBytes <= MAX_CACHE_BYTES) return;
+        const maxCacheBytes = configuredMaxCacheMb * 1024 * 1024;
+        if (totalBytes <= maxCacheBytes) return;
         stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
         for (const item of stats) {
-            if (totalBytes <= MAX_CACHE_BYTES) break;
+            if (totalBytes <= maxCacheBytes) break;
             if (item.filePath === keepFile) continue;
             await fsp.unlink(item.filePath).catch(() => {});
             totalBytes -= item.size;

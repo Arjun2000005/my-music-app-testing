@@ -107,7 +107,7 @@ export const RightSidebar = () => {
                                     aria-label={t('common.collapse', 'Collapse')}
                                     className={styles.lyricsCollapseBtn}
                                     icon="shrink"
-                                    iconProps={{ size: 'sm' }}
+                                    iconProps={{ size: 15 }}
                                     onClick={() => handleSelectTab('details')}
                                     size="sm"
                                     tooltip={{ label: t('common.collapse', 'Collapse') }}
@@ -117,6 +117,7 @@ export const RightSidebar = () => {
                                     fadeOutNoLyricsMessage={false}
                                     paused={activeTab !== 'lyrics'}
                                     settingsKey="sidebar"
+                                    showSettings={false}
                                 />
                             </div>
                         )}

@@ -20,7 +20,7 @@ import { Select } from '/@/shared/components/select/select';
 import { Slider } from '/@/shared/components/slider/slider';
 import { Stack } from '/@/shared/components/stack/stack';
 import { TextInput } from '/@/shared/components/text-input/text-input';
-import { LyricSource } from '/@/shared/types/domain-types';
+import { LyricSource, SYNCED_LYRIC_SOURCES } from '/@/shared/types/domain-types';
 
 const localSettings = isElectron() ? window.api.localSettings : null;
 
@@ -88,34 +88,6 @@ export const LyricsSettingsForm = ({ settingsKey }: LyricsSettingsFormProps) => 
         {
             component: (
                 <Slider
-                    defaultValue={displaySettings.fontSizeUnsync}
-                    label={(value) => `${value}px`}
-                    marks={[
-                        { label: '8', value: 8 },
-                        { label: '24', value: 24 },
-                        { label: '48', value: 48 },
-                        { label: '72', value: 72 },
-                    ]}
-                    max={72}
-                    min={8}
-                    onChangeEnd={(value) => {
-                        updateDisplaySetting({ fontSizeUnsync: value });
-                    }}
-                    step={1}
-                    w="75%"
-                />
-            ),
-            description: t('page.fullscreenPlayer.config.lyricSizeUnsynchronized', {
-                context: 'description',
-            }),
-            id: 'fontSizeUnsync',
-            label: t(
-                `${t('page.fullscreenPlayer.config.lyricSize')} (${t('page.fullscreenPlayer.config.unsynchronized')})`,
-            ),
-        },
-        {
-            component: (
-                <Slider
                     defaultValue={displaySettings.gap}
                     label={(value) => `${value}px`}
                     marks={[
@@ -138,33 +110,6 @@ export const LyricsSettingsForm = ({ settingsKey }: LyricsSettingsFormProps) => 
             id: 'gap',
             label: t(
                 `${t('page.fullscreenPlayer.config.lyricGap')} (${t('page.fullscreenPlayer.config.synchronized')})`,
-            ),
-        },
-        {
-            component: (
-                <Slider
-                    defaultValue={displaySettings.gapUnsync}
-                    label={(value) => `${value}px`}
-                    marks={[
-                        { label: '0', value: 0 },
-                        { label: '25', value: 25 },
-                        { label: '50', value: 50 },
-                    ]}
-                    max={50}
-                    min={0}
-                    onChangeEnd={(value) => {
-                        updateDisplaySetting({ gapUnsync: value });
-                    }}
-                    step={1}
-                    w="75%"
-                />
-            ),
-            description: t('page.fullscreenPlayer.config.lyricGapUnsynchronized', {
-                context: 'description',
-            }),
-            id: 'gapUnsync',
-            label: t(
-                `${t('page.fullscreenPlayer.config.lyricGap')} (${t('page.fullscreenPlayer.config.unsynchronized')})`,
             ),
         },
         {
@@ -438,7 +383,7 @@ export const LyricsSettingsForm = ({ settingsKey }: LyricsSettingsFormProps) => 
                 <MultiSelect
                     aria-label="Lyric providers"
                     clearable
-                    data={Object.values(LyricSource)}
+                    data={SYNCED_LYRIC_SOURCES}
                     defaultValue={lyricsSettings.sources}
                     onChange={(e: string[]) => {
                         localSettings?.set('lyrics', e);

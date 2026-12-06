@@ -12,6 +12,11 @@ import { AnimatedPage } from '/@/renderer/features/shared/components/animated-pa
 import { LibraryContainer } from '/@/renderer/features/shared/components/library-container';
 import { LibraryHeaderBar } from '/@/renderer/features/shared/components/library-header-bar';
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
+import {
+    FeatureCarouselSkeleton,
+    GenrePillsSkeleton,
+    HomePageSkeleton,
+} from '/@/renderer/features/shared/components/page-skeletons';
 import { SongInfiniteCarousel } from '/@/renderer/features/songs/components/song-infinite-carousel';
 import {
     HomeFeatureStyle,
@@ -22,7 +27,6 @@ import {
     useHomeItems,
     useWindowSettings,
 } from '/@/renderer/store';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
 import {
@@ -160,14 +164,25 @@ const HomeRoute = () => {
                         ref={containerQuery.ref}
                     >
                         {homeFeature && homeFeatureStyle === HomeFeatureStyle.SINGLE && (
-                            <AlbumInfiniteSingleFeatureCarousel />
+                            <Suspense fallback={<FeatureCarouselSkeleton />}>
+                                <AlbumInfiniteSingleFeatureCarousel />
+                            </Suspense>
                         )}
                         {homeFeature && homeFeatureStyle === HomeFeatureStyle.MULTIPLE && (
-                            <AlbumInfiniteFeatureCarousel />
+                            <Suspense fallback={<FeatureCarouselSkeleton />}>
+                                <AlbumInfiniteFeatureCarousel />
+                            </Suspense>
                         )}
                         {sortedItems.map((item) => {
                             if (item.id === HomeItem.GENRES) {
-                                return <FeaturedGenres key="featured-genres" />;
+                                return (
+                                    <Suspense
+                                        fallback={<GenrePillsSkeleton />}
+                                        key="featured-genres"
+                                    >
+                                        <FeaturedGenres />
+                                    </Suspense>
+                                );
                             }
 
                             if (item.id === HomeItem.PLAYLISTS) {
@@ -228,7 +243,7 @@ const HomeRoute = () => {
 const HomeRouteWithBoundary = () => {
     return (
         <PageErrorBoundary>
-            <Suspense fallback={<Spinner container />}>
+            <Suspense fallback={<HomePageSkeleton />}>
                 <HomeRoute />
             </Suspense>
         </PageErrorBoundary>

@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import isElectron from 'is-electron';
 import { motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { NavLink } from 'react-router';
@@ -10,13 +11,10 @@ import { CollapsedSidebarButton } from '/@/renderer/features/sidebar/components/
 import { CollapsedSidebarItem } from '/@/renderer/features/sidebar/components/collapsed-sidebar-item';
 import { SidebarIcon } from '/@/renderer/features/sidebar/components/sidebar-icon';
 import { CollapsedSidebarPlaylistList } from '/@/renderer/features/sidebar/components/sidebar-playlist-list';
+import { openSystemMonitorModal } from '/@/renderer/features/system-monitor/components/system-monitor-modal';
 import { AppMenu } from '/@/renderer/features/titlebar/components/app-menu';
 import { AppRoute } from '/@/renderer/router/routes';
-import {
-    useAppStoreActions,
-    useSidebarPlaylistList,
-    useWindowSettings,
-} from '/@/renderer/store';
+import { useAppStoreActions, useSidebarPlaylistList, useWindowSettings } from '/@/renderer/store';
 import { DropdownMenu } from '/@/shared/components/dropdown-menu/dropdown-menu';
 import { Flex } from '/@/shared/components/flex/flex';
 import { Group } from '/@/shared/components/group/group';
@@ -98,6 +96,18 @@ export const CollapsedSidebar = () => {
                 {/* Playlists */}
                 {sidebarPlaylistList && <CollapsedSidebarPlaylistList />}
             </ScrollArea>
+            {isElectron() ? (
+                <Group gap={0} justify="center" p="xs">
+                    <CollapsedSidebarButton
+                        aria-label={t('page.sidebar.monitor', 'Monitor')}
+                        icon="activity"
+                        iconProps={{ size: 'xl' }}
+                        onClick={openSystemMonitorModal}
+                        size="lg"
+                        tooltip={{ label: t('page.sidebar.monitor', 'System Monitor') }}
+                    />
+                </Group>
+            ) : null}
         </motion.div>
     );
 };

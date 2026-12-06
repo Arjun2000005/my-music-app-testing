@@ -5,6 +5,7 @@ import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import { playerHandoff } from './player-handoff';
 
+import { prefetchNextTrackAssets } from '/@/renderer/api/echo/echo-controller';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
 import { getSongUrl } from '/@/renderer/features/player/audio-player/hooks/use-stream-url';
@@ -157,6 +158,7 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
                     currentSongUrl = playerData.currentSong
                         ? await getSongUrl(playerData.currentSong, transcode, true)
                         : undefined;
+                    prefetchNextTrackAssets(playerData.nextSong);
                     nextSongUrl = playerData.nextSong
                         ? await getSongUrl(playerData.nextSong, transcode, true)
                         : undefined;
@@ -369,6 +371,7 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
                     return;
                 }
 
+                prefetchNextTrackAssets(song);
                 const nextSongUrl = song ? await getSongUrl(song, transcode, true) : undefined;
                 mpvPlayer?.setQueueNext(nextSongUrl);
             },
@@ -437,6 +440,7 @@ async function handleMpvAutoNext(transcode: {
         return;
     }
     const playerData = usePlayerStore.getState().getPlayerData();
+    prefetchNextTrackAssets(playerData.nextSong);
     const nextSongUrl = playerData.nextSong
         ? await getSongUrl(playerData.nextSong, transcode, true)
         : undefined;
@@ -461,6 +465,7 @@ async function replaceMpvQueue(transcode: {
         : undefined;
     const isDifferentNextSong =
         playerData.nextSong && playerData.nextSong.id !== playerData.currentSong?.id;
+    prefetchNextTrackAssets(playerData.nextSong);
     const nextSongUrl = isDifferentNextSong
         ? await getSongUrl(playerData.nextSong!, transcode, true)
         : undefined;

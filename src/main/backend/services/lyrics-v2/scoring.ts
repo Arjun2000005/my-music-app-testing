@@ -1,5 +1,5 @@
 import { cleanSearchTitle, normalizeCompareString, splitArtists } from './normalize';
-import { hasUsableLyrics } from './parsers/model-utils';
+import { calibrateLyricsSyncLevel, hasUsableLyrics } from './parsers/model-utils';
 import {
     type Candidate,
     type CandidateScore,
@@ -41,7 +41,7 @@ export interface GateCheckResult {
 /**
  * Pure ranking comparator:
  * 1. topPriority always wins (e.g., local file)
- * 2. Higher sync level wins (word > syllable > line > plain)
+ * 2. Higher sync level wins (word > syllable > line)
  * 3. Within equal sync level, verified beats provisional (provisional can win only
  *    when no verified provider has an equal or better sync level)
  * 4. Higher total score wins
@@ -129,6 +129,7 @@ export function evaluateCandidate(
     const reasons: string[] = [];
 
     if (
+        (candidate.lyrics.syncLevel as string) === 'plain' ||
         !hasUsableLyrics(
             candidate.lyrics.lines,
             candidate.lyrics.plainText,
@@ -137,7 +138,7 @@ export function evaluateCandidate(
     ) {
         return {
             pass: false,
-            reasons: ['Rejected: unusable, empty, metadata-only, or placeholder lyrics'],
+            reasons: ['Rejected: unusable, empty, metadata-only, or unsynced plain lyrics'],
             score: {
                 artistSim: 0,
                 content: 0,
@@ -236,7 +237,38 @@ export function evaluateCandidate(
                 },
             };
         }
+
+        if (!candidate.lyrics.isInstrumental && query.durationMs && query.durationMs >= 30_000) {
+            const maxStartMs = Math.max(
+                0,
+                ...candidate.lyrics.lines
+                    .filter((l) => !l.isGap && l.text.trim().length > 0)
+                    .map((l) => l.startMs),
+            );
+            const overrunLimitMs = query.durationMs + Math.max(30_000, query.durationMs * 0.25);
+            if (maxStartMs > overrunLimitMs) {
+                reasons.push('Rejected: lyrics timeline exceeds track duration');
+                return {
+                    pass: false,
+                    reasons,
+                    score: {
+                        artistSim,
+                        content: 0,
+                        match: 0,
+                        reasons,
+                        source: 0,
+                        sync: 0,
+                        titleSim,
+                        total: 0,
+                    },
+                };
+            }
+        }
     }
+
+    const calibratedLyrics = calibrateLyricsSyncLevel(candidate.lyrics);
+    const sungLines = calibratedLyrics.lines.filter((l) => !l.isGap && l.text.trim().length > 0);
+    const maxLineStartMs = sungLines.length ? Math.max(...sungLines.map((l) => l.startMs)) : 0;
 
     // 1. Match score (0..40): title 15 + artist 15 + duration 10
     const titlePts = round1(titleSim * 15);
@@ -267,19 +299,16 @@ export function evaluateCandidate(
     const match = round1(Math.min(40, titlePts + artistPts + durationPts));
 
     // 2. Sync score (0..35)
-    const sync = syncScorePoints(candidate.lyrics.syncLevel, candidate.lyrics.isInstrumental);
+    const sync = syncScorePoints(calibratedLyrics.syncLevel, calibratedLyrics.isInstrumental);
     reasons.push(
-        candidate.lyrics.isInstrumental
+        calibratedLyrics.isInstrumental
             ? `Instrumental marker (+${sync})`
-            : `Sync level ${candidate.lyrics.syncLevel} (+${sync})`,
+            : `Sync level ${calibratedLyrics.syncLevel} (+${sync})`,
     );
 
     // 3. Content score (0..15)
     let content = 15;
-    if (!candidate.lyrics.isInstrumental) {
-        const sungLines = candidate.lyrics.lines.filter(
-            (l) => !l.isGap && l.text.trim().length > 0,
-        );
+    if (!calibratedLyrics.isInstrumental) {
         if (
             query.durationMs &&
             query.durationMs >= 90_000 &&
@@ -288,6 +317,14 @@ export function evaluateCandidate(
         ) {
             content -= 8;
             reasons.push(`Sparse lines (${sungLines.length}) for track length (-8)`);
+        } else if (
+            query.durationMs &&
+            query.durationMs >= 90_000 &&
+            sungLines.length >= 5 &&
+            maxLineStartMs < query.durationMs * 0.25
+        ) {
+            content -= 8;
+            reasons.push('Low timeline coverage for track duration (-8)');
         }
 
         if (sungLines.length >= 4) {
@@ -436,7 +473,7 @@ function syncScorePoints(syncLevel: SyncLevel, isInstrumental: boolean): number 
         case 'word':
             return 35;
         default:
-            return 5;
+            return 20;
     }
 }
 

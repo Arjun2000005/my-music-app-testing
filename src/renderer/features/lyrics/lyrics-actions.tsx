@@ -46,11 +46,9 @@ const SOURCE_PICKER_ITEMS: { id: LyricSource; label: string }[] = [
     { id: LyricSource.NETEASE, label: 'NetEase' },
     { id: LyricSource.QQ_MUSIC, label: 'QQ Music' },
     { id: LyricSource.UNISON, label: 'Unison' },
-    { id: LyricSource.LYRICS_OVH, label: 'lyrics.ovh' },
     { id: LyricSource.YOUTUBE_MUSIC, label: 'YouTube Music' },
     { id: LyricSource.YOUTUBE_SUBTITLE, label: 'YouTube Subtitle' },
     { id: LyricSource.SIMPMUSIC, label: 'SimpMusic' },
-    { id: LyricSource.GENIUS, label: 'Genius' },
 ];
 
 interface LyricsActionsProps {
@@ -107,10 +105,7 @@ function formatSyncTag(syncLevel?: string): string {
     switch (syncLevel) {
         case 'line':
             return 'Line';
-        case 'plain':
-            return 'Plain';
         case 'syllable':
-            return 'Syllable';
         case 'word':
             return 'Word';
         default:
@@ -367,7 +362,7 @@ export const LyricsActions = ({
                             <Text isMuted size="xs">
                                 {isInstrumental
                                     ? 'Instrumental'
-                                    : formatSyncTag(syncLevel) || (synced ? 'Line' : 'Plain')}
+                                    : formatSyncTag(syncLevel) || (synced ? 'Line' : '')}
                                 {selectedScore ? ` - ${selectedScore.total}/100` : ''}
                             </Text>
                         </Group>
@@ -462,18 +457,16 @@ export const LyricsActions = ({
                         (typeof rawStatus === 'string' && rawStatus.startsWith('Error'));
 
                     let statusText =
-                        rawStatus === 'syllable'
-                            ? 'Syllable'
+                        rawStatus === 'syllable' || rawStatus === 'word'
+                            ? 'Word'
                             : rawStatus === 'line'
                               ? 'Line'
-                              : rawStatus === 'none'
-                                ? 'Plain'
-                                : rawStatus === 'miss'
-                                  ? 'Not found'
-                                  : rawStatus === 'Error: Request timeout' ||
-                                      rawStatus === 'Request timeout'
-                                    ? 'Timed out'
-                                    : rawStatus || '';
+                              : rawStatus === 'miss' || rawStatus === 'none'
+                                ? 'Not found'
+                                : rawStatus === 'Error: Request timeout' ||
+                                    rawStatus === 'Request timeout'
+                                  ? 'Timed out'
+                                  : rawStatus || '';
 
                     if (isSelected && !rawStatus?.includes('·')) {
                         if (isInstrumental) {

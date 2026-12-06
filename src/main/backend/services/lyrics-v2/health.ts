@@ -220,6 +220,13 @@ export class ProviderHealthTracker {
         s.wins++;
     }
 
+    public releaseProbe(provider: string): void {
+        const s = this.states.get(provider);
+        if (s) {
+            s.halfOpenProbeActive = false;
+        }
+    }
+
     public resetProvider(provider: string): void {
         const s = this.states.get(provider);
         if (s) {

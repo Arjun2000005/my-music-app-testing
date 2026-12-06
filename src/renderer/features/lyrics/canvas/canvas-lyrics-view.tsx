@@ -139,11 +139,13 @@ export const CanvasLyricsView = ({
     const followEnabled = !preview && lyricsSettings.follow;
 
     const normalizedLyrics = useMemo(() => normalizeLyrics(lyrics), [lyrics]);
+    const forceLeftAlignment = !preview;
 
     const lyricsInput = useMemo(
         () => ({
             agents,
-            alignment: lyricsSettings.alignment,
+            alignment: forceLeftAlignment ? ('left' as const) : lyricsSettings.alignment,
+            disableAgentAlignment: forceLeftAlignment,
             extraOverlayLyrics,
             isRealWordSynced,
             lyrics: normalizedLyrics,
@@ -156,6 +158,7 @@ export const CanvasLyricsView = ({
         [
             agents,
             extraOverlayLyrics,
+            forceLeftAlignment,
             isRealWordSynced,
             lyricsSettings.alignment,
             normalizedLyrics,

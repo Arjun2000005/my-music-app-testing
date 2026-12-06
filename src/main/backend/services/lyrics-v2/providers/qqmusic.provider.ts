@@ -180,7 +180,7 @@ export const QQMusicProvider: LyricsProvider = {
                 .sort((a, b) => b.score - a.score)
                 .map((x) => x.item);
 
-            const candidatesToTry = (ranked.length ? ranked : items).slice(0, 3);
+            const candidatesToTry = ranked.slice(0, 3);
             for (const candidateItem of candidatesToTry) {
                 if (!candidateItem?.mid) continue;
 

@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import formatDuration from 'format-duration';
+import isElectron from 'is-electron';
 import { AnimatePresence, motion } from 'motion/react';
 import {
     type CSSProperties,
@@ -21,6 +22,7 @@ import styles from './full-screen-player-image.module.css';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import {
     MotionCover,
+    MotionCoverToggle,
     useMotionCoverEnabled,
 } from '/@/renderer/components/motion-cover/motion-cover';
 import { JoinedArtists } from '/@/renderer/features/albums/components/joined-artists';
@@ -52,6 +54,7 @@ import {
 import { subscribePlayerSpeed, usePlayerStoreBase } from '/@/renderer/store/player.store';
 import { subscribePlayerProgress, useTimestampStoreBase } from '/@/renderer/store/timestamp.store';
 import { Icon } from '/@/shared/components/icon/icon';
+import { Skeleton } from '/@/shared/components/skeleton/skeleton';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { ExplicitStatus, LibraryItem } from '/@/shared/types/domain-types';
 import { PlayerRepeat, PlayerShuffle, PlayerStatus } from '/@/shared/types/types';
@@ -213,6 +216,17 @@ const CoverImageLayer = ({
     const [resolvedSrc, setResolvedSrc] = useState(src);
     const [fallbackIndex, setFallbackIndex] = useState(0);
     const [hasError, setHasError] = useState(!src);
+    const [isLoaded, setIsLoaded] = useState(false);
+    const imgRef = useRef<HTMLImageElement | null>(null);
+
+    useLayoutEffect(() => {
+        setIsLoaded(false);
+        const imgEl = imgRef.current;
+        if (resolvedSrc && imgEl?.complete && imgEl.naturalWidth > 0) {
+            setIsLoaded(true);
+            onLoadingStateChange?.(true);
+        }
+    }, [onLoadingStateChange, resolvedSrc]);
 
     if (!resolvedSrc || hasError) {
         return (
@@ -225,9 +239,14 @@ const CoverImageLayer = ({
     return (
         <img
             alt={alt}
-            className={clsx(styles.coverImage, imageClassName, {
-                [styles.censored]: explicitBlurred,
-            })}
+            className={clsx(
+                styles.coverImage,
+                isLoaded ? styles.coverImageVisible : styles.coverImagePending,
+                imageClassName,
+                {
+                    [styles.censored]: explicitBlurred,
+                },
+            )}
             decoding="async"
             draggable={false}
             onError={() => {
@@ -258,7 +277,11 @@ const CoverImageLayer = ({
                 setHasError(true);
                 onLoadingStateChange?.(false);
             }}
-            onLoad={() => onLoadingStateChange?.(true)}
+            onLoad={() => {
+                setIsLoaded(true);
+                onLoadingStateChange?.(true);
+            }}
+            ref={imgRef}
             referrerPolicy="no-referrer"
             src={resolvedSrc}
             style={{
@@ -281,6 +304,7 @@ export interface FramedCoverArtProps {
         album?: null | string;
         artist?: null | string;
         enabled: boolean;
+        onAvailableChange?: (available: boolean) => void;
         title?: null | string;
     };
     onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
@@ -368,11 +392,22 @@ export const FramedCoverArt = memo(
                 className={clsx(
                     styles.coverFrame,
                     shape === 'circle' && styles.coverFrameCircle,
-                    isCoverLoading && styles.coverFrameLoading,
                     className,
                 )}
                 onContextMenu={onContextMenu}
             >
+                {activeSrc && (
+                    <div
+                        className={clsx(styles.coverSkeletonOverlay, {
+                            [styles.coverSkeletonOverlayHidden]: !isCoverLoading,
+                        })}
+                    >
+                        <Skeleton
+                            borderRadius={shape === 'circle' ? '9999px' : '12px'}
+                            circle={shape === 'circle'}
+                        />
+                    </div>
+                )}
                 <AnimatePresence initial={false}>
                     <motion.div
                         animate={
@@ -407,11 +442,12 @@ export const FramedCoverArt = memo(
                             src={activeSrc}
                             useContainFit={useContainFit}
                         />
-                        {motionCover?.enabled && (
+                        {motionCover && (
                             <MotionCover
                                 album={motionCover.album}
                                 artist={motionCover.artist}
                                 enabled={motionCover.enabled}
+                                onAvailableChange={motionCover.onAvailableChange}
                                 title={motionCover.title}
                             />
                         )}
@@ -426,65 +462,69 @@ FramedCoverArt.displayName = 'FramedCoverArt';
 
 interface FullscreenCoverArtProps {
     onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
+    onMotionAvailableChange?: (available: boolean) => void;
 }
 
-const FullscreenCoverArt = memo(({ onContextMenu }: FullscreenCoverArtProps) => {
-    const isRadioActive = useIsRadioActive();
-    const { currentStationArt, stationName } = useRadioPlayer();
-    const currentSong = usePlayerSong();
-    const { blurExplicitImages } = useGeneralSettings();
-    const nativeAspectRatio = useNativeAspectRatio();
-    const useImageAspectRatio = useFullScreenPlayerStore((state) => state.useImageAspectRatio);
-    const [motionCoversEnabled] = useMotionCoverEnabled();
+const FullscreenCoverArt = memo(
+    ({ onContextMenu, onMotionAvailableChange }: FullscreenCoverArtProps) => {
+        const isRadioActive = useIsRadioActive();
+        const { currentStationArt, stationName } = useRadioPlayer();
+        const currentSong = usePlayerSong();
+        const { blurExplicitImages } = useGeneralSettings();
+        const nativeAspectRatio = useNativeAspectRatio();
+        const useImageAspectRatio = useFullScreenPlayerStore((state) => state.useImageAspectRatio);
+        const [motionCoversEnabled] = useMotionCoverEnabled();
 
-    const songImageUrl = useItemImageUrl({
-        id: currentSong?.imageId || undefined,
-        imageUrl: currentSong?.imageUrl,
-        itemType: LibraryItem.SONG,
-        serverId: currentSong?._serverId,
-        type: 'fullScreenPlayer',
-    });
+        const songImageUrl = useItemImageUrl({
+            id: currentSong?.imageId || undefined,
+            imageUrl: currentSong?.imageUrl,
+            itemType: LibraryItem.SONG,
+            serverId: currentSong?._serverId,
+            type: 'fullScreenPlayer',
+        });
 
-    const radioImageUrl = useItemImageUrl({
-        id: currentStationArt?.imageId || undefined,
-        imageUrl: currentStationArt?.imageUrl,
-        itemType: LibraryItem.RADIO_STATION,
-        serverId: currentStationArt?.serverId,
-        type: 'fullScreenPlayer',
-    });
+        const radioImageUrl = useItemImageUrl({
+            id: currentStationArt?.imageId || undefined,
+            imageUrl: currentStationArt?.imageUrl,
+            itemType: LibraryItem.RADIO_STATION,
+            serverId: currentStationArt?.serverId,
+            type: 'fullScreenPlayer',
+        });
 
-    const activeUrl = (isRadioActive ? radioImageUrl : songImageUrl) || '';
-    const coverKey = isRadioActive
-        ? `radio-${currentStationArt?.imageId || activeUrl || 'empty'}`
-        : currentSong?._uniqueId || activeUrl || 'empty';
+        const activeUrl = (isRadioActive ? radioImageUrl : songImageUrl) || '';
+        const coverKey = isRadioActive
+            ? `radio-${currentStationArt?.imageId || activeUrl || 'empty'}`
+            : currentSong?._uniqueId || activeUrl || 'empty';
 
-    const explicitBlurred =
-        !isRadioActive &&
-        Boolean(blurExplicitImages && currentSong?.explicitStatus === ExplicitStatus.EXPLICIT);
+        const explicitBlurred =
+            !isRadioActive &&
+            Boolean(blurExplicitImages && currentSong?.explicitStatus === ExplicitStatus.EXPLICIT);
 
-    return (
-        <FramedCoverArt
-            alt={isRadioActive ? stationName || 'Radio' : currentSong?.name || 'Cover art'}
-            coverKey={coverKey}
-            explicitBlurred={explicitBlurred}
-            imageClassName="full-screen-player-image"
-            motionCover={
-                !isRadioActive && !explicitBlurred && currentSong
-                    ? {
-                          album: currentSong.album,
-                          artist: currentSong.artistName,
-                          enabled: motionCoversEnabled,
-                          title: currentSong.name,
-                      }
-                    : undefined
-            }
-            onContextMenu={onContextMenu}
-            placeholderIcon={isRadioActive ? 'radio' : 'itemAlbum'}
-            src={activeUrl}
-            useContainFit={Boolean(nativeAspectRatio || useImageAspectRatio)}
-        />
-    );
-});
+        return (
+            <FramedCoverArt
+                alt={isRadioActive ? stationName || 'Radio' : currentSong?.name || 'Cover art'}
+                coverKey={coverKey}
+                explicitBlurred={explicitBlurred}
+                imageClassName="full-screen-player-image"
+                motionCover={
+                    !isRadioActive && !explicitBlurred && currentSong
+                        ? {
+                              album: currentSong.album,
+                              artist: currentSong.artistName,
+                              enabled: motionCoversEnabled,
+                              onAvailableChange: onMotionAvailableChange,
+                              title: currentSong.name,
+                          }
+                        : undefined
+                }
+                onContextMenu={onContextMenu}
+                placeholderIcon={isRadioActive ? 'radio' : 'itemAlbum'}
+                src={activeUrl}
+                useContainFit={Boolean(nativeAspectRatio || useImageAspectRatio)}
+            />
+        );
+    },
+);
 
 FullscreenCoverArt.displayName = 'FullscreenCoverArt';
 
@@ -995,155 +1035,188 @@ const FullscreenTimeline = memo(() => {
 
 FullscreenTimeline.displayName = 'FullscreenTimeline';
 
-const FullscreenTransportControls = memo(() => {
-    const { t } = useTranslation();
-    const currentSong = usePlayerSong();
-    const status = usePlayerStatus();
-    const shuffle = usePlayerShuffle();
-    const repeat = usePlayerRepeat();
-    const isRadioActive = useIsRadioActive();
-    const isPlayingRadio = useIsPlayingRadio();
-    const { currentStreamUrl } = useRadioPlayer();
-    const { pause: pauseRadio, play: playRadio } = useRadioControls();
-    const { mediaNext, mediaPrevious, mediaTogglePlayPause, toggleRepeat, toggleShuffle } =
-        usePlayer();
+interface FullscreenTransportControlsProps {
+    hasAnimatedCover?: boolean;
+}
 
-    const isShuffleActive = shuffle !== PlayerShuffle.NONE;
-    const isRepeatActive = repeat !== PlayerRepeat.NONE;
-    const isPlaying = isRadioActive ? isPlayingRadio : status === PlayerStatus.PLAYING;
-    const isPlayDisabled = isRadioActive ? !currentStreamUrl : currentSong?.id === undefined;
+const FullscreenTransportControls = memo(
+    ({ hasAnimatedCover = false }: FullscreenTransportControlsProps) => {
+        const { t } = useTranslation();
+        const currentSong = usePlayerSong();
+        const status = usePlayerStatus();
+        const shuffle = usePlayerShuffle();
+        const repeat = usePlayerRepeat();
+        const isRadioActive = useIsRadioActive();
+        const isPlayingRadio = useIsPlayingRadio();
+        const { currentStreamUrl } = useRadioPlayer();
+        const { pause: pauseRadio, play: playRadio } = useRadioControls();
+        const { mediaNext, mediaPrevious, mediaTogglePlayPause, toggleRepeat, toggleShuffle } =
+            usePlayer();
 
-    const handlePlayPause = useCallback(
-        (e: MouseEvent<HTMLButtonElement>) => {
-            e.stopPropagation();
-            if (isRadioActive) {
-                if (isPlayingRadio) {
-                    pauseRadio();
-                } else if (currentStreamUrl) {
-                    playRadio();
+        const isShuffleActive = shuffle !== PlayerShuffle.NONE;
+        const isRepeatActive = repeat !== PlayerRepeat.NONE;
+        const isPlaying = isRadioActive ? isPlayingRadio : status === PlayerStatus.PLAYING;
+        const isPlayDisabled = isRadioActive ? !currentStreamUrl : currentSong?.id === undefined;
+
+        const handlePlayPause = useCallback(
+            (e: MouseEvent<HTMLButtonElement>) => {
+                e.stopPropagation();
+                if (isRadioActive) {
+                    if (isPlayingRadio) {
+                        pauseRadio();
+                    } else if (currentStreamUrl) {
+                        playRadio();
+                    }
+                    return;
                 }
-                return;
-            }
-            mediaTogglePlayPause();
-        },
-        [
-            currentStreamUrl,
-            isPlayingRadio,
-            isRadioActive,
-            mediaTogglePlayPause,
-            pauseRadio,
-            playRadio,
-        ],
-    );
+                mediaTogglePlayPause();
+            },
+            [
+                currentStreamUrl,
+                isPlayingRadio,
+                isRadioActive,
+                mediaTogglePlayPause,
+                pauseRadio,
+                playRadio,
+            ],
+        );
 
-    const shuffleLabel = isShuffleActive
-        ? t('player.shuffle')
-        : t('player.shuffle', { context: 'off' });
+        const shuffleLabel = isShuffleActive
+            ? t('player.shuffle')
+            : t('player.shuffle', { context: 'off' });
 
-    const repeatLabel =
-        repeat === PlayerRepeat.NONE
-            ? t('player.repeat', { context: 'off' })
-            : repeat === PlayerRepeat.ALL
-              ? t('player.repeat', { context: 'all' })
-              : t('player.repeat', { context: 'one' });
+        const repeatLabel =
+            repeat === PlayerRepeat.NONE
+                ? t('player.repeat', { context: 'off' })
+                : repeat === PlayerRepeat.ALL
+                  ? t('player.repeat', { context: 'all' })
+                  : t('player.repeat', { context: 'one' });
 
-    return (
-        <div className={styles.transportSection}>
-            <Tooltip label={shuffleLabel} openDelay={300}>
-                <button
-                    aria-label={shuffleLabel}
-                    aria-pressed={isShuffleActive}
-                    className={clsx(
-                        styles.controlButton,
-                        styles.controlButtonSecondary,
-                        isShuffleActive && styles.controlButtonActive,
-                    )}
-                    disabled={isRadioActive}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        toggleShuffle();
-                    }}
-                    type="button"
-                >
-                    <Icon icon="mediaShuffle" size={30} />
-                </button>
-            </Tooltip>
+        const showMotionToggle = Boolean(hasAnimatedCover && isElectron());
 
-            <Tooltip label={t('player.previous')} openDelay={300}>
-                <button
-                    aria-label={t('player.previous')}
-                    className={styles.controlButton}
-                    disabled={isRadioActive}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        mediaPrevious(e.altKey);
-                    }}
-                    type="button"
-                >
-                    <Icon icon="linerPrevious" size={30} />
-                </button>
-            </Tooltip>
+        return (
+            <div className={styles.transportSection}>
+                <Tooltip label={shuffleLabel} openDelay={300}>
+                    <button
+                        aria-label={shuffleLabel}
+                        aria-pressed={isShuffleActive}
+                        className={clsx(
+                            styles.controlButton,
+                            styles.controlButtonSecondary,
+                            isShuffleActive && styles.controlButtonActive,
+                        )}
+                        disabled={isRadioActive}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            toggleShuffle();
+                        }}
+                        type="button"
+                    >
+                        <Icon icon="mediaShuffle" size={30} />
+                    </button>
+                </Tooltip>
 
-            <Tooltip label={isPlaying ? t('player.pause') : t('player.play')} openDelay={300}>
-                <button
-                    aria-label={isPlaying ? t('player.pause') : t('player.play')}
-                    className={clsx(styles.controlButton, styles.controlButtonPlay)}
-                    disabled={isPlayDisabled}
-                    onClick={handlePlayPause}
-                    type="button"
-                >
-                    <span className={styles.playPauseFrame}>
-                        <PlayPauseMorphIcon playing={isPlaying} />
-                    </span>
-                </button>
-            </Tooltip>
+                <Tooltip label={t('player.previous')} openDelay={300}>
+                    <button
+                        aria-label={t('player.previous')}
+                        className={styles.controlButton}
+                        disabled={isRadioActive}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            mediaPrevious(e.altKey);
+                        }}
+                        type="button"
+                    >
+                        <Icon icon="linerPrevious" size={30} />
+                    </button>
+                </Tooltip>
 
-            <Tooltip label={t('player.next')} openDelay={300}>
-                <button
-                    aria-label={t('player.next')}
-                    className={styles.controlButton}
-                    disabled={isRadioActive}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        mediaNext(e.altKey);
-                    }}
-                    type="button"
-                >
-                    <Icon icon="linerNext" size={30} />
-                </button>
-            </Tooltip>
+                <Tooltip label={isPlaying ? t('player.pause') : t('player.play')} openDelay={300}>
+                    <button
+                        aria-label={isPlaying ? t('player.pause') : t('player.play')}
+                        className={clsx(styles.controlButton, styles.controlButtonPlay)}
+                        disabled={isPlayDisabled}
+                        onClick={handlePlayPause}
+                        type="button"
+                    >
+                        <span className={styles.playPauseFrame}>
+                            <PlayPauseMorphIcon playing={isPlaying} />
+                        </span>
+                    </button>
+                </Tooltip>
 
-            <Tooltip label={repeatLabel} openDelay={300}>
-                <button
-                    aria-label={repeatLabel}
-                    aria-pressed={isRepeatActive}
-                    className={clsx(
-                        styles.controlButton,
-                        styles.controlButtonSecondary,
-                        isRepeatActive && styles.controlButtonActive,
-                    )}
-                    disabled={isRadioActive}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        toggleRepeat();
-                    }}
-                    type="button"
-                >
-                    <Icon
-                        icon={repeat === PlayerRepeat.ONE ? 'mediaRepeatOne' : 'mediaRepeat'}
-                        size={31}
-                    />
-                </button>
-            </Tooltip>
-        </div>
-    );
-});
+                <Tooltip label={t('player.next')} openDelay={300}>
+                    <button
+                        aria-label={t('player.next')}
+                        className={styles.controlButton}
+                        disabled={isRadioActive}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            mediaNext(e.altKey);
+                        }}
+                        type="button"
+                    >
+                        <Icon icon="linerNext" size={30} />
+                    </button>
+                </Tooltip>
+
+                {showMotionToggle && (
+                    <div className={styles.motionToggleSlot}>
+                        <MotionCoverToggle stopPropagation variant="fullscreen" />
+                    </div>
+                )}
+
+                <Tooltip label={repeatLabel} openDelay={300}>
+                    <button
+                        aria-label={repeatLabel}
+                        aria-pressed={isRepeatActive}
+                        className={clsx(
+                            styles.controlButton,
+                            styles.controlButtonSecondary,
+                            isRepeatActive && styles.controlButtonActive,
+                        )}
+                        disabled={isRadioActive}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            toggleRepeat();
+                        }}
+                        type="button"
+                    >
+                        <Icon
+                            icon={repeat === PlayerRepeat.ONE ? 'mediaRepeatOne' : 'mediaRepeat'}
+                            size={31}
+                        />
+                    </button>
+                </Tooltip>
+            </div>
+        );
+    },
+);
 
 FullscreenTransportControls.displayName = 'FullscreenTransportControls';
 
 export const FullScreenPlayerImage = ({ layout = 'vertical' }: FullScreenPlayerImageProps) => {
     const currentSong = usePlayerSong();
+    const isRadioActive = useIsRadioActive();
+    const { blurExplicitImages } = useGeneralSettings();
     const horizontal = layout === 'horizontal';
+    const [availableMotionKey, setAvailableMotionKey] = useState('');
+
+    const explicitBlurred =
+        !isRadioActive &&
+        Boolean(blurExplicitImages && currentSong?.explicitStatus === ExplicitStatus.EXPLICIT);
+    const motionTrackKey =
+        !isRadioActive && !explicitBlurred && currentSong?.name && currentSong?.artistName
+            ? `${currentSong.name}|${currentSong.artistName}|${currentSong.album || ''}`
+            : '';
+    const hasAnimatedCover = Boolean(motionTrackKey && availableMotionKey === motionTrackKey);
+
+    const handleMotionAvailableChange = useCallback(
+        (available: boolean) => {
+            setAvailableMotionKey(available && motionTrackKey ? motionTrackKey : '');
+        },
+        [motionTrackKey],
+    );
 
     const handleContextMenu = useCallback(
         (e: MouseEvent<HTMLDivElement>) => {
@@ -1170,7 +1243,10 @@ export const FullScreenPlayerImage = ({ layout = 'vertical' }: FullScreenPlayerI
                     layout
                     transition={LAYOUT_TRANSITION}
                 >
-                    <FullscreenCoverArt onContextMenu={handleContextMenu} />
+                    <FullscreenCoverArt
+                        onContextMenu={handleContextMenu}
+                        onMotionAvailableChange={handleMotionAvailableChange}
+                    />
                 </motion.div>
 
                 <motion.div
@@ -1183,7 +1259,7 @@ export const FullScreenPlayerImage = ({ layout = 'vertical' }: FullScreenPlayerI
                 >
                     <FullscreenTrackInfo onContextMenu={handleContextMenu} />
                     <FullscreenTimeline key={currentSong?._uniqueId || 'no-song'} />
-                    <FullscreenTransportControls />
+                    <FullscreenTransportControls hasAnimatedCover={hasAnimatedCover} />
                     <FullscreenVolumeControl />
                 </motion.div>
             </motion.div>

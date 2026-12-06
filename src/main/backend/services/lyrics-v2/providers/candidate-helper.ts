@@ -53,6 +53,7 @@ export function buildRawCandidate(params: {
 export function foundOrNotFound(candidate: Candidate | null): ProviderResult {
     if (!candidate) return { kind: 'not_found' };
     if (
+        (candidate.lyrics.syncLevel as string) === 'plain' ||
         !hasUsableLyrics(
             candidate.lyrics.lines,
             candidate.lyrics.plainText,

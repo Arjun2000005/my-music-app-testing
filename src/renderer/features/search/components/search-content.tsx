@@ -10,12 +10,12 @@ import {
     OverrideAlbumArtistListQuery,
 } from '/@/renderer/features/artists/components/album-artist-list-content';
 import { AnimatedPage } from '/@/renderer/features/shared/components/animated-page';
+import { MediaGridSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import {
     OverrideSongListQuery,
     SongListView,
 } from '/@/renderer/features/songs/components/song-list-content';
 import { useListSettings } from '/@/renderer/store';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import {
     AlbumArtistListSort,
     AlbumListSort,
@@ -30,7 +30,9 @@ export const SearchContent = () => {
 
     return (
         <AnimatedPage>
-            <Suspense fallback={<Spinner container />}>
+            <Suspense
+                fallback={<MediaGridSkeleton circle={itemType === LibraryItem.ALBUM_ARTIST} />}
+            >
                 {itemType === LibraryItem.ALBUM && <AlbumSearch />}
                 {itemType === LibraryItem.SONG && <SongSearch />}
                 {itemType === LibraryItem.ALBUM_ARTIST && <ArtistSearch />}

@@ -35,6 +35,7 @@ import {
     ListSortByDropdownControlled,
 } from '/@/renderer/features/shared/components/list-sort-by-dropdown';
 import { ListSortOrderToggleButtonControlled } from '/@/renderer/features/shared/components/list-sort-order-toggle-button';
+import { MediaRowsSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import {
     LONG_PRESS_PLAY_BEHAVIOR,
     PlayTooltip,
@@ -496,9 +497,7 @@ const AlbumArtistMetadataTopSongsContent = ({
                         </div>
                     </div>
                     {isLoading ? (
-                        <Group justify="center" py="md">
-                            <Spinner container />
-                        </Group>
+                        <MediaRowsSkeleton count={6} />
                     ) : tableConfig ? (
                         <>
                             <Group gap="sm" w="100%">
@@ -845,9 +844,7 @@ const AlbumArtistMetadataFavoriteSongs = ({
                         </div>
                     </div>
                     {isLoading ? (
-                        <Group justify="center" py="md">
-                            <Spinner />
-                        </Group>
+                        <MediaRowsSkeleton count={6} />
                     ) : tableConfig ? (
                         <>
                             <Group gap="sm" w="100%">

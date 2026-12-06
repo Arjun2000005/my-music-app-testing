@@ -1,8 +1,8 @@
 import { lazy, Suspense, useMemo } from 'react';
 
 import { useAlbumArtistListFilters } from '/@/renderer/features/artists/hooks/use-album-artist-list-filters';
+import { ListViewSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { ItemListSettings, useCurrentServer, useListSettings } from '/@/renderer/store';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { AlbumArtistListQuery } from '/@/shared/types/domain-types';
 import { ItemListKey, ListDisplayType, ListPaginationType } from '/@/shared/types/types';
 
@@ -44,7 +44,7 @@ export const AlbumArtistListContent = () => {
     );
 
     return (
-        <Suspense fallback={<Spinner container />}>
+        <Suspense fallback={<ListViewSkeleton circle display={display} />}>
             <AlbumArtistListView
                 display={display}
                 grid={grid}

@@ -6,6 +6,7 @@ import './lyrics';
 import './player';
 import './remote';
 import './settings';
+import './system-monitor';
 import './discord-rpc';
 import './tag-editor';
 import './visualizer';

@@ -12,12 +12,19 @@ const mockLyricsIpc = vi.hoisted(() => {
     return ipc;
 });
 
+const mockApiController = vi.hoisted(() => ({
+    getLyrics: vi.fn(),
+    getStructuredLyrics: vi.fn(),
+}));
+
+const mockGetServerById = vi.hoisted(() => vi.fn());
+
 vi.mock('is-electron', () => ({
     default: () => true,
 }));
 
 vi.mock('/@/renderer/api', () => ({
-    api: { controller: {} },
+    api: { controller: mockApiController },
 }));
 
 vi.mock('/@/renderer/api/query-keys', () => ({
@@ -38,7 +45,7 @@ vi.mock('/@/renderer/lib/react-query', () => ({
 }));
 
 vi.mock('/@/renderer/store', () => ({
-    getServerById: vi.fn(),
+    getServerById: mockGetServerById,
     useSettingsStore: {
         getState: () => ({
             lyrics: {
@@ -54,7 +61,8 @@ vi.mock('/@/renderer/features/lyrics/api/lyrics-utils', async () => {
 });
 
 vi.mock('/@/shared/api/utils', () => ({
-    hasFeature: () => false,
+    hasFeature: (server: null | { features?: Record<string, number[]> }, feature: string) =>
+        Boolean(server?.features?.[feature]?.length),
 }));
 
 vi.mock('/@/shared/types/domain-types', async () => {
@@ -91,11 +99,15 @@ import { YouTubeSubtitleProvider } from '../../src/main/backend/services/lyrics-
 import { ProviderRegistry } from '../../src/main/backend/services/lyrics-v2/registry';
 import { evaluateCandidate } from '../../src/main/backend/services/lyrics-v2/scoring';
 import {
+    computeSelectedFromResult,
     consumePendingLyricsUpgrade,
+    fetchLocalLyrics,
     fetchRemoteLyricsAuto,
     mergeUpgradedRemoteAuto,
     recordPendingLyricsUpgrade,
+    v2PayloadToMetadata,
 } from '../../src/renderer/features/lyrics/api/lyrics-api';
+import { ServerFeature } from '../../src/shared/types/features-types';
 
 describe('Lyrics optimization, upgrade reliability, and matching coverage', () => {
     afterEach(() => {
@@ -425,31 +437,34 @@ describe('Lyrics optimization, upgrade reliability, and matching coverage', () =
         beforeEach(() => vi.useFakeTimers());
 
         it('emits better word-sync upgrade immediately without waiting for unrelated hanging providers', async () => {
-            const fastPlain: LyricsProvider = {
-                capabilities: { maxSync: 'plain', needsDuration: false, needsIsrc: false },
+            const fastLine: LyricsProvider = {
+                capabilities: { maxSync: 'line', needsDuration: false, needsIsrc: false },
                 fetch: async (q) => ({
                     candidate: {
-                        lyrics: parseLrcToLyrics('Fast plain words\nsecond line', {
-                            provider: 'FastPlain',
-                            syncLevelHint: 'plain',
-                        }),
+                        lyrics: parseLrcToLyrics(
+                            '[00:01.00]Fast line words\n[00:03.00]second line',
+                            {
+                                provider: 'FastLine',
+                                syncLevelHint: 'line',
+                            },
+                        ),
                         matched: { artists: q.artists, durationMs: q.durationMs, title: q.title },
-                        provider: 'FastPlain',
+                        provider: 'FastLine',
                         score: {
                             artistSim: 1,
                             content: 15,
                             match: 40,
                             reasons: [],
                             source: 10,
-                            sync: 5,
+                            sync: 20,
                             titleSim: 1,
-                            total: 70,
+                            total: 85,
                         },
                     },
                     kind: 'found',
                 }),
-                id: 'FastPlain',
-                name: 'FastPlain',
+                id: 'FastLine',
+                name: 'FastLine',
                 trust: 'verified',
             };
 
@@ -506,7 +521,7 @@ describe('Lyrics optimization, upgrade reliability, and matching coverage', () =
             };
 
             const reg = new ProviderRegistry();
-            reg.registerAll([fastPlain, slowWord, hanger]);
+            reg.registerAll([fastLine, slowWord, hanger]);
             const orch = new LyricsOrchestrator({
                 hardDeadlineMs: 8000,
                 providerTimeoutMs: 5000,
@@ -524,7 +539,7 @@ describe('Lyrics optimization, upgrade reliability, and matching coverage', () =
             await vi.advanceTimersByTimeAsync(1050);
             const first = await p;
             expect(first.kind).toBe('ready');
-            if (first.kind === 'ready') expect(first.selectedProvider).toBe('FastPlain');
+            if (first.kind === 'ready') expect(first.selectedProvider).toBe('FastLine');
 
             // At 1700ms (well before 5s/8s timeout of Hanger), SlowWord upgrade fires immediately!
             await vi.advanceTimersByTimeAsync(650);
@@ -742,14 +757,14 @@ describe('Lyrics optimization, upgrade reliability, and matching coverage', () =
 
         const makeMeta = (
             source: string,
-            syncLevel: 'line' | 'plain' | 'word',
+            syncLevel: 'line' | 'word',
             totalScore: number,
         ): FullLyricsMetadata => ({
             alternates: [],
             artist: 'Artist',
             attempts: {},
             id: 'song1',
-            lyrics: syncLevel === 'plain' ? 'plain text' : [{ startMs: 1000, text: 'hello' }],
+            lyrics: [{ startMs: 1000, text: 'hello' }],
             name: 'Song',
             remote: true,
             score: {
@@ -763,7 +778,7 @@ describe('Lyrics optimization, upgrade reliability, and matching coverage', () =
                 total: totalScore,
             },
             source,
-            synced: syncLevel !== 'plain',
+            synced: true,
             syncLevel,
             trackKey: 'id:song1',
             wordSynced: syncLevel === 'word',
@@ -795,6 +810,114 @@ describe('Lyrics optimization, upgrade reliability, and matching coverage', () =
             expect(resolved?.source).toBe('BetterLyrics');
             expect(resolved?.syncLevel).toBe('word');
             expect(consumePendingLyricsUpgrade('id:song1')).toBeNull();
+        });
+
+        it('does not treat Echo server lyrics as local in Electron so preferLocalLyrics cannot block BetterLyricsQQ upgrades', async () => {
+            mockApiController.getStructuredLyrics.mockReset();
+            mockGetServerById.mockImplementation((id: string) => ({
+                features: {
+                    [ServerFeature.LYRICS_MULTIPLE_STRUCTURED]: [1],
+                    [ServerFeature.LYRICS_SINGLE_STRUCTURED]: [1],
+                },
+                id,
+                name: id,
+            }));
+
+            const echoLocal = await fetchLocalLyrics({ serverId: 'echo-music', song });
+            expect(echoLocal).toBeNull();
+            expect(mockApiController.getStructuredLyrics).not.toHaveBeenCalled();
+
+            // Subsonic/Navidrome servers with real embedded library lyrics still query local server lyrics
+            mockApiController.getStructuredLyrics.mockResolvedValueOnce([
+                {
+                    artist: 'Artist',
+                    lyrics: [{ startMs: 1000, text: 'local' }],
+                    name: 'Song',
+                    remote: false,
+                    source: 'subsonic',
+                    synced: true,
+                },
+            ]);
+            const subsonicLocal = await fetchLocalLyrics({ serverId: 'subsonic-1', song });
+            expect(Array.isArray(subsonicLocal)).toBe(true);
+            expect(mockApiController.getStructuredLyrics).toHaveBeenCalledTimes(1);
+
+            // With local === null on Echo, even preferLocalLyrics: true upgrades BiniLyrics (85 line) -> BetterLyricsQQ (99 word)
+            const biniMeta = makeMeta('BiniLyrics', 'line', 85);
+            const qqMeta = makeMeta('BetterLyricsQQ', 'word', 99.2);
+            const merged = mergeUpgradedRemoteAuto(biniMeta, qqMeta);
+            expect(merged?.source).toBe('BetterLyricsQQ');
+
+            const selected = computeSelectedFromResult(
+                {
+                    local: echoLocal,
+                    overrideData: null,
+                    overrideSelection: null,
+                    remoteAuto: merged,
+                    selectedOffsetMs: null,
+                },
+                true,
+                0,
+            );
+            expect(
+                selected.selected && 'source' in selected.selected
+                    ? selected.selected.source
+                    : null,
+            ).toBe('BetterLyricsQQ');
+            expect(selected.selectedSynced).toBe(true);
+        });
+
+        it('rejects plain-only lyrics and returns null / no lyrics across engine, cache, and renderer', async () => {
+            // Backend LrcLib ignores plain-only tracks when no syncedLyrics exist
+            vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+                new Response(
+                    JSON.stringify({
+                        artistName: 'Artist',
+                        duration: 200,
+                        id: 42,
+                        instrumental: false,
+                        plainLyrics: 'Just plain words without timestamps\nAnother line',
+                        syncedLyrics: null,
+                        trackName: 'Song',
+                    }),
+                    { status: 200 },
+                ),
+            );
+            const lrclibRes = await LrcLibProvider.fetch(
+                normalizeTrackQuery({ artist: 'Artist', durationSec: 200, title: 'Song' }),
+                new AbortController().signal,
+            );
+            expect(lrclibRes.kind).toBe('not_found');
+
+            // Renderer v2PayloadToMetadata drops plain-only payloads to null (no lyrics)
+            expect(
+                v2PayloadToMetadata(
+                    {
+                        isInstrumental: false,
+                        kind: 'ready',
+                        lyrics: 'Unsynced plain text',
+                        plainLyrics: 'Unsynced plain text',
+                        provider: 'LyricsOvh',
+                        synced: false,
+                    },
+                    song,
+                ),
+            ).toBeNull();
+
+            // Unsynced local server lyrics are also filtered out so UI shows No lyrics
+            mockApiController.getStructuredLyrics.mockReset();
+            mockApiController.getStructuredLyrics.mockResolvedValueOnce([
+                {
+                    artist: 'Artist',
+                    lyrics: [{ startMs: 0, text: 'Plain line' }],
+                    name: 'Song',
+                    remote: false,
+                    source: 'subsonic',
+                    synced: false,
+                },
+            ]);
+            const localPlain = await fetchLocalLyrics({ serverId: 'subsonic-1', song });
+            expect(localPlain).toBeNull();
         });
     });
 });

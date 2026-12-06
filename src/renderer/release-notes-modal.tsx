@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import packageJson from '../../package.json';
 
+import { ModalContentSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import {
     GITHUB_RELEASES_URL,
     type GitHubRelease,
@@ -17,12 +18,10 @@ import {
 } from '/@/renderer/hooks/use-github-releases';
 import { formatHrDateTime } from '/@/renderer/utils/format';
 import { Button } from '/@/shared/components/button/button';
-import { Center } from '/@/shared/components/center/center';
 import { Group } from '/@/shared/components/group/group';
 import { Icon } from '/@/shared/components/icon/icon';
 import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
 import { Select } from '/@/shared/components/select/select';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
 import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
@@ -173,9 +172,9 @@ const ReleaseNotesContent = ({ onDismiss, version }: ReleaseNotesContentProps) =
 
     if (isLoadingState) {
         return (
-            <Center h={400}>
-                <Spinner />
-            </Center>
+            <Stack h={400}>
+                <ModalContentSkeleton />
+            </Stack>
         );
     }
 

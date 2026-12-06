@@ -44,7 +44,13 @@ import { orderSearchResults } from './shared';
 function readLyricsSettingsFromStore(): LyricsEngineSettings {
     const rawOrder = store.get('lyrics');
     const providerList = Array.isArray(rawOrder)
-        ? rawOrder.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        ? rawOrder.filter(
+              (x): x is string =>
+                  typeof x === 'string' &&
+                  x.trim().length > 0 &&
+                  x !== LyricSource.GENIUS &&
+                  x !== LyricSource.LYRICS_OVH,
+          )
         : undefined;
 
     return (
@@ -192,6 +198,7 @@ const searchRemoteLyrics = async (params: LyricSearchQuery) => {
 
         const grouped: Record<string, InternetProviderLyricSearchResponse[]> = {};
         for (const h of hits) {
+            if (!h.syncLevel) continue;
             const list = grouped[h.provider] ?? [];
             list.push({
                 artist: h.artists.join(', '),
@@ -204,7 +211,7 @@ const searchRemoteLyrics = async (params: LyricSearchQuery) => {
                     name: h.title,
                     providerId: h.id,
                 }),
-                isSync: h.syncLevel ? h.syncLevel !== 'plain' : null,
+                isSync: true,
                 name: h.title,
                 source: h.provider as LyricSource,
             });
