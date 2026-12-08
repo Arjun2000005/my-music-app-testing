@@ -185,7 +185,12 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
                     },
                     setSideBar: (options) => {
                         set((state) => {
-                            state.sidebar = { ...state.sidebar, ...options };
+                            state.sidebar = {
+                                ...state.sidebar,
+                                ...options,
+                                collapsed: true,
+                                leftWidth: '68px',
+                            };
                         });
                     },
                     setTitleBar: (options) => {
@@ -239,10 +244,10 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
                 privateMode: false,
                 showTimeRemaining: false,
                 sidebar: {
-                    collapsed: false,
+                    collapsed: true,
                     expanded: [],
                     image: false,
-                    leftWidth: '400px',
+                    leftWidth: '68px',
                     rightExpanded: true,
                     rightHeight: '320px',
                     rightWidth: '600px',
@@ -256,7 +261,10 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
         ),
         {
             merge: (persistedState, currentState) => {
-                return merge(currentState, persistedState);
+                const merged = merge(currentState, persistedState);
+                merged.sidebar.collapsed = true;
+                merged.sidebar.leftWidth = '68px';
+                return merged;
             },
             migrate: (persistedState, version) => {
                 if (version <= 2) {

@@ -8,7 +8,7 @@ import { kuromojiDictionaryPlugin } from './vite.kuromoji-plugin';
 import { createReactPlugin } from './vite.react-plugin';
 
 const currentOSEnv = process.platform;
-const electronRendererTarget = 'chrome87';
+const electronRendererTarget = 'chrome130';
 
 const createConfig = (isDevelopment: boolean): UserConfig => ({
     main: {
@@ -16,7 +16,7 @@ const createConfig = (isDevelopment: boolean): UserConfig => ({
             rollupOptions: {
                 external: ['source-map-support'],
             },
-            sourcemap: true,
+            sourcemap: isDevelopment,
         },
         define: {
             'import.meta.env.IS_LINUX': JSON.stringify(currentOSEnv === 'linux'),
@@ -39,7 +39,7 @@ const createConfig = (isDevelopment: boolean): UserConfig => ({
     },
     preload: {
         build: {
-            sourcemap: true,
+            sourcemap: isDevelopment,
         },
         resolve: {
             alias: {
@@ -49,16 +49,48 @@ const createConfig = (isDevelopment: boolean): UserConfig => ({
         },
     },
     renderer: {
-        server: {
-            port: 5174,
-        },
         build: {
             cssMinify: 'esbuild',
             minify: 'esbuild',
             modulePreload: {
                 polyfill: false,
             },
-            sourcemap: true,
+            rollupOptions: {
+                output: {
+                    manualChunks(id) {
+                        if (!id.includes('node_modules')) return undefined;
+                        if (
+                            id.includes('/react-dom/') ||
+                            id.includes('/react/') ||
+                            id.includes('/scheduler/') ||
+                            id.includes('/react-router/')
+                        ) {
+                            return 'vendor-react';
+                        }
+                        if (id.includes('/@mantine/')) {
+                            return 'vendor-mantine';
+                        }
+                        if (id.includes('/@tanstack/')) {
+                            return 'vendor-tanstack';
+                        }
+                        if (
+                            id.includes('/motion/') ||
+                            id.includes('/framer-motion/') ||
+                            id.includes('/motion-dom/')
+                        ) {
+                            return 'vendor-motion';
+                        }
+                        if (id.includes('/react-icons/')) {
+                            return 'vendor-icons';
+                        }
+                        if (id.includes('/i18next/') || id.includes('/react-i18next/')) {
+                            return 'vendor-i18n';
+                        }
+                        return undefined;
+                    },
+                },
+            },
+            sourcemap: isDevelopment,
             target: electronRendererTarget,
         },
         css: {
@@ -85,6 +117,9 @@ const createConfig = (isDevelopment: boolean): UserConfig => ({
                 '/@/shared': resolve('src/shared'),
                 ...(isDevelopment ? { path: resolve('src/renderer/shims/path.ts') } : {}),
             },
+        },
+        server: {
+            port: 5174,
         },
     },
 });

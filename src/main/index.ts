@@ -25,6 +25,7 @@ import { access, constants, createReadStream, existsSync } from 'fs';
 import { stat as fsStat } from 'fs/promises';
 import dns from 'node:dns';
 import nodeNet from 'node:net';
+import os from 'node:os';
 import { Readable } from 'node:stream';
 import path, { join } from 'path';
 
@@ -133,7 +134,7 @@ ipcMain.on('input-focus-state', (_event, focused: boolean) => {
     }
 });
 
-if (process.env.NODE_ENV === 'production') {
+if (process.env.NODE_ENV === 'production' && existsSync(join(__dirname, 'index.js.map'))) {
     import('source-map-support').then((sourceMapSupport) => {
         sourceMapSupport.install();
     });
@@ -274,9 +275,13 @@ export const sendToastToRenderer = ({
     });
 };
 
+let cachedWinThumbarButtons: Electron.ThumbarButton[] | null = null;
+
 const createWinThumbarButtons = () => {
-    if (isWindows()) {
-        getMainWindow()?.setThumbarButtons([
+    if (!isWindows()) return;
+
+    if (!cachedWinThumbarButtons) {
+        cachedWinThumbarButtons = [
             {
                 click: () => getMainWindow()?.webContents.send('renderer-player-previous'),
                 icon: nativeImage.createFromPath(getAssetPath('skip-previous.png')),
@@ -292,8 +297,10 @@ const createWinThumbarButtons = () => {
                 icon: nativeImage.createFromPath(getAssetPath('skip-next.png')),
                 tooltip: 'Next Track',
             },
-        ]);
+        ];
     }
+
+    getMainWindow()?.setThumbarButtons(cachedWinThumbarButtons);
 };
 
 const createTray = () => {
@@ -548,26 +555,16 @@ async function createWindow(first = true): Promise<void> {
             }
             const win = mainWindow;
             let settled = false;
-            let settleTimer: null | ReturnType<typeof setTimeout> = null;
             const cleanup = () => {
                 if (settled) return;
                 settled = true;
                 clearTimeout(fallbackTimer);
-                if (settleTimer !== null) {
-                    clearTimeout(settleTimer);
-                    settleTimer = null;
-                }
                 win.removeListener('enter-full-screen', onEntered);
                 win.removeListener('closed', onClosed);
             };
             const onEntered = () => {
-                clearTimeout(fallbackTimer);
-                win.removeListener('enter-full-screen', onEntered);
-                // Let the compositor swap one clean fullscreen frame before heavy WebGL mounts.
-                settleTimer = setTimeout(() => {
-                    cleanup();
-                    resolve(true);
-                }, 16);
+                cleanup();
+                resolve(true);
             };
             const onClosed = () => {
                 cleanup();
@@ -666,7 +663,7 @@ async function createWindow(first = true): Promise<void> {
         targetWindow.webContents.downloadURL(url);
     });
 
-    const globalMediaKeysEnabled = store.get('global_media_hotkeys', true) as boolean;
+    const globalMediaKeysEnabled = store.get('global_media_hotkeys', !isWindows()) as boolean;
 
     if (globalMediaKeysEnabled) {
         enableMediaKeys(mainWindow);
@@ -846,13 +843,6 @@ async function createWindow(first = true): Promise<void> {
     const theme = store.get('theme') as TitleTheme | undefined;
     nativeTheme.themeSource = theme || 'dark';
 
-    mainWindow.webContents.setWindowOpenHandler((details) => {
-        if (validateUrl(details.url)) {
-            shell.openExternal(details.url);
-        }
-        return { action: 'deny' };
-    });
-
     // HMR for renderer base on electron-vite cli.
     // Load the remote URL for development or the local html file for production.
     if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -866,7 +856,7 @@ async function createWindow(first = true): Promise<void> {
 // 1. The "Enable Media Session" setting is enabled
 // 2. The playback type is WEB (mpv not supported)
 // 3. The platform is not Linux (because we are using mpris instead)
-const enableMediaSession = store.get('mediaSession', false) as boolean;
+const enableMediaSession = store.get('mediaSession', isWindows()) as boolean;
 const playbackType = store.get('playbackType', PlayerType.WEB) as PlayerType;
 const shouldDisableMediaFeatures =
     isLinux() || !enableMediaSession || playbackType !== PlayerType.WEB;
@@ -898,7 +888,9 @@ const chromiumEnabledFeatures = [
 app.commandLine.appendSwitch('enable-features', chromiumEnabledFeatures.join(','));
 
 // https://github.com/electron/electron/issues/46538#issuecomment-2808806722
-app.commandLine.appendSwitch('gtk-version', '3');
+if (isLinux()) {
+    app.commandLine.appendSwitch('gtk-version', '3');
+}
 
 // Enable garbage collection API
 app.commandLine.appendSwitch('js-flags', '--expose-gc');
@@ -1014,7 +1006,7 @@ ipcMain.on(
             rebuildMainMenu();
         }
 
-        const globalMediaKeysEnabled = store.get('global_media_hotkeys', true) as boolean;
+        const globalMediaKeysEnabled = store.get('global_media_hotkeys', !isWindows()) as boolean;
 
         if (globalMediaKeysEnabled) {
             enableMediaKeys(mainWindow);
@@ -1044,6 +1036,14 @@ ipcMain.handle('power-save-blocker-stop', () => {
 
 ipcMain.handle('power-save-blocker-is-started', () => {
     return powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId);
+});
+
+ipcMain.handle('get-system-username', () => {
+    try {
+        return os.userInfo().username || '';
+    } catch {
+        return process.env.USER || process.env.USERNAME || '';
+    }
 });
 
 app.on('window-all-closed', () => {

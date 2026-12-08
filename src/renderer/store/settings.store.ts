@@ -1500,7 +1500,7 @@ const initialState: SettingsState = {
             zoomIn: { allowGlobal: true, hotkey: '', isGlobal: false },
             zoomOut: { allowGlobal: true, hotkey: '', isGlobal: false },
         },
-        globalMediaHotkeys: true,
+        globalMediaHotkeys: !utils?.isWindows(),
     },
     lists: {
         ['albumDetail']: {
@@ -2141,7 +2141,7 @@ const initialState: SettingsState = {
             preamp: 0,
         },
         filters: [],
-        mediaSession: false,
+        mediaSession: Boolean(utils?.isWindows()),
         mpvAudioDeviceId: undefined,
         mpvExtraParameters: [],
         mpvProperties: {
@@ -3011,10 +3011,21 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     state.general.volumeWidth = 100;
                 }
 
+                if (version < 40 && utils?.isWindows()) {
+                    if (
+                        state.playback &&
+                        state.hotkeys?.globalMediaHotkeys !== false &&
+                        !state.playback.mediaSession
+                    ) {
+                        state.playback.mediaSession = true;
+                        state.hotkeys.globalMediaHotkeys = false;
+                    }
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 39,
+            version: 40,
         },
     ),
 );

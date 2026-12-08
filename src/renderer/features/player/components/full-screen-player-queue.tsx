@@ -33,22 +33,22 @@ const moduleContentVariants: Variants = {
     animate: {
         opacity: 1,
         transition: {
-            duration: 0.4,
-            ease: 'easeOut',
+            duration: 0.2,
+            ease: [0.22, 1, 0.36, 1],
         },
         x: 0,
     },
     exit: {
         opacity: 0,
         transition: {
-            duration: 0.4,
+            duration: 0.16,
             ease: 'easeOut',
         },
-        x: '10%',
+        x: '4%',
     },
     initial: {
         opacity: 0,
-        x: '10%',
+        x: '4%',
     },
 };
 

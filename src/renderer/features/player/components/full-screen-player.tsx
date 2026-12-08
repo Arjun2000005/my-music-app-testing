@@ -30,14 +30,14 @@ const mainBackground = 'var(--theme-colors-background)';
 const containerVariants: Variants = {
     closed: {
         transition: {
-            duration: 0.25,
+            duration: 0.2,
             ease: [0.22, 1, 0.36, 1],
         },
         y: '100%',
     },
     open: {
         transition: {
-            duration: 0.42,
+            duration: 0.26,
             ease: [0.22, 1, 0.36, 1],
         },
         y: 0,
@@ -84,7 +84,7 @@ const PlayerContainer = memo(
 
             const timer = setTimeout(() => {
                 setIsBackgroundReady(true);
-            }, 250);
+            }, 160);
 
             return () => {
                 clearTimeout(timer);

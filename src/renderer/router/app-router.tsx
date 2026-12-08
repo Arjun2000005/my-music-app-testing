@@ -2,8 +2,19 @@ import { lazy, Suspense } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router';
 
 import { ShuffleAllContextModal } from '/@/renderer/features/player/components/shuffle-all-modal';
-import { SettingsContextModal } from '/@/renderer/features/settings/components/settings-modal';
 import { ModalContentSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
+
+const LazySettingsContextModal = lazy(() =>
+    import('/@/renderer/features/settings/components/settings-modal').then((module) => ({
+        default: module.SettingsContextModal,
+    })),
+);
+
+const SettingsContextModal = () => (
+    <Suspense fallback={<ModalContentSkeleton />}>
+        <LazySettingsContextModal />
+    </Suspense>
+);
 import { RouterErrorBoundary } from '/@/renderer/features/shared/components/router-error-boundary';
 import { AuthenticationOutlet } from '/@/renderer/layouts/authentication-outlet';
 import { ResponsiveLayout } from '/@/renderer/layouts/responsive-layout';

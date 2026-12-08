@@ -18,7 +18,6 @@ import {
     usePlaybackType,
     usePlayerData,
     usePlayerSong,
-    useSetFullScreenPlayerStore,
     useSettingsStoreActions,
     useShowFavorites,
     useSidebarRightExpanded,
@@ -89,7 +88,6 @@ const VideoButton = () => {
 };
 
 const LyricsButton = () => {
-    const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
     const activeTab = useFullScreenPlayerStore((state) => state.activeTab);
     const { setStore } = useFullScreenPlayerStoreActions();
     const isFullScreenPlayerExpanded = useFullScreenPlayerStore((state) => state.expanded);
@@ -104,8 +102,7 @@ const LyricsButton = () => {
             onClick={(e) => {
                 e.stopPropagation();
                 if (!isFullScreenPlayerExpanded) {
-                    setStore({ activeTab: 'lyrics' });
-                    setFullScreenPlayerStore({ expanded: true });
+                    setStore({ activeTab: 'lyrics', expanded: true });
                 } else {
                     setStore({ activeTab: activeTab === 'lyrics' ? '' : 'lyrics' });
                 }

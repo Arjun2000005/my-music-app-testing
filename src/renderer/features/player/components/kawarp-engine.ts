@@ -552,7 +552,6 @@ export class KawarpEngine {
     private processNewImage(): void {
         if (!this.hasImage) {
             this.blurSourceInto(this.nextAlbumFBO);
-            this.blurSourceInto(this.currentAlbumFBO);
             this.hasImage = true;
             this.isTransitioning = false;
             return;
@@ -683,56 +682,74 @@ export class KawarpEngine {
     }
 }
 
+const MAX_SQUARE_CACHE = 12;
+const squareSourceCache = new Map<string, HTMLCanvasElement>();
+const pendingSquareRequests = new Map<
+    string,
+    Promise<HTMLCanvasElement | HTMLImageElement | ImageBitmap>
+>();
+
 export async function fetchSquareSource(
     src: string,
     targetSize: number,
 ): Promise<HTMLCanvasElement | HTMLImageElement | ImageBitmap> {
-    const loadImg = (useCors: boolean): Promise<HTMLImageElement> =>
-        new Promise((resolve, reject) => {
-            const img = new Image();
-            if (useCors) img.crossOrigin = 'anonymous';
-            img.decoding = 'async';
-            img.onload = () => resolve(img);
-            img.onerror = () => reject(new Error(`Failed to load cover: ${src}`));
-            img.src = src;
-        });
+    const cacheKey = `${src}|${targetSize}`;
+    const cached = squareSourceCache.get(cacheKey);
+    if (cached) {
+        return cached;
+    }
 
-    let source: HTMLImageElement | ImageBitmap | null = null;
-    try {
-        let res = await fetch(src, { mode: 'cors' });
-        if (!res.ok) {
-            res = await fetch(src, { cache: 'reload', mode: 'cors' });
-        }
-        if (res.ok) {
-            const blob = await res.blob();
-            source = await createImageBitmap(blob);
-        }
-    } catch {
-        // Retry bypassing non-CORS disk cache entries left by regular <img> tags
+    const inFlight = pendingSquareRequests.get(cacheKey);
+    if (inFlight) {
+        return inFlight;
+    }
+
+    const request = (async (): Promise<HTMLCanvasElement | HTMLImageElement | ImageBitmap> => {
+        const loadImg = (useCors: boolean): Promise<HTMLImageElement> =>
+            new Promise((resolve, reject) => {
+                const img = new Image();
+                if (useCors) img.crossOrigin = 'anonymous';
+                img.decoding = 'async';
+                img.onload = () => resolve(img);
+                img.onerror = () => reject(new Error(`Failed to load cover: ${src}`));
+                img.src = src;
+            });
+
+        let source: HTMLImageElement | ImageBitmap | null = null;
         try {
-            const res = await fetch(src, { cache: 'reload', mode: 'cors' });
+            let res = await fetch(src, { mode: 'cors' });
+            if (!res.ok) {
+                res = await fetch(src, { cache: 'reload', mode: 'cors' });
+            }
             if (res.ok) {
                 const blob = await res.blob();
                 source = await createImageBitmap(blob);
             }
         } catch {
-            // Fallback to CORS image element
+            // Retry bypassing non-CORS disk cache entries left by regular <img> tags
+            try {
+                const res = await fetch(src, { cache: 'reload', mode: 'cors' });
+                if (res.ok) {
+                    const blob = await res.blob();
+                    source = await createImageBitmap(blob);
+                }
+            } catch {
+                // Fallback to CORS image element
+            }
         }
-    }
 
-    if (!source) {
-        source = await loadImg(true);
-    }
+        if (!source) {
+            source = await loadImg(true);
+        }
 
-    const w = source instanceof ImageBitmap ? source.width : source.naturalWidth;
-    const h = source instanceof ImageBitmap ? source.height : source.naturalHeight;
-    if (!w || !h) {
-        if (source instanceof ImageBitmap) source.close();
-        throw new Error(`Invalid cover dimensions: ${src}`);
-    }
+        const w = source instanceof ImageBitmap ? source.width : source.naturalWidth;
+        const h = source instanceof ImageBitmap ? source.height : source.naturalHeight;
+        if (!w || !h) {
+            if (source instanceof ImageBitmap) source.close();
+            throw new Error(`Invalid cover dimensions: ${src}`);
+        }
 
-    // Center-crop and scale down to targetSize x targetSize so WebGL only uploads BLUR_SIZE texels
-    if (w !== targetSize || h !== targetSize) {
+        // Center-crop and scale into a reusable targetSize x targetSize canvas for zero-latency revisits
         const canvas = document.createElement('canvas');
         canvas.width = targetSize;
         canvas.height = targetSize;
@@ -743,9 +760,28 @@ export async function fetchSquareSource(
             const sy = (h - minDim) / 2;
             ctx.drawImage(source, sx, sy, minDim, minDim, 0, 0, targetSize, targetSize);
             if (source instanceof ImageBitmap) source.close();
+            if (squareSourceCache.size >= MAX_SQUARE_CACHE) {
+                const oldestKey = squareSourceCache.keys().next().value;
+                if (oldestKey !== undefined) {
+                    squareSourceCache.delete(oldestKey);
+                }
+            }
+            squareSourceCache.set(cacheKey, canvas);
             return canvas;
         }
-    }
 
-    return source;
+        return source;
+    })();
+
+    pendingSquareRequests.set(cacheKey, request);
+    try {
+        return await request;
+    } finally {
+        pendingSquareRequests.delete(cacheKey);
+    }
+}
+
+export function prefetchSquareSource(src?: null | string, targetSize = BLUR_SIZE): void {
+    if (!src) return;
+    void fetchSquareSource(src, targetSize).catch(() => {});
 }

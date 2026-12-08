@@ -4,6 +4,7 @@ import { t } from 'i18next';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { ItemImage } from '/@/renderer/components/item-image/item-image';
 import { useDeletePlaylistImage } from '/@/renderer/features/playlists/mutations/delete-playlist-image-mutation';
 import { useUpdatePlaylist } from '/@/renderer/features/playlists/mutations/update-playlist-mutation';
@@ -126,7 +127,10 @@ export const UpdatePlaylistContextModal = ({
 
     const isPublicDisplayed = hasFeature(server, ServerFeature.PUBLIC_PLAYLIST);
     const isOwnerDisplayed = server?.type === ServerType.NAVIDROME;
-    const isCommentDisplayed = server?.type === ServerType.NAVIDROME;
+    const isCommentDisplayed =
+        server?.type === ServerType.NAVIDROME ||
+        server?.type === ServerType.SUBSONIC ||
+        server?.id === SERVER_ID_ECHO;
     const isCoverImageDisplayed = hasFeature(server, ServerFeature.PLAYLIST_IMAGE_UPLOAD);
     const isSubmitDisabled = !form.values.name || isSaving;
     const hadUploadedCover = !!playlistImage?.uploadedImage;

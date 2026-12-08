@@ -8,6 +8,7 @@ import {
     EchoArtistPageData,
     EchoPlaylistItem,
     EchoSongItem,
+    EchoYTItem,
     getEchoArtistCoverOverride,
     mapEchoAlbumToFeishinAlbum,
     mapEchoArtistToFeishinAlbumArtist,
@@ -55,6 +56,311 @@ const ECHO_API_BASE =
 const STORAGE_KEY_PLAYLISTS = 'echo_user_playlists';
 const STORAGE_KEY_FAVORITES = 'echo_user_favorites';
 const STORAGE_PREFIX_PLAYLIST_SONGS = 'echo_playlist_songs_';
+const STORAGE_KEY_PLAY_HISTORY = 'echo_play_history';
+const STORAGE_KEY_HIDDEN_QUICK_PICKS = 'echo_hidden_quick_picks';
+const MAX_PLAY_HISTORY_ENTRIES = 150;
+
+export interface EchoChartSection {
+    chartType: 'GENRE' | 'NEW_RELEASES' | 'TOP' | 'TRENDING';
+    items: EchoYTItem[];
+    title: string;
+}
+
+export interface EchoChartsResponse {
+    sections: EchoChartSection[];
+}
+
+export interface EchoExploreResponse {
+    moodAndGenres: EchoMoodGenreCategory[];
+    newReleaseAlbums: EchoAlbumItem[];
+}
+
+export interface EchoHomeChip {
+    browseId?: null | string;
+    params?: null | string;
+    title: string;
+}
+
+export interface EchoHomeResponse {
+    chips?: EchoHomeChip[];
+    continuation?: null | string;
+    sections: EchoHomeSection[];
+}
+
+export interface EchoHomeSection {
+    items: EchoYTItem[];
+    label?: null | string;
+    thumbnail?: null | string;
+    title: string;
+}
+
+export interface EchoMoodGenreCategory {
+    items: EchoMoodGenreItem[];
+    title: string;
+}
+
+export interface EchoMoodGenreItem {
+    browseId?: null | string;
+    color?: null | string;
+    params?: null | string;
+    title: string;
+}
+
+export interface EchoPlayHistoryEntry {
+    firstPlayedAt: number;
+    lastPlayedAt: number;
+    playCount: number;
+    song: Song;
+    totalPlayMs: number;
+}
+
+export async function fetchEchoBrowsePage(args: {
+    browseId?: null | string;
+    continuation?: null | string;
+    params?: null | string;
+}): Promise<EchoHomeResponse> {
+    try {
+        const res = await axios.get<EchoHomeResponse>(`${ECHO_API_BASE}/browse`, {
+            params: {
+                ...(args.browseId ? { browseId: args.browseId } : {}),
+                ...(args.params ? { params: args.params } : {}),
+                ...(args.continuation ? { continuation: args.continuation } : {}),
+            },
+        });
+        return {
+            chips: res.data?.chips || [],
+            continuation: res.data?.continuation || null,
+            sections: res.data?.sections || [],
+        };
+    } catch {
+        // Fallback when talking to an un-restarted backend without /api/browse
+        if (args.params) {
+            return fetchEchoHomePage({ params: args.params });
+        }
+        return { chips: [], continuation: null, sections: [] };
+    }
+}
+
+export async function fetchEchoChartsPage(): Promise<EchoChartsResponse> {
+    const res = await axios.get<EchoChartsResponse>(`${ECHO_API_BASE}/charts`);
+    return {
+        sections: res.data?.sections || [],
+    };
+}
+
+export async function fetchEchoExplorePage(): Promise<EchoExploreResponse> {
+    const res = await axios.get<EchoExploreResponse>(`${ECHO_API_BASE}/explore`);
+    return {
+        moodAndGenres: res.data?.moodAndGenres || [],
+        newReleaseAlbums: res.data?.newReleaseAlbums || [],
+    };
+}
+
+export async function fetchEchoHomePage(args?: {
+    continuation?: string;
+    params?: string;
+}): Promise<EchoHomeResponse> {
+    const res = await axios.get<EchoHomeResponse>(`${ECHO_API_BASE}/home`, {
+        params: {
+            ...(args?.continuation ? { continuation: args.continuation } : {}),
+            ...(args?.params ? { params: args.params } : {}),
+        },
+    });
+    return {
+        chips: res.data?.chips || [],
+        continuation: res.data?.continuation || null,
+        sections: res.data?.sections || [],
+    };
+}
+
+export async function fetchEchoRelatedPage(videoId: string): Promise<EchoHomeResponse> {
+    try {
+        const res = await axios.get<EchoHomeResponse>(`${ECHO_API_BASE}/related`, {
+            params: { videoId },
+        });
+        return {
+            chips: res.data?.chips || [],
+            continuation: res.data?.continuation || null,
+            sections: res.data?.sections || [],
+        };
+    } catch {
+        // Graceful fallback to /api/next when backend hasn't restarted yet
+        const nextRes = await axios.get(`${ECHO_API_BASE}/next`, {
+            params: { videoId },
+        });
+        const items: EchoSongItem[] = (nextRes.data?.items || []).filter(
+            (item: EchoSongItem) => item?.id && item.id !== videoId,
+        );
+        return {
+            chips: [],
+            continuation: null,
+            sections:
+                items.length > 0
+                    ? [
+                          {
+                              items,
+                              label: null,
+                              thumbnail: null,
+                              title: 'You might also like',
+                          },
+                      ]
+                    : [],
+        };
+    }
+}
+
+export function getEchoAllPlaylistSongs(): Song[] {
+    const seen = new Set<string>();
+    const songs: Song[] = [];
+    for (const pl of getStoredPlaylists()) {
+        for (const s of getStoredPlaylistSongs(pl.id)) {
+            if (!seen.has(s.id)) {
+                seen.add(s.id);
+                cachedSongs.set(s.id, s);
+                songs.push(s);
+            }
+        }
+    }
+    return songs;
+}
+
+export function getEchoFavoriteSongsList(): Song[] {
+    return getStoredFavorites();
+}
+
+export function getEchoHiddenQuickPickIds(): string[] {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_HIDDEN_QUICK_PICKS);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed)
+            ? parsed.filter((x): x is string => typeof x === 'string')
+            : [];
+    } catch {
+        return [];
+    }
+}
+
+export function getEchoPlayHistory(): EchoPlayHistoryEntry[] {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_PLAY_HISTORY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const result: EchoPlayHistoryEntry[] = [];
+        for (const row of parsed) {
+            if (!row || typeof row !== 'object') continue;
+            const song = hydrateStoredEchoSong((row as { song?: unknown }).song);
+            if (!song) continue;
+            cachedSongs.set(song.id, song);
+            result.push({
+                firstPlayedAt:
+                    Number((row as { firstPlayedAt?: unknown }).firstPlayedAt) || Date.now(),
+                lastPlayedAt:
+                    Number((row as { lastPlayedAt?: unknown }).lastPlayedAt) || Date.now(),
+                playCount: Math.max(1, Number((row as { playCount?: unknown }).playCount) || 1),
+                song,
+                totalPlayMs: Math.max(
+                    0,
+                    Number((row as { totalPlayMs?: unknown }).totalPlayMs) || 0,
+                ),
+            });
+        }
+        return result;
+    } catch {
+        return [];
+    }
+}
+
+export function hideEchoQuickPickSong(songId: string): void {
+    try {
+        const current = getEchoHiddenQuickPickIds();
+        if (current.includes(songId)) return;
+        localStorage.setItem(
+            STORAGE_KEY_HIDDEN_QUICK_PICKS,
+            JSON.stringify([songId, ...current].slice(0, 200)),
+        );
+    } catch {
+        // ignore storage errors
+    }
+}
+
+export function recordEchoSongPlay(
+    songOrId: Song | string,
+    opts?: { playedMs?: number; submission?: boolean },
+): void {
+    const resolveSong = (): null | Song => {
+        if (typeof songOrId !== 'string') {
+            cachedSongs.set(songOrId.id, songOrId);
+            return songOrId;
+        }
+        const fromCache = cachedSongs.get(songOrId);
+        if (fromCache) return fromCache;
+        const fromFav = getStoredFavorites().find((f) => f.id === songOrId);
+        if (fromFav) return fromFav;
+        return getEchoPlayHistory().find((e) => e.song.id === songOrId)?.song || null;
+    };
+
+    const resolved = resolveSong();
+    if (!resolved) {
+        if (typeof songOrId === 'string' && songOrId.trim()) {
+            void axios
+                .get(`${ECHO_API_BASE}/song/${encodeURIComponent(songOrId)}`)
+                .then((res) => {
+                    if (res.data?.id) {
+                        const mapped = mapEchoSongToFeishinSong(res.data);
+                        recordEchoSongPlay(mapped, opts);
+                    }
+                })
+                .catch(() => {});
+        }
+        return;
+    }
+
+    try {
+        const now = Date.now();
+        const history = getEchoPlayHistory();
+        const existingIndex = history.findIndex((item) => item.song.id === resolved.id);
+        const existing = existingIndex >= 0 ? history[existingIndex] : null;
+        const filtered =
+            existingIndex >= 0 ? history.filter((item) => item.song.id !== resolved.id) : history;
+
+        const nextEntry: EchoPlayHistoryEntry = {
+            firstPlayedAt: existing?.firstPlayedAt ?? now,
+            lastPlayedAt: now,
+            playCount: (existing?.playCount ?? 0) + (opts?.submission ? 0 : 1),
+            song: resolved,
+            totalPlayMs: (existing?.totalPlayMs ?? 0) + Math.max(0, opts?.playedMs ?? 0),
+        };
+
+        const updated = [nextEntry, ...filtered].slice(0, MAX_PLAY_HISTORY_ENTRIES);
+        localStorage.setItem(STORAGE_KEY_PLAY_HISTORY, JSON.stringify(updated));
+        window.dispatchEvent(new CustomEvent('echo:history-updated'));
+    } catch {
+        // ignore storage errors
+    }
+}
+
+export function toggleEchoFavoriteSong(input: EchoSongItem | Song): boolean {
+    const favorites = getStoredFavorites();
+    const isFav = favorites.some((f) => f.id === input.id);
+    if (isFav) {
+        if (cachedSongs.has(input.id)) {
+            cachedSongs.get(input.id)!.userFavorite = false;
+        }
+        saveStoredFavorites(favorites.filter((f) => f.id !== input.id));
+        return false;
+    }
+
+    const mapped =
+        '_itemType' in input
+            ? ({ ...input, userFavorite: true } as Song)
+            : ({ ...mapEchoSongToFeishinSong(input), userFavorite: true } as Song);
+
+    cachedSongs.set(mapped.id, mapped);
+    saveStoredFavorites([mapped, ...favorites]);
+    return true;
+}
 
 function getStoredFavorites(): Song[] {
     try {
@@ -154,6 +460,7 @@ function hydrateStoredEchoSongs(rawJson: null | string): Song[] {
 function saveStoredFavorites(songs: Song[]): void {
     try {
         localStorage.setItem(STORAGE_KEY_FAVORITES, JSON.stringify(songs));
+        window.dispatchEvent(new CustomEvent('echo:favorites-updated'));
     } catch (e) {
         console.error('Failed to save favorites to localStorage', e);
     }
@@ -1283,7 +1590,7 @@ export const EchoController: InternalControllerEndpoint = {
             _serverId: SERVER_ID_ECHO,
             _serverType: ServerType.SUBSONIC,
             blurHash: null,
-            description: null,
+            description: body.comment?.trim() || null,
             dominantColor: null,
             duration: null,
             evaluatedAt: null,
@@ -2632,7 +2939,13 @@ export const EchoController: InternalControllerEndpoint = {
 
     savePlayQueue: async () => {},
 
-    scrobble: async () => {
+    scrobble: async ({ query }) => {
+        if (query.id && (query.event === 'start' || query.submission)) {
+            recordEchoSongPlay(query.id, {
+                playedMs: query.submission ? Math.max(query.position || 0, 60_000) : 0,
+                submission: Boolean(query.submission),
+            });
+        }
         return null;
     },
 
@@ -2763,11 +3076,15 @@ export const EchoController: InternalControllerEndpoint = {
 
     updatePlaylist: async ({ body, query }) => {
         const pl = cachedPlaylists.get(query.id);
-        if (pl && body.name) pl.name = body.name;
+        if (pl) {
+            if (body.name) pl.name = body.name;
+            if (body.comment !== undefined) pl.description = body.comment.trim() || null;
+        }
         const stored = getStoredPlaylists();
         const storedPl = stored.find((p) => p.id === query.id);
-        if (storedPl && body.name) {
-            storedPl.name = body.name;
+        if (storedPl) {
+            if (body.name) storedPl.name = body.name;
+            if (body.comment !== undefined) storedPl.description = body.comment.trim() || null;
             saveStoredPlaylists(stored);
         }
         return null;

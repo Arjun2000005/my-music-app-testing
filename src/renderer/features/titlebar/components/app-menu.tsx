@@ -77,22 +77,13 @@ interface RegularMenuItem extends BaseMenuItem {
 export const AppMenu = () => {
     const { t } = useTranslation();
     const navigate = useNavigate();
-    const collapsed = useAppStore((state) => state.sidebar.collapsed);
     const privateMode = useAppStore((state) => state.privateMode);
-    const { setPrivateMode, setSideBar } = useAppStoreActions();
+    const { setPrivateMode } = useAppStoreActions();
     const currentServer = useCurrentServer();
     const { open: openCommandPalette } = useCommandPalette();
 
     const handleBrowserDevTools = () => {
         browser?.devtools();
-    };
-
-    const handleCollapseSidebar = () => {
-        setSideBar({ collapsed: true });
-    };
-
-    const handleExpandSidebar = () => {
-        setSideBar({ collapsed: false });
     };
 
     const handlePrivateModeOff = () => {
@@ -149,7 +140,7 @@ export const AppMenu = () => {
             type: 'divider',
         },
         {
-            condition: collapsed,
+            condition: true,
             id: 'navigation-group',
             items: [
                 {
@@ -168,30 +159,6 @@ export const AppMenu = () => {
                 },
             ],
             type: 'conditional-group',
-        },
-        {
-            condition: collapsed,
-            id: 'sidebar-expand',
-            item: {
-                icon: 'panelRightOpen',
-                id: 'expand-sidebar',
-                label: t('page.appMenu.expandSidebar'),
-                onClick: handleExpandSidebar,
-                type: 'item',
-            },
-            type: 'conditional-item',
-        },
-        {
-            condition: !collapsed,
-            id: 'sidebar-collapse',
-            item: {
-                icon: 'panelRightClose',
-                id: 'collapse-sidebar',
-                label: t('page.appMenu.collapseSidebar'),
-                onClick: handleCollapseSidebar,
-                type: 'item',
-            },
-            type: 'conditional-item',
         },
         {
             id: 'divider-2',

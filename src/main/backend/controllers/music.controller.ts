@@ -366,6 +366,30 @@ export class MusicController {
         }
     }
 
+    // GET /api/browse?browseId=...&params=...&continuation=...
+    static async getBrowse(req: Request, res: Response): Promise<void> {
+        try {
+            const browseId = req.query.browseId as string | undefined;
+            const params = req.query.params as string | undefined;
+            const continuation = req.query.continuation as string | undefined;
+
+            if (!browseId && !continuation) {
+                res.status(400).json({ error: 'browseId or continuation is required' });
+                return;
+            }
+
+            const cacheKey = `browse:${browseId || ''}:${params || ''}:${continuation || ''}`;
+            const result = await cache.getOrFetch(cacheKey, 1800, async () => {
+                const raw = await innertubeService.browse(browseId, params, continuation);
+                return parseHomePage(raw);
+            });
+
+            res.status(200).json(result);
+        } catch (err: any) {
+            res.status(500).json({ error: 'Browse failed', message: err.message });
+        }
+    }
+
     // GET /api/charts
     static async getCharts(_req: Request, res: Response): Promise<void> {
         try {
@@ -458,6 +482,55 @@ export class MusicController {
             res.status(200).json(result);
         } catch (err: any) {
             res.status(500).json({ error: 'Failed to retrieve playlist', message: err.message });
+        }
+    }
+
+    // GET /api/related?videoId=...
+    static async getRelated(req: Request, res: Response): Promise<void> {
+        try {
+            const videoId = (req.query.videoId as string | undefined)?.trim();
+            if (!videoId) {
+                res.status(400).json({ error: 'videoId is required' });
+                return;
+            }
+
+            const cacheKey = `related:${videoId}`;
+            const result = await cache.getOrFetch(cacheKey, 1800, async () => {
+                const nextRaw = await innertubeService.next(videoId);
+                const nextParsed = parseNextResult(nextRaw);
+
+                if (nextParsed.relatedBrowseId) {
+                    const relRaw = await innertubeService.browse(nextParsed.relatedBrowseId);
+                    const relParsed = parseHomePage(relRaw);
+                    if (relParsed.sections.length > 0) {
+                        return relParsed;
+                    }
+                }
+
+                const fallbackSongs = (nextParsed.items || []).filter((s) => s.id !== videoId);
+                return {
+                    chips: [],
+                    continuation: null,
+                    sections:
+                        fallbackSongs.length > 0
+                            ? [
+                                  {
+                                      items: fallbackSongs,
+                                      label: null,
+                                      thumbnail: null,
+                                      title: 'You might also like',
+                                  },
+                              ]
+                            : [],
+                };
+            });
+
+            res.status(200).json(result);
+        } catch (err: any) {
+            res.status(500).json({
+                error: 'Failed to retrieve related tracks',
+                message: err.message,
+            });
         }
     }
 

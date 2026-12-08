@@ -1,7 +1,7 @@
 import type { MantineColorsTuple, MantineThemeOverride } from '@mantine/core';
 
 import { generateColors } from '@mantine/colors-generator';
-import { createTheme, Loader, rem, Tooltip } from '@mantine/core';
+import { createTheme, Drawer, Loader, Menu, Modal, Popover, rem, Tooltip } from '@mantine/core';
 import merge from 'lodash/merge';
 
 import { Spinner } from '/@/shared/components/spinner/spinner';
@@ -45,10 +45,35 @@ const mantineTheme: MantineThemeOverride = createTheme({
         xs: '36em',
     },
     components: {
+        Drawer: Drawer.extend({
+            defaultProps: {
+                zIndex: 800,
+            },
+        }),
         Loader: Loader.extend({
             defaultProps: {
                 loaders: { ...Loader.defaultLoaders, spinner: Spinner as any },
                 type: 'spinner',
+            },
+        }),
+        Menu: Menu.extend({
+            defaultProps: {
+                zIndex: 900,
+            },
+        }),
+        Modal: Modal.extend({
+            defaultProps: {
+                zIndex: 800,
+            },
+        }),
+        Popover: Popover.extend({
+            defaultProps: {
+                zIndex: 900,
+            },
+        }),
+        Tooltip: Tooltip.extend({
+            defaultProps: {
+                zIndex: 900,
             },
         }),
         TooltipGroup: Tooltip.Group.extend({

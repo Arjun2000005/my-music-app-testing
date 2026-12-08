@@ -114,13 +114,13 @@ export const useNativeMenuSync = () => {
         }
 
         window.api.utils.rendererToggleSidebar(() => {
-            setSideBar({ collapsed: !sidebar.collapsed });
+            setSideBar({ collapsed: true });
         });
 
         return () => {
             ipc?.removeAllListeners('renderer-toggle-sidebar');
         };
-    }, [setSideBar, sidebar.collapsed]);
+    }, [setSideBar]);
 
     useEffect(() => {
         if (!isElectron()) {

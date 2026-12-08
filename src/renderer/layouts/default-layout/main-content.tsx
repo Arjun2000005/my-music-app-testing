@@ -1,8 +1,7 @@
 import clsx from 'clsx';
 import { motion } from 'motion/react';
-import { type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, Suspense, useEffect, useMemo, useRef } from 'react';
 import { Outlet } from 'react-router';
-import { shallow } from 'zustand/shallow';
 
 import styles from './main-content.module.css';
 
@@ -12,102 +11,25 @@ import { PageContainerSkeleton } from '/@/renderer/features/shared/components/pa
 import { FullScreenVisualizerOverlay } from '/@/renderer/layouts/default-layout/full-screen-visualizer-overlay';
 import { LeftSidebar } from '/@/renderer/layouts/default-layout/left-sidebar';
 import { RightSidebar } from '/@/renderer/layouts/default-layout/right-sidebar';
-import { useAppStore, useAppStoreActions, useGlobalExpanded } from '/@/renderer/store';
-import { constrainSidebarWidth } from '/@/renderer/utils';
-
-const MINIMUM_SIDEBAR_WIDTH = 260;
+import { useGlobalExpanded, useSidebarRightExpanded } from '/@/renderer/store';
 
 export const MainContent = ({ playerBar, shell }: { playerBar?: ReactNode; shell?: boolean }) => {
-    const { collapsed, leftWidth, rightExpanded } = useAppStore(
-        (state) => ({
-            collapsed: state.sidebar.collapsed,
-            leftWidth: state.sidebar.leftWidth,
-            rightExpanded: state.sidebar.rightExpanded,
-        }),
-        shallow,
+    const rightExpanded = useSidebarRightExpanded();
+
+    const containerClassName = useMemo(
+        () =>
+            clsx(styles.mainContentContainer, styles.sidebarCollapsed, {
+                [styles.shell]: shell,
+            }),
+        [shell],
     );
-    const { setSideBar } = useAppStoreActions();
-    const [isResizing, setIsResizing] = useState(false);
-
-    const mainContentRef = useRef<HTMLDivElement | null>(null);
-    const wasCollapsedDuringDragRef = useRef<boolean>(false);
-
-    useEffect(() => {
-        if (mainContentRef.current && !isResizing) {
-            mainContentRef.current.style.setProperty('--sidebar-width', leftWidth);
-        }
-    }, [leftWidth, isResizing]);
-
-    const startResizing = useCallback(() => {
-        setIsResizing(true);
-        wasCollapsedDuringDragRef.current = false;
-    }, []);
-
-    const stopResizing = useCallback(() => {
-        if (isResizing && mainContentRef.current) {
-            if (!wasCollapsedDuringDragRef.current) {
-                const finalWidth = mainContentRef.current.style.getPropertyValue('--sidebar-width');
-                if (finalWidth) {
-                    setSideBar({ collapsed: false, leftWidth: finalWidth });
-                }
-            }
-            setIsResizing(false);
-            wasCollapsedDuringDragRef.current = false;
-        }
-    }, [isResizing, setSideBar]);
-
-    const resize = useCallback(
-        (mouseMoveEvent: any) => {
-            if (!mainContentRef.current || !isResizing) return;
-
-            const width = mouseMoveEvent.clientX;
-            const constrainedWidthValue = constrainSidebarWidth(width);
-            const constrainedWidth = `${constrainedWidthValue}px`;
-
-            if (width < MINIMUM_SIDEBAR_WIDTH - 100) {
-                if (!wasCollapsedDuringDragRef.current) {
-                    wasCollapsedDuringDragRef.current = true;
-                    setSideBar({ collapsed: true });
-                }
-            } else {
-                if (wasCollapsedDuringDragRef.current) {
-                    wasCollapsedDuringDragRef.current = false;
-                    setSideBar({ collapsed: false });
-                }
-                mainContentRef.current.style.setProperty('--sidebar-width', constrainedWidth);
-            }
-        },
-        [isResizing, setSideBar],
-    );
-
-    useEffect(() => {
-        if (!isResizing) {
-            return;
-        }
-
-        window.addEventListener('mousemove', resize);
-        window.addEventListener('mouseup', stopResizing);
-
-        return () => {
-            window.removeEventListener('mousemove', resize);
-            window.removeEventListener('mouseup', stopResizing);
-        };
-    }, [isResizing, resize, stopResizing]);
 
     return (
-        <motion.div
-            className={clsx(styles.mainContentContainer, {
-                [styles.shell]: shell,
-                [styles.sidebarCollapsed]: collapsed,
-                [styles.sidebarExpanded]: !collapsed,
-            })}
-            id="main-content"
-            ref={mainContentRef}
-        >
+        <motion.div className={containerClassName} id="main-content">
             {!shell && (
                 <>
                     <FullScreenVisualizerOverlay />
-                    <LeftSidebar isResizing={isResizing} startResizing={startResizing} />
+                    <LeftSidebar />
                 </>
             )}
             <div className={styles.mainContentStage}>

@@ -1,5 +1,5 @@
 import isElectron from 'is-electron';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useAppTracker } from '/@/renderer/features/analytics/hooks/use-app-tracker';
@@ -8,8 +8,13 @@ import { useGarbageCollection } from '/@/renderer/hooks/use-garbage-collection';
 import { HotkeyItem, useHotkeys } from '/@/renderer/hooks/use-hotkeys';
 import { useIsMobile } from '/@/renderer/hooks/use-is-mobile';
 import { DefaultLayout } from '/@/renderer/layouts/default-layout';
-import { FullScreenVideoOverlay } from '/@/renderer/layouts/default-layout/full-screen-video-overlay';
 import { MobileLayout } from '/@/renderer/layouts/mobile-layout/mobile-layout';
+
+const FullScreenVideoOverlay = lazy(() =>
+    import('/@/renderer/layouts/default-layout/full-screen-video-overlay').then((module) => ({
+        default: module.FullScreenVideoOverlay,
+    })),
+);
 import { AppRoute } from '/@/renderer/router/routes';
 import {
     useCommandPaletteState,
@@ -41,7 +46,11 @@ export const ResponsiveLayout = ({ shell }: ResponsiveLayoutProps) => {
     return (
         <>
             <ResponsiveLayoutBase shell={shell} />
-            {!shell && <FullScreenVideoOverlay />}
+            {!shell && (
+                <Suspense fallback={null}>
+                    <FullScreenVideoOverlay />
+                </Suspense>
+            )}
             <LyricsFullScreenSync shell={shell} />
             <VideoFullScreenSync shell={shell} />
             <LayoutHotkeys />

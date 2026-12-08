@@ -167,7 +167,9 @@ export const parseMusicTwoRowItem = (renderer: any): null | YTItem => {
 export const parseHomePage = (data: any): HomePageResult => {
     const singleColumn =
         data?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content
-            ?.sectionListRenderer;
+            ?.sectionListRenderer ||
+        data?.contents?.sectionListRenderer ||
+        data?.continuationContents?.sectionListContinuation;
 
     const sectionContents = singleColumn?.contents || [];
     const chips: HomeChip[] = [];
@@ -192,15 +194,10 @@ export const parseHomePage = (data: any): HomePageResult => {
     for (const c of sectionContents) {
         const carousel = c.musicCarouselShelfRenderer;
         if (carousel) {
-            const title = runsToText(
-                carousel.header?.musicCarouselShelfBasicHeaderRenderer?.title?.runs,
-            );
-            const label = runsToText(
-                carousel.header?.musicCarouselShelfBasicHeaderRenderer?.strapline?.runs,
-            );
-            const thumbnail = extractThumbnail(
-                carousel.header?.musicCarouselShelfBasicHeaderRenderer?.thumbnail,
-            );
+            const headerRenderer = carousel.header?.musicCarouselShelfBasicHeaderRenderer;
+            const title = runsToText(headerRenderer?.title?.runs);
+            const label = runsToText(headerRenderer?.strapline?.runs);
+            const thumbnail = extractThumbnail(headerRenderer?.thumbnail);
 
             const items: YTItem[] = [];
             for (const item of carousel.contents || []) {
@@ -216,6 +213,48 @@ export const parseHomePage = (data: any): HomePageResult => {
                     label: label || null,
                     thumbnail: thumbnail || null,
                     title: title || 'Recommended',
+                });
+            }
+            continue;
+        }
+
+        const shelf = c.musicShelfRenderer;
+        if (shelf) {
+            const title = runsToText(shelf.title?.runs);
+            const items: YTItem[] = [];
+            for (const item of shelf.contents || []) {
+                const parsed =
+                    parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer) ||
+                    parseMusicTwoRowItem(item.musicTwoRowItemRenderer);
+                if (parsed) items.push(parsed);
+            }
+            if (items.length > 0) {
+                sections.push({
+                    items,
+                    label: null,
+                    thumbnail: null,
+                    title: title || 'Recommended',
+                });
+            }
+            continue;
+        }
+
+        const grid = c.gridRenderer;
+        if (grid) {
+            const title = runsToText(grid.header?.gridHeaderRenderer?.title?.runs);
+            const items: YTItem[] = [];
+            for (const item of grid.items || []) {
+                const parsed =
+                    parseMusicTwoRowItem(item.musicTwoRowItemRenderer) ||
+                    parseMusicResponsiveListItem(item.musicResponsiveListItemRenderer);
+                if (parsed) items.push(parsed);
+            }
+            if (items.length > 0) {
+                sections.push({
+                    items,
+                    label: null,
+                    thumbnail: null,
+                    title: title || 'Featured',
                 });
             }
         }

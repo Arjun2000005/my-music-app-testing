@@ -129,6 +129,10 @@ const getUpdateState = (): Promise<AppUpdateState> => {
     return ipcRenderer.invoke('app-get-update-state');
 };
 
+const getSystemUsername = (): Promise<string> => {
+    return ipcRenderer.invoke('get-system-username');
+};
+
 const installUpdate = (): Promise<boolean> => {
     return ipcRenderer.invoke('app-install-update');
 };
@@ -217,6 +221,7 @@ export const utils = {
     exportDiagnostics,
     forceGarbageCollection,
     getCustomCss,
+    getSystemUsername,
     getUpdateState,
     installUpdate,
     isLinux,

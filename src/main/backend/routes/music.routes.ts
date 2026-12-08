@@ -10,9 +10,11 @@ musicRouter.get('/search/summary', MusicController.searchSummary);
 musicRouter.get('/search', MusicController.search);
 
 // Discovery / Browse feeds
+musicRouter.get('/browse', MusicController.getBrowse);
 musicRouter.get('/home', MusicController.getHome);
 musicRouter.get('/explore', MusicController.getExplore);
 musicRouter.get('/charts', MusicController.getCharts);
+musicRouter.get('/related', MusicController.getRelated);
 
 // Entity detail endpoints
 musicRouter.get('/credits', MusicController.getSongCredits);

@@ -14,14 +14,14 @@ import Store from 'electron-store';
 import { promises as fs, watch as fsWatch } from 'fs';
 import path from 'path';
 
+import { isWindows } from '/@/main/env';
 import log, { setDiagnosticsSettingsGetter } from '/@/main/logger';
 import { Platform, type TitleTheme } from '/@/shared/types/types';
 
 const getFrame = () => {
-    const isWindows = process.platform === 'win32';
     const isMacOS = process.platform === 'darwin';
 
-    if (isWindows) {
+    if (isWindows()) {
         return Platform.WINDOWS;
     }
 
@@ -110,7 +110,7 @@ export const store = new Store<any>({
         customYouLyPlusUrl: '',
         disable_auto_updates: false,
         enableNeteaseTranslation: false,
-        global_media_hotkeys: true,
+        global_media_hotkeys: !isWindows(),
         lyrics: [
             'LocalFile',
             'BiniLyrics',
@@ -128,7 +128,7 @@ export const store = new Store<any>({
             'YouTubeSubtitle',
         ],
         lyricsLocalOnly: false,
-        mediaSession: false,
+        mediaSession: isWindows(),
         motionCoverCacheMaxMb: 250,
         paxsenixApiKey: '',
         playbackType: 'web',
@@ -163,6 +163,19 @@ export const store = new Store<any>({
         },
     },
 });
+
+if (isWindows() && !store.get('smtc_default_applied', false)) {
+    const currentPlaybackType = store.get('playbackType', 'web');
+    const currentMediaSession = store.get('mediaSession', false);
+    const currentGlobalHotkeys = store.get('global_media_hotkeys', true);
+
+    if (currentPlaybackType === 'web' && !currentMediaSession && currentGlobalHotkeys) {
+        store.set('mediaSession', true);
+        store.set('global_media_hotkeys', false);
+    }
+
+    store.set('smtc_default_applied', true);
+}
 
 setDiagnosticsSettingsGetter(() => ({
     path: store.path,

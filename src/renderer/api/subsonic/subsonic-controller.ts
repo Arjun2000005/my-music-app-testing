@@ -422,8 +422,23 @@ export const SubsonicController: InternalControllerEndpoint = {
             throw new Error('Failed to create playlist');
         }
 
+        const id = res.body.playlist.id.toString();
+
+        if (body.comment?.trim()) {
+            try {
+                await ssApiClient(apiClientProps).updatePlaylist({
+                    query: {
+                        comment: body.comment.trim(),
+                        playlistId: id,
+                    },
+                });
+            } catch {
+                // Keep playlist creation resilient on servers that ignore comment updates
+            }
+        }
+
         return {
-            id: res.body.playlist.id.toString(),
+            id,
             name: res.body.playlist.name,
         };
     },

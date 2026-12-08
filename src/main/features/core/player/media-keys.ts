@@ -2,7 +2,7 @@ import { BrowserWindow, globalShortcut, systemPreferences } from 'electron';
 
 import { store } from '../settings';
 
-import { isLinux, isMacOS } from '/@/main/env';
+import { isLinux, isMacOS, isWindows } from '/@/main/env';
 import { PlayerType } from '/@/shared/types/types';
 
 export const enableMediaKeys = (window: BrowserWindow | null) => {
@@ -25,7 +25,7 @@ export const enableMediaKeys = (window: BrowserWindow | null) => {
         }
     }
 
-    const enableMediaSession = store.get('mediaSession', false) as boolean;
+    const enableMediaSession = store.get('mediaSession', isWindows()) as boolean;
     const playbackType = store.get('playbackType', PlayerType.WEB) as PlayerType;
 
     if (!enableMediaSession || isLinux() || playbackType !== PlayerType.WEB) {

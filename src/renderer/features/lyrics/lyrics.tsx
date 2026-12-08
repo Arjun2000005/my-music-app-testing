@@ -40,6 +40,12 @@ import {
 } from '/@/renderer/features/lyrics/hooks/use-furigana-lyrics';
 import { LyricsActions } from '/@/renderer/features/lyrics/lyrics-actions';
 import { SynchronizedLyricsProps } from '/@/renderer/features/lyrics/synchronized-lyrics';
+import {
+    createLyricsChordTrackerState,
+    resetLyricsChordTrackerState,
+    stepLyricsChordKeyDown,
+    stepLyricsChordKeyUp,
+} from '/@/renderer/features/lyrics/utils/lyrics-actions-shortcut';
 import { openLyricsSettingsModal } from '/@/renderer/features/lyrics/utils/open-lyrics-settings-modal';
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
 import { useIsRadioActive } from '/@/renderer/features/radio/hooks/use-radio-player';
@@ -736,6 +742,43 @@ export const Lyrics = ({
         (isWaitingToFetchLyrics || isLoading || isRefetching || isWaitingForRomaji);
     const hasNoLyrics = !displayLyrics;
     const [shouldFadeOut, setShouldFadeOut] = useState(false);
+    const isFullLyricsPage = !compact && settingsKey !== 'sidebar';
+    const [showFullActions, setShowFullActions] = useState(false);
+
+    useEffect(() => {
+        if (!isFullLyricsPage || paused) {
+            setShowFullActions(false);
+            return undefined;
+        }
+
+        const chordState = createLyricsChordTrackerState();
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (stepLyricsChordKeyDown(chordState, event, performance.now())) {
+                event.preventDefault();
+                event.stopPropagation();
+                setShowFullActions((prev) => !prev);
+            }
+        };
+
+        const handleKeyUp = (event: KeyboardEvent) => {
+            stepLyricsChordKeyUp(chordState, event);
+        };
+
+        const handleBlur = () => {
+            resetLyricsChordTrackerState(chordState);
+        };
+
+        window.addEventListener('keydown', handleKeyDown, true);
+        window.addEventListener('keyup', handleKeyUp, true);
+        window.addEventListener('blur', handleBlur);
+
+        return () => {
+            window.removeEventListener('keydown', handleKeyDown, true);
+            window.removeEventListener('keyup', handleKeyUp, true);
+            window.removeEventListener('blur', handleBlur);
+        };
+    }, [isFullLyricsPage, paused]);
 
     useLayoutEffect(() => {
         if (!onAvailabilityChange) return;
@@ -851,7 +894,7 @@ export const Lyrics = ({
                         ) : null}
                     </AnimatePresence>
                 )}
-                {!compact && (
+                {!compact && (!isFullLyricsPage || showFullActions) && (
                     <div
                         className={clsx(styles.actionsContainer, {
                             [styles.actionsContainerSidebar]: settingsKey === 'sidebar',

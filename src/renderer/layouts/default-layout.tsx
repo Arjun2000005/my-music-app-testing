@@ -1,16 +1,26 @@
 import clsx from 'clsx';
 import isElectron from 'is-electron';
+import { lazy, Suspense, useEffect } from 'react';
 
 import styles from './default-layout.module.css';
 
+import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
-import { FullScreenOverlay } from '/@/renderer/layouts/default-layout/full-screen-overlay';
+import { prefetchSquareSource } from '/@/renderer/features/player/components/kawarp-engine';
 import { MainContent } from '/@/renderer/layouts/default-layout/main-content';
 import { PlayerBar } from '/@/renderer/layouts/default-layout/player-bar';
 import { WindowBar } from '/@/renderer/layouts/window-bar';
 import { useFullScreenPlayerStore, usePlayerSong } from '/@/renderer/store';
 import { useSettingsStore, useWindowBarStyle } from '/@/renderer/store/settings.store';
+import { LibraryItem } from '/@/shared/types/domain-types';
 import { Platform, PlayerType } from '/@/shared/types/types';
+
+const loadFullScreenOverlay = () =>
+    import('/@/renderer/layouts/default-layout/full-screen-overlay').then((module) => ({
+        default: module.FullScreenOverlay,
+    }));
+
+const FullScreenOverlay = lazy(loadFullScreenOverlay);
 
 if (!isElectron()) {
     useSettingsStore.getState().actions.setSettings({
@@ -27,6 +37,13 @@ interface DefaultLayoutProps {
 export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
     const windowBarStyle = useWindowBarStyle();
     const currentSong = usePlayerSong();
+    const playingCoverUrl = useItemImageUrl({
+        id: currentSong?.imageId || undefined,
+        imageUrl: currentSong?.imageUrl,
+        itemType: LibraryItem.SONG,
+        serverId: currentSong?._serverId,
+        type: 'itemCard',
+    });
     const isVideoFullScreen = useFullScreenPlayerStore(
         (state) => !shell && state.videoExpanded && Boolean(currentSong?._isVideo),
     );
@@ -38,6 +55,27 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
         : isLyricsFullScreen
           ? styles.chromeCovered
           : undefined;
+
+    useEffect(() => {
+        if (shell) return undefined;
+        // Preload fullscreen overlay chunk after first paint during idle time so opening is instant
+        if (typeof window.requestIdleCallback === 'function') {
+            const idleId = window.requestIdleCallback(() => void loadFullScreenOverlay(), {
+                timeout: 3000,
+            });
+            return () => window.cancelIdleCallback(idleId);
+        }
+        const timer = setTimeout(() => void loadFullScreenOverlay(), 1500);
+        return () => clearTimeout(timer);
+    }, [shell]);
+
+    useEffect(() => {
+        if (shell || !playingCoverUrl) return undefined;
+        const timer = setTimeout(() => {
+            prefetchSquareSource(playingCoverUrl);
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [playingCoverUrl, shell]);
 
     return (
         <>
@@ -54,7 +92,11 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
                     playerBar={<PlayerBar className={chromeClassName} floating />}
                     shell={shell}
                 />
-                {!shell && <FullScreenOverlay />}
+                {!shell && (
+                    <Suspense fallback={null}>
+                        <FullScreenOverlay />
+                    </Suspense>
+                )}
             </div>
             <ContextMenuController.Root />
         </>

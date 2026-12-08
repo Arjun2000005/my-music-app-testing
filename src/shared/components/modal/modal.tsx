@@ -61,6 +61,7 @@ export const Modal = ({ children, classNames, handlers, ...rest }: ModalProps) =
                 exitDuration: 300,
                 transition: 'fade' as const,
             }}
+            zIndex={rest.zIndex ?? 800}
         >
             {children}
         </MantineModal>
@@ -160,6 +161,7 @@ export const ModalsProvider = ({ children, ...rest }: ModalsProviderProps) => {
                     exitDuration: 300,
                     transition: 'fade',
                 },
+                zIndex: 800,
             }}
             {...rest}
         >

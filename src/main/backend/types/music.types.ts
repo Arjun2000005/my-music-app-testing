@@ -181,6 +181,7 @@ export interface NextResult {
     continuation?: null | string;
     currentIndex?: null | number;
     items: SongItem[];
+    relatedBrowseId?: null | string;
     title?: null | string;
 }
 

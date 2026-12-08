@@ -2,6 +2,7 @@ import { t } from 'i18next';
 import { MouseEvent, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import {
     PlaylistQueryBuilder,
     PlaylistQueryBuilderRef,
@@ -92,6 +93,8 @@ export const CreatePlaylistForm = ({ onCancel, songs }: CreatePlaylistFormProps)
                 apiClientProps: { serverId: server.id },
                 body: {
                     ...values,
+                    comment: values.comment?.trim() || undefined,
+                    name: values.name.trim(),
                     ...(rules ? { queryBuilderRules: rules } : {}),
                 },
             },
@@ -140,7 +143,12 @@ export const CreatePlaylistForm = ({ onCancel, songs }: CreatePlaylistFormProps)
     };
 
     const isPublicDisplayed = hasFeature(server, ServerFeature.PUBLIC_PLAYLIST);
-    const isSubmitDisabled = !form.values.name || createPlaylistMutation.isPending;
+    const isDescriptionDisplayed =
+        !server?.type ||
+        server.type === ServerType.NAVIDROME ||
+        server.type === ServerType.SUBSONIC ||
+        server.id === SERVER_ID_ECHO;
+    const isSubmitDisabled = !form.values.name.trim() || createPlaylistMutation.isPending;
 
     return (
         <form onSubmit={handleSubmit}>
@@ -155,13 +163,14 @@ export const CreatePlaylistForm = ({ onCancel, songs }: CreatePlaylistFormProps)
                             required
                             {...form.getInputProps('name')}
                         />
-                        {server?.type === ServerType.NAVIDROME && (
+                        {isDescriptionDisplayed && (
                             <Textarea
                                 autosize
                                 label={t('form.createPlaylist.input', {
                                     context: 'description',
                                 })}
-                                minRows={5}
+                                minRows={3}
+                                placeholder={t('common.optional', 'Optional')}
                                 {...form.getInputProps('comment')}
                             />
                         )}
