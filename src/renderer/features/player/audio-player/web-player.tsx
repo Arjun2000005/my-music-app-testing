@@ -42,6 +42,10 @@ export function WebPlayer() {
     const { num, player1, player2, status } = usePlayerData();
     const repeat = usePlayerRepeat();
     const repeatOneProgressRef = useRef({ player1: 0, player2: 0 });
+    const lastEndedEventRef = useRef<{ ts: number; uniqueId: null | string }>({
+        ts: 0,
+        uniqueId: null,
+    });
     const { mediaAutoNext, mediaPause, setTimestamp } = usePlayerActions();
     const playback = useMpvSettings();
     const { webAudio } = useWebAudio();
@@ -261,6 +265,21 @@ export function WebPlayer() {
     );
 
     const handleOnEndedPlayer1 = useCallback(() => {
+        const snapshot = usePlayerStoreBase.getState();
+        if (snapshot.player.playerNum !== 1 || snapshot.player.status !== PlayerStatus.PLAYING) {
+            return;
+        }
+        const activeUniqueId = snapshot.getCurrentSong()?._uniqueId ?? null;
+        const now = Date.now();
+        if (
+            activeUniqueId &&
+            lastEndedEventRef.current.uniqueId === activeUniqueId &&
+            now - lastEndedEventRef.current.ts < 500
+        ) {
+            return;
+        }
+        lastEndedEventRef.current = { ts: now, uniqueId: activeUniqueId };
+
         mediaAutoNext();
         const storeStatus = usePlayerStoreBase.getState().player.status;
         if (storeStatus === PlayerStatus.PAUSED) {
@@ -281,6 +300,21 @@ export function WebPlayer() {
         }
     }, [mediaAutoNext, volume]);
     const handleOnEndedPlayer2 = useCallback(() => {
+        const snapshot = usePlayerStoreBase.getState();
+        if (snapshot.player.playerNum !== 2 || snapshot.player.status !== PlayerStatus.PLAYING) {
+            return;
+        }
+        const activeUniqueId = snapshot.getCurrentSong()?._uniqueId ?? null;
+        const now = Date.now();
+        if (
+            activeUniqueId &&
+            lastEndedEventRef.current.uniqueId === activeUniqueId &&
+            now - lastEndedEventRef.current.ts < 500
+        ) {
+            return;
+        }
+        lastEndedEventRef.current = { ts: now, uniqueId: activeUniqueId };
+
         mediaAutoNext();
         const storeStatus = usePlayerStoreBase.getState().player.status;
         if (storeStatus === PlayerStatus.PAUSED) {

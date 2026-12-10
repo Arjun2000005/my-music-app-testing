@@ -27,8 +27,7 @@
     transition: color 0.2s ease-in-out;
 
     &:hover,
-    &:active,
-    &:focus-visible {
+    &:active {
         @mixin dark {
             background-color: lighten(var(--theme-colors-background), 10%);
         }
@@ -39,7 +38,7 @@
     }
 
     &:focus-visible {
-        border-color: var(--theme-colors-primary-filled);
+        outline: none;
     }
 }
 

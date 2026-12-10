@@ -26,6 +26,8 @@ import { Group } from '/@/shared/components/group/group';
 import { LibraryItem } from '/@/shared/types/domain-types';
 
 const mainBackground = 'var(--theme-colors-background)';
+const CONTROLS_IDLE_MS = 1400;
+const OPENING_SLIDE_SETTLE_MS = 260;
 
 const containerVariants: Variants = {
     closed: {
@@ -46,13 +48,20 @@ const containerVariants: Variants = {
 
 interface PlayerContainerProps {
     children: ReactNode;
+    cursorHidden?: boolean;
     dynamicBackground: boolean | undefined;
     fullWindow?: boolean;
     opacity: number;
 }
 
 const PlayerContainer = memo(
-    ({ children, dynamicBackground, fullWindow = false, opacity }: PlayerContainerProps) => {
+    ({
+        children,
+        cursorHidden = false,
+        dynamicBackground,
+        fullWindow = false,
+        opacity,
+    }: PlayerContainerProps) => {
         const currentSong = usePlayerSong();
         const isRadioActive = useIsRadioActive();
         const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
@@ -63,49 +72,47 @@ const PlayerContainer = memo(
             : currentSong?.imageUrl;
 
         const imageUrl = useItemImageUrl({
-            id: dynamicBackground ? undefined : imageId || undefined,
-            imageUrl: dynamicBackground ? undefined : currentImageUrl,
+            id: imageId || undefined,
+            imageUrl: currentImageUrl,
             itemType: LibraryItem.SONG,
             type: 'itemCard',
         });
         const { background } = useFastAverageColor({
             algorithm: 'dominant',
             src: imageUrl,
-            srcLoaded: !dynamicBackground,
+            srcLoaded: Boolean(imageUrl),
         });
-        const [isBackgroundReady, setIsBackgroundReady] = useState(!dynamicBackground);
-
-        const handleBackgroundReady = useCallback(() => {
-            setIsBackgroundReady(true);
-        }, []);
+        const [isSlideSettled, setIsSlideSettled] = useState(false);
 
         useEffect(() => {
-            if (isBackgroundReady) return undefined;
-
             const timer = setTimeout(() => {
-                setIsBackgroundReady(true);
-            }, 160);
+                setIsSlideSettled(true);
+            }, OPENING_SLIDE_SETTLE_MS);
 
             return () => {
                 clearTimeout(timer);
             };
-        }, [isBackgroundReady]);
+        }, []);
 
         return (
             <motion.div
-                animate={isBackgroundReady ? 'open' : 'closed'}
-                className={clsx(styles.container, fullWindow && styles.containerFullWindow)}
+                animate="open"
+                className={clsx(
+                    styles.container,
+                    fullWindow && styles.containerFullWindow,
+                    cursorHidden && styles.containerCursorHidden,
+                )}
                 exit="closed"
                 initial="closed"
                 style={{
-                    backgroundColor: dynamicBackground ? undefined : background || mainBackground,
+                    backgroundColor: background || mainBackground,
                 }}
                 variants={containerVariants}
             >
                 <AppleMusicBackground
                     dynamicBackground={dynamicBackground}
-                    onReady={handleBackgroundReady}
                     opacity={opacity}
+                    paused={!isSlideSettled}
                     showFallback={false}
                 />
                 {children}
@@ -153,6 +160,83 @@ export const FullScreenPlayer = () => {
 
     const location = useLocation();
     const isOpenedRef = useRef<boolean | null>(null);
+    const [controlsVisible, setControlsVisible] = useState(false);
+    const controlsVisibleRef = useRef(false);
+    const controlsHoveredRef = useRef(false);
+    const hideControlsTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
+    const mountedAtRef = useRef(0);
+    const lastPointerPosRef = useRef<null | { x: number; y: number }>(null);
+
+    const scheduleControlsHide = useCallback(() => {
+        if (hideControlsTimerRef.current) {
+            clearTimeout(hideControlsTimerRef.current);
+            hideControlsTimerRef.current = null;
+        }
+        if (controlsHoveredRef.current) return;
+        hideControlsTimerRef.current = setTimeout(() => {
+            controlsVisibleRef.current = false;
+            setControlsVisible(false);
+            hideControlsTimerRef.current = null;
+        }, CONTROLS_IDLE_MS);
+    }, []);
+
+    const showControlsOnMove = useCallback(() => {
+        if (!controlsVisibleRef.current) {
+            controlsVisibleRef.current = true;
+            setControlsVisible(true);
+        }
+        scheduleControlsHide();
+    }, [scheduleControlsHide]);
+
+    useEffect(() => {
+        mountedAtRef.current = performance.now();
+
+        const onWindowMouseMove = (e: globalThis.MouseEvent) => {
+            const last = lastPointerPosRef.current;
+            const moved =
+                !last ||
+                last.x !== e.clientX ||
+                last.y !== e.clientY ||
+                e.movementX !== 0 ||
+                e.movementY !== 0;
+            lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+
+            if (
+                !last &&
+                performance.now() - mountedAtRef.current < 80 &&
+                !e.movementX &&
+                !e.movementY
+            ) {
+                return;
+            }
+            if (!moved) return;
+            showControlsOnMove();
+        };
+
+        const onWindowLeave = () => {
+            controlsHoveredRef.current = false;
+            if (hideControlsTimerRef.current) {
+                clearTimeout(hideControlsTimerRef.current);
+                hideControlsTimerRef.current = null;
+            }
+            controlsVisibleRef.current = false;
+            setControlsVisible(false);
+        };
+
+        window.addEventListener('mousemove', onWindowMouseMove, { passive: true });
+        document.documentElement.addEventListener('mouseleave', onWindowLeave);
+        window.addEventListener('blur', onWindowLeave);
+
+        return () => {
+            window.removeEventListener('mousemove', onWindowMouseMove);
+            document.documentElement.removeEventListener('mouseleave', onWindowLeave);
+            window.removeEventListener('blur', onWindowLeave);
+            if (hideControlsTimerRef.current) {
+                clearTimeout(hideControlsTimerRef.current);
+                hideControlsTimerRef.current = null;
+            }
+        };
+    }, [showControlsOnMove]);
 
     useLayoutEffect(() => {
         if (isOpenedRef.current !== null) {
@@ -164,13 +248,32 @@ export const FullScreenPlayer = () => {
 
     return (
         <PlayerContainer
+            cursorHidden={!controlsVisible}
             dynamicBackground={effectiveDynamicBackground}
             fullWindow={activeTab === 'lyrics'}
             opacity={opacity}
         >
             <Group
-                className="full-screen-player-controls-container"
+                className={clsx(
+                    'full-screen-player-controls-container',
+                    controlsVisible && 'full-screen-player-controls-container-visible',
+                )}
                 gap="sm"
+                onMouseEnter={() => {
+                    controlsHoveredRef.current = true;
+                    if (hideControlsTimerRef.current) {
+                        clearTimeout(hideControlsTimerRef.current);
+                        hideControlsTimerRef.current = null;
+                    }
+                    if (!controlsVisibleRef.current) {
+                        controlsVisibleRef.current = true;
+                        setControlsVisible(true);
+                    }
+                }}
+                onMouseLeave={() => {
+                    controlsHoveredRef.current = false;
+                    scheduleControlsHide();
+                }}
                 p="0.5rem"
                 pos="absolute"
                 style={{

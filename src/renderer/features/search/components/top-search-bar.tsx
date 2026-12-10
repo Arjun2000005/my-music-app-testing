@@ -217,7 +217,12 @@ export const TopSearchBar = () => {
 
         if (item.type === 'song') {
             const feishinSong = mapEchoSongToFeishinSong(item as EchoSongItem, 0);
-            addToQueueByType([feishinSong], Play.NOW, feishinSong.id);
+            addToQueueByType([feishinSong], Play.NOW, feishinSong.id, {
+                contextId: feishinSong.id,
+                contextName: feishinSong.name,
+                seedSongId: feishinSong.id,
+                type: 'song',
+            });
         } else if (item.type === 'artist') {
             navigate(`/library/artists/${item.id}`, {
                 state: {

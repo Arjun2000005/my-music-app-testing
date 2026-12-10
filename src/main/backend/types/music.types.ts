@@ -178,9 +178,12 @@ export interface MoodGenreItem {
 }
 
 export interface NextResult {
+    automixParams?: null | string;
+    automixPlaylistId?: null | string;
     continuation?: null | string;
     currentIndex?: null | number;
     items: SongItem[];
+    playlistId?: null | string;
     relatedBrowseId?: null | string;
     title?: null | string;
 }

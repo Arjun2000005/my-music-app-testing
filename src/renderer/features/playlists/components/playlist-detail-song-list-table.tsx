@@ -109,6 +109,9 @@ export const PlaylistDetailSongListTable = forwardRef<any, PlaylistDetailSongLis
                         internalState,
                         item: item as Song,
                         meta,
+                        playbackContext: {
+                            type: 'playlist',
+                        },
                         player,
                     });
                 },
@@ -235,6 +238,9 @@ export const PlaylistDetailSongListEditTable = forwardRef<any, PlaylistDetailSon
                         internalState,
                         item: item as Song,
                         meta,
+                        playbackContext: {
+                            type: 'playlist',
+                        },
                         player,
                     });
                 },

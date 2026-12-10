@@ -438,22 +438,70 @@ export class MusicController {
         }
     }
 
-    // GET /api/next?videoId=...&playlistId=...&continuation=...
+    // GET /api/next?videoId=...&playlistId=...&continuation=...&params=...
     static async getNext(req: Request, res: Response): Promise<void> {
         try {
             const videoId = req.query.videoId as string | undefined;
             const playlistId = req.query.playlistId as string | undefined;
             const continuation = req.query.continuation as string | undefined;
+            const params = req.query.params as string | undefined;
 
             if (!videoId && !playlistId && !continuation) {
                 res.status(400).json({ error: 'videoId, playlistId, or continuation is required' });
                 return;
             }
 
-            const cacheKey = `next:${videoId || ''}:${playlistId || ''}:${continuation || ''}`;
+            const cacheKey = `next:${videoId || ''}:${playlistId || ''}:${continuation || ''}:${params || ''}`;
             const result = await cache.getOrFetch(cacheKey, 600, async () => {
-                const raw = await innertubeService.next(videoId, playlistId, continuation);
-                return parseNextResult(raw);
+                const raw = await innertubeService.next(
+                    videoId,
+                    playlistId,
+                    continuation,
+                    undefined,
+                    params,
+                );
+                const parsed = parseNextResult(raw);
+
+                // Follow automix playlist endpoint (or RDAMVM radio mix fallback) when a single-video
+                // watch-next response returns no radio continuation list yet.
+                if (!continuation && !playlistId && videoId) {
+                    const radioPlaylistId =
+                        parsed.automixPlaylistId ||
+                        (parsed.items.length <= 1 ? `RDAMVM${videoId}` : null);
+                    if (radioPlaylistId) {
+                        try {
+                            const mixRaw = await innertubeService.next(
+                                parsed.automixPlaylistId ? undefined : videoId,
+                                radioPlaylistId,
+                                undefined,
+                                undefined,
+                                parsed.automixParams ?? undefined,
+                            );
+                            const mixParsed = parseNextResult(mixRaw);
+                            const seenIds = new Set(parsed.items.map((item) => item.id));
+                            const mergedItems = [...parsed.items];
+                            for (const item of mixParsed.items) {
+                                if (!seenIds.has(item.id)) {
+                                    seenIds.add(item.id);
+                                    mergedItems.push(item);
+                                }
+                            }
+                            return {
+                                ...parsed,
+                                continuation: mixParsed.continuation ?? parsed.continuation,
+                                items: mergedItems,
+                                playlistId: mixParsed.playlistId || radioPlaylistId,
+                                relatedBrowseId:
+                                    parsed.relatedBrowseId || mixParsed.relatedBrowseId,
+                                title: parsed.title || mixParsed.title,
+                            };
+                        } catch {
+                            // Fall back to base parsed result if automix expansion fails
+                        }
+                    }
+                }
+
+                return parsed;
             });
 
             res.status(200).json(result);

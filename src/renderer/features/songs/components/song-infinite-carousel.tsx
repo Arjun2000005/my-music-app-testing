@@ -68,7 +68,13 @@ const BaseSongInfiniteCarousel = (props: SongCarouselProps & { rows: DataRow[] }
                     return;
                 }
 
-                player.addToQueueByData([item as Song], playType);
+                const songItem = item as Song;
+                player.addToQueueByData([songItem], playType, songItem.id, undefined, undefined, {
+                    contextId: songItem.id,
+                    contextName: songItem.name,
+                    seedSongId: songItem.id,
+                    type: 'song',
+                });
             },
         };
     }, [baseControls, player]);

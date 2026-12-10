@@ -1,6 +1,7 @@
 .image-wrapper {
     position: relative;
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     padding: 0 12px 0 0;
@@ -27,11 +28,14 @@
 
 .image {
     position: relative;
-    width: 56px;
-    height: 56px;
+    flex-shrink: 0;
+    width: 64px;
+    height: 64px;
+    aspect-ratio: 1 / 1;
     overflow: hidden;
     cursor: pointer;
-    border-radius: 11px;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 28%);
     animation: fadein 0.2s ease-in-out;
 
     button {
@@ -84,18 +88,27 @@
     cursor: default;
 }
 
-.playerbar-image {
-    display: flex;
-    align-items: center;
-    justify-content: center;
+.playerbar-image-container {
     width: 100%;
     height: 100%;
-    object-fit: var(--theme-image-fit);
+    border-radius: inherit;
+}
+
+.playerbar-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+    border-radius: inherit;
 }
 
 .radio-image {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     background: var(--theme-colors-surface);
-    border-radius: var(--theme-radius-md);
+    border-radius: inherit;
 }
 
 .line-item {
@@ -131,7 +144,7 @@
     align-items: center;
     width: 100%;
     height: 100%;
-    padding-left: 12px;
+    padding-left: 7px;
 
     @media (width < 640px) {
         .image-wrapper {

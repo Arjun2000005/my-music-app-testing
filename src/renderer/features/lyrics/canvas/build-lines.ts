@@ -20,7 +20,7 @@ const SPACE_RE = /^\s+$/u;
 const RTL_RE =
     /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}\p{Script=Mandaic}\p{Script=Hanifi_Rohingya}\p{Script=Samaritan}\p{Script=Yezidi}\p{Script=Mende_Kikakui}\p{Script=Old_Hungarian}]/u;
 const LTR_RE =
-    /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+    /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Tamil}\p{Script=Devanagari}\p{Script=Malayalam}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Bengali}\p{Script=Gujarati}\p{Script=Gurmukhi}\p{Script=Oriya}\p{Script=Sinhala}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}\p{Script=Ethiopic}\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 export interface FeishinCanvasLyricsInput {
     agents?: LyricAgent[];
@@ -104,7 +104,7 @@ export function buildFeishinLines(input: FeishinCanvasLyricsInput): LyricsModel 
 
         const { hasTimed, parts, rawText } = partsFromCueLines(
             line,
-            cleanedText,
+            trimmed,
             input.isRealWordSynced,
             bgAgentIds,
         );
@@ -285,6 +285,9 @@ function partsFromCueLines(
             cueLine.isBg || lineBg || (cueLine.agentId && bgAgentIds.has(cueLine.agentId)),
         );
         if (cueLine.words.length > 0) {
+            const rawCueValue = cueLine.value || fallbackText;
+            let searchOffset = 0;
+
             for (let wIdx = 0; wIdx < cueLine.words.length; wIdx += 1) {
                 const word = cueLine.words[wIdx];
                 let wordText = stripHtmlTags(word.text ?? '');
@@ -294,11 +297,22 @@ function partsFromCueLines(
                     hasTimed = true;
                 }
                 const nextWord = cueLine.words[wIdx + 1];
+                const trimmedWord = wordText.trim();
+                const matchAt =
+                    rawCueValue && trimmedWord
+                        ? rawCueValue.indexOf(trimmedWord, searchOffset)
+                        : -1;
+                if (matchAt >= 0) {
+                    searchOffset = matchAt + trimmedWord.length;
+                }
                 if (nextWord && !/\s$/.test(wordText) && !/^\s/.test(nextWord.text ?? '')) {
-                    const rawCueValue = cueLine.value || fallbackText;
-                    const trimmedWord = wordText.trim();
-                    if (rawCueValue && rawCueValue.includes(trimmedWord + ' ')) {
+                    if (
+                        matchAt >= 0 &&
+                        searchOffset < rawCueValue.length &&
+                        /\s/.test(rawCueValue[searchOffset])
+                    ) {
                         wordText += ' ';
+                        searchOffset += 1;
                     }
                 }
                 parts.push({

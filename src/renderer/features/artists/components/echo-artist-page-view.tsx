@@ -297,7 +297,14 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
     const handlePlaySongAtIndex = useCallback(
         (index: number) => {
             if (topFeishinSongs.length > 0 && topFeishinSongs[index]) {
-                player.addToQueueByData(topFeishinSongs, Play.NOW, topFeishinSongs[index].id);
+                player.addToQueueByData(
+                    topFeishinSongs,
+                    Play.NOW,
+                    topFeishinSongs[index].id,
+                    undefined,
+                    undefined,
+                    { type: 'artist' },
+                );
             }
         },
         [player, topFeishinSongs],
@@ -1358,7 +1365,14 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                                 }}
                                 onOpenAlbum={handleOpenAlbum}
                                 onPlay={() =>
-                                    player.addToQueueByData(sectionSongs, Play.NOW, song.id)
+                                    player.addToQueueByData(
+                                        sectionSongs,
+                                        Play.NOW,
+                                        song.id,
+                                        undefined,
+                                        undefined,
+                                        { type: 'artist' },
+                                    )
                                 }
                                 singleIds={singleIds}
                                 song={song}
@@ -1433,6 +1447,14 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                                             [feishinSong],
                                             Play.NOW,
                                             feishinSong.id,
+                                            undefined,
+                                            undefined,
+                                            {
+                                                contextId: feishinSong.id,
+                                                contextName: feishinSong.name,
+                                                seedSongId: feishinSong.id,
+                                                type: 'song',
+                                            },
                                         );
                                     }
                                 } else {

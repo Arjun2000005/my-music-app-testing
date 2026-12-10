@@ -43,12 +43,54 @@ export interface Run {
 export interface TextMeasure {
     ascent: (font: string) => number;
     descent: (font: string) => number;
+    inkWidth?: (font: string, text: string) => number;
     width: (font: string, text: string) => number;
 }
 
 interface BlockRun extends Run {
     tokens: LyricToken[];
 }
+
+const MIN_ROW_FIT_SCALE = 0.56;
+const EXTREME_OVERFLOW_RATIO = 1.48;
+const UNSPACED_WRAP_RE =
+    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const VIRAMA_OR_JOINER_RE =
+    /[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u1039\u17D2\u200D]$/u;
+
+type IntlSegmenterCtor = new (
+    locales?: string | string[],
+    options?: { granularity: 'grapheme' | 'word' },
+) => {
+    segment: (input: string) => Iterable<{ segment: string }>;
+};
+
+let cachedGraphemeSegmenter: InstanceType<IntlSegmenterCtor> | null | undefined;
+let cachedWordSegmenter: InstanceType<IntlSegmenterCtor> | null | undefined;
+
+const getSegmenterCtor = (): IntlSegmenterCtor | null => {
+    const ctor = (Intl as { Segmenter?: IntlSegmenterCtor }).Segmenter;
+    return typeof ctor === 'function' ? ctor : null;
+};
+
+const getCachedSegmenter = (
+    granularity: 'grapheme' | 'word',
+): InstanceType<IntlSegmenterCtor> | null => {
+    const existing = granularity === 'word' ? cachedWordSegmenter : cachedGraphemeSegmenter;
+    if (existing !== undefined) return existing;
+    const Segmenter = getSegmenterCtor();
+    let created: InstanceType<IntlSegmenterCtor> | null = null;
+    if (Segmenter) {
+        try {
+            created = new Segmenter(undefined, { granularity });
+        } catch {
+            created = null;
+        }
+    }
+    if (granularity === 'word') cachedWordSegmenter = created;
+    else cachedGraphemeSegmenter = created;
+    return created;
+};
 
 export function alignOffset(align: LineAlign, rowWidth: number, maxWidth: number): number {
     if (align === 'start') return 0;
@@ -59,13 +101,12 @@ export function alignOffset(align: LineAlign, rowWidth: number, maxWidth: number
 
 export function createTextMeasure(ctx: CanvasRenderingContext2D): TextMeasure {
     const widths = new Map<string, Map<string, number>>();
+    const inkWidths = new Map<string, Map<string, number>>();
     const ascents = new Map<string, number>();
     const descents = new Map<string, number>();
-    let currentFont = '';
 
     const setFont = (font: string) => {
-        if (font === currentFont) return;
-        currentFont = font;
+        // Assigning canvas.width resets ctx.font to '10px sans-serif', so set explicitly on misses.
         ctx.font = font;
     };
 
@@ -85,6 +126,28 @@ export function createTextMeasure(ctx: CanvasRenderingContext2D): TextMeasure {
         descent: (font) => {
             ensureFontMetrics(font);
             return descents.get(font) ?? 4;
+        },
+        inkWidth: (font, text) => {
+            let fontCache = inkWidths.get(font);
+            if (!fontCache) {
+                fontCache = new Map();
+                inkWidths.set(font, fontCache);
+            }
+            const cached = fontCache.get(text);
+            if (cached !== undefined) return cached;
+            setFont(font);
+            const metrics = ctx.measureText(text);
+            const right =
+                typeof metrics.actualBoundingBoxRight === 'number'
+                    ? metrics.actualBoundingBoxRight
+                    : metrics.width;
+            const left =
+                typeof metrics.actualBoundingBoxLeft === 'number'
+                    ? Math.max(0, metrics.actualBoundingBoxLeft)
+                    : 0;
+            const extent = Math.max(metrics.width, right + left);
+            fontCache.set(text, extent);
+            return extent;
         },
         width: (font, text) => {
             let fontCache = widths.get(font);
@@ -143,18 +206,79 @@ export function wrapRuns(runs: Run[], maxWidth: number): PlacedRun[] {
             x = 0;
         }
         for (const index of chunk) {
-            if (x > 0 && x + runs[index].inkWidth > maxWidth) {
+            const run = runs[index];
+            if (run.inkWidth <= 0) {
+                // Keep separating spaces out of row starts so wrapped lines never gain a leading indent.
+                if (x > 0 && x + run.width <= maxWidth) {
+                    placed.push({ index, row, x });
+                    x += run.width;
+                }
+                continue;
+            }
+            if (x > 0 && x + run.inkWidth > maxWidth) {
                 row += 1;
                 x = 0;
             }
             placed.push({ index, row, x });
-            x += runs[index].width;
+            x += run.width;
         }
     }
     return placed;
 }
 
-function blockRuns(tokens: LyricToken[], font: string, measure: TextMeasure): BlockRun[] {
+function appendSplitTokenRuns(
+    runs: BlockRun[],
+    token: LyricToken,
+    font: string,
+    measure: TextMeasure,
+    maxWidth: number,
+    isRtl: boolean,
+): void {
+    const pieces = segmentOverflowText(token.text, font, measure, maxWidth, isRtl);
+    if (pieces.length <= 1) {
+        runs.push({
+            breakAfter: false,
+            inkWidth: measureInkWidth(measure, font, token.text),
+            tokens: [token],
+            width: measure.width(font, token.text),
+        });
+        return;
+    }
+
+    const totalLen = Math.max(
+        1,
+        pieces.reduce((sum, piece) => sum + piece.length, 0),
+    );
+    let charOffset = 0;
+    for (let idx = 0; idx < pieces.length; idx += 1) {
+        const piece = pieces[idx];
+        const ratioStart = charOffset / totalLen;
+        charOffset += piece.length;
+        const ratioEnd = charOffset / totalLen;
+        const subToken: LyricToken = {
+            background: token.background,
+            durationMs: Math.round(token.durationMs * (ratioEnd - ratioStart)),
+            space: false,
+            startMs: token.startMs + Math.round(token.durationMs * ratioStart),
+            text: piece,
+        };
+        const width = measure.width(font, piece);
+        runs.push({
+            breakAfter: idx < pieces.length - 1,
+            inkWidth: measureInkWidth(measure, font, piece),
+            tokens: [subToken],
+            width,
+        });
+    }
+}
+
+function blockRuns(
+    tokens: LyricToken[],
+    font: string,
+    measure: TextMeasure,
+    maxWidth: number,
+    isRtl: boolean,
+): BlockRun[] {
     const runs: BlockRun[] = [];
     let pendingSpace = '';
 
@@ -168,16 +292,87 @@ function blockRuns(tokens: LyricToken[], font: string, measure: TextMeasure): Bl
             runs.push({ breakAfter: true, inkWidth: 0, tokens: [], width });
         }
         pendingSpace = '';
-        const width = item.tokens.reduce((total, t) => total + measure.width(font, t.text), 0);
+
+        const { inkWidth, width } = measureTokensWidth(item.tokens, font, measure);
+        if (maxWidth > 0 && inkWidth > maxWidth) {
+            const groupText = item.tokens.map((t) => t.text).join('');
+            const isUnspaced = UNSPACED_WRAP_RE.test(groupText);
+            const shouldSplitExtreme = !isRtl && inkWidth > maxWidth * EXTREME_OVERFLOW_RATIO;
+
+            if (isUnspaced || shouldSplitExtreme) {
+                if (item.tokens.length === 1) {
+                    appendSplitTokenRuns(runs, item.tokens[0], font, measure, maxWidth, isRtl);
+                    continue;
+                }
+                if (shouldSplitExtreme || isUnspaced) {
+                    for (let idx = 0; idx < item.tokens.length; idx += 1) {
+                        const subToken = item.tokens[idx];
+                        const subInk = measureInkWidth(measure, font, subToken.text);
+                        if (subInk > maxWidth && (UNSPACED_WRAP_RE.test(subToken.text) || !isRtl)) {
+                            appendSplitTokenRuns(runs, subToken, font, measure, maxWidth, isRtl);
+                            if (runs.length > 0 && idx < item.tokens.length - 1) {
+                                runs[runs.length - 1].breakAfter = true;
+                            }
+                        } else {
+                            runs.push({
+                                breakAfter: idx < item.tokens.length - 1,
+                                inkWidth: subInk,
+                                tokens: [subToken],
+                                width: measure.width(font, subToken.text),
+                            });
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+
         runs.push({
             breakAfter: false,
-            inkWidth: width,
+            inkWidth,
             tokens: item.tokens,
             width,
         });
     }
 
     return runs;
+}
+
+function buildSubtitleChunks(
+    subtitleText: string,
+    font: string,
+    measure: TextMeasure,
+    maxWidth: number,
+    isRtl: boolean,
+): string[] {
+    const rawChunks = subtitleText.match(/\S+\s*/g) ?? [];
+    if (maxWidth <= 0) return rawChunks;
+
+    const result: string[] = [];
+    for (const chunk of rawChunks) {
+        const core = chunk.trimEnd();
+        const trailing = chunk.slice(core.length);
+        const coreInk = measureInkWidth(measure, font, core);
+        const isUnspaced = UNSPACED_WRAP_RE.test(core);
+        const shouldSplit =
+            coreInk > maxWidth &&
+            (isUnspaced || (!isRtl && coreInk > maxWidth * EXTREME_OVERFLOW_RATIO));
+
+        if (!shouldSplit) {
+            result.push(chunk);
+            continue;
+        }
+
+        const pieces = segmentOverflowText(core, font, measure, maxWidth, isRtl);
+        if (pieces.length <= 1) {
+            result.push(chunk);
+            continue;
+        }
+        pieces.forEach((piece, idx) => {
+            result.push(idx === pieces.length - 1 ? piece + trailing : piece);
+        });
+    }
+    return result;
 }
 
 function chunkInk(runs: Run[], chunk: number[]): number {
@@ -202,6 +397,11 @@ function chunkRuns(runs: Run[]): number[][] {
     return chunks;
 }
 
+function computeRowScale(rowWidth: number, maxWidth: number): number {
+    if (maxWidth <= 0 || rowWidth <= maxWidth) return 1;
+    return Math.max(MIN_ROW_FIT_SCALE, maxWidth / rowWidth);
+}
+
 function layoutBlock(
     line: LyricLineModel,
     tokens: LyricToken[],
@@ -213,7 +413,7 @@ function layoutBlock(
     if (tokens.length === 0) {
         return { rows: 0, tokens: [] };
     }
-    const runs = blockRuns(tokens, font, measure);
+    const runs = blockRuns(tokens, font, measure, frame.width, line.rtl);
     const placed = wrapRuns(runs, frame.width);
     const extents = rowExtents(runs, placed);
     const align = line.rtl && line.align === 'start' ? 'end' : line.align;
@@ -221,15 +421,19 @@ function layoutBlock(
 
     for (const item of placed) {
         const run = runs[item.index];
+        if (run.tokens.length === 0) continue;
         const rowWidth = extents[item.row] ?? 0;
-        const shift = frame.left + alignOffset(align, rowWidth, frame.width);
-        let cursor = item.x;
+        const scale = computeRowScale(rowWidth, frame.width);
+        const scaledRowWidth = rowWidth * scale;
+        const shift = frame.left + alignOffset(align, scaledRowWidth, frame.width);
+        let cursor = item.x * scale;
 
         for (const token of run.tokens) {
-            const width = measure.width(font, token.text);
-            const logical = line.rtl ? rowWidth - cursor - width : cursor;
+            const width = measure.width(font, token.text) * scale;
+            const logical = line.rtl ? scaledRowWidth - cursor - width : cursor;
             result.push({
                 baseline: baselineAt(item.row),
+                ...(scale < 0.999 ? { scale } : {}),
                 token,
                 width,
                 x: shift + logical,
@@ -251,10 +455,10 @@ function layoutSubtitle(
     if (!line.subtitle) return { items: [], rows: 0 };
 
     const font = subtitleFont(type);
-    const chunks = line.subtitle.match(/\S+\s*/g) ?? [];
+    const chunks = buildSubtitleChunks(line.subtitle, font, measure, frame.width, line.rtl);
     const runs: Run[] = chunks.map((chunk) => ({
         breakAfter: true,
-        inkWidth: measure.width(font, chunk.trimEnd()),
+        inkWidth: measureInkWidth(measure, font, chunk.trimEnd()),
         width: measure.width(font, chunk),
     }));
     const placed = wrapRuns(runs, frame.width);
@@ -262,16 +466,23 @@ function layoutSubtitle(
     const align = line.rtl && line.align === 'start' ? 'end' : line.align;
     const rowHeight = type.size * SUBTITLE_SCALE * 1.3;
 
-    const items = placed.map((item): PlacedText => {
-        const ink = runs[item.index].inkWidth;
-        const rowWidth = extents[item.row] ?? 0;
-        const logical = line.rtl ? rowWidth - item.x - ink : item.x;
-        return {
-            baseline: top + item.row * rowHeight + rowHeight * 0.78,
-            text: chunks[item.index].trimEnd(),
-            x: frame.left + alignOffset(align, rowWidth, frame.width) + logical,
-        };
-    });
+    const items = placed
+        .filter((item) => runs[item.index].inkWidth > 0)
+        .map((item): PlacedText => {
+            const ink = runs[item.index].inkWidth;
+            const rowWidth = extents[item.row] ?? 0;
+            const scale = computeRowScale(rowWidth, frame.width);
+            const scaledRowWidth = rowWidth * scale;
+            const logical = line.rtl
+                ? scaledRowWidth - item.x * scale - ink * scale
+                : item.x * scale;
+            return {
+                baseline: top + item.row * rowHeight + rowHeight * 0.78,
+                ...(scale < 0.999 ? { scale } : {}),
+                text: chunks[item.index].trimEnd(),
+                x: frame.left + alignOffset(align, scaledRowWidth, frame.width) + logical,
+            };
+        });
 
     return { items, rows: extents.length };
 }
@@ -319,4 +530,106 @@ function layoutSung(
         tokens: [...main.tokens, ...background.tokens],
         top,
     };
+}
+
+function measureInkWidth(measure: TextMeasure, font: string, text: string): number {
+    return measure.inkWidth ? measure.inkWidth(font, text) : measure.width(font, text);
+}
+
+function measureTokensWidth(
+    tokens: LyricToken[],
+    font: string,
+    measure: TextMeasure,
+): { inkWidth: number; width: number } {
+    if (tokens.length === 0) return { inkWidth: 0, width: 0 };
+    let width = 0;
+    let inkWidth = 0;
+    for (let idx = 0; idx < tokens.length; idx += 1) {
+        const text = tokens[idx].text;
+        const adv = measure.width(font, text);
+        if (idx === tokens.length - 1) {
+            inkWidth = width + measureInkWidth(measure, font, text);
+        }
+        width += adv;
+    }
+    return { inkWidth, width };
+}
+
+function segmentGraphemesSafe(text: string): string[] {
+    const segmenter = getCachedSegmenter('grapheme');
+    if (segmenter) {
+        return Array.from(segmenter.segment(text), (s) => s.segment);
+    }
+    return Array.from(text);
+}
+
+function segmentOrthographicClusters(text: string): string[] {
+    const graphemes = segmentGraphemesSafe(text);
+    const clusters: string[] = [];
+    for (const grapheme of graphemes) {
+        const lastIdx = clusters.length - 1;
+        // Keep Indic virama conjuncts and ZWJ-ligated clusters together so shaping never breaks mid-conjunct.
+        if (lastIdx >= 0 && VIRAMA_OR_JOINER_RE.test(clusters[lastIdx])) {
+            clusters[lastIdx] += grapheme;
+        } else {
+            clusters.push(grapheme);
+        }
+    }
+    return clusters;
+}
+
+function segmentOverflowText(
+    text: string,
+    font: string,
+    measure: TextMeasure,
+    maxWidth: number,
+    isRtl: boolean,
+): string[] {
+    if (!text) return [];
+    if (UNSPACED_WRAP_RE.test(text)) {
+        const wordSegmenter = getCachedSegmenter('word');
+        let pieces: null | string[] = null;
+        if (wordSegmenter) {
+            const words = Array.from(wordSegmenter.segment(text), (s) => s.segment);
+            if (words.length > 1) {
+                pieces = words;
+            }
+        }
+        const initial = pieces ?? segmentGraphemesSafe(text);
+        const result: string[] = [];
+        for (const seg of initial) {
+            if (measureInkWidth(measure, font, seg) > maxWidth && seg.length > 1) {
+                result.push(...segmentGraphemesSafe(seg));
+            } else {
+                result.push(seg);
+            }
+        }
+        return result.length > 1 ? result : [text];
+    }
+
+    // Never fracture cursive RTL scripts (Arabic/Urdu/Syriac); row scaling handles overflow cleanly.
+    if (isRtl) {
+        return [text];
+    }
+
+    const clusters = segmentOrthographicClusters(text);
+    if (clusters.length <= 2) {
+        return [text];
+    }
+
+    // Group clusters into comfortable multi-glyph chunks (~35% of maxWidth) so broken rows remain readable.
+    const chunkBudget = Math.max(maxWidth * 0.4, measure.width(font, 'M') * 2);
+    const grouped: string[] = [];
+    let current = '';
+    for (const cluster of clusters) {
+        const next = current + cluster;
+        if (current && measureInkWidth(measure, font, next) > chunkBudget) {
+            grouped.push(current);
+            current = cluster;
+        } else {
+            current = next;
+        }
+    }
+    if (current) grouped.push(current);
+    return grouped.length > 1 ? grouped : [text];
 }

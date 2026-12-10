@@ -112,6 +112,8 @@ import {
     LuPlay,
     LuPlus,
     LuRadio,
+    LuRepeat,
+    LuRepeat1,
     LuRotateCw,
     LuSave,
     LuSearch,
@@ -153,7 +155,7 @@ import {
 } from 'react-icons/lu';
 import { MdOutlineVisibility, MdOutlineVisibilityOff } from 'react-icons/md';
 import { PiMouseLeftClickFill, PiMouseRightClickFill } from 'react-icons/pi';
-import { RiPlayListAddLine, RiRepeat2Line, RiRepeatOneLine } from 'react-icons/ri';
+import { RiPlayListAddLine } from 'react-icons/ri';
 
 import styles from './icon.module.css';
 import lastfmLogoIcon from './lastfm_logo_icon.png';
@@ -382,8 +384,8 @@ export const AppIcon = {
     mediaPlayNext: LuCornerUpRight,
     mediaPrevious: LuSkipBack,
     mediaRandom: RiPlayListAddLine,
-    mediaRepeat: RiRepeat2Line,
-    mediaRepeatOne: RiRepeatOneLine,
+    mediaRepeat: LuRepeat,
+    mediaRepeatOne: LuRepeat1,
     mediaSettings: LuSlidersHorizontal,
     mediaShuffle: LuShuffle,
     mediaSpeed: LuGauge,
@@ -474,6 +476,15 @@ export interface IconProps extends Omit<IconBaseProps, 'color' | 'fill' | 'size'
     size?: '2xl' | '3xl' | '4xl' | '5xl' | 'lg' | 'md' | 'sm' | 'xl' | 'xs' | number | string;
 }
 
+export const FILLED_GLYPH_ICONS = new Set<keyof typeof AppIcon>([
+    'mediaRandom',
+    'mouseLeftClick',
+    'mouseRightClick',
+    'spinner',
+    'visibility',
+    'visibilityOff',
+]);
+
 const _Icon = forwardRef<HTMLDivElement, IconProps>((props, ref) => {
     const { animate, className, color, fill, icon, size = 'md' } = props;
 
@@ -484,14 +495,14 @@ const _Icon = forwardRef<HTMLDivElement, IconProps>((props, ref) => {
     const classNames = useMemo(
         () =>
             clsx(className, {
-                [styles.fill]: true,
+                [styles.fill]: !FILLED_GLYPH_ICONS.has(icon),
                 [styles.pulse]: animate === 'pulse',
                 [styles.spin]: animate === 'spin',
                 [styles[`color-${colorClassToken}`]]: colorClassToken,
                 [styles[`fill-${fill}`]]: fill,
                 [styles[`size-${size}`]]: true,
             }),
-        [animate, className, colorClassToken, fill, size],
+        [animate, className, colorClassToken, fill, icon, size],
     );
 
     return (

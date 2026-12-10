@@ -143,11 +143,13 @@ export class InnerTubeService {
         playlistId?: string,
         continuation?: string,
         signal?: AbortSignal,
+        params?: string,
     ): Promise<any> {
         const body: Record<string, any> = {};
         if (videoId) body.videoId = videoId;
         if (playlistId) body.playlistId = playlistId;
         if (continuation) body.continuation = continuation;
+        if (params) body.params = params;
 
         return this.request('next', CLIENTS.WEB_REMIX, body, {}, signal);
     }

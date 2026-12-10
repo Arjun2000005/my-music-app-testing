@@ -4,9 +4,16 @@ import { nanoid } from 'nanoid/non-secure';
 import { createContext, useCallback, useContext, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { api } from '/@/renderer/api';
+import { recordEchoAlbumPlay } from '/@/renderer/api/echo/echo-controller';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { queryKeys } from '/@/renderer/api/query-keys';
 import { albumQueries } from '/@/renderer/features/albums/api/album-api';
 import { artistsQueries } from '/@/renderer/features/artists/api/artists-api';
+import {
+    PlaybackContextInput,
+    resolvePlaybackContext,
+} from '/@/renderer/features/player/engine/playback-context';
 import {
     filterSongsByPlayerFilters,
     getAlbumArtistSongsById,
@@ -54,6 +61,7 @@ export interface PlayerContext {
         // before calling this, where the confirm modal this would otherwise
         // open has no way to reach whoever actually needs to answer it.
         skipConfirmation?: boolean,
+        playbackContext?: PlaybackContextInput,
     ) => void;
     addToQueueByFetch: (
         serverId: string,
@@ -276,6 +284,7 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
             playSongId?: string,
             contextPlaylistId?: null | string,
             skipConfirmation?: boolean,
+            playbackContext?: PlaybackContextInput,
         ) => {
             const filters = useSettingsStore.getState().playback.filters;
             let filteredData = filterSongsByPlayerFilters(data, filters);
@@ -285,6 +294,13 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
             if (resolvedContextId) {
                 filteredData = tagPlaylistContext(filteredData, resolvedContextId);
             }
+
+            const effectivePlaybackContext = resolvePlaybackContext({
+                explicit: playbackContext,
+                items: filteredData,
+                playSongId,
+                routeHash: typeof window !== 'undefined' ? window.location.hash : undefined,
+            });
 
             const addToQueue = () => {
                 if (typeof type === 'object' && 'edge' in type && type.edge !== null) {
@@ -309,10 +325,16 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
                     logger.debug('Added to queue by type', {
                         data: data.length,
                         filtered: filteredData.length,
+                        playbackContext: effectivePlaybackContext,
                         type,
                     });
 
-                    storeActions.addToQueueByType(filteredData, type as Play, playSongId);
+                    storeActions.addToQueueByType(
+                        filteredData,
+                        type as Play,
+                        playSongId,
+                        effectivePlaybackContext,
+                    );
                 }
             };
 
@@ -409,7 +431,49 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
                     filteredSongs = tagPlaylistContext(filteredSongs, resolvedContextId);
                 }
 
+                const fetchContext: PlaybackContextInput =
+                    itemType === LibraryItem.ALBUM && id.length === 1
+                        ? {
+                              contextId: id[0],
+                              contextName: filteredSongs[0]?.album ?? null,
+                              type: 'album',
+                          }
+                        : itemType === LibraryItem.PLAYLIST && id.length === 1
+                          ? { contextId: id[0], type: 'playlist' }
+                          : itemType === LibraryItem.ARTIST || itemType === LibraryItem.ALBUM_ARTIST
+                            ? {
+                                  contextId: id[0] ?? null,
+                                  contextName: filteredSongs[0]?.artistName ?? null,
+                                  type: 'artist',
+                              }
+                            : itemType === LibraryItem.SONG && filteredSongs.length === 1
+                              ? {
+                                    contextId: filteredSongs[0]?.id ?? id[0] ?? null,
+                                    contextName: filteredSongs[0]?.name ?? null,
+                                    seedSongId: filteredSongs[0]?.id ?? id[0] ?? null,
+                                    type: 'song',
+                                }
+                              : { contextId: id[0] ?? null, type: 'collection' };
+
                 const addToQueue = () => {
+                    if (
+                        serverId === SERVER_ID_ECHO &&
+                        itemType === LibraryItem.ALBUM &&
+                        isReplaceQueueType(type) &&
+                        filteredSongs.length > 0
+                    ) {
+                        const firstSong = filteredSongs[0];
+                        recordEchoAlbumPlay(
+                            {
+                                albumArtistName: firstSong.albumArtistName || firstSong.artistName,
+                                id: firstSong.albumId || id[0],
+                                imageUrl: firstSong.imageUrl,
+                                name: firstSong.album || 'Album',
+                                releaseYear: firstSong.releaseYear,
+                            },
+                            { song: firstSong, sourceContext: 'album' },
+                        );
+                    }
                     if (typeof type === 'object' && 'edge' in type && type.edge !== null) {
                         const edge = type.edge === 'top' ? 'top' : 'bottom';
                         storeActions.addToQueueByUniqueId(
@@ -420,7 +484,12 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
                             type.pinAboveUpNext,
                         );
                     } else {
-                        storeActions.addToQueueByType(filteredSongs, type as Play);
+                        storeActions.addToQueueByType(
+                            filteredSongs,
+                            type as Play,
+                            undefined,
+                            fetchContext,
+                        );
                     }
                 };
 
@@ -1058,6 +1127,24 @@ export async function fetchSongsByItemType(
 
             const results = await Promise.all(promises);
             songs.push(...results.flatMap((r) => r.items));
+            break;
+        }
+
+        case LibraryItem.SONG: {
+            const promises = args.id.map((songId) =>
+                queryClient.fetchQuery({
+                    gcTime: 1000 * 60,
+                    queryFn: async ({ signal }) =>
+                        api.controller.getSongDetail({
+                            apiClientProps: { serverId, signal },
+                            query: { id: songId },
+                        }),
+                    queryKey: queryKeys.songs.detail(serverId, { id: songId }),
+                    staleTime: 1000 * 60,
+                }),
+            );
+            const results = await Promise.all(promises);
+            songs.push(...results.filter((song): song is Song => Boolean(song?.id)));
             break;
         }
     }

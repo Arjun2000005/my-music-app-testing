@@ -219,6 +219,7 @@ export class KawarpEngine {
     private isPlaying = false;
     private isTransitioning = false;
     private lastFrameTime = 0;
+    private loadedSrc = '';
     private loadSequenceId = 0;
     private nextAlbumFBO: FboInfo;
     private outputProgram: WebGLProgram;
@@ -254,7 +255,6 @@ export class KawarpEngine {
             alpha,
             antialias: false,
             depth: false,
-            powerPreference: 'high-performance',
             ...(alpha && { premultipliedAlpha: true }),
             preserveDrawingBuffer: false,
             stencil: false,
@@ -363,13 +363,34 @@ export class KawarpEngine {
         this.deleteFramebuffer(this.warpFBO);
     }
 
+    public hasImageFor(src?: null | string): boolean {
+        return Boolean(
+            src &&
+            !this.disposed &&
+            !this.gl.isContextLost() &&
+            this.hasImage &&
+            this.loadedSrc === src,
+        );
+    }
+
+    public isContextLost(): boolean {
+        return this.disposed || this.gl.isContextLost();
+    }
+
     public async loadImage(src: string): Promise<void> {
-        if (!src || this.disposed) return;
+        if (!src || this.disposed || this.gl.isContextLost()) return;
+        if (this.hasImage && this.loadedSrc === src) {
+            if (this.isPlaying && this.animationId === null) {
+                this.lastFrameTime = performance.now();
+                this.animationId = requestAnimationFrame(this.renderLoop);
+            }
+            return;
+        }
         const loadId = ++this.loadSequenceId;
 
         const drawable = await fetchSquareSource(src, BLUR_SIZE);
 
-        if (this.disposed || loadId !== this.loadSequenceId) {
+        if (this.disposed || this.gl.isContextLost() || loadId !== this.loadSequenceId) {
             if (drawable instanceof ImageBitmap) drawable.close();
             return;
         }
@@ -381,6 +402,7 @@ export class KawarpEngine {
 
         if (drawable instanceof ImageBitmap) drawable.close();
 
+        this.loadedSrc = src;
         this.processNewImage();
         this.render(this.accumulatedTime, performance.now());
         if (this.isPlaying && this.animationId === null && !this.disposed) {

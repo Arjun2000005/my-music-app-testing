@@ -273,7 +273,21 @@ export const useDefaultItemListControls = (args?: UseDefaultItemListControlsArgs
                         return;
                     }
 
-                    playerRef.current.addToQueueByData(songsToAdd, playType, item.id);
+                    playerRef.current.addToQueueByData(
+                        songsToAdd,
+                        playType,
+                        item.id,
+                        undefined,
+                        undefined,
+                        singleSongOnly
+                            ? {
+                                  contextId: item.id,
+                                  contextName: (item as Song).name,
+                                  seedSongId: item.id,
+                                  type: 'song',
+                              }
+                            : undefined,
+                    );
                     return;
                 }
 

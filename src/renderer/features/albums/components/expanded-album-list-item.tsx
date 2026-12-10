@@ -142,9 +142,14 @@ const TrackRow = ({ controls, internalState, player, serverId, song, songs }: Tr
 
     const handleDoubleClick = useCallback(() => {
         if (songs && song.id) {
-            player.addToQueueByData(songs, Play.NOW, song.id);
+            const matchedSong = songs.find((item) => item.id === song.id) ?? songs[0];
+            player.addToQueueByData(songs, Play.NOW, song.id, undefined, undefined, {
+                contextId: matchedSong?.albumId || undefined,
+                contextName: matchedSong?.album ?? null,
+                type: 'album',
+            });
         }
-    }, [player, songs, song.id]);
+    }, [player, song.id, songs]);
 
     return (
         <Text
@@ -238,10 +243,21 @@ const ExpandedAlbumListItemContent = ({ albumData }: ExpandedAlbumListItemConten
     const handlePlay = useCallback(
         (playType: Play) => {
             if (albumData.songs?.length) {
-                player.addToQueueByData(albumData.songs, playType);
+                player.addToQueueByData(
+                    albumData.songs,
+                    playType,
+                    undefined,
+                    undefined,
+                    undefined,
+                    {
+                        contextId: albumData.id,
+                        contextName: albumData.name ?? null,
+                        type: 'album',
+                    },
+                );
             }
         },
-        [albumData.songs, player],
+        [albumData.id, albumData.name, albumData.songs, player],
     );
 
     if (color.isLoading) {

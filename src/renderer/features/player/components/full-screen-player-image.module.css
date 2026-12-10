@@ -83,7 +83,13 @@
     overflow: hidden;
     background-color: rgb(0 0 0 / 20%);
     border-radius: 12px;
-    box-shadow: 0 14px 40px rgb(0 0 0 / 38%);
+    box-shadow: 0 18px 46px rgb(0 0 0 / 44%);
+    transition: box-shadow 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+}
+
+.cover-frame-paused {
+    box-shadow: 0 8px 22px rgb(0 0 0 / 26%);
 }
 
 .cover-frame-circle {

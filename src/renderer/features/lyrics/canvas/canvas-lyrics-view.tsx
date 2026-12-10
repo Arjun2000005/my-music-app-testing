@@ -32,7 +32,8 @@ const mpris = isElectron() && utils?.isLinux() ? window.api.mpris : null;
 const FREE_SCROLL_MS = 2000;
 const LINE_DELTA_PX = 40;
 const PREVIEW_FONT_SIZE = 20;
-const SIDEBAR_DEFAULT_FONT_SIZE = 22;
+const COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 18;
+const SIDEBAR_DEFAULT_FONT_SIZE = 21;
 const FULLSCREEN_DEFAULT_FONT_SIZE = 32;
 const FEISHIN_FACTORY_DEFAULT_FONT_SIZE = 24;
 const FRESH_TRACK_MS = 2000;
@@ -119,19 +120,30 @@ export const CanvasLyricsView = ({
         if (preview) return PREVIEW_FONT_SIZE;
         const configured = displaySettings.fontSize;
         if (settingsKey === 'sidebar') {
-            return configured && configured !== FEISHIN_FACTORY_DEFAULT_FONT_SIZE
-                ? configured
-                : SIDEBAR_DEFAULT_FONT_SIZE;
+            const sidebarBase =
+                configured && configured !== FEISHIN_FACTORY_DEFAULT_FONT_SIZE
+                    ? configured
+                    : SIDEBAR_DEFAULT_FONT_SIZE;
+            if (compact) {
+                return Math.max(
+                    15,
+                    Math.round(
+                        sidebarBase *
+                            (COMPACT_SIDEBAR_DEFAULT_FONT_SIZE / SIDEBAR_DEFAULT_FONT_SIZE),
+                    ),
+                );
+            }
+            return sidebarBase;
         }
         if (!configured || configured === FEISHIN_FACTORY_DEFAULT_FONT_SIZE) {
             return FULLSCREEN_DEFAULT_FONT_SIZE;
         }
         return configured;
-    }, [displaySettings.fontSize, preview, settingsKey]);
+    }, [compact, displaySettings.fontSize, preview, settingsKey]);
 
     const typography = useMemo(
-        () => createLyricsTypography(effectiveFontSize),
-        [effectiveFontSize],
+        () => createLyricsTypography(effectiveFontSize, compact ? 4 : 8),
+        [compact, effectiveFontSize],
     );
 
     const paddingLeft = preview ? 0 : (displaySettings.paddingLeft ?? 0);
@@ -333,16 +345,23 @@ export const CanvasLyricsView = ({
         };
     }, [clearFreeTimer, clearPinTimer, lyricsInput, preview, releasePin]);
 
-    const handleWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
-        if (compact) return;
-        const scale = event.deltaMode === 1 ? LINE_DELTA_PX : 1;
-        releasePin();
-        rendererRef.current?.wheel(event.deltaY * scale);
-        clearFreeTimer();
-        if (followEnabled) {
-            freeTimerRef.current = window.setTimeout(followAgain, FREE_SCROLL_MS);
-        }
-    };
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas || preview || compact) return;
+        const onWheel = (event: WheelEvent) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const scale = event.deltaMode === 1 ? LINE_DELTA_PX : 1;
+            releasePin();
+            rendererRef.current?.wheel(event.deltaY * scale);
+            clearFreeTimer();
+            if (followEnabled) {
+                freeTimerRef.current = window.setTimeout(followAgain, FREE_SCROLL_MS);
+            }
+        };
+        canvas.addEventListener('wheel', onWheel, { passive: false });
+        return () => canvas.removeEventListener('wheel', onWheel);
+    }, [clearFreeTimer, compact, followAgain, followEnabled, preview, releasePin]);
 
     const lineStartAt = (event: React.MouseEvent<HTMLCanvasElement>): null | number => {
         const rect = event.currentTarget.getBoundingClientRect();
@@ -385,9 +404,8 @@ export const CanvasLyricsView = ({
                 <canvas
                     aria-hidden
                     className={styles.baseCanvas}
-                    onClick={compact ? undefined : handleClick}
-                    onMouseMove={compact ? undefined : handleMouseMove}
-                    onWheel={compact ? undefined : handleWheel}
+                    onClick={preview ? undefined : handleClick}
+                    onMouseMove={preview ? undefined : handleMouseMove}
                     ref={canvasRef}
                 />
                 <canvas aria-hidden className={styles.liveCanvas} ref={liveRef} />

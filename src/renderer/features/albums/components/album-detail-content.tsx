@@ -97,7 +97,11 @@ export const AlbumDetailContent = () => {
                 <div className={hasGenres ? styles.contentLayout : undefined}>
                     <div className={styles.songsColumn}>
                         {detailQuery?.data?.songs && detailQuery.data.songs.length > 0 && (
-                            <AlbumDetailSongsTable songs={detailQuery.data.songs} />
+                            <AlbumDetailSongsTable
+                                albumId={detailQuery.data.id || albumId}
+                                albumName={detailQuery.data.name ?? null}
+                                songs={detailQuery.data.songs}
+                            />
                         )}
                     </div>
                     {hasGenres && (
@@ -122,6 +126,8 @@ export const AlbumDetailContent = () => {
 };
 
 interface AlbumDetailSongsTableProps {
+    albumId: string;
+    albumName?: null | string;
     songs: Song[];
 }
 
@@ -278,7 +284,7 @@ function AlbumDetailCarousels({ data }: { data: Album }) {
     );
 }
 
-const AlbumDetailSongsTable = ({ songs }: AlbumDetailSongsTableProps) => {
+const AlbumDetailSongsTable = ({ albumId, albumName, songs }: AlbumDetailSongsTableProps) => {
     const { t } = useTranslation();
     const tableConfig = useSettingsStore((state) => state.lists[ItemListKey.ALBUM_DETAIL]?.table);
 
@@ -384,11 +390,16 @@ const AlbumDetailSongsTable = ({ songs }: AlbumDetailSongsTableProps) => {
                     internalState,
                     item: item as Song,
                     meta,
+                    playbackContext: {
+                        contextId: albumId,
+                        contextName: albumName ?? null,
+                        type: 'album',
+                    },
                     player,
                 });
             },
         };
-    }, [player]);
+    }, [albumId, albumName, player]);
 
     if (!tableConfig || columns.length === 0) {
         return null;

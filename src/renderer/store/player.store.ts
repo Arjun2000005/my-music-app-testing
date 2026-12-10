@@ -7,6 +7,18 @@ import { useShallow } from 'zustand/react/shallow';
 import { createWithEqualityFn } from 'zustand/traditional';
 
 import { eventEmitter } from '/@/renderer/events/event-emitter';
+import {
+    advancePlaybackContextGeneration,
+    canFallbackResolveOnEnd,
+    createInitialPlaybackContext,
+    PlaybackContextInput,
+    PlaybackContextState,
+    resolvePlaybackContext,
+} from '/@/renderer/features/player/engine/playback-context';
+import {
+    recordPlayedTrack,
+    recordTrackSkip,
+} from '/@/renderer/features/player/engine/playback-history';
 import { useRadioStore as useRadioPlayerStore } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { createSelectors } from '/@/renderer/lib/zustand';
 import { useSettingsStore } from '/@/renderer/store/settings.store';
@@ -26,12 +38,22 @@ import {
     PlayerStyle,
 } from '/@/shared/types/types';
 
+export type PlaybackResolutionHandler = (args: {
+    generation: number;
+    song: QueueSong | undefined;
+}) => void;
+
 export interface PlayerState extends Actions, State {}
 
 export type QueueGroupingProperty = keyof QueueSong;
 
 interface Actions {
-    addToQueueByType: (items: Song[], playType: Play, playSongId?: string) => void;
+    addToQueueByType: (
+        items: Song[],
+        playType: Play,
+        playSongId?: string,
+        playbackContext?: PlaybackContextInput,
+    ) => void;
     addToQueueByUniqueId: (
         items: Song[],
         uniqueId: string,
@@ -73,7 +95,17 @@ interface Actions {
     setCrossfadeDuration: (duration: number) => void;
     setCrossfadeStyle: (style: CrossfadeStyle) => void;
     setPauseOnNextSongEnd: (value: boolean) => void;
-    setQueue: (data: Song[], index?: number, position?: number) => void;
+    setPlaybackContextContinuation: (
+        expectedGeneration: number,
+        continuation: null | string,
+        seedSongId?: null | string,
+    ) => void;
+    setQueue: (
+        data: Song[],
+        index?: number,
+        position?: number,
+        playbackContext?: PlaybackContextInput,
+    ) => void;
     setRepeat: (repeat: PlayerRepeat) => void;
     setShuffle: (shuffle: PlayerShuffle) => void;
     setSpeed: (speed: number) => void;
@@ -96,6 +128,7 @@ interface State {
     // Runtime-only: true once the mpv engine has finished initializing.
     // Top-level keys are not persisted (see partialize), same as `hydrated`.
     mpvInitialized: boolean;
+    playbackContext: PlaybackContextState;
     player: {
         crossfadeDuration: number;
         crossfadeStyle: CrossfadeStyle;
@@ -112,6 +145,25 @@ interface State {
     };
     queue: QueueData;
 }
+
+let endOfQueueAutoplayHandler: null | PlaybackResolutionHandler = null;
+let manualNextAtEndHandler: null | PlaybackResolutionHandler = null;
+
+export const registerPlaybackResolutionHandlers = (handlers: {
+    onEndOfQueueAutoplay?: null | PlaybackResolutionHandler;
+    onManualNextAtEnd?: null | PlaybackResolutionHandler;
+}): (() => void) => {
+    endOfQueueAutoplayHandler = handlers.onEndOfQueueAutoplay ?? null;
+    manualNextAtEndHandler = handlers.onManualNextAtEnd ?? null;
+    return () => {
+        if (endOfQueueAutoplayHandler === handlers.onEndOfQueueAutoplay) {
+            endOfQueueAutoplayHandler = null;
+        }
+        if (manualNextAtEndHandler === handlers.onManualNextAtEnd) {
+            manualNextAtEndHandler = null;
+        }
+    };
+};
 
 // Calculates the next song based on repeat mode and current position
 export function calculateNextSong(
@@ -477,6 +529,7 @@ function syncUpNext(state: Pick<State, 'player' | 'queue'>): void {
 const initialState: State = {
     hydrated: false,
     mpvInitialized: false,
+    playbackContext: createInitialPlaybackContext(),
     player: {
         crossfadeDuration: 5,
         crossfadeStyle: CrossfadeStyle.EQUAL_POWER,
@@ -503,9 +556,15 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
     persist(
         subscribeWithSelector(
             immer((set, get) => ({
-                addToQueueByType: (items, playType, playSongId) => {
+                addToQueueByType: (items, playType, playSongId, playbackContext) => {
                     const newItems = items.map(toQueueSong);
                     const newUniqueIds = newItems.map((item) => item._uniqueId);
+                    const resolvedContext = resolvePlaybackContext({
+                        explicit: playbackContext,
+                        items,
+                        playSongId,
+                        routeHash: typeof window !== 'undefined' ? window.location.hash : undefined,
+                    });
 
                     // Find the target song's uniqueId if playSongId is provided
                     const targetSongUniqueId = playSongId
@@ -564,12 +623,20 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                     switch (playType) {
                         case Play.LAST: {
                             set((state) => {
+                                const wasEmpty = state.queue.default.length === 0;
                                 newItems.forEach((item) => {
                                     state.queue.songs[item._uniqueId] = item;
                                 });
 
                                 const oldQueueLength = state.queue.default.length;
                                 state.queue.default = [...state.queue.default, ...newUniqueIds];
+
+                                if (wasEmpty && playbackContext) {
+                                    state.playbackContext = advancePlaybackContextGeneration(
+                                        state.playbackContext,
+                                        resolvedContext,
+                                    );
+                                }
 
                                 if (isShuffleEnabled(state)) {
                                     // New items will be at indexes starting from oldQueueLength
@@ -727,6 +794,10 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
 
                                 state.player.status = PlayerStatus.PLAYING;
                                 state.player.playerNum = 1;
+                                state.playbackContext = advancePlaybackContextGeneration(
+                                    state.playbackContext,
+                                    resolvedContext,
+                                );
                                 setTimestampStore(0);
                                 // Up Next carries over to the new queue
                                 state.queue.default = [...newUniqueIds, ...state.queue.priority];
@@ -796,6 +867,10 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                                 state.player.index = 0;
                                 state.player.status = PlayerStatus.PLAYING;
                                 state.player.playerNum = 1;
+                                state.playbackContext = advancePlaybackContextGeneration(
+                                    state.playbackContext,
+                                    resolvedContext,
+                                );
                                 setTimestampStore(0);
                                 // Up Next carries over to the new queue
                                 state.queue.default = [...shuffledIds, ...state.queue.priority];
@@ -947,6 +1022,9 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                 clearQueue: () => {
                     set((state) => {
                         state.player.index = -1;
+                        state.playbackContext = createInitialPlaybackContext(
+                            state.playbackContext.generation + 1,
+                        );
                         state.queue.default = [];
                         state.queue.priority = [];
                         state.queue.shuffled = [];
@@ -1162,11 +1240,31 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                         ? stateSnapshot.queue.shuffled.length
                         : queue.items.length;
 
+                    const currentQueueIndexBeforeAdvance = isShuffle
+                        ? mapShuffledToQueueIndex(currentIndex, stateSnapshot.queue.shuffled)
+                        : currentIndex;
+                    const completedSong = queue.items[currentQueueIndexBeforeAdvance];
+                    if (completedSong) {
+                        recordPlayedTrack(completedSong, {
+                            playedMs: completedSong.duration || 0,
+                            skipped: false,
+                        });
+                    }
+
                     const { nextIndex: nextPlaybackIndex, shouldStop } = calculateNextIndex(
                         currentIndex,
                         playbackLength,
                         repeat,
                     );
+
+                    const canFallbackAutoplay =
+                        shouldStop &&
+                        Boolean(endOfQueueAutoplayHandler) &&
+                        canFallbackResolveOnEnd({
+                            context: stateSnapshot.playbackContext,
+                            pauseOnNextSongEnd: player.pauseOnNextSongEnd,
+                            repeat,
+                        });
 
                     const isRepeatOneSameTrack =
                         repeat === PlayerRepeat.ONE && nextPlaybackIndex === currentIndex;
@@ -1179,16 +1277,19 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                           ? 2
                           : 1;
                     const pauseOnNext = player.pauseOnNextSongEnd;
-                    const newStatus = shouldStop
-                        ? PlayerStatus.STOPPED
-                        : pauseOnNext
-                          ? PlayerStatus.PAUSED
-                          : PlayerStatus.PLAYING;
+                    const resolvedIndex = canFallbackAutoplay ? currentIndex : nextPlaybackIndex;
+                    const newStatus = canFallbackAutoplay
+                        ? PlayerStatus.PAUSED
+                        : shouldStop
+                          ? PlayerStatus.STOPPED
+                          : pauseOnNext
+                            ? PlayerStatus.PAUSED
+                            : PlayerStatus.PLAYING;
                     const shouldKeepCurrentPlayer = newStatus !== PlayerStatus.PLAYING;
                     const shouldSwapPlayer = !isRepeatOneSameTrack && !shouldKeepCurrentPlayer;
 
                     set((state) => {
-                        state.player.index = nextPlaybackIndex;
+                        state.player.index = resolvedIndex;
                         state.player.playerNum = shouldSwapPlayer ? newPlayerNum : player.playerNum;
                         setTimestampStore(0);
                         state.player.status = newStatus;
@@ -1201,8 +1302,15 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                     });
 
                     if (shouldStop) {
-                        eventEmitter.emit('PLAYER_SEEK_TO_TIMESTAMP', { timestamp: 0 });
-                        emitPlayerStop(get, true);
+                        if (canFallbackAutoplay && endOfQueueAutoplayHandler) {
+                            endOfQueueAutoplayHandler({
+                                generation: stateSnapshot.playbackContext.generation,
+                                song: completedSong,
+                            });
+                        } else {
+                            eventEmitter.emit('PLAYER_SEEK_TO_TIMESTAMP', { timestamp: 0 });
+                            emitPlayerStop(get, true);
+                        }
                     }
 
                     if (repeat === PlayerRepeat.ONE && nextPlaybackIndex === currentIndex) {
@@ -1311,6 +1419,21 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                     let { nextIndex } = nextIndexProps;
                     const { shouldStop } = nextIndexProps;
 
+                    const activeQueueIndex = isShuffle
+                        ? mapShuffledToQueueIndex(currentIndex, state.queue.shuffled)
+                        : currentIndex;
+                    const currentSong = queue.items[activeQueueIndex];
+                    const currentTimestampMs = useTimestampStoreBase.getState().timestamp * 1000;
+                    if (currentSong) {
+                        const songDurMs = currentSong.duration || 0;
+                        const isEarlySkip =
+                            currentTimestampMs > 2000 &&
+                            (songDurMs <= 0 || currentTimestampMs < songDurMs * 0.65);
+                        if (isEarlySkip) {
+                            recordTrackSkip(currentSong);
+                        }
+                    }
+
                     if (toNextAlbum && !shouldStop) {
                         const currentItem = queue.items[currentIndex];
                         const [start, end] = findLastAlbumRange(queue.items);
@@ -1333,6 +1456,17 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                     }
 
                     if (shouldStop) {
+                        if (
+                            !toNextAlbum &&
+                            state.playbackContext.type === 'song' &&
+                            manualNextAtEndHandler
+                        ) {
+                            manualNextAtEndHandler({
+                                generation: state.playbackContext.generation,
+                                song: currentSong,
+                            });
+                            return;
+                        }
                         set((state) => {
                             state.player.index = nextIndex;
                             state.player.status = PlayerStatus.STOPPED;
@@ -1723,9 +1857,16 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                         regroupUpNext(state, get().getCurrentSong()?._uniqueId, uniqueIds);
                     });
                 },
-                setQueue: (items, index, position) => {
+                setQueue: (items, index, position, playbackContext) => {
                     const newItems = items.map(toQueueSong);
                     const newUniqueIds = newItems.map((item) => item._uniqueId);
+                    const targetSong = index !== undefined ? items[index] : items[0];
+                    const resolvedContext = resolvePlaybackContext({
+                        explicit: playbackContext,
+                        items,
+                        playSongId: targetSong?.id,
+                        routeHash: typeof window !== 'undefined' ? window.location.hash : undefined,
+                    });
 
                     set((state) => {
                         newItems.forEach((item) => {
@@ -1735,6 +1876,10 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                         state.player.index = index ?? 0;
                         state.player.status = PlayerStatus.PLAYING;
                         state.player.playerNum = 1;
+                        state.playbackContext = advancePlaybackContextGeneration(
+                            state.playbackContext,
+                            resolvedContext,
+                        );
                         state.queue.default = newUniqueIds;
                         syncUpNext(state);
                     });
@@ -1760,6 +1905,21 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                 setPauseOnNextSongEnd: (value: boolean) => {
                     set((state) => {
                         state.player.pauseOnNextSongEnd = value;
+                    });
+                },
+                setPlaybackContextContinuation: (
+                    expectedGeneration: number,
+                    continuation: null | string,
+                    seedSongId?: null | string,
+                ) => {
+                    set((state) => {
+                        if (state.playbackContext.generation !== expectedGeneration) {
+                            return;
+                        }
+                        state.playbackContext.continuation = continuation;
+                        if (seedSongId !== undefined) {
+                            state.playbackContext.seedSongId = seedSongId;
+                        }
                     });
                 },
                 setRepeat: (repeat: PlayerRepeat) => {
@@ -1985,6 +2145,10 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                     merged.player.volume = Math.min(100, Math.max(0, merged.player.volume));
                 }
 
+                if (!merged.playbackContext || typeof merged.playbackContext !== 'object') {
+                    merged.playbackContext = createInitialPlaybackContext();
+                }
+
                 return merged;
             },
             migrate: async (persistedState, oldVersion) => {
@@ -2034,7 +2198,11 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
 
                 // Queue pruning and IDB writes are handled in `playerStoreStorage` so we only
                 // serialize the large queue when the queue slice reference actually changes.
-                return { player, queue: state.queue };
+                return {
+                    playbackContext: state.playbackContext,
+                    player,
+                    queue: state.queue,
+                };
             },
             storage: playerStoreStorage,
             version: 4,
@@ -2075,6 +2243,7 @@ export const usePlayerActions = () => {
             setCrossfadeDuration: state.setCrossfadeDuration,
             setCrossfadeStyle: state.setCrossfadeStyle,
             setPauseOnNextSongEnd: state.setPauseOnNextSongEnd,
+            setPlaybackContextContinuation: state.setPlaybackContextContinuation,
             setQueue: state.setQueue,
             setRepeat: state.setRepeat,
             setShuffle: state.setShuffle,

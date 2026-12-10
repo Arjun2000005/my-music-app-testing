@@ -57,12 +57,14 @@ export interface LyricToken {
 
 export interface PlacedText {
     baseline: number;
+    scale?: number;
     text: string;
     x: number;
 }
 
 export interface PlacedToken {
     baseline: number;
+    scale?: number;
     token: LyricToken;
     width: number;
     x: number;

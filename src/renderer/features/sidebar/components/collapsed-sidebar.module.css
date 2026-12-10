@@ -59,8 +59,7 @@
     }
 
     &:focus-visible {
-        outline: 1.5px solid var(--theme-colors-primary);
-        outline-offset: 2px;
+        outline: none;
     }
 }
 
@@ -119,8 +118,7 @@
     }
 
     &:focus-visible {
-        outline: 1.5px solid var(--theme-colors-primary);
-        outline-offset: 2px;
+        outline: none;
     }
 
     @mixin light {
@@ -160,8 +158,7 @@
     }
 
     &:focus-visible {
-        outline: 1.5px solid var(--theme-colors-primary);
-        outline-offset: 2px;
+        outline: none;
     }
 
     @mixin light {
@@ -273,8 +270,7 @@
     }
 
     &:focus-visible {
-        outline: 1.5px solid var(--theme-colors-primary);
-        outline-offset: 2px;
+        outline: none;
     }
 
     @mixin light {
@@ -310,8 +306,7 @@
     }
 
     &:focus-visible {
-        outline: 1.5px solid var(--theme-colors-primary);
-        outline-offset: 2px;
+        outline: none;
     }
 
     @mixin light {

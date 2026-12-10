@@ -1,7 +1,7 @@
 import clsx from 'clsx';
 import formatDuration from 'format-duration';
 import isElectron from 'is-electron';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
     type CSSProperties,
     memo,
@@ -63,6 +63,24 @@ export interface FullScreenPlayerImageProps {
 const LAYOUT_TRANSITION = {
     duration: 0.5,
     ease: [0.22, 1, 0.36, 1],
+} as const;
+
+const COVER_PAUSE_TRANSITION = {
+    damping: 30,
+    mass: 0.9,
+    stiffness: 240,
+    type: 'spring',
+} as const;
+
+const COVER_PLAY_TRANSITION = {
+    damping: 19,
+    mass: 0.85,
+    stiffness: 310,
+    type: 'spring',
+} as const;
+
+const REDUCED_MOTION_TRANSITION = {
+    duration: 0.01,
 } as const;
 
 const LIKE_SPRING = {
@@ -287,6 +305,7 @@ export interface FramedCoverArtProps {
     explicitBlurred?: boolean;
     fallbackSrcs?: string[];
     imageClassName?: string;
+    isPaused?: boolean;
     keepPreviousWhileLoading?: boolean;
     motionCover?: {
         album?: null | string;
@@ -316,6 +335,7 @@ export const FramedCoverArt = memo(
         explicitBlurred = false,
         fallbackSrcs,
         imageClassName,
+        isPaused = false,
         keepPreviousWhileLoading = false,
         motionCover,
         onContextMenu,
@@ -370,19 +390,30 @@ export const FramedCoverArt = memo(
             };
         }, [alt, coverKey, displayState.coverKey, displayState.src, keepPreviousWhileLoading, src]);
 
+        const shouldReduceMotion = useReducedMotion();
         const activeAlt = keepPreviousWhileLoading ? displayState.alt : alt;
         const activeKey = keepPreviousWhileLoading ? displayState.coverKey : coverKey;
         const activeSrc = keepPreviousWhileLoading ? displayState.src : src;
         const isCoverLoading = Boolean(activeSrc) && loadedKey !== activeKey;
 
         return (
-            <div
+            <motion.div
+                animate={{ scale: isPaused ? 0.82 : 1 }}
                 className={clsx(
                     styles.coverFrame,
                     shape === 'circle' && styles.coverFrameCircle,
+                    isPaused && styles.coverFramePaused,
                     className,
                 )}
+                initial={false}
                 onContextMenu={onContextMenu}
+                transition={
+                    shouldReduceMotion
+                        ? REDUCED_MOTION_TRANSITION
+                        : isPaused
+                          ? COVER_PAUSE_TRANSITION
+                          : COVER_PLAY_TRANSITION
+                }
             >
                 {activeSrc && (
                     <div
@@ -441,7 +472,7 @@ export const FramedCoverArt = memo(
                         )}
                     </motion.div>
                 </AnimatePresence>
-            </div>
+            </motion.div>
         );
     },
 );
@@ -456,12 +487,15 @@ interface FullscreenCoverArtProps {
 const FullscreenCoverArt = memo(
     ({ onContextMenu, onMotionAvailableChange }: FullscreenCoverArtProps) => {
         const isRadioActive = useIsRadioActive();
+        const isPlayingRadio = useIsPlayingRadio();
         const { currentStationArt, stationName } = useRadioPlayer();
         const currentSong = usePlayerSong();
+        const status = usePlayerStatus();
         const { blurExplicitImages } = useGeneralSettings();
         const nativeAspectRatio = useNativeAspectRatio();
         const useImageAspectRatio = useFullScreenPlayerStore((state) => state.useImageAspectRatio);
         const [motionCoversEnabled] = useMotionCoverEnabled();
+        const isPaused = isRadioActive ? !isPlayingRadio : status !== PlayerStatus.PLAYING;
 
         const songImageUrl = useItemImageUrl({
             id: currentSong?.imageId || undefined,
@@ -494,6 +528,7 @@ const FullscreenCoverArt = memo(
                 coverKey={coverKey}
                 explicitBlurred={explicitBlurred}
                 imageClassName="full-screen-player-image"
+                isPaused={isPaused}
                 motionCover={
                     !isRadioActive && !explicitBlurred && currentSong
                         ? {

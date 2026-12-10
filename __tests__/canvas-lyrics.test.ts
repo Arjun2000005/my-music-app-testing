@@ -8,6 +8,11 @@ import {
 } from '../src/renderer/features/lyrics/api/lyrics-utils';
 import { buildFeishinLines } from '../src/renderer/features/lyrics/canvas/build-lines';
 import {
+    createTextMeasure,
+    layoutLines,
+    type TextMeasure,
+} from '../src/renderer/features/lyrics/canvas/layout';
+import {
     backgroundFont,
     createLyricsTypography,
     INTER_FONT_FAMILY,
@@ -380,5 +385,176 @@ describe('Canvas Lyrics Engine (Liner animation in Inter font)', () => {
                 { startMs: 12000, text: 'Real vocal line' },
             ]),
         ).toBe(true);
+    });
+
+    it('re-applies ctx.font in createTextMeasure even after an external canvas reset', () => {
+        const fakeCtx = {
+            font: '10px sans-serif',
+            measureText: (text: string) => ({
+                actualBoundingBoxAscent: 12,
+                actualBoundingBoxDescent: 4,
+                fontBoundingBoxAscent: 12,
+                fontBoundingBoxDescent: 4,
+                width: fakeCtx.font.includes('32px') ? text.length * 16 : text.length * 5,
+            }),
+        } as unknown as CanvasRenderingContext2D;
+
+        const measure = createTextMeasure(fakeCtx);
+        const font = '600 32px "Inter", sans-serif';
+
+        expect(measure.width(font, 'Right')).toBe(5 * 16);
+
+        // Simulate HTMLCanvasElement width reassignment wiping ctx.font back to default
+        fakeCtx.font = '10px sans-serif';
+
+        expect(measure.width(font, 'before')).toBe(6 * 16);
+        expect(fakeCtx.font).toBe(font);
+    });
+
+    it('prevents right-edge overflow and wrapped-line space indents for Tamil and long single words', () => {
+        // Approximate realistic widths where 'என்னென்னைக்கும்' (15 * 28 = 420px) > frame.width (346px)
+        const measure: TextMeasure = {
+            ascent: () => 16,
+            descent: () => 5,
+            inkWidth: (_font, text) => text.length * 28 + (text.endsWith('ம்') ? 4 : 0),
+            width: (_font, text) => (text === ' ' ? 6 : text.length * 28),
+        };
+
+        const model = buildFeishinLines({
+            alignment: 'left',
+            disableAgentAlignment: true,
+            isRealWordSynced: false,
+            lyrics: [
+                {
+                    startMs: 1000,
+                    text: '  இன்னைக்கும் என்னென்னைக்கும் ஒரு தலைவன்தான்',
+                },
+            ],
+        });
+
+        const frame = { left: 18, top: 32, width: 346 };
+        const layouts = layoutLines(model.lines, measure, createLyricsTypography(18, 4), frame);
+        const tokens = layouts[0].tokens;
+
+        expect(tokens.map((t) => t.token.text)).toEqual([
+            'இன்னைக்கும்',
+            'என்னென்னைக்கும்',
+            'ஒரு',
+            'தலைவன்தான்',
+        ]);
+
+        // Group placed tokens into rows by baseline
+        const rowsByBaseline = new Map<number, typeof tokens>();
+        for (const placed of tokens) {
+            const group = rowsByBaseline.get(placed.baseline) ?? [];
+            group.push(placed);
+            rowsByBaseline.set(placed.baseline, group);
+        }
+
+        const rows = Array.from(rowsByBaseline.values());
+        expect(rows).toHaveLength(4);
+        // Every row must start strictly flush at frame.left (no space-indent on 'ஒரு')
+        for (const row of rows) {
+            expect(row[0].x).toBe(frame.left);
+            const rowRight = Math.max(...row.map((t) => t.x + t.width));
+            expect(rowRight).toBeLessThanOrEqual(frame.left + frame.width + 0.01);
+        }
+        // Oversized single word scaled uniformly to fit frame.width
+        expect(rows[1][0].scale).toBeLessThan(1);
+    });
+
+    it('wraps unspaced Japanese, Chinese, Korean, and Thai lyrics cleanly within frame bounds', () => {
+        const measure: TextMeasure = {
+            ascent: () => 14,
+            descent: () => 4,
+            inkWidth: (_font, text) => Array.from(text).length * 20,
+            width: (_font, text) => Array.from(text).length * 20,
+        };
+
+        const model = buildFeishinLines({
+            alignment: 'left',
+            isRealWordSynced: false,
+            lyrics: [
+                { startMs: 1000, text: 'あなたと見た夜空の星が今も光っているよ' },
+                { startMs: 5000, text: 'ฉันยังคงรอเธออยู่ที่เดิมเสมอมา' },
+            ],
+            translatedLyrics: '没有空格的长中文翻译句子也需要自动换行\nSecond',
+        });
+
+        const frame = { left: 16, top: 32, width: 200 };
+        const layouts = layoutLines(model.lines, measure, createLyricsTypography(18, 4), frame);
+
+        for (const layout of layouts) {
+            const uniqueBaselines = new Set(layout.tokens.map((t) => t.baseline));
+            expect(uniqueBaselines.size).toBeGreaterThan(1);
+            for (const placed of layout.tokens) {
+                expect(placed.x).toBeGreaterThanOrEqual(frame.left - 0.01);
+                expect(placed.x + placed.width).toBeLessThanOrEqual(
+                    frame.left + frame.width + 0.01,
+                );
+            }
+            for (const sub of layout.subtitle) {
+                expect(sub.x).toBeGreaterThanOrEqual(frame.left - 0.01);
+            }
+        }
+    });
+
+    it('preserves Indic conjuncts, classifies RTL/LTR scripts, and avoids false mid-word space injection', () => {
+        const model = buildFeishinLines({
+            isRealWordSynced: true,
+            lyrics: [
+                {
+                    cueLines: [
+                        {
+                            endMs: 4000,
+                            index: 0,
+                            startMs: 1000,
+                            value: 'இன்னைக்கும் என்னென்னைக்கும் ஒரு',
+                            words: [
+                                { endMs: 1400, startMs: 1000, text: 'இன்' },
+                                { endMs: 1800, startMs: 1400, text: 'னைக்' },
+                                { endMs: 2200, startMs: 1800, text: 'கும்' },
+                                { endMs: 2600, startMs: 2200, text: 'என்னென்னைக்' },
+                                { endMs: 3200, startMs: 2600, text: 'கும்' },
+                                { endMs: 4000, startMs: 3200, text: 'ஒரு' },
+                            ],
+                        },
+                    ],
+                    startMs: 1000,
+                    text: 'இன்னைக்கும் என்னென்னைக்கும் ஒரு',
+                },
+                { startMs: 5000, text: 'தமிழ் (Live) - مرحبا' },
+                { startMs: 8000, text: 'ক্ষত্রियअतिदीर्घशब्दःएकत्रितम्' },
+            ],
+        });
+
+        // No spurious space inside 'என்னென்னைக்கும்' or 'இன்னைக்கும்'
+        const tamilWords = model.lines[0].tokens.filter((t) => !t.space).map((t) => t.text);
+        expect(tamilWords).toEqual(['இன்', 'னைக்', 'கும்', 'என்னென்னைக்', 'கும்', 'ஒரு']);
+        const spaceCount = model.lines[0].tokens.filter((t) => t.space).length;
+        expect(spaceCount).toBe(2);
+
+        // Tamil leading text followed by RTL text still classifies as LTR
+        expect(model.lines[1].rtl).toBe(false);
+
+        // Extreme Hindi/Devanagari conjunct-heavy word wraps without splitting conjuncts like 'क्ष' or 'त्र'
+        const measure: TextMeasure = {
+            ascent: () => 14,
+            descent: () => 4,
+            width: (_font, text) => text.length * 18,
+        };
+        const devLayout = layoutLines([model.lines[2]], measure, createLyricsTypography(18, 4), {
+            left: 16,
+            top: 32,
+            width: 160,
+        })[0];
+        const joined = devLayout.tokens.map((t) => t.token.text).join('');
+        expect(joined).toBe('ক্ষত্রियअतिदीर्घशब्दःएकत्रितम्');
+        expect(devLayout.tokens.length).toBeGreaterThan(1);
+        for (const placed of devLayout.tokens) {
+            expect(placed.token.text.startsWith('\u09CD')).toBe(false);
+            expect(placed.token.text.startsWith('\u09BC')).toBe(false);
+            expect(placed.x + placed.width).toBeLessThanOrEqual(16 + 160 + 0.01);
+        }
     });
 });

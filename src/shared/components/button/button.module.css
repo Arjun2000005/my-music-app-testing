@@ -64,8 +64,7 @@
         }
 
         &:focus-visible {
-            outline: 1px solid var(--theme-colors-primary-filled);
-            outline-offset: 2px;
+            outline: none;
         }
     }
 
@@ -152,7 +151,7 @@
         }
 
         &:focus-visible {
-            border: 1px solid lighten(var(--theme-colors-border), 10%);
+            outline: none;
         }
 
         &[data-disabled='true'] {

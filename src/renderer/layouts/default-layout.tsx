@@ -6,6 +6,7 @@ import styles from './default-layout.module.css';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
+import { prewarmFullscreenKawarp } from '/@/renderer/features/player/components/apple-music-background';
 import { prefetchSquareSource } from '/@/renderer/features/player/components/kawarp-engine';
 import { MainContent } from '/@/renderer/layouts/default-layout/main-content';
 import { PlayerBar } from '/@/renderer/layouts/default-layout/player-bar';
@@ -58,14 +59,20 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
 
     useEffect(() => {
         if (shell) return undefined;
-        // Preload fullscreen overlay chunk after first paint during idle time so opening is instant
+        // Preload fullscreen overlay chunk & WebGL shaders after first paint during idle time so opening is instant
+        const prewarm = () => {
+            void loadFullScreenOverlay();
+            if (useFullScreenPlayerStore.getState().dynamicBackground) {
+                prewarmFullscreenKawarp();
+            }
+        };
         if (typeof window.requestIdleCallback === 'function') {
-            const idleId = window.requestIdleCallback(() => void loadFullScreenOverlay(), {
+            const idleId = window.requestIdleCallback(prewarm, {
                 timeout: 3000,
             });
             return () => window.cancelIdleCallback(idleId);
         }
-        const timer = setTimeout(() => void loadFullScreenOverlay(), 1500);
+        const timer = setTimeout(prewarm, 1500);
         return () => clearTimeout(timer);
     }, [shell]);
 
@@ -73,6 +80,9 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
         if (shell || !playingCoverUrl) return undefined;
         const timer = setTimeout(() => {
             prefetchSquareSource(playingCoverUrl);
+            if (useFullScreenPlayerStore.getState().dynamicBackground) {
+                prewarmFullscreenKawarp(playingCoverUrl);
+            }
         }, 250);
         return () => clearTimeout(timer);
     }, [playingCoverUrl, shell]);

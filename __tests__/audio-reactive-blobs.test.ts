@@ -15,6 +15,7 @@ import {
     createBlobFrameState,
     createCoupledBanglesState,
     createRingPhysicsState,
+    deriveDogThemeScaleFromPalette,
     detectSpectralOnset,
     estimateSpectralNoiseFloor,
     extractCoverAuraStopsFromPixels,
@@ -798,6 +799,8 @@ describe('Audio-Reactive Bangles DSP Math', () => {
         const aura = extractCoverAuraStopsFromPixels(pixels);
         expect(aura).not.toBeNull();
         expect(aura).toHaveLength(3);
+        expect(aura![1]).toBe(aura![0]);
+        expect(aura![2]).toBe(aura![0]);
         for (const stop of aura!) {
             const match = stop.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
             expect(match).not.toBeNull();
@@ -809,6 +812,8 @@ describe('Audio-Reactive Bangles DSP Math', () => {
         const rgbAura = buildAuraStopsFromRgb('rgb(180, 40, 60)');
         expect(rgbAura).not.toBeNull();
         expect(rgbAura).toHaveLength(3);
+        expect(rgbAura![1]).toBe(rgbAura![0]);
+        expect(rgbAura![2]).toBe(rgbAura![0]);
         for (const stop of rgbAura!) {
             const match = stop.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
             expect(match).not.toBeNull();
@@ -816,5 +821,32 @@ describe('Audio-Reactive Bangles DSP Math', () => {
             const g = Number(match![2]);
             expect(r).toBeGreaterThan(g * 1.5);
         }
+    });
+
+    it('derives cover-matched hex scales for the empty lyrics dog with clean theme fallback', () => {
+        const fallback = ['#eef2ff', '#dbe4ff', '#bac8ff', '#91a7ff', '#748ffc', '#5c7cfa'];
+        expect(deriveDogThemeScaleFromPalette(null, fallback)).toBe(fallback);
+
+        const crimsonPalette = buildBanglePaletteFromRgb('rgb(198, 28, 48)');
+        const crimsonDog = deriveDogThemeScaleFromPalette(crimsonPalette, fallback);
+        expect(crimsonDog).toHaveLength(10);
+        for (const hex of crimsonDog) {
+            expect(hex).toMatch(/^#[0-9a-f]{6}$/);
+        }
+        // Main dog accent [5] preserves crimson dominance (R noticeably above G and B)
+        const rMain = parseInt(crimsonDog[5].slice(1, 3), 16);
+        const gMain = parseInt(crimsonDog[5].slice(3, 5), 16);
+        const bMain = parseInt(crimsonDog[5].slice(5, 7), 16);
+        expect(rMain).toBeGreaterThan(gMain * 1.8);
+        expect(rMain).toBeGreaterThan(bMain * 1.6);
+
+        // Teal cover shifts the dog cleanly toward blue/green dominance
+        const tealPalette = buildBanglePaletteFromRgb('rgb(20, 165, 152)');
+        const tealDog = deriveDogThemeScaleFromPalette(tealPalette, fallback);
+        const rTeal = parseInt(tealDog[5].slice(1, 3), 16);
+        const gTeal = parseInt(tealDog[5].slice(3, 5), 16);
+        const bTeal = parseInt(tealDog[5].slice(5, 7), 16);
+        expect(gTeal).toBeGreaterThan(rTeal * 1.5);
+        expect(bTeal).toBeGreaterThan(rTeal * 1.5);
     });
 });

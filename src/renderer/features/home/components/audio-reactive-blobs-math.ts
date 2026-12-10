@@ -348,6 +348,46 @@ export function createRingPhysicsState(ringIndex: number): RingPhysicsState {
     };
 }
 
+/**
+ * Maps a song cover BanglePalette into the 10-shade palette expected by EmptyLyricsLottie,
+ * falling back cleanly to the active Mantine theme scale when no cover palette exists.
+ */
+export function deriveDogThemeScaleFromPalette(
+    palette?: BanglePalette | null,
+    fallbackScale: readonly string[] = [],
+): readonly string[] {
+    if (!palette) return fallbackScale;
+
+    const primaryHsl = parseRgbCssToHsl(palette.ring0[1]) ?? parseRgbCssToHsl(palette.ring0[0]);
+    if (!primaryHsl) return fallbackScale;
+
+    const accentHsl = parseRgbCssToHsl(palette.ring1[0]) ?? primaryHsl;
+    const isMono = primaryHsl[1] < 0.1;
+
+    const p1 = hslToHex([
+        primaryHsl[0],
+        isMono ? primaryHsl[1] * 0.6 : Math.min(0.62, primaryHsl[1] * 0.72),
+        0.87,
+    ]);
+    const p3 = hslToHex([
+        accentHsl[0],
+        accentHsl[1] < 0.1 ? accentHsl[1] : Math.max(0.38, Math.min(0.85, accentHsl[1] * 0.92)),
+        Math.min(0.76, Math.max(0.56, accentHsl[2] + 0.1)),
+    ]);
+    const p5 = hslToHex([
+        primaryHsl[0],
+        isMono ? primaryHsl[1] : Math.max(0.45, Math.min(0.88, primaryHsl[1])),
+        Math.min(0.64, Math.max(0.42, primaryHsl[2])),
+    ]);
+    const p9 = hslToHex([
+        primaryHsl[0],
+        isMono ? primaryHsl[1] * 0.9 : Math.min(0.7, primaryHsl[1] * 0.85),
+        0.24,
+    ]);
+
+    return [p1, p1, p3, p3, p5, p5, p5, p9, p9, p9];
+}
+
 export function detectSpectralOnset(flux: number, history: number[], minFlux = 8): boolean {
     history.push(flux);
     if (history.length > FLUX_HISTORY_SIZE) {
@@ -1198,20 +1238,14 @@ function advanceCoupledSubstep(args: {
 function auraStopsFromSeedHsl([h, s, l]: [number, number, number]): AuroraAuraStops {
     if (s < 0.1) {
         const neutralL = Math.min(0.56, Math.max(0.32, l));
-        return [
-            hslToRgbCss([h, 0.08, Math.max(0.22, neutralL - 0.07)]),
-            hslToRgbCss([h, 0.1, Math.min(0.62, neutralL + 0.06)]),
-            hslToRgbCss([h, 0.08, Math.max(0.22, neutralL - 0.08)]),
-        ];
+        const neutralColor = hslToRgbCss([h, 0.09, neutralL]);
+        return [neutralColor, neutralColor, neutralColor];
     }
 
-    const baseS = Math.min(0.84, Math.max(0.24, s * 0.94));
-    const baseL = Math.min(0.52, Math.max(0.28, l * 0.92 + 0.06));
-    return [
-        hslToRgbCss([h - 6, baseS * 0.9, Math.max(0.22, baseL - 0.07)]),
-        hslToRgbCss([h, baseS, Math.min(0.62, baseL + 0.09)]),
-        hslToRgbCss([h + 6, baseS * 0.88, Math.max(0.22, baseL - 0.06)]),
-    ];
+    const singleS = Math.min(0.84, Math.max(0.24, s * 0.94));
+    const singleL = Math.min(0.54, Math.max(0.3, l * 0.94 + 0.05));
+    const singleColor = hslToRgbCss([h, singleS, singleL]);
+    return [singleColor, singleColor, singleColor];
 }
 
 function blendHslMidpoint(
@@ -1256,6 +1290,31 @@ function computeFluxRange(
     }
 
     return flux;
+}
+
+function hslToHex([hDeg, s, l]: [number, number, number]): string {
+    const h = (((hDeg % 360) + 360) % 360) / 360;
+    const clampedS = clamp01(s);
+    const clampedL = clamp01(l);
+
+    let r: number;
+    let g: number;
+    let b: number;
+    if (clampedS === 0) {
+        const gray = Math.round(clampedL * 255);
+        r = gray;
+        g = gray;
+        b = gray;
+    } else {
+        const q =
+            clampedL < 0.5 ? clampedL * (1 + clampedS) : clampedL + clampedS - clampedL * clampedS;
+        const p = 2 * clampedL - q;
+        r = Math.round(hueToChannel(p, q, h + 1 / 3) * 255);
+        g = Math.round(hueToChannel(p, q, h) * 255);
+        b = Math.round(hueToChannel(p, q, h - 1 / 3) * 255);
+    }
+
+    return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
 
 function hslToRgbCss([hDeg, s, l]: [number, number, number]): string {

@@ -88,6 +88,23 @@ function getSearchAlbumThumbnail(album: { id?: string; thumbnail?: null | string
     return upgradeThumbnailUrl(album.thumbnail) || album.thumbnail || '';
 }
 
+function openSongAlbum(navigate: NavigateFunction, song: EchoSongItem) {
+    const albumId = song.album?.id;
+    if (!albumId || !song.album?.name) return;
+    const thumb = upgradeThumbnailUrl(song.thumbnail) || song.thumbnail || null;
+    prefetchEchoAlbumPage(albumId, thumb);
+    navigate(`/library/albums/${albumId}`, {
+        state: {
+            item: {
+                albumArtistName: song.artists?.map((a) => a.name).join(', ') || undefined,
+                id: albumId,
+                imageUrl: thumb,
+                name: song.album.name,
+            },
+        },
+    });
+}
+
 export const EchoSearchView = () => {
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -137,18 +154,20 @@ export const EchoSearchView = () => {
     };
 
     const playSongItem = useCallback(
-        (song: EchoSongItem, allSongs?: EchoSongItem[], asVideo = false) => {
-            const songList = allSongs && allSongs.length > 0 ? allSongs : [song];
+        (song: EchoSongItem, _allSongs?: EchoSongItem[], asVideo = false) => {
             if (asVideo) {
                 prefetchEchoVideoInfo(song.id);
             }
-            const feishinSongs = songList.map((s, idx) => {
-                const mapped = mapEchoSongToFeishinSong(s, idx);
-                return asVideo
-                    ? { ...mapped, _isVideo: true, _videoCategory: 'video' as const }
-                    : mapped;
+            const mapped = mapEchoSongToFeishinSong(song, 0);
+            const singleTrack = asVideo
+                ? { ...mapped, _isVideo: true, _videoCategory: 'video' as const }
+                : mapped;
+            addToQueueByType([singleTrack], Play.NOW, singleTrack.id, {
+                contextId: singleTrack.id,
+                contextName: singleTrack.name,
+                seedSongId: singleTrack.id,
+                type: 'song',
             });
-            addToQueueByType(feishinSongs, Play.NOW, song.id);
         },
         [addToQueueByType],
     );
@@ -542,6 +561,11 @@ const AllResultsView = ({
                                         isCurrent={currentSongId === s.id}
                                         isFav={favoritesState[s.id] ?? isSongFavorite(s.id)}
                                         key={s.id}
+                                        onOpenAlbum={
+                                            s.album?.id
+                                                ? () => openSongAlbum(navigate, s)
+                                                : undefined
+                                        }
                                         onPlay={() => onPlaySong(s, companionSongs)}
                                         onToggleFav={(e) => onToggleFavorite(e, s)}
                                         song={s}
@@ -668,6 +692,11 @@ const AllResultsView = ({
                                                 favoritesState[song.id] ?? isSongFavorite(song.id)
                                             }
                                             key={song.id}
+                                            onOpenAlbum={
+                                                song.album?.id
+                                                    ? () => openSongAlbum(navigate, song)
+                                                    : undefined
+                                            }
                                             onPlay={() =>
                                                 onPlaySong(
                                                     song,
@@ -815,6 +844,9 @@ const FilteredResultsView = ({
                         isCurrent={currentSongId === song.id}
                         isFav={favoritesState[song.id] ?? isSongFavorite(song.id)}
                         key={song.id}
+                        onOpenAlbum={
+                            song.album?.id ? () => openSongAlbum(navigate, song) : undefined
+                        }
                         onPlay={() => onPlaySong(song, displaySongs)}
                         onToggleFav={(e) => onToggleFavorite(e, song)}
                         song={song}
@@ -1014,12 +1046,16 @@ const SearchArtistCard = ({ artist, onNavigate }: SearchArtistCardProps) => {
 interface SongRowProps {
     isCurrent: boolean;
     isFav: boolean;
+    onOpenAlbum?: () => void;
     onPlay: () => void;
     onToggleFav: (e: React.MouseEvent) => void;
     song: EchoSongItem;
 }
 
-const SongRow = ({ isCurrent, isFav, onPlay, onToggleFav, song }: SongRowProps) => {
+const SongRow = ({ isCurrent, isFav, onOpenAlbum, onPlay, onToggleFav, song }: SongRowProps) => {
+    const albumId = song.album?.id;
+    const thumb = upgradeThumbnailUrl(song.thumbnail) || song.thumbnail || null;
+
     return (
         <div
             className={`${styles.songRow} ${isCurrent ? styles.songRowActive : ''}`}
@@ -1046,7 +1082,23 @@ const SongRow = ({ isCurrent, isFav, onPlay, onToggleFav, song }: SongRowProps) 
                 <span className={styles.songSubtitle}>
                     {song.explicit && <span className={styles.badge}>E</span>}
                     {song.artists?.map((a) => a.name).join(', ') || 'Unknown Artist'}
-                    {song.album?.name && ` • ${song.album.name}`}
+                    {song.album?.name && ' • '}
+                    {song.album?.name &&
+                        (onOpenAlbum && albumId ? (
+                            <button
+                                className={styles.songAlbumLink}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenAlbum();
+                                }}
+                                onMouseEnter={() => prefetchEchoAlbumPage(albumId, thumb)}
+                                type="button"
+                            >
+                                {song.album.name}
+                            </button>
+                        ) : (
+                            song.album.name
+                        ))}
                 </span>
             </div>
             {song.durationText && <span className={styles.songDuration}>{song.durationText}</span>}

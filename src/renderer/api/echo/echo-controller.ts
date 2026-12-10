@@ -57,8 +57,34 @@ const STORAGE_KEY_PLAYLISTS = 'echo_user_playlists';
 const STORAGE_KEY_FAVORITES = 'echo_user_favorites';
 const STORAGE_PREFIX_PLAYLIST_SONGS = 'echo_playlist_songs_';
 const STORAGE_KEY_PLAY_HISTORY = 'echo_play_history';
+const STORAGE_KEY_ALBUM_HISTORY = 'echo_album_history';
 const STORAGE_KEY_HIDDEN_QUICK_PICKS = 'echo_hidden_quick_picks';
 const MAX_PLAY_HISTORY_ENTRIES = 150;
+const MAX_ALBUM_HISTORY_ENTRIES = 60;
+const SAME_TRACK_ALBUM_DEDUPE_WINDOW_MS = 15_000;
+
+export interface EchoAlbumHistoryEntry {
+    albumArtistName: string;
+    albumId: string;
+    firstPlayedAt: number;
+    imageUrl: null | string;
+    lastPlayedAt: number;
+    lastTrackId?: null | string;
+    lastTrackName?: null | string;
+    name: string;
+    playCount: number;
+    releaseYear?: null | number;
+    sourceContext: 'album' | 'track';
+    totalPlayMs: number;
+}
+
+export interface EchoAlbumPlayInput {
+    albumArtistName?: null | string;
+    id: string;
+    imageUrl?: null | string;
+    name: string;
+    releaseYear?: null | number;
+}
 
 export interface EchoChartSection {
     chartType: 'GENRE' | 'NEW_RELEASES' | 'TOP' | 'TRENDING';
@@ -104,6 +130,13 @@ export interface EchoMoodGenreItem {
     color?: null | string;
     params?: null | string;
     title: string;
+}
+
+export interface EchoNextRadioResponse {
+    continuation: null | string;
+    items: Song[];
+    playlistId: null | string;
+    relatedBrowseId: null | string;
 }
 
 export interface EchoPlayHistoryEntry {
@@ -173,20 +206,62 @@ export async function fetchEchoHomePage(args?: {
     };
 }
 
-export async function fetchEchoRelatedPage(videoId: string): Promise<EchoHomeResponse> {
+export async function fetchEchoNextRadio(args: {
+    continuation?: null | string;
+    playlistId?: null | string;
+    signal?: AbortSignal;
+    videoId?: null | string;
+}): Promise<EchoNextRadioResponse> {
+    const params: Record<string, string> = {};
+    if (args.videoId) params.videoId = args.videoId;
+    if (args.playlistId) params.playlistId = args.playlistId;
+    if (args.continuation) params.continuation = args.continuation;
+
+    if (!params.videoId && !params.playlistId && !params.continuation) {
+        return { continuation: null, items: [], playlistId: null, relatedBrowseId: null };
+    }
+
+    const res = await axios.get(`${ECHO_API_BASE}/next`, {
+        params,
+        signal: args.signal,
+    });
+    const rawItems: EchoSongItem[] = Array.isArray(res.data?.items) ? res.data.items : [];
+    const items = rawItems.map((s: EchoSongItem, idx: number) => {
+        const song = mapEchoSongToFeishinSong(s, idx);
+        cachedSongs.set(song.id, song);
+        return song;
+    });
+
+    return {
+        continuation: res.data?.continuation || null,
+        items,
+        playlistId: res.data?.playlistId || args.playlistId || null,
+        relatedBrowseId: res.data?.relatedBrowseId || null,
+    };
+}
+
+export async function fetchEchoRelatedPage(
+    videoId: string,
+    signal?: AbortSignal,
+): Promise<EchoHomeResponse> {
     try {
         const res = await axios.get<EchoHomeResponse>(`${ECHO_API_BASE}/related`, {
             params: { videoId },
+            signal,
         });
         return {
             chips: res.data?.chips || [],
             continuation: res.data?.continuation || null,
             sections: res.data?.sections || [],
         };
-    } catch {
+    } catch (error) {
+        if (axios.isCancel(error)) {
+            throw error;
+        }
         // Graceful fallback to /api/next when backend hasn't restarted yet
         const nextRes = await axios.get(`${ECHO_API_BASE}/next`, {
             params: { videoId },
+            signal,
         });
         const items: EchoSongItem[] = (nextRes.data?.items || []).filter(
             (item: EchoSongItem) => item?.id && item.id !== videoId,
@@ -206,6 +281,49 @@ export async function fetchEchoRelatedPage(videoId: string): Promise<EchoHomeRes
                       ]
                     : [],
         };
+    }
+}
+
+export function getEchoAlbumHistory(): EchoAlbumHistoryEntry[] {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_ALBUM_HISTORY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        const result: EchoAlbumHistoryEntry[] = [];
+        for (const row of parsed) {
+            if (!row || typeof row !== 'object') continue;
+            const r = row as Record<string, unknown>;
+            const albumId = typeof r.albumId === 'string' ? r.albumId.trim() : '';
+            const name = typeof r.name === 'string' ? r.name.trim() : '';
+            if (!isRealEchoAlbumMeta(albumId, name)) continue;
+            const cachedAlb = cachedAlbums.get(albumId);
+            const rawImage =
+                typeof r.imageUrl === 'string' ? r.imageUrl : cachedAlb?.imageUrl || null;
+            result.push({
+                albumArtistName:
+                    (typeof r.albumArtistName === 'string' && r.albumArtistName.trim()) ||
+                    cachedAlb?.albumArtistName ||
+                    'Album',
+                albumId,
+                firstPlayedAt: Number(r.firstPlayedAt) || Date.now(),
+                imageUrl: upgradeThumbnailUrl(rawImage, 'square') || rawImage || null,
+                lastPlayedAt: Number(r.lastPlayedAt) || Date.now(),
+                lastTrackId: typeof r.lastTrackId === 'string' ? r.lastTrackId : null,
+                lastTrackName: typeof r.lastTrackName === 'string' ? r.lastTrackName : null,
+                name,
+                playCount: Math.max(1, Number(r.playCount) || 1),
+                releaseYear:
+                    typeof r.releaseYear === 'number'
+                        ? r.releaseYear
+                        : (cachedAlb?.releaseYear ?? null),
+                sourceContext: r.sourceContext === 'album' ? 'album' : 'track',
+                totalPlayMs: Math.max(0, Number(r.totalPlayMs) || 0),
+            });
+        }
+        return result;
+    } catch {
+        return [];
     }
 }
 
@@ -285,9 +403,48 @@ export function hideEchoQuickPickSong(songId: string): void {
     }
 }
 
+export function isRealEchoAlbumMeta(albumId?: null | string, albumName?: null | string): boolean {
+    const id = albumId?.trim();
+    const name = albumName?.trim();
+    if (!id || !name) return false;
+    if (id.startsWith('album_')) return false;
+    return name.toLowerCase() !== 'album';
+}
+
+export function recordEchoAlbumPlay(
+    albumOrMeta: Album | EchoAlbumPlayInput,
+    opts?: {
+        playedMs?: number;
+        song?: null | Song;
+        sourceContext?: 'album' | 'track';
+        submission?: boolean;
+    },
+): void {
+    if ('_itemType' in albumOrMeta && albumOrMeta.id) {
+        cachedAlbums.set(albumOrMeta.id, albumOrMeta);
+    }
+    upsertEchoAlbumHistoryEntry(
+        {
+            albumArtistName: albumOrMeta.albumArtistName,
+            id: albumOrMeta.id,
+            imageUrl: albumOrMeta.imageUrl,
+            name: albumOrMeta.name,
+            releaseYear: albumOrMeta.releaseYear,
+        },
+        {
+            ...opts,
+            sourceContext: opts?.sourceContext ?? 'album',
+        },
+    );
+}
+
 export function recordEchoSongPlay(
     songOrId: Song | string,
-    opts?: { playedMs?: number; submission?: boolean },
+    opts?: {
+        playedMs?: number;
+        sourceContext?: 'album' | 'track';
+        submission?: boolean;
+    },
 ): void {
     const resolveSong = (): null | Song => {
         if (typeof songOrId !== 'string') {
@@ -335,6 +492,30 @@ export function recordEchoSongPlay(
 
         const updated = [nextEntry, ...filtered].slice(0, MAX_PLAY_HISTORY_ENTRIES);
         localStorage.setItem(STORAGE_KEY_PLAY_HISTORY, JSON.stringify(updated));
+
+        if (isRealEchoAlbumMeta(resolved.albumId, resolved.album)) {
+            const cachedAlb = resolved.albumId ? cachedAlbums.get(resolved.albumId) : undefined;
+            upsertEchoAlbumHistoryEntry(
+                {
+                    albumArtistName:
+                        cachedAlb?.albumArtistName ||
+                        resolved.albumArtistName ||
+                        resolved.artistName,
+                    id: resolved.albumId!,
+                    imageUrl: cachedAlb?.imageUrl || resolved.imageUrl,
+                    name: cachedAlb?.name || resolved.album!,
+                    releaseYear: cachedAlb?.releaseYear ?? resolved.releaseYear,
+                },
+                {
+                    playedMs: opts?.playedMs,
+                    silentEvent: true,
+                    song: resolved,
+                    sourceContext: opts?.sourceContext ?? 'track',
+                    submission: opts?.submission,
+                },
+            );
+        }
+
         window.dispatchEvent(new CustomEvent('echo:history-updated'));
     } catch {
         // ignore storage errors
@@ -457,6 +638,24 @@ function hydrateStoredEchoSongs(rawJson: null | string): Song[] {
     return parsed.map(hydrateStoredEchoSong).filter((song): song is Song => Boolean(song));
 }
 
+function isPreferredEchoAlbumId(albumId: string): boolean {
+    return albumId.startsWith('MPREb_') || albumId.startsWith('OLAK5uy_');
+}
+
+function normalizeAlbumSignature(name?: null | string, artistName?: null | string): string {
+    const cleanName = (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const cleanArtist = (artistName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (
+        !cleanName ||
+        !cleanArtist ||
+        cleanArtist === 'various artists' ||
+        cleanArtist === 'album'
+    ) {
+        return cleanName;
+    }
+    return `${cleanName}::${cleanArtist}`;
+}
+
 function saveStoredFavorites(songs: Song[]): void {
     try {
         localStorage.setItem(STORAGE_KEY_FAVORITES, JSON.stringify(songs));
@@ -482,6 +681,92 @@ function saveStoredPlaylistSongs(playlistId: string, songs: Song[]): void {
         );
     } catch (e) {
         console.error('Failed to save playlist songs to localStorage', e);
+    }
+}
+
+function upsertEchoAlbumHistoryEntry(
+    albumInput: EchoAlbumPlayInput,
+    opts?: {
+        playedMs?: number;
+        silentEvent?: boolean;
+        song?: null | Song;
+        sourceContext?: 'album' | 'track';
+        submission?: boolean;
+    },
+): void {
+    const rawAlbumId = albumInput.id?.trim();
+    const cachedAlb = rawAlbumId ? cachedAlbums.get(rawAlbumId) : undefined;
+    const albumName = (albumInput.name || cachedAlb?.name || '').trim();
+    if (!isRealEchoAlbumMeta(rawAlbumId, albumName)) return;
+
+    try {
+        const now = Date.now();
+        const history = getEchoAlbumHistory();
+        const artistName =
+            albumInput.albumArtistName?.trim() ||
+            cachedAlb?.albumArtistName ||
+            opts?.song?.albumArtistName ||
+            opts?.song?.artistName ||
+            'Album';
+        const sig = normalizeAlbumSignature(albumName, artistName);
+
+        const existingIndex = history.findIndex(
+            (item) =>
+                item.albumId === rawAlbumId ||
+                (sig && normalizeAlbumSignature(item.name, item.albumArtistName) === sig),
+        );
+        const existing = existingIndex >= 0 ? history[existingIndex] : null;
+        const filtered =
+            existingIndex >= 0 ? history.filter((_, idx) => idx !== existingIndex) : history;
+
+        const canonicalAlbumId =
+            existing &&
+            isPreferredEchoAlbumId(existing.albumId) &&
+            !isPreferredEchoAlbumId(rawAlbumId)
+                ? existing.albumId
+                : rawAlbumId;
+
+        const incomingSongId = opts?.song?.id || null;
+        const isImmediateScrobbleDuplicate = Boolean(
+            existing &&
+            !opts?.submission &&
+            opts?.sourceContext !== 'album' &&
+            incomingSongId &&
+            existing.lastTrackId === incomingSongId &&
+            now - existing.lastPlayedAt < SAME_TRACK_ALBUM_DEDUPE_WINDOW_MS,
+        );
+
+        const nextImageRaw =
+            albumInput.imageUrl ||
+            cachedAlb?.imageUrl ||
+            opts?.song?.imageUrl ||
+            existing?.imageUrl;
+        const nextEntry: EchoAlbumHistoryEntry = {
+            albumArtistName: artistName || existing?.albumArtistName || 'Album',
+            albumId: canonicalAlbumId,
+            firstPlayedAt: existing?.firstPlayedAt ?? now,
+            imageUrl: upgradeThumbnailUrl(nextImageRaw, 'square') || nextImageRaw || null,
+            lastPlayedAt: now,
+            lastTrackId: incomingSongId ?? existing?.lastTrackId ?? null,
+            lastTrackName: opts?.song?.name || existing?.lastTrackName || null,
+            name: albumName || existing?.name || 'Album',
+            playCount:
+                (existing?.playCount ?? 0) +
+                (opts?.submission || isImmediateScrobbleDuplicate ? 0 : 1),
+            releaseYear:
+                albumInput.releaseYear ?? cachedAlb?.releaseYear ?? existing?.releaseYear ?? null,
+            sourceContext:
+                opts?.sourceContext === 'album' ? 'album' : existing?.sourceContext || 'track',
+            totalPlayMs: (existing?.totalPlayMs ?? 0) + Math.max(0, opts?.playedMs ?? 0),
+        };
+
+        const updated = [nextEntry, ...filtered].slice(0, MAX_ALBUM_HISTORY_ENTRIES);
+        localStorage.setItem(STORAGE_KEY_ALBUM_HISTORY, JSON.stringify(updated));
+        if (!opts?.silentEvent) {
+            window.dispatchEvent(new CustomEvent('echo:history-updated'));
+        }
+    } catch {
+        // ignore storage errors
     }
 }
 
@@ -2529,14 +2814,40 @@ export const EchoController: InternalControllerEndpoint = {
 
     getSimilarSongs: async ({ query }): Promise<Song[]> => {
         try {
-            const res = await axios.get(`${ECHO_API_BASE}/next`, {
-                params: { videoId: query.songId },
-            });
-            return (res.data?.items || []).map((s: EchoSongItem, idx: number) => {
-                const song = mapEchoSongToFeishinSong(s, idx);
-                cachedSongs.set(song.id, song);
-                return song;
-            });
+            const radio = await fetchEchoNextRadio({ videoId: query.songId });
+            const deduped: Song[] = [];
+            const seen = new Set<string>([query.songId]);
+
+            for (const song of radio.items) {
+                if (song?.id && !seen.has(song.id)) {
+                    seen.add(song.id);
+                    deduped.push(song);
+                }
+            }
+
+            if (deduped.length < 5) {
+                const related = await fetchEchoRelatedPage(query.songId).catch(() => null);
+                for (const section of related?.sections || []) {
+                    for (const rawItem of section.items || []) {
+                        if (
+                            rawItem &&
+                            (rawItem.type === 'song' || !('browseId' in rawItem)) &&
+                            rawItem.id &&
+                            !seen.has(rawItem.id)
+                        ) {
+                            const mapped = mapEchoSongToFeishinSong(
+                                rawItem as EchoSongItem,
+                                deduped.length,
+                            );
+                            cachedSongs.set(mapped.id, mapped);
+                            seen.add(mapped.id);
+                            deduped.push(mapped);
+                        }
+                    }
+                }
+            }
+
+            return deduped;
         } catch {
             return [];
         }
@@ -2544,15 +2855,26 @@ export const EchoController: InternalControllerEndpoint = {
 
     getSongDetail: async ({ query }) => {
         const id = query.id;
+        const previousCached = cachedSongs.get(id);
         try {
             const res = await axios.get(`${ECHO_API_BASE}/song/${id}`);
             const data = res.data;
             const song = mapEchoSongToFeishinSong(data);
+            if (
+                !isRealEchoAlbumMeta(song.albumId, song.album) &&
+                previousCached &&
+                isRealEchoAlbumMeta(previousCached.albumId, previousCached.album)
+            ) {
+                song.album = previousCached.album;
+                song.albumId = previousCached.albumId;
+                song.albumArtistName = previousCached.albumArtistName || song.albumArtistName;
+                song.imageUrl = song.imageUrl || previousCached.imageUrl;
+            }
             cachedSongs.set(song.id, song);
             return song;
         } catch {
             return (
-                cachedSongs.get(id) ||
+                previousCached ||
                 mapEchoSongToFeishinSong({
                     artists: [{ id: null, name: 'Unknown Artist' }],
                     explicit: false,
@@ -2589,15 +2911,10 @@ export const EchoController: InternalControllerEndpoint = {
                     songs.push(...cachedAlb.songs);
                 } else {
                     try {
-                        const res = await axios.get(`${ECHO_API_BASE}/album/${albId}`);
-                        const items: EchoSongItem[] = res.data?.songs || [];
-                        const albumSongs = items.map((s, idx) => {
-                            const song = mapEchoSongToFeishinSong(s, idx);
-                            cachedSongs.set(song.id, song);
-                            return song;
-                        });
-                        if (cachedAlb) cachedAlb.songs = albumSongs;
-                        songs.push(...albumSongs);
+                        const detail = await fetchEchoAlbumDetailData(albId);
+                        if (detail.songs?.length) {
+                            songs.push(...detail.songs);
+                        }
                     } catch {
                         // ignore
                     }

@@ -91,6 +91,25 @@ export const parseNextResult = (data: any): NextResult => {
     const currentIndex = panel?.currentIndex ?? null;
 
     const continuation = panel?.continuations?.[0]?.nextContinuationData?.continuation || null;
+    const playlistId =
+        panel?.playlistId ||
+        contents[0]?.playlistPanelVideoRenderer?.navigationEndpoint?.watchEndpoint?.playlistId ||
+        null;
+
+    // Mirror Echo Music's InnerTube next parser: the last panel item frequently holds
+    // automixPreviewVideoRenderer with the watchPlaylistEndpoint (e.g. RDAMVM<videoId>)
+    // needed to expand a single track into radio recommendations.
+    const automixEndpoint =
+        contents[contents.length - 1]?.automixPreviewVideoRenderer?.content
+            ?.automixPlaylistVideoRenderer?.navigationEndpoint?.watchPlaylistEndpoint || null;
+    const automixPlaylistId: null | string =
+        typeof automixEndpoint?.playlistId === 'string' && automixEndpoint.playlistId
+            ? automixEndpoint.playlistId
+            : null;
+    const automixParams: null | string =
+        typeof automixEndpoint?.params === 'string' && automixEndpoint.params
+            ? automixEndpoint.params
+            : null;
 
     const tabs =
         data?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
@@ -105,9 +124,12 @@ export const parseNextResult = (data: any): NextResult => {
     }
 
     return {
+        automixParams,
+        automixPlaylistId,
         continuation,
         currentIndex,
         items,
+        playlistId,
         relatedBrowseId,
         title,
     };

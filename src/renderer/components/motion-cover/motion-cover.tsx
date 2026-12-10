@@ -5,6 +5,13 @@ import { useTranslation } from 'react-i18next';
 
 import styles from './motion-cover.module.css';
 
+import {
+    getMotionCoversEnabled,
+    setMotionCoversEnabledState,
+    shouldKeepMotionCoverOnTrackChange,
+} from '/@/renderer/components/motion-cover/motion-cover-state';
+import { useRadioStore } from '/@/renderer/features/radio/hooks/use-radio-player';
+import { subscribeCurrentTrack } from '/@/renderer/store/player.store';
 import { logger } from '/@/renderer/utils/logger';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
@@ -36,7 +43,7 @@ interface MotionCoverToggleProps {
     variant?: 'default' | 'fullscreen';
 }
 
-const MOTION_STORAGE_KEY = 'feishin-motion-cover-enabled';
+let trackSyncInitialized = false;
 const COVER_FADE_SECONDS = 0.8;
 const LOOP_LEAD_SECONDS = 0.075;
 
@@ -44,10 +51,8 @@ const lookupCache = new Map<string, Promise<MotionCoverResult | null>>();
 const prefListeners = new Set<() => void>();
 
 export function setMotionCoversEnabled(next: boolean): void {
-    try {
-        localStorage.setItem(MOTION_STORAGE_KEY, next ? 'true' : 'false');
-    } catch {
-        // Ignore storage errors
+    if (!setMotionCoversEnabledState(next)) {
+        return;
     }
     for (const listener of prefListeners) {
         listener();
@@ -55,12 +60,32 @@ export function setMotionCoversEnabled(next: boolean): void {
 }
 
 export function useMotionCoverEnabled(): [boolean, () => void] {
-    const enabled = useSyncExternalStore(subscribeMotionPref, readMotionEnabledPref, () => true);
+    const enabled = useSyncExternalStore(subscribeMotionPref, readMotionEnabledPref, () => false);
     return [enabled, () => setMotionCoversEnabled(!enabled)];
 }
 
 function buildLookupKey(query: MotionCoverQuery): string {
     return `${query.title || ''}|${query.artist || ''}|${query.album || ''}`;
+}
+
+function ensureTrackChangeSync(): void {
+    if (trackSyncInitialized) return;
+    trackSyncInitialized = true;
+
+    subscribeCurrentTrack(({ song }, { song: prevSong }) => {
+        if (
+            useRadioStore.getState().currentStreamUrl ||
+            !shouldKeepMotionCoverOnTrackChange(prevSong, song)
+        ) {
+            setMotionCoversEnabled(false);
+        }
+    });
+
+    useRadioStore.subscribe((state, prevState) => {
+        if (state.currentStreamUrl && !prevState.currentStreamUrl) {
+            setMotionCoversEnabled(false);
+        }
+    });
 }
 
 function fetchMotionCover(query: MotionCoverQuery): Promise<MotionCoverResult | null> {
@@ -88,11 +113,7 @@ function fetchMotionCover(query: MotionCoverQuery): Promise<MotionCoverResult | 
 }
 
 function readMotionEnabledPref(): boolean {
-    try {
-        return localStorage.getItem(MOTION_STORAGE_KEY) !== 'false';
-    } catch {
-        return true;
-    }
+    return getMotionCoversEnabled();
 }
 
 function startSeamlessLoop(
@@ -194,16 +215,10 @@ function startSeamlessLoop(
 }
 
 function subscribeMotionPref(listener: () => void): () => void {
+    ensureTrackChangeSync();
     prefListeners.add(listener);
-    const onStorage = (event: StorageEvent) => {
-        if (event.key === MOTION_STORAGE_KEY) {
-            listener();
-        }
-    };
-    window.addEventListener('storage', onStorage);
     return () => {
         prefListeners.delete(listener);
-        window.removeEventListener('storage', onStorage);
     };
 }
 

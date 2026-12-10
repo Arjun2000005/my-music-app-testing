@@ -12,6 +12,7 @@ import {
     fetchEchoAlbumMeta,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
+    recordEchoAlbumPlay,
 } from '/@/renderer/api/echo/echo-controller';
 import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
@@ -130,15 +131,29 @@ export const EchoAlbumPageView = ({
 
     const handlePlayAlbum = useCallback(() => {
         if (!songs.length) return;
-        player.addToQueueByData(songs, Play.NOW, songs[0].id);
-    }, [player, songs]);
+        if (album?.id && album.name && album.name !== 'Album') {
+            recordEchoAlbumPlay(album, { song: songs[0], sourceContext: 'album' });
+        }
+        player.addToQueueByData(songs, Play.NOW, songs[0].id, undefined, undefined, {
+            contextId: album?.id || albumId,
+            contextName: album?.name ?? null,
+            type: 'album',
+        });
+    }, [album, albumId, player, songs]);
 
     const handlePlayTrack = useCallback(
         (song: Song) => {
             if (!songs.length) return;
-            player.addToQueueByData(songs, Play.NOW, song.id);
+            if (album?.id && album.name && album.name !== 'Album') {
+                recordEchoAlbumPlay(album, { song, sourceContext: 'album' });
+            }
+            player.addToQueueByData(songs, Play.NOW, song.id, undefined, undefined, {
+                contextId: album?.id || albumId,
+                contextName: album?.name ?? null,
+                type: 'album',
+            });
         },
-        [player, songs],
+        [album, albumId, player, songs],
     );
 
     const handleOpenArtist = useCallback(

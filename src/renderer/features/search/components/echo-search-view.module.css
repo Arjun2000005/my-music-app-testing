@@ -1,26 +1,26 @@
 .container {
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    gap: var(--theme-spacing-xl);
     width: 100%;
     min-height: 100%;
     padding: var(--theme-spacing-lg) var(--theme-spacing-xl) 6rem var(--theme-spacing-xl);
-    gap: var(--theme-spacing-xl);
-    box-sizing: border-box;
 }
 
 /* Filter Chips Bar */
-.chipsContainer {
+.chips-container {
     display: flex;
-    align-items: center;
+    flex-shrink: 0;
     gap: 8px;
-    overflow-x: auto;
+    align-items: center;
     padding-bottom: 4px;
+    overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
-    flex-shrink: 0;
 }
 
-.chipsContainer::-webkit-scrollbar {
+.chips-container::-webkit-scrollbar {
     display: none;
 }
 
@@ -29,29 +29,29 @@
     align-items: center;
     justify-content: center;
     padding: 6px 16px;
-    border-radius: 9999px;
     font-size: 13px;
     font-weight: 500;
-    cursor: pointer;
+    color: var(--theme-colors-text, #fff);
     white-space: nowrap;
-    border: 1px solid var(--theme-colors-border, rgba(255, 255, 255, 0.1));
-    background: var(--theme-colors-surface, rgba(255, 255, 255, 0.05));
-    color: var(--theme-colors-text, #ffffff);
-    transition: all 0.15s ease;
+    cursor: pointer;
     user-select: none;
+    background: var(--theme-colors-surface, rgb(255 255 255 / 5%));
+    border: 1px solid var(--theme-colors-border, rgb(255 255 255 / 10%));
+    border-radius: 9999px;
+    transition: all 0.15s ease;
 }
 
 .chip:hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.2);
+    background: rgb(255 255 255 / 12%);
+    border-color: rgb(255 255 255 / 20%);
 }
 
-.chipActive {
+.chip-active {
+    font-weight: 600;
+    color: #fff !important;
     background: var(--theme-colors-primary, #6366f1) !important;
     border-color: var(--theme-colors-primary, #6366f1) !important;
-    color: #ffffff !important;
-    font-weight: 600;
-    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.4);
+    box-shadow: 0 2px 8px rgb(99 102 241 / 40%);
 }
 
 /* Section Common */
@@ -62,103 +62,103 @@
     width: 100%;
 }
 
-.sectionHeader {
+.section-header {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     width: 100%;
 }
 
-.sectionTitle {
+.section-title {
+    margin: 0;
     font-size: 1.35rem;
     font-weight: 700;
-    color: var(--theme-colors-text, #ffffff);
-    margin: 0;
+    color: var(--theme-colors-text, #fff);
     letter-spacing: -0.02em;
 }
 
 /* Top Result Section */
-.topResultLayout {
+.top-result-layout {
     display: grid;
     grid-template-columns: minmax(280px, 360px) 1fr;
     gap: 20px;
     width: 100%;
 }
 
-@media (max-width: 900px) {
-    .topResultLayout {
+@media (width <= 900px) {
+    .top-result-layout {
         grid-template-columns: 1fr;
     }
 }
 
-.topResultCard {
+.top-result-card {
     position: relative;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     padding: 20px;
-    background: var(--theme-colors-surface, rgba(255, 255, 255, 0.04));
-    border: 1px solid var(--theme-colors-border, rgba(255, 255, 255, 0.08));
+    overflow: hidden;
+    cursor: pointer;
+    background: var(--theme-colors-surface, rgb(255 255 255 / 4%));
+    border: 1px solid var(--theme-colors-border, rgb(255 255 255 / 8%));
     border-radius: var(--theme-card-default-radius, 12px);
     transition: background 0.2s ease, border-color 0.2s ease;
-    cursor: pointer;
-    overflow: hidden;
 }
 
-.topResultCard:hover {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(255, 255, 255, 0.16);
+.top-result-card:hover {
+    background: rgb(255 255 255 / 8%);
+    border-color: rgb(255 255 255 / 16%);
 }
 
-.topResultArtwork {
+.top-result-artwork {
     width: 120px;
     height: 120px;
-    border-radius: 8px;
     object-fit: cover;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
 }
 
-.topResultArtworkRound {
+.top-result-artwork-round {
     border-radius: 50% !important;
 }
 
-.topResultInfo {
+.top-result-info {
     display: flex;
     flex-direction: column;
     gap: 4px;
     margin-top: 16px;
 }
 
-.topResultTitle {
-    font-size: 1.5rem;
-    font-weight: 700;
-    color: var(--theme-colors-text, #ffffff);
+.top-result-title {
+    margin: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: var(--theme-colors-text, #fff);
     white-space: nowrap;
-    margin: 0;
 }
 
-.topResultMeta {
+.top-result-meta {
     display: flex;
-    align-items: center;
     gap: 8px;
+    align-items: center;
     font-size: 0.9rem;
-    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.65));
+    color: var(--theme-colors-text-muted, rgb(255 255 255 / 65%));
 }
 
 .badge {
     display: inline-block;
     padding: 2px 8px;
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 4px;
     font-size: 0.75rem;
     font-weight: 600;
+    color: var(--theme-colors-text, #fff);
     text-transform: uppercase;
-    color: var(--theme-colors-text, #ffffff);
+    background: rgb(255 255 255 / 10%);
+    border-radius: 4px;
 }
 
-.playFloatingButton {
+.play-floating-button {
     position: absolute;
     right: 20px;
     bottom: 20px;
@@ -167,22 +167,22 @@
     justify-content: center;
     width: 48px;
     height: 48px;
-    border-radius: 50%;
-    background: var(--theme-colors-primary, #6366f1);
-    color: #ffffff;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-    border: none;
+    color: #fff;
     cursor: pointer;
+    background: var(--theme-colors-primary, #6366f1);
+    border: none;
+    border-radius: 50%;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 50%);
     transition: transform 0.15s ease, background 0.15s ease;
 }
 
-.playFloatingButton:hover {
-    transform: scale(1.06);
+.play-floating-button:hover {
     background: var(--theme-colors-primary-hover, #4f46e5);
+    transform: scale(1.06);
 }
 
 /* Companion Songs Beside Top Result */
-.companionList {
+.companion-list {
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -190,261 +190,279 @@
 }
 
 /* Song Item Row */
-.songRow {
+.song-row {
+    box-sizing: border-box;
     display: flex;
-    align-items: center;
     gap: 12px;
+    align-items: center;
+    width: 100%;
     padding: 8px 12px;
+    cursor: pointer;
     border-radius: 8px;
     transition: background 0.15s ease;
-    cursor: pointer;
-    width: 100%;
-    box-sizing: border-box;
 }
 
-.songRow:hover {
-    background: rgba(255, 255, 255, 0.08);
+.song-row:hover {
+    background: rgb(255 255 255 / 8%);
 }
 
-.songRowActive {
-    background: rgba(99, 102, 241, 0.15) !important;
+.song-row-active {
+    background: rgb(99 102 241 / 15%) !important;
 }
 
-.songThumbContainer {
+.song-thumb-container {
     position: relative;
+    flex-shrink: 0;
     width: 44px;
     height: 44px;
-    border-radius: 6px;
     overflow: hidden;
-    flex-shrink: 0;
+    border-radius: 6px;
 }
 
-.songThumb {
+.song-thumb {
     width: 100%;
     height: 100%;
     object-fit: cover;
 }
 
-.songPlayOverlay {
+.song-play-overlay {
     position: absolute;
     inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    background: rgb(0 0 0 / 50%);
     opacity: 0;
     transition: opacity 0.15s ease;
-    color: #ffffff;
 }
 
-.songRow:hover .songPlayOverlay {
+.song-row:hover .song-play-overlay {
     opacity: 1;
 }
 
-.songDetails {
+.song-details {
     display: flex;
-    flex-direction: column;
     flex: 1;
-    min-width: 0;
+    flex-direction: column;
     gap: 2px;
+    min-width: 0;
 }
 
-.songTitle {
+.song-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 0.95rem;
     font-weight: 500;
-    color: var(--theme-colors-text, #ffffff);
-    overflow: hidden;
-    text-overflow: ellipsis;
+    color: var(--theme-colors-text, #fff);
     white-space: nowrap;
 }
 
-.songSubtitle {
+.song-subtitle {
     display: flex;
-    align-items: center;
     gap: 6px;
-    font-size: 0.825rem;
-    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.6));
+    align-items: center;
     overflow: hidden;
     text-overflow: ellipsis;
+    font-size: 0.825rem;
+    color: var(--theme-colors-text-muted, rgb(255 255 255 / 60%));
     white-space: nowrap;
 }
 
-.songDuration {
-    font-size: 0.85rem;
-    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.6));
+.song-album-link {
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font: inherit;
+    color: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+}
+
+.song-album-link:hover {
+    color: var(--theme-colors-foreground, #fff);
+    text-decoration: underline;
+}
+
+.song-duration {
     flex-shrink: 0;
     margin-right: 8px;
+    font-size: 0.85rem;
+    color: var(--theme-colors-text-muted, rgb(255 255 255 / 60%));
 }
 
-.favButton {
+.fav-button {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     width: 32px;
     height: 32px;
-    border-radius: 50%;
+    color: var(--theme-colors-text-muted, rgb(255 255 255 / 50%));
+    cursor: pointer;
     background: transparent;
     border: none;
-    cursor: pointer;
-    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.5));
+    border-radius: 50%;
     transition: color 0.15s ease, transform 0.1s ease;
-    flex-shrink: 0;
 }
 
-.favButton:hover {
+.fav-button:hover {
     color: var(--theme-colors-state-error, #f43f5e);
     transform: scale(1.1);
 }
 
-.favButtonActive {
+.fav-button-active {
     color: var(--theme-colors-state-error, #f43f5e) !important;
 }
 
 /* Card Grids for Artists, Albums, Playlists */
-.cardGrid {
+.card-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
     gap: 18px;
     width: 100%;
 }
 
-.itemCard {
+.item-card {
     display: flex;
     flex-direction: column;
     padding: 12px;
-    background: var(--theme-colors-surface, rgba(255, 255, 255, 0.04));
-    border: 1px solid var(--theme-colors-border, rgba(255, 255, 255, 0.06));
-    border-radius: var(--theme-card-default-radius, 10px);
     cursor: pointer;
+    background: var(--theme-colors-surface, rgb(255 255 255 / 4%));
+    border: 1px solid var(--theme-colors-border, rgb(255 255 255 / 6%));
+    border-radius: var(--theme-card-default-radius, 10px);
     transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.itemCard:hover {
-    background: rgba(255, 255, 255, 0.08);
+.item-card:hover {
+    background: rgb(255 255 255 / 8%);
+    box-shadow: 0 6px 16px rgb(0 0 0 / 35%);
     transform: translateY(-2px);
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
 }
 
-.itemCardArtworkWrapper {
+.item-card-artwork-wrapper {
     position: relative;
     width: 100%;
     aspect-ratio: 1;
-    border-radius: 6px;
-    overflow: hidden;
     margin-bottom: 10px;
-    background: rgba(255, 255, 255, 0.05);
+    overflow: hidden;
+    background: rgb(255 255 255 / 5%);
+    border-radius: 6px;
 }
 
-.itemCardArtworkRound {
+.item-card-artwork-round {
     border-radius: 50% !important;
 }
 
-.itemCardArtwork {
+.item-card-artwork {
     width: 100%;
     height: 100%;
     object-fit: cover;
 }
 
-.itemCardTitle {
+.item-card-title {
+    margin: 0 0 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 0.95rem;
     font-weight: 600;
-    color: var(--theme-colors-text, #ffffff);
-    overflow: hidden;
-    text-overflow: ellipsis;
+    color: var(--theme-colors-text, #fff);
     white-space: nowrap;
-    margin: 0 0 2px 0;
 }
 
-.itemCardSubtitle {
-    font-size: 0.8rem;
-    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.55));
+.item-card-subtitle {
     overflow: hidden;
     text-overflow: ellipsis;
+    font-size: 0.8rem;
+    color: var(--theme-colors-text-muted, rgb(255 255 255 / 55%));
     white-space: nowrap;
 }
 
 /* Video Grid */
-.videoGrid {
+.video-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
     gap: 16px;
     width: 100%;
 }
 
-.videoCard {
+.video-card {
     display: flex;
     flex-direction: column;
     padding: 10px;
-    background: var(--theme-colors-surface, rgba(255, 255, 255, 0.04));
-    border: 1px solid var(--theme-colors-border, rgba(255, 255, 255, 0.06));
-    border-radius: 10px;
     cursor: pointer;
+    background: var(--theme-colors-surface, rgb(255 255 255 / 4%));
+    border: 1px solid var(--theme-colors-border, rgb(255 255 255 / 6%));
+    border-radius: 10px;
     transition: background 0.15s ease, transform 0.15s ease;
 }
 
-.videoCard:hover {
-    background: rgba(255, 255, 255, 0.08);
+.video-card:hover {
+    background: rgb(255 255 255 / 8%);
     transform: translateY(-2px);
 }
 
-.videoThumbnailWrapper {
+.video-thumbnail-wrapper {
     position: relative;
     width: 100%;
     aspect-ratio: 16 / 9;
-    border-radius: 6px;
-    overflow: hidden;
     margin-bottom: 8px;
+    overflow: hidden;
     background: #000;
+    border-radius: 6px;
 }
 
-.videoThumbnail {
+.video-thumbnail {
     width: 100%;
     height: 100%;
     object-fit: cover;
 }
 
-.videoDurationBadge {
+.video-duration-badge {
     position: absolute;
     right: 6px;
     bottom: 6px;
     padding: 2px 6px;
-    background: rgba(0, 0, 0, 0.8);
-    border-radius: 4px;
     font-size: 0.75rem;
     font-weight: 600;
-    color: #ffffff;
+    color: #fff;
+    background: rgb(0 0 0 / 80%);
+    border-radius: 4px;
 }
 
-.videoPlayOverlay {
+.video-play-overlay {
     position: absolute;
     inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.4);
+    color: #fff;
+    background: rgb(0 0 0 / 40%);
     opacity: 0;
     transition: opacity 0.15s ease;
-    color: #ffffff;
 }
 
-.videoCard:hover .videoPlayOverlay {
+.video-card:hover .video-play-overlay {
     opacity: 1;
 }
 
 /* Empty & Loading */
-.emptyState {
+.empty-state {
     display: flex;
     flex-direction: column;
+    gap: 16px;
     align-items: center;
     justify-content: center;
     min-height: 300px;
-    gap: 16px;
-    color: var(--theme-colors-text-muted, rgba(255, 255, 255, 0.5));
+    color: var(--theme-colors-text-muted, rgb(255 255 255 / 50%));
     text-align: center;
 }
 
-.emptyStateTitle {
+.empty-state-title {
     font-size: 1.25rem;
     font-weight: 600;
-    color: var(--theme-colors-text, #ffffff);
+    color: var(--theme-colors-text, #fff);
 }

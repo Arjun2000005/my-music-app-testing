@@ -1,12 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { Variants } from 'motion/react';
-import {
-    memo,
-    MouseEvent,
-    ReactNode,
-    useCallback,
-    useState,
-} from 'react';
+import { memo, MouseEvent, ReactNode, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import styles from './mobile-fullscreen-player.module.css';
@@ -55,12 +49,7 @@ interface MobilePlayerContainerProps {
 }
 
 const MobilePlayerContainer = memo(
-    ({
-        children,
-        dynamicBackground,
-        dynamicIsImage,
-        opacity,
-    }: MobilePlayerContainerProps) => {
+    ({ children, dynamicBackground, dynamicIsImage, opacity }: MobilePlayerContainerProps) => {
         const currentSong = usePlayerSong();
         const isRadioActive = useIsRadioActive();
         const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
@@ -107,10 +96,7 @@ const MobilePlayerContainer = memo(
                 }}
                 variants={mobileContainerVariants}
             >
-                <AppleMusicBackground
-                    dynamicBackground={dynamicBackground}
-                    opacity={opacity}
-                />
+                <AppleMusicBackground dynamicBackground={dynamicBackground} opacity={opacity} />
                 {children}
             </motion.div>
         );
@@ -140,8 +126,7 @@ export const MobileFullscreenPlayer = () => {
     const { t } = useTranslation();
     const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
-    const { activeTab, dynamicBackground, dynamicIsImage, opacity } =
-        useFullScreenPlayerStore();
+    const { activeTab, dynamicBackground, dynamicIsImage, opacity } = useFullScreenPlayerStore();
     const currentSong = usePlayerSong();
     const { currentSong: currentSongData } = usePlayerData();
     const isRadioActive = useIsRadioActive();
@@ -314,7 +299,7 @@ export const MobileFullscreenPlayer = () => {
                             />
                         </div>
                         <div className={styles.lyricsContent}>
-                            <Lyrics fadeOutNoLyricsMessage={false} />
+                            <Lyrics fadeOutNoLyricsMessage={false} showSettings={false} />
                         </div>
                     </motion.div>
                 )}

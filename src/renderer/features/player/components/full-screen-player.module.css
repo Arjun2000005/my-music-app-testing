@@ -19,11 +19,14 @@
 
     :global(.full-screen-player-controls-container) {
         z-index: 2;
-        opacity: 0.2;
-        transition: opacity 0.2s ease;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.22s ease;
     }
 
-    &:hover :global(.full-screen-player-controls-container) {
+    :global(.full-screen-player-controls-container-visible),
+    :global(.full-screen-player-controls-container):focus-within {
+        pointer-events: auto;
         opacity: 1;
     }
 }
@@ -31,6 +34,11 @@
 .container-full-window {
     top: 0;
     z-index: 600;
+}
+
+.container-cursor-hidden,
+.container-cursor-hidden * {
+    cursor: none !important;
 }
 
 .responsive-container {

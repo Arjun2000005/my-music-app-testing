@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Song } from '../src/shared/types/domain-types';
+import type { EchoAlbumHistoryEntry } from '../src/renderer/api/echo/echo-controller';
+import type { Album, Song } from '../src/shared/types/domain-types';
 
 import {
     buildQuickPicksList,
@@ -9,9 +10,11 @@ import {
     isAllLanguagesSelection,
     pickSurpriseItem,
     resolveExploreTargetsForLanguages,
+    scoreJumpBackInAlbum,
     scoreTasteEntry,
     selectForgottenFavorites,
     selectHeroSpotlightSongs,
+    selectJumpBackInAlbums,
     selectKeepListening,
     selectTasteSeeds,
 } from '../src/renderer/features/home/utils/echo-home-engine';
@@ -258,5 +261,151 @@ describe('Echo Home Recommendation Engine', () => {
             's1',
         ]);
         expect(selectKeepListening({ history: [], limit: 8 })).toEqual([]);
+    });
+
+    it('surfaces recently played parent albums upfront and rejects loose non-album tracks', () => {
+        const now = 1_700_000_000_000;
+
+        const albumHistory: EchoAlbumHistoryEntry[] = [
+            {
+                albumArtistName: 'Old Favorite Artist',
+                albumId: 'MPREb_old_heavy',
+                firstPlayedAt: now - 10 * 86_400_000,
+                imageUrl: 'https://img.test/old.jpg',
+                lastPlayedAt: now - 5 * 86_400_000,
+                lastTrackId: 'old_t1',
+                lastTrackName: 'Old Track 1',
+                name: 'Old Heavy Album',
+                playCount: 30,
+                releaseYear: 2022,
+                sourceContext: 'album',
+                totalPlayMs: 3_600_000,
+            },
+            {
+                albumArtistName: 'Searched Artist',
+                albumId: 'MPREb_just_opened',
+                firstPlayedAt: now - 60_000,
+                imageUrl: 'https://img.test/new.jpg',
+                lastPlayedAt: now - 30_000,
+                lastTrackId: 'new_t1',
+                lastTrackName: 'Searched Song',
+                name: 'Just Opened Album',
+                playCount: 1,
+                releaseYear: 2025,
+                sourceContext: 'album',
+                totalPlayMs: 45_000,
+            },
+        ];
+
+        const songHistory = [
+            // Loose song without real album (synthetic fallback album_id + null album)
+            {
+                firstPlayedAt: now - 5_000,
+                lastPlayedAt: now - 5_000,
+                playCount: 5,
+                song: {
+                    ...makeSong('loose_1', 'Loose YouTube Video'),
+                    album: null,
+                    albumId: 'album_loose_1',
+                },
+                totalPlayMs: 120_000,
+            },
+            // Two songs from the same older album that should consolidate into 1 album container
+            {
+                firstPlayedAt: now - 3_600_000,
+                lastPlayedAt: now - 1_800_000,
+                playCount: 2,
+                song: {
+                    ...makeSong('mid_t1', 'Mid Track 1', 'MPREb_mid_album'),
+                    album: 'Middle Session Album',
+                    albumArtistName: 'Mid Artist',
+                },
+                totalPlayMs: 200_000,
+            },
+            {
+                firstPlayedAt: now - 1_200_000,
+                lastPlayedAt: now - 900_000,
+                playCount: 3,
+                song: {
+                    ...makeSong('mid_t2', 'Mid Track 2', 'MPREb_mid_album'),
+                    album: 'Middle Session Album',
+                    albumArtistName: 'Mid Artist',
+                },
+                totalPlayMs: 300_000,
+            },
+            // Duplicate song already accounted for in albumHistory
+            {
+                firstPlayedAt: now - 60_000,
+                lastPlayedAt: now - 30_000,
+                playCount: 1,
+                song: {
+                    ...makeSong('new_t1', 'Searched Song', 'MPREb_just_opened'),
+                    album: 'Just Opened Album',
+                    albumArtistName: 'Searched Artist',
+                },
+                totalPlayMs: 45_000,
+            },
+        ];
+
+        const albums = selectJumpBackInAlbums({
+            albumHistory,
+            history: songHistory,
+            limit: 8,
+            now,
+        });
+
+        expect(albums.map((a) => a.id)).toEqual([
+            'MPREb_just_opened',
+            'MPREb_mid_album',
+            'MPREb_old_heavy',
+        ]);
+        expect(albums.some((a) => a.id === 'album_loose_1')).toBe(false);
+        expect(albums[0].playCount).toBe(1);
+        expect(albums[1].playCount).toBe(5);
+        expect(albums[1].lastTrackId).toBe('mid_t2');
+    });
+
+    it('deduplicates alternate album IDs and fills sparse history with fallback albums', () => {
+        const now = 1_700_000_000_000;
+        const favSong = {
+            ...makeSong('fs1', 'Fav Track', 'MPREb_fav_alb'),
+            album: 'Favorite Album',
+            albumArtistName: 'Fav Artist',
+        };
+        const fallbackAlbums = [
+            {
+                albumArtistName: 'Fav Artist',
+                id: 'ALT_ID_DUP',
+                imageUrl: 'https://img.test/fav_alt.jpg',
+                name: 'Favorite Album',
+            } as Album,
+            {
+                albumArtistName: 'Home Artist',
+                id: 'MPREb_home_suggest',
+                imageUrl: 'https://img.test/home.jpg',
+                name: 'Suggested Home Album',
+            } as Album,
+        ];
+
+        const result = selectJumpBackInAlbums({
+            fallbackAlbums,
+            favoriteSongs: [favSong],
+            history: [],
+            limit: 4,
+            now,
+        });
+
+        expect(result.map((a) => a.id)).toEqual(['MPREb_fav_alb', 'MPREb_home_suggest']);
+        expect(
+            scoreJumpBackInAlbum(
+                { lastPlayedAt: now, playCount: 1, sourceContext: 'album', totalPlayMs: 1000 },
+                now,
+            ),
+        ).toBeGreaterThan(
+            scoreJumpBackInAlbum(
+                { lastPlayedAt: now, playCount: 1, sourceContext: 'track', totalPlayMs: 1000 },
+                now,
+            ),
+        );
     });
 });

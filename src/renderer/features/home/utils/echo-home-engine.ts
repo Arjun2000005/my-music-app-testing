@@ -1,6 +1,10 @@
-import { EchoPlayHistoryEntry } from '/@/renderer/api/echo/echo-controller';
+import type {
+    EchoAlbumHistoryEntry,
+    EchoPlayHistoryEntry,
+} from '/@/renderer/api/echo/echo-controller';
+
 import { EchoArtistItem, EchoYTItem } from '/@/renderer/api/echo/echo-data-adapter';
-import { Song } from '/@/shared/types/domain-types';
+import { Album, Song } from '/@/shared/types/domain-types';
 
 export interface HomeLanguageOption {
     chartMatch: string;
@@ -41,6 +45,19 @@ export const HOME_LANGUAGE_OPTIONS: HomeLanguageOption[] = [
 export interface HeroSpotlightItem {
     badge: 'Featured Pick' | 'From Your Library' | 'Picked For You' | 'Recently Played';
     song: Song;
+}
+
+export interface JumpBackInAlbum {
+    albumArtistName: string;
+    id: string;
+    imageUrl: null | string;
+    lastPlayedAt: number;
+    lastTrackId?: null | string;
+    lastTrackName?: null | string;
+    name: string;
+    playCount: number;
+    releaseYear?: null | number;
+    sourceContext: 'album' | 'suggested' | 'track';
 }
 
 export interface LanguageBrowseTarget {
@@ -224,6 +241,28 @@ export function resolveExploreTargetsForLanguages(
     return targets;
 }
 
+export function scoreJumpBackInAlbum(
+    entry: {
+        lastPlayedAt: number;
+        playCount: number;
+        sourceContext: 'album' | 'suggested' | 'track';
+        totalPlayMs: number;
+    },
+    now = Date.now(),
+): number {
+    const ageMs = Math.max(0, now - entry.lastPlayedAt);
+    const ageHours = ageMs / 3_600_000;
+    // Spotify-style container LRU recency curve + medium-term warmth
+    const recencyScore = 12 / (1 + ageHours / 1.5) + 4 * Math.exp(-ageHours / 72);
+    const contextBoost = entry.sourceContext === 'album' ? 2.5 : 0;
+    const playMinutes = Math.max(0, entry.totalPlayMs) / 60_000;
+    const engagementScore = Math.min(
+        3.5,
+        Math.log1p(Math.max(0, entry.playCount)) * 0.8 + Math.log1p(playMinutes) * 0.4,
+    );
+    return recencyScore + contextBoost + engagementScore;
+}
+
 export function scoreTasteEntry(
     entry: EchoPlayHistoryEntry,
     likedIds: Set<string>,
@@ -353,6 +392,238 @@ export function selectHeroSpotlightSongs(args: {
     return [...selected, ...fallback].slice(0, limit);
 }
 
+export function selectJumpBackInAlbums(args: {
+    albumHistory?: EchoAlbumHistoryEntry[];
+    fallbackAlbums?: Album[];
+    favoriteSongs?: Song[];
+    history?: EchoPlayHistoryEntry[];
+    limit?: number;
+    now?: number;
+    playlistSongs?: Song[];
+}): JumpBackInAlbum[] {
+    const {
+        albumHistory = [],
+        fallbackAlbums = [],
+        favoriteSongs = [],
+        history = [],
+        limit = 8,
+        now = Date.now(),
+        playlistSongs = [],
+    } = args;
+
+    if (limit <= 0) return [];
+
+    interface ScoredContainer extends JumpBackInAlbum {
+        totalPlayMs: number;
+    }
+
+    const containers = new Map<string, ScoredContainer>();
+    const sigToKey = new Map<string, string>();
+
+    const upsert = (candidate: ScoredContainer, accumulateOnMatch: boolean) => {
+        if (!isRealAlbumMeta(candidate.id, candidate.name)) return;
+        const cleanId = candidate.id.trim();
+        const sig = buildAlbumMergeSignature(candidate.name, candidate.albumArtistName);
+        const existingKey = containers.has(cleanId) ? cleanId : sig ? sigToKey.get(sig) : undefined;
+
+        if (!existingKey) {
+            containers.set(cleanId, { ...candidate, id: cleanId });
+            if (sig) sigToKey.set(sig, cleanId);
+            return;
+        }
+
+        const existing = containers.get(existingKey)!;
+        const useCandidateId = isPreferredAlbumId(cleanId) && !isPreferredAlbumId(existing.id);
+        const targetKey = useCandidateId ? cleanId : existingKey;
+        const newer = candidate.lastPlayedAt >= existing.lastPlayedAt ? candidate : existing;
+
+        const merged: ScoredContainer = {
+            albumArtistName:
+                existing.albumArtistName && existing.albumArtistName !== 'Album'
+                    ? existing.albumArtistName
+                    : candidate.albumArtistName || 'Album',
+            id: targetKey,
+            imageUrl: existing.imageUrl || candidate.imageUrl || null,
+            lastPlayedAt: Math.max(existing.lastPlayedAt, candidate.lastPlayedAt),
+            lastTrackId: newer.lastTrackId ?? existing.lastTrackId ?? candidate.lastTrackId ?? null,
+            lastTrackName:
+                newer.lastTrackName ?? existing.lastTrackName ?? candidate.lastTrackName ?? null,
+            name: existing.name || candidate.name,
+            playCount: accumulateOnMatch
+                ? existing.playCount + candidate.playCount
+                : Math.max(existing.playCount, candidate.playCount),
+            releaseYear: existing.releaseYear ?? candidate.releaseYear ?? null,
+            sourceContext:
+                existing.sourceContext === 'album' || candidate.sourceContext === 'album'
+                    ? 'album'
+                    : existing.sourceContext === 'track' || candidate.sourceContext === 'track'
+                      ? 'track'
+                      : 'suggested',
+            totalPlayMs: accumulateOnMatch
+                ? existing.totalPlayMs + candidate.totalPlayMs
+                : Math.max(existing.totalPlayMs, candidate.totalPlayMs),
+        };
+
+        if (targetKey !== existingKey) {
+            containers.delete(existingKey);
+        }
+        containers.set(targetKey, merged);
+        if (sig) sigToKey.set(sig, targetKey);
+    };
+
+    for (const entry of albumHistory) {
+        if (!isRealAlbumMeta(entry.albumId, entry.name)) continue;
+        upsert(
+            {
+                albumArtistName: entry.albumArtistName || 'Album',
+                id: entry.albumId,
+                imageUrl: entry.imageUrl || null,
+                lastPlayedAt: entry.lastPlayedAt,
+                lastTrackId: entry.lastTrackId ?? null,
+                lastTrackName: entry.lastTrackName ?? null,
+                name: entry.name,
+                playCount: Math.max(1, entry.playCount || 1),
+                releaseYear: entry.releaseYear ?? null,
+                sourceContext: entry.sourceContext === 'album' ? 'album' : 'track',
+                totalPlayMs: Math.max(0, entry.totalPlayMs || 0),
+            },
+            true,
+        );
+    }
+
+    // Backfill parent albums from song play history without double-counting songs
+    // already represented inside albumHistory.
+    const songDerivedByKey = new Map<string, ScoredContainer>();
+    const songDerivedSigToKey = new Map<string, string>();
+    for (const entry of history) {
+        const song = entry.song;
+        if (!isRealAlbumMeta(song.albumId, song.album)) continue;
+        const albId = song.albumId!.trim();
+        const artist = song.albumArtistName || song.artistName || 'Album';
+        const sig = buildAlbumMergeSignature(song.album!, artist);
+        const existingKey = songDerivedByKey.has(albId)
+            ? albId
+            : sig
+              ? songDerivedSigToKey.get(sig)
+              : undefined;
+
+        if (!existingKey) {
+            songDerivedByKey.set(albId, {
+                albumArtistName: artist,
+                id: albId,
+                imageUrl: song.imageUrl || null,
+                lastPlayedAt: entry.lastPlayedAt,
+                lastTrackId: song.id,
+                lastTrackName: song.name,
+                name: song.album!,
+                playCount: Math.max(1, entry.playCount || 1),
+                releaseYear: song.releaseYear ?? null,
+                sourceContext: 'track',
+                totalPlayMs: Math.max(0, entry.totalPlayMs || 0),
+            });
+            if (sig) songDerivedSigToKey.set(sig, albId);
+        } else {
+            const cur = songDerivedByKey.get(existingKey)!;
+            const isNewer = entry.lastPlayedAt >= cur.lastPlayedAt;
+            cur.lastPlayedAt = Math.max(cur.lastPlayedAt, entry.lastPlayedAt);
+            cur.playCount += Math.max(1, entry.playCount || 1);
+            cur.totalPlayMs += Math.max(0, entry.totalPlayMs || 0);
+            cur.imageUrl = cur.imageUrl || song.imageUrl || null;
+            if (isNewer) {
+                cur.lastTrackId = song.id;
+                cur.lastTrackName = song.name;
+            }
+        }
+    }
+
+    for (const derived of songDerivedByKey.values()) {
+        const sig = buildAlbumMergeSignature(derived.name, derived.albumArtistName);
+        const alreadyPresent = containers.has(derived.id) || (sig ? sigToKey.has(sig) : false);
+        upsert(derived, !alreadyPresent);
+    }
+
+    const ranked = Array.from(containers.values())
+        .map((container) => ({
+            container,
+            score: scoreJumpBackInAlbum(container, now),
+        }))
+        .sort(
+            (a, b) =>
+                b.score - a.score ||
+                b.container.lastPlayedAt - a.container.lastPlayedAt ||
+                b.container.playCount - a.container.playCount,
+        )
+        .map(
+            ({ container }): JumpBackInAlbum => ({
+                albumArtistName: container.albumArtistName,
+                id: container.id,
+                imageUrl: container.imageUrl,
+                lastPlayedAt: container.lastPlayedAt,
+                lastTrackId: container.lastTrackId,
+                lastTrackName: container.lastTrackName,
+                name: container.name,
+                playCount: container.playCount,
+                releaseYear: container.releaseYear,
+                sourceContext: container.sourceContext,
+            }),
+        );
+
+    if (ranked.length >= limit) {
+        return ranked.slice(0, limit);
+    }
+
+    const seenIds = new Set(ranked.map((a) => a.id));
+    const seenSigs = new Set(
+        ranked.map((a) => buildAlbumMergeSignature(a.name, a.albumArtistName)).filter(Boolean),
+    );
+    const result = [...ranked];
+
+    const pushSuggestion = (candidate: JumpBackInAlbum) => {
+        if (result.length >= limit) return;
+        if (!isRealAlbumMeta(candidate.id, candidate.name)) return;
+        const cleanId = candidate.id.trim();
+        const sig = buildAlbumMergeSignature(candidate.name, candidate.albumArtistName);
+        if (seenIds.has(cleanId) || (sig && seenSigs.has(sig))) return;
+        seenIds.add(cleanId);
+        if (sig) seenSigs.add(sig);
+        result.push({ ...candidate, id: cleanId });
+    };
+
+    for (const song of [...favoriteSongs, ...playlistSongs]) {
+        if (!isRealAlbumMeta(song.albumId, song.album)) continue;
+        pushSuggestion({
+            albumArtistName: song.albumArtistName || song.artistName || 'Album',
+            id: song.albumId!,
+            imageUrl: song.imageUrl || null,
+            lastPlayedAt: 0,
+            lastTrackId: song.id,
+            lastTrackName: song.name,
+            name: song.album!,
+            playCount: 0,
+            releaseYear: song.releaseYear ?? null,
+            sourceContext: 'suggested',
+        });
+    }
+
+    for (const alb of fallbackAlbums) {
+        if (!isRealAlbumMeta(alb.id, alb.name)) continue;
+        pushSuggestion({
+            albumArtistName: alb.albumArtistName || 'Album',
+            id: alb.id,
+            imageUrl: alb.imageUrl || null,
+            lastPlayedAt: 0,
+            lastTrackId: null,
+            lastTrackName: null,
+            name: alb.name,
+            playCount: 0,
+            releaseYear: alb.releaseYear ?? null,
+            sourceContext: 'suggested',
+        });
+    }
+
+    return result;
+}
+
 export function selectKeepListening(args: {
     favorites?: Song[];
     history: EchoPlayHistoryEntry[];
@@ -434,6 +705,32 @@ export function selectTasteSeeds(args: {
         .sort((a, b) => b.score - a.score)
         .slice(0, limit)
         .map((item) => item.song);
+}
+
+function buildAlbumMergeSignature(name?: null | string, artistName?: null | string): string {
+    const cleanName = (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const cleanArtist = (artistName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (
+        !cleanName ||
+        !cleanArtist ||
+        cleanArtist === 'various artists' ||
+        cleanArtist === 'album'
+    ) {
+        return cleanName;
+    }
+    return `${cleanName}::${cleanArtist}`;
+}
+
+function isPreferredAlbumId(albumId: string): boolean {
+    return albumId.startsWith('MPREb_') || albumId.startsWith('OLAK5uy_');
+}
+
+function isRealAlbumMeta(albumId?: null | string, albumName?: null | string): boolean {
+    const id = albumId?.trim();
+    const name = albumName?.trim();
+    if (!id || !name) return false;
+    if (id.startsWith('album_')) return false;
+    return name.toLowerCase() !== 'album';
 }
 
 function normalizeArtworkKey(url: null | string | undefined): null | string {

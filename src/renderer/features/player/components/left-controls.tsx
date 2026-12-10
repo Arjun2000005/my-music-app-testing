@@ -122,6 +122,7 @@ export const LeftControls = () => {
                                             styles.playerbarImage,
                                             PlaybackSelectors.playerCoverArt,
                                         )}
+                                        containerClassName={styles.playerbarImageContainer}
                                         enableDebounce={false}
                                         enableViewport={false}
                                         fetchPriority="high"
@@ -145,6 +146,7 @@ export const LeftControls = () => {
                                             styles.playerbarImage,
                                             PlaybackSelectors.playerCoverArt,
                                         )}
+                                        containerClassName={styles.playerbarImageContainer}
                                         enableDebounce={false}
                                         enableViewport={false}
                                         explicitStatus={currentSong?.explicitStatus}

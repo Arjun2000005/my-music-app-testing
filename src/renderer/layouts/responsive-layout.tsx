@@ -43,6 +43,30 @@ const ResponsiveLayoutBase = ({ shell }: ResponsiveLayoutProps) => {
 export const ResponsiveLayout = ({ shell }: ResponsiveLayoutProps) => {
     useAppTracker();
 
+    // Prevent mouse clicks on buttons/cards from leaving focus rings or Spacebar re-activation
+    useEffect(() => {
+        const handlePointerClick = (event: MouseEvent) => {
+            if (event.detail === 0) return;
+            const target = event.target;
+            if (!(target instanceof Element)) return;
+            if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+
+            const interactive = target.closest('button, [role="button"], a');
+            if (
+                interactive &&
+                document.activeElement instanceof HTMLElement &&
+                interactive.contains(document.activeElement)
+            ) {
+                document.activeElement.blur();
+            }
+        };
+
+        document.addEventListener('click', handlePointerClick, { capture: true, passive: true });
+        return () => {
+            document.removeEventListener('click', handlePointerClick, { capture: true });
+        };
+    }, []);
+
     return (
         <>
             <ResponsiveLayoutBase shell={shell} />
@@ -60,7 +84,9 @@ export const ResponsiveLayout = ({ shell }: ResponsiveLayoutProps) => {
 };
 
 const browser = isElectron() ? window.api.browser : null;
+const utils = isElectron() ? window.api.utils : null;
 const localSettings = isElectron() ? window.api.localSettings : null;
+const WINDOWS_FULLSCREEN_DELAY_MS = 270;
 const hasWindowFullScreenApi = Boolean(
     browser &&
     typeof browser.isFullScreen === 'function' &&
@@ -82,6 +108,7 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
     useEffect(() => {
         if (hasWindowFullScreenApi && browser) {
             let cancelled = false;
+            let delayTimer: null | ReturnType<typeof setTimeout> = null;
 
             const syncOsFullScreen = async () => {
                 if (isOverlayFullScreen) {
@@ -117,10 +144,23 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
                 }
             };
 
-            void syncOsFullScreen();
+            if (isOverlayFullScreen && utils?.isWindows()) {
+                // Let the 260ms GPU slide animation complete before switching Windows HWND fullscreen.
+                delayTimer = setTimeout(() => {
+                    delayTimer = null;
+                    if (!cancelled) {
+                        void syncOsFullScreen();
+                    }
+                }, WINDOWS_FULLSCREEN_DELAY_MS);
+            } else {
+                void syncOsFullScreen();
+            }
 
             return () => {
                 cancelled = true;
+                if (delayTimer) {
+                    clearTimeout(delayTimer);
+                }
             };
         }
 

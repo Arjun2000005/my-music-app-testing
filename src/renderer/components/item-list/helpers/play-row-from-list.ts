@@ -1,4 +1,5 @@
 import { ItemListStateActions } from '/@/renderer/components/item-list/helpers/item-list-state';
+import { PlaybackContextInput } from '/@/renderer/features/player/engine/playback-context';
 import {
     Album,
     AlbumArtist,
@@ -12,7 +13,14 @@ import { Play } from '/@/shared/types/types';
 type PlayableArtistItem = AlbumArtist | Artist;
 
 interface PlayerQueueByDataActions {
-    addToQueueByData: (data: Song[], type: Play, playSongId?: string) => void;
+    addToQueueByData: (
+        data: Song[],
+        type: Play,
+        playSongId?: string,
+        contextPlaylistId?: null | string,
+        skipConfirmation?: boolean,
+        playbackContext?: PlaybackContextInput,
+    ) => void;
 }
 
 interface PlayerQueueByFetchActions {
@@ -29,26 +37,43 @@ export const playSongFromItemListControl = ({
     internalState,
     item,
     meta,
+    playbackContext,
     player,
 }: {
     index?: number;
     internalState?: ItemListStateActions;
     item: Song;
     meta?: Record<string, unknown>;
+    playbackContext?: PlaybackContextInput;
     player: PlayerQueueByDataActions;
 }) => {
     const playType = (meta?.playType as Play) || Play.NOW;
     const singleSongOnly = meta?.singleSongOnly === true;
+    const isOrderedCollectionContext =
+        playbackContext?.type === 'album' || playbackContext?.type === 'playlist';
+    const shouldQueueCollection =
+        isOrderedCollectionContext && (playType === Play.NOW || playType === Play.SHUFFLE);
 
-    if (singleSongOnly) {
-        player.addToQueueByData([item], playType, item.id);
+    if (singleSongOnly && !shouldQueueCollection) {
+        const resolvedContext: PlaybackContextInput | undefined = playbackContext ?? {
+            contextId: item.id,
+            contextName: item.name,
+            seedSongId: item.id,
+            type: 'song',
+        };
+        player.addToQueueByData([item], playType, item.id, undefined, undefined, resolvedContext);
         return;
     }
 
     const items = internalState?.getData() as Song[];
 
     if (index !== undefined && items) {
-        player.addToQueueByData(items, playType, item.id);
+        player.addToQueueByData(items, playType, item.id, undefined, undefined, playbackContext);
+        return;
+    }
+
+    if (shouldQueueCollection) {
+        player.addToQueueByData([item], playType, item.id, undefined, undefined, playbackContext);
     }
 };
 

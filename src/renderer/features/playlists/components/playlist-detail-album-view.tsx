@@ -133,6 +133,14 @@ export const PlaylistDetailAlbumView = ({ data }: { data: PlaylistSongListRespon
                     player.addToQueueByData(
                         sortSongList(rowSongs, SongListSort.ALBUM, SortOrder.ASC),
                         playType,
+                        undefined,
+                        undefined,
+                        undefined,
+                        {
+                            contextId: item.id,
+                            contextName: (item as PlaylistAlbumRow).name ?? null,
+                            type: 'album',
+                        },
                     );
                     return;
                 }
@@ -188,7 +196,14 @@ export const PlaylistDetailAlbumView = ({ data }: { data: PlaylistSongListRespon
                         onSongRowDoubleClick={({ internalState, item }) => {
                             if (playlistSongs.length === 0) return;
                             internalState?.setSelected([item]);
-                            player.addToQueueByData(playlistSongs, Play.NOW, item.id);
+                            player.addToQueueByData(
+                                playlistSongs,
+                                Play.NOW,
+                                item.id,
+                                undefined,
+                                undefined,
+                                { type: 'playlist' },
+                            );
                         }}
                         overrideControls={albumControlOverrides}
                         scrollOffset={scrollOffset ?? 0}

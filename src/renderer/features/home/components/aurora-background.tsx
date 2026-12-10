@@ -177,7 +177,7 @@ export interface AuroraBackgroundProps {
     time?: number;
 }
 
-const DEFAULT_STOPS: [string, string, string] = ['#5227FF', '#7cff67', '#5227FF'];
+const DEFAULT_STOPS: [string, string, string] = ['#423a78', '#423a78', '#423a78'];
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -368,7 +368,7 @@ export const AuroraBackground = memo(
                 ? cleanStops
                 : cleanStops.length === 1
                   ? [cleanStops[0], cleanStops[0]]
-                  : ['#5227FF', '#7cff67'];
+                  : ['#423a78', '#423a78'];
 
         const stopsKey = normalizedStops.join('|');
         const settings = {

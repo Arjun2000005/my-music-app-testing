@@ -325,24 +325,48 @@ export const MpvPlayerEngine = (props: MpvPlayerEngineProps) => {
     }, [hasCurrentSong, isTransitioning, onProgress, playerStatus]);
 
     const { mediaAutoNext } = usePlayerActions();
+    const lastEndedRef = useRef<{ ts: number; uniqueId: null | string }>({
+        ts: 0,
+        uniqueId: null,
+    });
 
     useEffect(() => {
         if (!mpvPlayerListener) {
             return;
         }
 
+        const shouldIgnoreDuplicateEnd = (uniqueId: null | string) => {
+            const now = Date.now();
+            if (
+                uniqueId &&
+                lastEndedRef.current.uniqueId === uniqueId &&
+                now - lastEndedRef.current.ts < 500
+            ) {
+                return true;
+            }
+            lastEndedRef.current = { ts: now, uniqueId };
+            return false;
+        };
+
         const handleOnAutoNext = () => {
+            const activeUniqueId = usePlayerStore.getState().getCurrentSong()?._uniqueId ?? null;
+            if (shouldIgnoreDuplicateEnd(activeUniqueId)) return;
             mediaAutoNext();
             handleMpvAutoNext(transcode);
         };
 
         const handleTrackEnded = () => {
-            const { player } = usePlayerStore.getState();
+            const store = usePlayerStore.getState();
             // mpv often emits `stopped` before this event, which already set STOPPED
             // via mediaStop. Still run mediaAutoNext so end-of-queue seek/reset runs.
-            if (player.status !== PlayerStatus.PLAYING && player.status !== PlayerStatus.STOPPED) {
+            if (
+                store.player.status !== PlayerStatus.PLAYING &&
+                store.player.status !== PlayerStatus.STOPPED
+            ) {
                 return;
             }
+            const activeUniqueId = store.getCurrentSong()?._uniqueId ?? null;
+            if (shouldIgnoreDuplicateEnd(activeUniqueId)) return;
 
             mediaAutoNext();
         };

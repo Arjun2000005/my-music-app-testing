@@ -36,8 +36,8 @@ import { EdgeFog, maxScrollFor, ScrollFollower, ScrollMotion } from './scroll-mo
 const BITMAP_PAD = 28;
 const LINE_BOX_PAD = BITMAP_PAD + 16;
 const SIDE_INSET = 24;
-const NARROW_SIDE_INSET = 12;
-const NARROW_BREAKPOINT_PX = 420;
+const NARROW_SIDE_INSET = 14;
+const NARROW_BREAKPOINT_PX = 460;
 const TOP_INSET = 32;
 const POLL_MS = 50;
 
@@ -566,6 +566,7 @@ class LyricsScene {
     setTypography(typography: LyricsTypography) {
         if (
             this.typography.size === typography.size &&
+            this.typography.paddingX === typography.paddingX &&
             this.typography.family === typography.family &&
             this.typography.weight === typography.weight
         ) {
@@ -640,8 +641,10 @@ export class LyricsCanvasRenderer {
 
     resize(width: number, height: number, dpr: number) {
         this.dpr = dpr;
-        this.canvas.width = Math.max(1, Math.round(width * dpr));
-        this.canvas.height = Math.max(1, Math.round(height * dpr));
+        const pixelWidth = Math.max(1, Math.round(width * dpr));
+        const pixelHeight = Math.max(1, Math.round(height * dpr));
+        if (this.canvas.width !== pixelWidth) this.canvas.width = pixelWidth;
+        if (this.canvas.height !== pixelHeight) this.canvas.height = pixelHeight;
         this.scene.setSize(width, height);
         this.snap();
     }
@@ -921,7 +924,16 @@ function drawLine(
     ctx.font = subtitleFont(type);
     ctx.fillStyle = white(subtitleAlpha);
     for (const item of layout.subtitle) {
-        ctx.fillText(item.text, item.x, Math.round((top + item.baseline) * dpr) / dpr);
+        const subY = Math.round((top + item.baseline) * dpr) / dpr;
+        if (item.scale && item.scale < 0.999) {
+            ctx.save();
+            ctx.translate(item.x, subY);
+            ctx.scale(item.scale, item.scale);
+            ctx.fillText(item.text, 0, 0);
+            ctx.restore();
+        } else {
+            ctx.fillText(item.text, item.x, subY);
+        }
     }
 }
 
@@ -995,23 +1007,25 @@ function drawScene(
 function drawToken(paint: TokenPaint, placed: PlacedToken, highlight: null | TokenHighlight) {
     const { ctx } = paint;
     const y = Math.round((paint.top + placed.baseline) * paint.dpr) / paint.dpr;
-    const text = placed.token.text;
+    const scale = placed.scale && placed.scale < 0.999 ? placed.scale : 1;
 
-    ctx.fillStyle = white(paint.base);
-    ctx.fillText(text, placed.x, y);
-
-    if (!highlight || highlight.opacity <= 0 || highlight.clear <= 0) return;
-
-    ctx.fillStyle = highlightStyle(paint, placed, highlight);
-    if (highlight.glowRem > 0) {
+    if (scale !== 1) {
+        const localPlaced: PlacedToken = {
+            ...placed,
+            baseline: 0,
+            width: placed.width / scale,
+            x: 0,
+        };
+        const localPaint: TokenPaint = { ...paint, top: 0 };
         ctx.save();
-        ctx.shadowColor = white(1);
-        ctx.shadowBlur = highlight.glowRem * paint.remPx * paint.dpr;
-        ctx.fillText(text, placed.x, y);
+        ctx.translate(placed.x, y);
+        ctx.scale(scale, scale);
+        paintTokenGlyphs(localPaint, localPlaced, highlight, 0);
         ctx.restore();
         return;
     }
-    ctx.fillText(text, placed.x, y);
+
+    paintTokenGlyphs(paint, placed, highlight, y);
 }
 
 function getNotePath(): Path2D {
@@ -1119,8 +1133,6 @@ function noteLeft(
     return frame.left - size / 3 + inset;
 }
 
-// --- Frame scheduler & public renderer ---
-
 function paintLine(
     frame: SceneFrame,
     layout: LineLayout,
@@ -1156,6 +1168,34 @@ function paintLine(
             subtitleAlpha,
         );
     };
+}
+
+// --- Frame scheduler & public renderer ---
+
+function paintTokenGlyphs(
+    paint: TokenPaint,
+    placed: PlacedToken,
+    highlight: null | TokenHighlight,
+    y: number,
+) {
+    const { ctx } = paint;
+    const text = placed.token.text;
+
+    ctx.fillStyle = white(paint.base);
+    ctx.fillText(text, placed.x, y);
+
+    if (!highlight || highlight.opacity <= 0 || highlight.clear <= 0) return;
+
+    ctx.fillStyle = highlightStyle(paint, placed, highlight);
+    if (highlight.glowRem > 0) {
+        ctx.save();
+        ctx.shadowColor = white(1);
+        ctx.shadowBlur = highlight.glowRem * paint.remPx * paint.dpr;
+        ctx.fillText(text, placed.x, y);
+        ctx.restore();
+        return;
+    }
+    ctx.fillText(text, placed.x, y);
 }
 
 function sampleTween(tween: BlurTween, now: number): number {

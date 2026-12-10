@@ -1,8 +1,22 @@
 import { useMantineTheme } from '@mantine/core';
 import lottie, { AnimationItem } from 'lottie-web/build/player/lottie_light';
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
+import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import musicDogBase from '/@/renderer/assets/music-dog-lottie.json';
+import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
+import { deriveDogThemeScaleFromPalette } from '/@/renderer/features/home/components/audio-reactive-blobs-math';
+import {
+    useIsRadioActive,
+    useRadioPlayer,
+} from '/@/renderer/features/radio/hooks/use-radio-player';
+import { usePlayerSong } from '/@/renderer/store';
+import {
+    CoverVisuals,
+    getCachedCoverVisuals,
+    resolveCoverVisuals,
+} from '/@/renderer/utils/cover-palette';
+import { LibraryItem } from '/@/shared/types/domain-types';
 
 interface EmptyLyricsLottieProps {
     className?: string;
@@ -150,15 +164,72 @@ function parseHex(hex: string): [number, number, number] {
 
 export const EmptyLyricsLottie = memo(({ className, paused = false }: EmptyLyricsLottieProps) => {
     const theme = useMantineTheme();
+    const currentSong = usePlayerSong();
+    const isRadioActive = useIsRadioActive();
+    const { currentStationArt } = useRadioPlayer();
     const containerRef = useRef<HTMLDivElement | null>(null);
     const animRef = useRef<AnimationItem | null>(null);
     const pausedRef = useRef(paused);
 
-    const primaryKey = (theme.colors?.primary || []).join(',');
+    const rawCoverUrl = useItemImageUrl({
+        id: (isRadioActive ? currentStationArt?.imageId : currentSong?.imageId) || undefined,
+        imageUrl: isRadioActive ? currentStationArt?.imageUrl : currentSong?.imageUrl,
+        itemType: isRadioActive ? LibraryItem.RADIO_STATION : LibraryItem.SONG,
+        serverId: currentSong?._serverId,
+        type: 'itemCard',
+    });
+    const coverUrl = useMemo(
+        () => (rawCoverUrl ? upgradeThumbnailUrl(rawCoverUrl, 'square') || rawCoverUrl : null),
+        [rawCoverUrl],
+    );
+
+    const [coverVisuals, setCoverVisuals] = useState<{
+        url: null | string;
+        visuals: CoverVisuals | null;
+    }>(() => ({
+        url: coverUrl,
+        visuals: getCachedCoverVisuals(coverUrl),
+    }));
+
+    useEffect(() => {
+        if (!coverUrl) {
+            setCoverVisuals({ url: null, visuals: null });
+            return undefined;
+        }
+
+        const cached = getCachedCoverVisuals(coverUrl);
+        if (cached) {
+            setCoverVisuals({ url: coverUrl, visuals: cached });
+            return undefined;
+        }
+
+        let cancelled = false;
+        void resolveCoverVisuals(coverUrl).then((visuals) => {
+            if (!cancelled) {
+                setCoverVisuals({ url: coverUrl, visuals });
+            }
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [coverUrl]);
+
+    const activePalette =
+        (coverUrl ? getCachedCoverVisuals(coverUrl)?.palette : null) ??
+        (coverVisuals.url === coverUrl ? coverVisuals.visuals?.palette : null) ??
+        null;
+
+    const dogScale = useMemo(
+        () => deriveDogThemeScaleFromPalette(activePalette, theme.colors?.primary || []),
+        [activePalette, theme.colors?.primary],
+    );
+
+    const scaleKey = dogScale.join(',');
     const themedAnimationData = useMemo(
-        () => buildThemedDogAnimation(theme.colors?.primary || []),
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- primaryKey tracks the active primary palette tuple cleanly
-        [primaryKey],
+        () => buildThemedDogAnimation(dogScale),
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- scaleKey tracks the active cover/theme palette tuple cleanly
+        [scaleKey],
     );
 
     useEffect(() => {

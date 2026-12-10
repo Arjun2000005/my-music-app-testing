@@ -1,11 +1,12 @@
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import styles from './right-sidebar.module.css';
 
-import { Lyrics } from '/@/renderer/features/lyrics/lyrics';
+import { Lyrics, type LyricsAvailabilityStatus } from '/@/renderer/features/lyrics/lyrics';
+import { useIsRadioActive } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { RightSidebarDetails } from '/@/renderer/layouts/default-layout/right-sidebar-details';
 import { useFullScreenPlayerStore, useSidebarRightExpanded } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
@@ -38,16 +39,25 @@ export const RightSidebar = () => {
         visualizerExpanded: isFullScreenVisualizerExpanded,
     } = useFullScreenPlayerStore();
     const [shouldRender, setShouldRender] = useState(rightExpanded);
+    const isRadioActive = useIsRadioActive();
     const [activeTab, setActiveTab] = useState<RightSidebarTab>(readSavedTab);
+    const [lyricsAvailability, setLyricsAvailability] =
+        useState<LyricsAvailabilityStatus>('loading');
 
-    const handleSelectTab = (tab: RightSidebarTab) => {
+    const handleSelectTab = useCallback((tab: RightSidebarTab) => {
         setActiveTab(tab);
         try {
             localStorage.setItem(RIGHT_SIDEBAR_TAB_STORAGE_KEY, tab);
         } catch {
             // Ignore storage unavailability
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        if (activeTab === 'lyrics' && (isRadioActive || lyricsAvailability === 'none')) {
+            handleSelectTab('details');
+        }
+    }, [activeTab, handleSelectTab, isRadioActive, lyricsAvailability]);
 
     const isFullscreenActive =
         isFullScreenPlayerExpanded || isFullScreenVisualizerExpanded || isFullScreenVideoExpanded;
@@ -111,6 +121,7 @@ export const RightSidebar = () => {
                             {shouldRender && (
                                 <Lyrics
                                     fadeOutNoLyricsMessage={false}
+                                    onAvailabilityChange={setLyricsAvailability}
                                     paused={isFullscreenActive || activeTab !== 'lyrics'}
                                     settingsKey="sidebar"
                                     showSettings={false}

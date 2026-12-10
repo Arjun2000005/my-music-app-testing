@@ -72,7 +72,12 @@ export const LibraryCommandItem = ({
 
             // Use addToQueueByData for songs when we have the song data
             if (itemType === LibraryItem.SONG && song) {
-                addToQueueByData([song], playType);
+                addToQueueByData([song], playType, song.id, undefined, undefined, {
+                    contextId: song.id,
+                    contextName: song.name,
+                    seedSongId: song.id,
+                    type: 'song',
+                });
             } else {
                 addToQueueByFetch(server.id, [id], itemType, playType);
             }

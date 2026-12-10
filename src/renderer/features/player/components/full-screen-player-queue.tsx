@@ -118,6 +118,7 @@ export const FullScreenPlayerQueue = ({
                             fadeOutNoLyricsMessage={false}
                             onAvailabilityChange={onLyricsAvailabilityChange}
                             paused={isCollapsed}
+                            showSettings={false}
                         />
                     </motion.div>
                 ) : activeTab === 'visualizer' && webAudio ? (

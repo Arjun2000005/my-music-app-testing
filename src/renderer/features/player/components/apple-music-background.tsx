@@ -17,10 +17,19 @@ const KAWARP_MAX_DIMENSION = 640;
 const KAWARP_RENDER_SCALE = 0.5;
 const KAWARP_RESIZE_SETTLE_MS = 300;
 
+interface PooledFullscreenEntry {
+    canvas: HTMLCanvasElement;
+    engine: KawarpEngine;
+    inUse: boolean;
+}
+
+let fullscreenPool: null | PooledFullscreenEntry = null;
+
 export interface AppleMusicBackgroundProps {
     dynamicBackground?: boolean;
     onReady?: () => void;
     opacity?: number;
+    paused?: boolean;
     showFallback?: boolean;
 }
 
@@ -38,6 +47,77 @@ export interface KawarpBackgroundProps {
     pauseWhenOffscreen?: boolean;
     renderScale?: number;
     showFallback?: boolean;
+}
+
+/**
+ * Compiles fullscreen Kawarp shaders + FBOs during browser idle time and warms the active cover
+ * so opening Full Lyrics on Windows has zero WebGL shader-compilation stutter.
+ */
+export function prewarmFullscreenKawarp(imageUrl?: null | string): void {
+    if (prefersReducedMotion()) return;
+    if (fullscreenPool && fullscreenPool.engine.isContextLost()) {
+        fullscreenPool.engine.dispose();
+        fullscreenPool = null;
+    }
+    if (!fullscreenPool) {
+        fullscreenPool = createFullscreenPoolEntry();
+    }
+    if (fullscreenPool && imageUrl && !fullscreenPool.inUse) {
+        void fullscreenPool.engine.loadImage(imageUrl).catch(() => {});
+    }
+}
+
+function createFullscreenPoolEntry(): null | PooledFullscreenEntry {
+    if (typeof document === 'undefined') return null;
+
+    const vw = Math.max(1, window.innerWidth || 1280);
+    const vh = Math.max(1, window.innerHeight || 720);
+    const maxDim = Math.max(vw, vh);
+    const scale = Math.min(KAWARP_RENDER_SCALE, KAWARP_MAX_DIMENSION / maxDim);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(vw * scale));
+    canvas.height = Math.max(1, Math.round(vh * scale));
+
+    const onContextLost = () => {
+        if (fullscreenPool?.canvas === canvas) {
+            fullscreenPool = null;
+        }
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost, { once: true });
+
+    try {
+        const engine = new KawarpEngine(canvas, {
+            animationSpeed: 1.0,
+            blurPasses: 8,
+            bottomFade: false,
+            dithering: 0.008,
+            saturation: 1.3,
+            scale: 1.18,
+            transitionDuration: 1000,
+            warpIntensity: 1.1,
+        });
+        return { canvas, engine, inUse: false };
+    } catch {
+        canvas.removeEventListener('webglcontextlost', onContextLost);
+        return null;
+    }
+}
+
+function isFullscreenPoolEligible(opts: {
+    animationSpeed: number;
+    bottomFade: boolean;
+    maxDimension: number;
+    maxFps?: number;
+    renderScale: number;
+}): boolean {
+    return (
+        !opts.bottomFade &&
+        opts.animationSpeed === 1.0 &&
+        !opts.maxFps &&
+        opts.maxDimension === KAWARP_MAX_DIMENSION &&
+        opts.renderScale === KAWARP_RENDER_SCALE
+    );
 }
 
 const prefersReducedMotion = (): boolean =>
@@ -92,12 +172,57 @@ export const KawarpBackground = memo(
 
         useEffect(() => {
             if (!dynamicBackground || kawarpFailed) return;
-            const canvas = canvasRef.current;
-            if (!canvas) return;
+            const container = containerRef.current;
+            if (!container) return;
+
+            const usePool = isFullscreenPoolEligible({
+                animationSpeed,
+                bottomFade,
+                maxDimension,
+                maxFps,
+                renderScale,
+            });
+
+            if (usePool) {
+                if (fullscreenPool && fullscreenPool.engine.isContextLost()) {
+                    fullscreenPool.engine.dispose();
+                    fullscreenPool = null;
+                }
+                if (!fullscreenPool) {
+                    fullscreenPool = createFullscreenPoolEntry();
+                }
+                const entry = fullscreenPool;
+                if (entry && !entry.inUse) {
+                    entry.inUse = true;
+                    canvasRef.current = entry.canvas;
+                    engineRef.current = entry.engine;
+                    container.appendChild(entry.canvas);
+                    setEngineVersion((v) => v + 1);
+
+                    return () => {
+                        if (fadeTimerRef.current) {
+                            clearTimeout(fadeTimerRef.current);
+                            fadeTimerRef.current = null;
+                        }
+                        entry.engine.stop();
+                        entry.canvas.remove();
+                        entry.inUse = false;
+                        canvasRef.current = null;
+                        engineRef.current = null;
+                    };
+                }
+            }
 
             let engine: KawarpEngine | null = null;
-            // Defer WebGL context creation & shader compilation by 1 frame so initial route paint never blocks
+            let localCanvas: HTMLCanvasElement | null = null;
+            // Defer standalone WebGL shader compilation by 1 frame so initial route paint never blocks
             const rafId = requestAnimationFrame(() => {
+                const host = containerRef.current;
+                if (!host) return;
+                const canvas = document.createElement('canvas');
+                localCanvas = canvas;
+                canvasRef.current = canvas;
+                host.appendChild(canvas);
                 try {
                     engine = new KawarpEngine(canvas, {
                         animationSpeed,
@@ -113,6 +238,8 @@ export const KawarpBackground = memo(
                     engineRef.current = engine;
                     setEngineVersion((v) => v + 1);
                 } catch {
+                    canvas.remove();
+                    canvasRef.current = null;
                     setKawarpFailed(true);
                     onReadyRef.current?.();
                 }
@@ -125,9 +252,26 @@ export const KawarpBackground = memo(
                     fadeTimerRef.current = null;
                 }
                 engine?.dispose();
+                localCanvas?.remove();
+                canvasRef.current = null;
                 engineRef.current = null;
             };
-        }, [animationSpeed, bottomFade, dynamicBackground, kawarpFailed, maxFps]);
+        }, [
+            animationSpeed,
+            bottomFade,
+            dynamicBackground,
+            kawarpFailed,
+            maxDimension,
+            maxFps,
+            renderScale,
+        ]);
+
+        useEffect(() => {
+            const canvas = canvasRef.current;
+            if (!canvas) return;
+            canvas.className = clsx(styles.canvas, !showFallback && styles.canvasInstant);
+            canvas.style.opacity = kawarpLoaded ? '1' : '0';
+        }, [engineVersion, kawarpLoaded, showFallback]);
 
         useEffect(() => {
             if (!pauseWhenOffscreen || !dynamicBackground || kawarpFailed) {
@@ -175,8 +319,7 @@ export const KawarpBackground = memo(
                 const scale = Math.min(renderScale, maxDimension / maxDim);
                 const width = Math.max(1, Math.round(rect.width * scale));
                 const height = Math.max(1, Math.round(rect.height * scale));
-                if (canvas.width === width && canvas.height === height) {
-                    engineRef.current?.resize();
+                if (Math.abs(canvas.width - width) <= 2 && Math.abs(canvas.height - height) <= 2) {
                     return;
                 }
                 canvas.width = width;
@@ -218,6 +361,14 @@ export const KawarpBackground = memo(
             const engine = engineRef.current;
             if (!engine) return;
 
+            if (engine.hasImageFor(imageUrl)) {
+                engine.renderSingleFrame();
+                setKawarpLoaded(true);
+                setKawarpShown(true);
+                onReadyRef.current?.();
+                return;
+            }
+
             let cancelled = false;
             let readyRafId: null | number = null;
 
@@ -225,9 +376,7 @@ export const KawarpBackground = memo(
                 .loadImage(imageUrl)
                 .then(() => {
                     if (cancelled) return;
-                    engine.renderSingleFrame();
                     setKawarpLoaded(true);
-                    // Wait one frame for React to flush opacity: 1 onto <canvas> before parent animates in.
                     readyRafId = requestAnimationFrame(() => {
                         readyRafId = null;
                         if (!cancelled) onReadyRef.current?.();
@@ -271,13 +420,6 @@ export const KawarpBackground = memo(
                             src={imageUrl}
                         />
                     )}
-                    {!kawarpFailed && (
-                        <canvas
-                            className={clsx(styles.canvas, !showFallback && styles.canvasInstant)}
-                            ref={canvasRef}
-                            style={{ opacity: kawarpLoaded ? 1 : 0 }}
-                        />
-                    )}
                 </div>
                 {!bottomFade && <div className={styles.scrim} />}
             </div>
@@ -292,6 +434,7 @@ export const AppleMusicBackground = memo(
         dynamicBackground = true,
         onReady,
         opacity,
+        paused = false,
         showFallback = true,
     }: AppleMusicBackgroundProps) => {
         const currentSong = usePlayerSong();
@@ -315,6 +458,7 @@ export const AppleMusicBackground = memo(
                 imageUrl={currentImageUrl}
                 onReady={onReady}
                 opacity={opacity}
+                paused={paused}
                 showFallback={showFallback}
             />
         );
