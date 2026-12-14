@@ -1,6 +1,7 @@
 import type {
     Album,
     AlbumItem,
+    Artist,
     ArtistItem,
     PlaylistItem,
     SearchResult,
@@ -22,12 +23,120 @@ import {
     splitRunsBySeparator,
 } from './helpers';
 
+const ALBUM_TYPE_LABELS = new Set(['album', 'audiobook', 'compilation', 'ep', 'live', 'single']);
+
+const PLAYLIST_TYPE_LABELS = new Set([
+    'community playlist',
+    'featured playlist',
+    'mix',
+    'playlist',
+    'radio',
+]);
+
+const GENERIC_SHELF_TITLES = new Set([
+    'albums',
+    'artists',
+    'community playlists',
+    'featured playlists',
+    'more from youtube',
+    'playlists',
+    'results',
+    'songs',
+    'top result',
+    'videos',
+]);
+
+function isCountOrStatsText(text: string): boolean {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    return (
+        /\d/.test(trimmed) &&
+        /\b(views?|plays?|listeners?|monthly listeners?|monthly audience|subscribers?|songs?|tracks?|videos?|items?|episodes?)\b/i.test(
+            trimmed,
+        )
+    );
+}
+
+function parseAlbumGroupMeta(groups: any[][]): { artists: Artist[]; year: null | number } {
+    let year: null | number = null;
+    let artists: Artist[] = [];
+
+    for (const group of groups) {
+        const text = cleanText(runsToText(group));
+        if (!text) continue;
+        const lower = text.toLowerCase();
+
+        if (!group.some((r) => Boolean(r?.navigationEndpoint)) && ALBUM_TYPE_LABELS.has(lower)) {
+            continue;
+        }
+        if (/^\d{4}$/.test(text) && !group.some((r) => Boolean(r?.navigationEndpoint))) {
+            if (year === null) {
+                year = parseInt(text, 10) || null;
+            }
+            continue;
+        }
+        if (isCountOrStatsText(text) && !group.some((r) => Boolean(r?.navigationEndpoint))) {
+            continue;
+        }
+        if (artists.length === 0) {
+            const candidate = extractArtists(group);
+            if (candidate.length > 0) {
+                artists = candidate;
+            }
+        }
+    }
+
+    return { artists, year };
+}
+
+function parseArtistSubscriberText(groups: any[][]): null | string {
+    for (const group of groups) {
+        const text = cleanText(runsToText(group));
+        if (!text || text.toLowerCase() === 'artist') continue;
+        return text;
+    }
+    return null;
+}
+
+function parsePlaylistGroupMeta(groups: any[][]): {
+    author: Artist | null;
+    songCountText: null | string;
+} {
+    let author: Artist | null = null;
+    let songCountText: null | string = null;
+
+    for (const group of groups) {
+        const text = cleanText(runsToText(group));
+        if (!text) continue;
+        const lower = text.toLowerCase();
+
+        if (!group.some((r) => Boolean(r?.navigationEndpoint)) && PLAYLIST_TYPE_LABELS.has(lower)) {
+            continue;
+        }
+        if (isCountOrStatsText(text) && !group.some((r) => Boolean(r?.navigationEndpoint))) {
+            if (!songCountText) {
+                songCountText = text;
+            }
+            continue;
+        }
+        if (!author) {
+            const candidate = extractArtists(group);
+            if (candidate.length > 0) {
+                author = candidate[0];
+            }
+        }
+    }
+
+    return { author, songCountText };
+}
+
 export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
     if (!renderer) return null;
 
     const flexColumns = renderer.flexColumns || [];
     const firstCol = flexColumns[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs;
     const secondCol = flexColumns[1]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs;
+    const thirdCol = flexColumns[2]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs;
 
     const title = runsToText(firstCol);
     if (!title) return null;
@@ -43,31 +152,97 @@ export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
         renderer.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
             ?.playNavigationEndpoint?.watchEndpoint?.videoId;
 
+    const navEndpoint = renderer.navigationEndpoint || firstCol?.[0]?.navigationEndpoint;
     const browseId =
         renderer.navigationEndpoint?.browseEndpoint?.browseId ||
         firstCol?.[0]?.navigationEndpoint?.browseEndpoint?.browseId;
 
     const pageType =
         renderer.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
+            ?.browseEndpointContextMusicConfig?.pageType ||
+        navEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
             ?.browseEndpointContextMusicConfig?.pageType;
 
     const explicit = isExplicit(renderer.badges);
     const secondaryGroups = splitRunsBySeparator(secondCol);
+    const thirdGroups = splitRunsBySeparator(thirdCol);
+    const combinedGroups = [...secondaryGroups, ...thirdGroups];
+
+    const isAlbumGroup = (group: any[] | undefined) =>
+        Array.isArray(group) && group.some((run) => Boolean(extractAlbum(run)));
+
+    const isMetadataOnlyGroup = (group: any[] | undefined) => {
+        if (!Array.isArray(group) || group.length === 0) return true;
+        if (group.some((run) => Boolean(run?.navigationEndpoint))) return false;
+        const text = runsToText(group).trim().toLowerCase();
+        if (!text) return true;
+        if (parseDurationSeconds(text) !== null) return true;
+        if (
+            /^[\d.,]+\s*[kmb]?\s*(views|plays|listeners|monthly listeners|subscribers)$/i.test(text)
+        ) {
+            return true;
+        }
+        if (/^\d{4}$/.test(text)) return true;
+        return ['album', 'ep', 'episode', 'podcast', 'single', 'song', 'track', 'video'].includes(
+            text,
+        );
+    };
 
     // If item is a Song or Video
     if (videoId) {
         let groupOffset = 0;
         const firstGroupText = secondaryGroups[0]?.[0]?.text?.toLowerCase()?.trim();
-        if (
-            firstGroupText === 'song' ||
-            firstGroupText === 'video' ||
-            firstGroupText === 'episode'
+        while (
+            groupOffset < combinedGroups.length &&
+            isMetadataOnlyGroup(combinedGroups[groupOffset])
         ) {
-            groupOffset = 1;
+            groupOffset += 1;
         }
 
-        const artistRuns = secondaryGroups[groupOffset] || [];
-        let artists = extractArtists(artistRuns);
+        const primaryArtistGroup =
+            groupOffset < combinedGroups.length && !isAlbumGroup(combinedGroups[groupOffset])
+                ? combinedGroups[groupOffset]
+                : [];
+        let artists = extractArtists(primaryArtistGroup);
+
+        // Scan remaining secondary/third column groups if first candidate yielded no artists
+        if (artists.length === 0) {
+            for (const group of combinedGroups) {
+                if (isAlbumGroup(group) || isMetadataOnlyGroup(group)) continue;
+                const candidate = extractArtists(group);
+                if (candidate.length > 0) {
+                    artists = candidate;
+                    break;
+                }
+            }
+        }
+
+        // Scan explicit artist navigation runs across remaining flexColumns
+        if (artists.length === 0 && flexColumns.length > 1) {
+            const artistRuns: any[] = [];
+            for (let i = 1; i < flexColumns.length; i++) {
+                const colRuns =
+                    flexColumns[i]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+                for (const run of colRuns) {
+                    const bId = run?.navigationEndpoint?.browseEndpoint?.browseId;
+                    const bPageType =
+                        run?.navigationEndpoint?.browseEndpoint
+                            ?.browseEndpointContextSupportedConfigs
+                            ?.browseEndpointContextMusicConfig?.pageType;
+                    if (
+                        bId &&
+                        (bId.startsWith('UC') ||
+                            bId.startsWith('FEmusic_library_privately_owned_artist') ||
+                            bPageType === 'MUSIC_PAGE_TYPE_ARTIST')
+                    ) {
+                        artistRuns.push(run);
+                    }
+                }
+            }
+            if (artistRuns.length > 0) {
+                artists = extractArtists(artistRuns);
+            }
+        }
 
         // Fallback: check menu for ARTIST icon if artists is empty
         if (!artists || artists.length === 0) {
@@ -93,7 +268,10 @@ export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
         }
 
         let album: Album | null = null;
-        const albumGroup = secondaryGroups[groupOffset + 1];
+        const albumGroup =
+            combinedGroups[groupOffset + 1] && !isMetadataOnlyGroup(combinedGroups[groupOffset + 1])
+                ? combinedGroups[groupOffset + 1]
+                : combinedGroups.find((g) => isAlbumGroup(g));
         if (albumGroup) {
             for (const run of albumGroup) {
                 const extracted = extractAlbum(run);
@@ -119,6 +297,21 @@ export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
             }
         }
 
+        // Collect fallback unlinked album text (appearing after artist group, excluding duration/plays/year)
+        const artistNameSet = new Set(artists.map((a) => a.name.toLowerCase()));
+        let unlinkedAlbumName = '';
+        for (let i = groupOffset + 1; i < combinedGroups.length; i++) {
+            const group = combinedGroups[i];
+            if (isMetadataOnlyGroup(group)) continue;
+            const candidate = cleanText(runsToText(group));
+            if (!candidate) continue;
+            if (artistNameSet.has(candidate.toLowerCase())) continue;
+            if (isCountOrStatsText(candidate)) continue;
+            if (parseDurationSeconds(candidate) !== null) continue;
+            unlinkedAlbumName = candidate;
+            break;
+        }
+
         // Also check menu for ALBUM icon if not found in runs
         if (!album) {
             const menuItems = renderer.menu?.menuRenderer?.items;
@@ -130,14 +323,22 @@ export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
                     ?.browseId;
             if (albumBrowseId) {
                 const albumText = runsToText(albumMenuItem?.menuNavigationItemRenderer?.text?.runs);
+                const explicitMenuName =
+                    albumText && albumText.toLowerCase() !== 'go to album'
+                        ? cleanText(albumText)
+                        : '';
                 album = {
                     id: albumBrowseId,
-                    name:
-                        albumText && albumText.toLowerCase() !== 'go to album'
-                            ? cleanText(albumText)
-                            : '',
+                    name: explicitMenuName || unlinkedAlbumName,
                 };
             }
+        }
+
+        if (!album && unlinkedAlbumName) {
+            album = {
+                id: null,
+                name: unlinkedAlbumName,
+            };
         }
 
         const fixedColumns = renderer.fixedColumns || [];
@@ -224,17 +425,17 @@ export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
 
     // If item is an Album
     if (browseId && (browseId.startsWith('MPREb_') || pageType === 'MUSIC_PAGE_TYPE_ALBUM')) {
-        const artistRuns = secondaryGroups[0] || [];
-        const artists = extractArtists(artistRuns);
-        const yearText = secondaryGroups[1]?.[0]?.text;
-        const year = yearText ? parseInt(yearText, 10) || null : null;
+        const { artists, year } = parseAlbumGroupMeta(combinedGroups);
 
         const albumItem: AlbumItem = {
             artists,
             browseId,
             explicit,
             id: browseId,
-            playlistId: renderer.navigationEndpoint?.browseEndpoint?.browseId || '',
+            playlistId:
+                renderer.navigationEndpoint?.browseEndpoint?.browseId ||
+                firstCol?.[0]?.navigationEndpoint?.browseEndpoint?.browseId ||
+                '',
             shareLink: `https://music.youtube.com/browse/${browseId}`,
             thumbnail,
             title: cleanText(title),
@@ -251,11 +452,11 @@ export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
             browseId.startsWith('FEmusic_library_privately_owned_artist') ||
             pageType === 'MUSIC_PAGE_TYPE_ARTIST')
     ) {
-        const subscriberCountText = runsToText(secondaryGroups[0]);
+        const subscriberCountText = parseArtistSubscriberText(combinedGroups);
         const artistItem: ArtistItem = {
             id: browseId,
             shareLink: `https://music.youtube.com/channel/${browseId}`,
-            subscriberCountText: subscriberCountText || null,
+            subscriberCountText,
             thumbnail,
             title: cleanText(title),
             type: 'artist',
@@ -264,17 +465,21 @@ export const parseMusicResponsiveListItem = (renderer: any): null | YTItem => {
     }
 
     // If item is a Playlist
-    if (browseId && (browseId.startsWith('VL') || pageType === 'MUSIC_PAGE_TYPE_PLAYLIST')) {
+    if (
+        browseId &&
+        (browseId.startsWith('VL') ||
+            browseId.startsWith('PL') ||
+            browseId.startsWith('RDCLAK') ||
+            pageType === 'MUSIC_PAGE_TYPE_PLAYLIST')
+    ) {
         const playlistId = browseId.replace(/^VL/, '');
-        const authorRuns = secondaryGroups[0] || [];
-        const authors = extractArtists(authorRuns);
-        const songCountText = runsToText(secondaryGroups[1]);
+        const { author, songCountText } = parsePlaylistGroupMeta(combinedGroups);
 
         const playlistItem: PlaylistItem = {
-            author: authors[0] || null,
+            author,
             id: playlistId,
             shareLink: `https://music.youtube.com/playlist?list=${playlistId}`,
-            songCountText: songCountText || null,
+            songCountText,
             thumbnail,
             title: cleanText(title),
             type: 'playlist',
@@ -314,11 +519,15 @@ export const parseSearchResult = (data: any): SearchResult => {
                 continuation = shelf.continuations?.[0]?.nextContinuationData?.continuation || null;
             }
 
-            const shelfArtistName =
+            const rawShelfTitle = cleanText(
                 runsToText(shelf.header?.musicCardShelfHeaderBasicRenderer?.title?.runs) ||
-                runsToText(shelf.title?.runs);
+                    runsToText(shelf.title?.runs),
+            );
             const shelfArtistId =
                 shelf.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId || null;
+            const isArtistShelf =
+                Boolean(shelfArtistId?.startsWith('UC')) ||
+                (Boolean(rawShelfTitle) && !GENERIC_SHELF_TITLES.has(rawShelfTitle.toLowerCase()));
 
             const contents = shelf.contents || [];
             for (const item of contents) {
@@ -328,9 +537,10 @@ export const parseSearchResult = (data: any): SearchResult => {
                         'type' in parsed &&
                         parsed.type === 'song' &&
                         (!parsed.artists || parsed.artists.length === 0) &&
-                        shelfArtistName
+                        isArtistShelf &&
+                        rawShelfTitle
                     ) {
-                        parsed.artists = [{ id: shelfArtistId, name: cleanText(shelfArtistName) }];
+                        parsed.artists = [{ id: shelfArtistId, name: rawShelfTitle }];
                     }
                     items.push(parsed);
                 }
@@ -467,7 +677,7 @@ export const parseMusicCardShelf = (card: any): null | YTItem => {
             browseId.startsWith('FEmusic_library_privately_owned_artist') ||
             pageType === 'MUSIC_PAGE_TYPE_ARTIST')
     ) {
-        const subscriberCountText = runsToText(subtitleGroups[0]) || null;
+        const subscriberCountText = parseArtistSubscriberText(subtitleGroups);
         return {
             id: browseId,
             shareLink: `https://music.youtube.com/channel/${browseId}`,
@@ -480,8 +690,7 @@ export const parseMusicCardShelf = (card: any): null | YTItem => {
 
     // If browseId is an Album
     if (browseId && (browseId.startsWith('MPREb_') || pageType === 'MUSIC_PAGE_TYPE_ALBUM')) {
-        const artistRuns = subtitleGroups[1] || subtitleGroups[0] || [];
-        const artists = extractArtists(artistRuns);
+        const { artists, year } = parseAlbumGroupMeta(subtitleGroups);
         return {
             artists,
             browseId,
@@ -494,18 +703,22 @@ export const parseMusicCardShelf = (card: any): null | YTItem => {
             thumbnail,
             title: cleanText(title),
             type: 'album',
-            year: null,
+            year,
         };
     }
 
     // If browseId is a Playlist
-    if (browseId && (browseId.startsWith('VL') || pageType === 'MUSIC_PAGE_TYPE_PLAYLIST')) {
+    if (
+        browseId &&
+        (browseId.startsWith('VL') ||
+            browseId.startsWith('PL') ||
+            browseId.startsWith('RDCLAK') ||
+            pageType === 'MUSIC_PAGE_TYPE_PLAYLIST')
+    ) {
         const playlistId = browseId.replace(/^VL/, '');
-        const authorRuns = subtitleGroups[0] || [];
-        const authors = extractArtists(authorRuns);
-        const songCountText = runsToText(subtitleGroups[1]) || null;
+        const { author, songCountText } = parsePlaylistGroupMeta(subtitleGroups);
         return {
-            author: authors[0] || null,
+            author,
             id: playlistId,
             shareLink: `https://music.youtube.com/playlist?list=${playlistId}`,
             songCountText,
@@ -544,6 +757,21 @@ export const parseSearchSummary = (data: any): SearchSummaryResult => {
                 for (const c of card.contents) {
                     const parsed = parseMusicResponsiveListItem(c.musicResponsiveListItemRenderer);
                     if (parsed && !cardItems.some((i) => i.id === parsed.id)) {
+                        if (
+                            parsed.type === 'song' &&
+                            (!parsed.artists || parsed.artists.length === 0)
+                        ) {
+                            if (parsedTop?.type === 'artist') {
+                                parsed.artists = [{ id: parsedTop.id, name: parsedTop.title }];
+                            } else if (
+                                parsedTop &&
+                                'artists' in parsedTop &&
+                                Array.isArray(parsedTop.artists) &&
+                                parsedTop.artists.length > 0
+                            ) {
+                                parsed.artists = parsedTop.artists.map((a) => ({ ...a }));
+                            }
+                        }
                         cardItems.push(parsed);
                     }
                 }

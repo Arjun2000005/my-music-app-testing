@@ -2,8 +2,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 
 import { api } from '/@/renderer/api';
-import { queryKeys } from '/@/renderer/api/query-keys';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { useRecentPlaylists } from '/@/renderer/features/playlists/hooks/use-recent-playlists';
+import {
+    applyAddToPlaylistOptimisticUpdates,
+    invalidatePlaylistQueries,
+    PreviousQueryData,
+    restorePlaylistQueryData,
+} from '/@/renderer/features/playlists/mutations/playlist-optimistic-updates';
 import { MutationHookArgs } from '/@/renderer/lib/react-query';
 import { useCurrentServerId } from '/@/renderer/store';
 import { AddToPlaylistArgs, AddToPlaylistResponse } from '/@/shared/types/domain-types';
@@ -11,38 +17,41 @@ import { AddToPlaylistArgs, AddToPlaylistResponse } from '/@/shared/types/domain
 export const useAddToPlaylist = (args: MutationHookArgs) => {
     const { options } = args || {};
     const queryClient = useQueryClient();
-    const serverId = useCurrentServerId();
+    const currentServerId = useCurrentServerId() || SERVER_ID_ECHO;
 
-    const { addRecentPlaylist } = useRecentPlaylists(serverId);
+    const { addRecentPlaylist } = useRecentPlaylists(currentServerId);
 
-    return useMutation<AddToPlaylistResponse, AxiosError, AddToPlaylistArgs, null>({
-        mutationFn: (args) => {
+    return useMutation<AddToPlaylistResponse, AxiosError, AddToPlaylistArgs, PreviousQueryData[]>({
+        ...options,
+        mutationFn: (mutationArgs) => {
             return api.controller.addToPlaylist({
-                ...args,
-                apiClientProps: { serverId: args.apiClientProps.serverId },
+                ...mutationArgs,
+                apiClientProps: {
+                    serverId: mutationArgs.apiClientProps.serverId || currentServerId,
+                },
+            });
+        },
+        onError: (err, _variables, context) => {
+            if (context?.length) {
+                restorePlaylistQueryData(queryClient, context);
+            }
+            options?.onError?.(err);
+        },
+        onMutate: (variables) => {
+            const serverId = variables.apiClientProps.serverId || currentServerId;
+            return applyAddToPlaylistOptimisticUpdates(queryClient, {
+                ...variables,
+                apiClientProps: { serverId },
             });
         },
         onSuccess: (_data, variables, context) => {
-            const { apiClientProps } = variables;
-            const serverId = apiClientProps.serverId;
-
-            if (!serverId) return;
-
-            queryClient.invalidateQueries({
-                exact: false,
-                queryKey: queryKeys.playlists.list(serverId),
-            });
-            queryClient.invalidateQueries({
-                queryKey: queryKeys.playlists.detail(serverId, variables.query.id),
-            });
-            queryClient.invalidateQueries({
-                queryKey: queryKeys.playlists.songList(serverId, variables.query.id),
-            });
-
-            addRecentPlaylist(variables.query.id);
+            const serverId = variables.apiClientProps.serverId || currentServerId;
+            if (serverId) {
+                invalidatePlaylistQueries(queryClient, serverId, variables.query.id);
+                addRecentPlaylist(variables.query.id);
+            }
 
             options?.onSuccess?.(_data, variables, context);
         },
-        ...options,
     });
 };

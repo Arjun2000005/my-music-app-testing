@@ -14,6 +14,11 @@ import Store from 'electron-store';
 import { promises as fs, watch as fsWatch } from 'fs';
 import path from 'path';
 
+import {
+    addLocalRoots,
+    getSavedLocalRoots,
+    removeLocalRoot,
+} from '/@/main/backend/services/local-library.service';
 import { isWindows } from '/@/main/env';
 import log, { setDiagnosticsSettingsGetter } from '/@/main/logger';
 import { Platform, type TitleTheme } from '/@/shared/types/types';
@@ -284,6 +289,79 @@ ipcMain.handle('custom-css-open-folder', async () => {
     await fs.mkdir(storePath, { recursive: true });
     await shell.openPath(storePath);
     return true;
+});
+
+ipcMain.handle('local-get-sources', () => {
+    let musicPath = '';
+    try {
+        musicPath = app.getPath('music');
+    } catch {
+        musicPath = '';
+    }
+    return {
+        musicPath,
+        roots: getSavedLocalRoots(),
+    };
+});
+
+ipcMain.handle('local-select-folders', async () => {
+    const result = await dialog.showOpenDialog({
+        properties: ['openDirectory', 'multiSelections'],
+    });
+    const added = result.canceled ? [] : result.filePaths;
+    const roots = added.length > 0 ? await addLocalRoots(added) : getSavedLocalRoots();
+    return {
+        added,
+        canceled: result.canceled,
+        roots,
+    };
+});
+
+ipcMain.handle('local-select-files', async () => {
+    const result = await dialog.showOpenDialog({
+        filters: [
+            {
+                extensions: [
+                    'mp3',
+                    'flac',
+                    'wav',
+                    'ogg',
+                    'm4a',
+                    'aac',
+                    'opus',
+                    'wma',
+                    'alac',
+                    'aiff',
+                    'webm',
+                ],
+                name: 'Audio Files',
+            },
+        ],
+        properties: ['openFile', 'multiSelections'],
+    });
+    const added = result.canceled ? [] : result.filePaths;
+    const roots = added.length > 0 ? await addLocalRoots(added) : getSavedLocalRoots();
+    return {
+        added,
+        canceled: result.canceled,
+        roots,
+    };
+});
+
+ipcMain.handle('local-add-default-music', async () => {
+    let musicPath = '';
+    try {
+        musicPath = app.getPath('music');
+    } catch {
+        return { musicPath: '', roots: getSavedLocalRoots() };
+    }
+    const roots = musicPath ? await addLocalRoots([musicPath]) : getSavedLocalRoots();
+    return { musicPath, roots };
+});
+
+ipcMain.handle('local-remove-source', async (_event, sourcePath: string) => {
+    const roots = sourcePath ? await removeLocalRoot(sourcePath) : getSavedLocalRoots();
+    return { roots };
 });
 
 app.whenReady()

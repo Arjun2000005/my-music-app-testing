@@ -152,7 +152,8 @@ const collectEchoSongCandidates = async (args: {
     const { continuation, count, seedSong, serverId, signal } = args;
     const candidates: TaggedCandidate[] = [];
     const relatedArtistNames: string[] = [];
-    const seedVideoId = resolveSongVideoId(seedSong) || seedSong.id;
+    const rawVideoId = resolveSongVideoId(seedSong) || seedSong.id;
+    const seedVideoId = rawVideoId?.startsWith('local_') ? '' : rawVideoId;
     let nextContinuation: null | string = null;
 
     // 1. Primary Watch-Next / Automix radio

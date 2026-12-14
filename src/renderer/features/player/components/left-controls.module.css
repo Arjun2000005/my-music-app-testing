@@ -34,8 +34,10 @@
     aspect-ratio: 1 / 1;
     overflow: hidden;
     cursor: pointer;
+    background: transparent;
     border-radius: 12px;
     box-shadow: 0 2px 8px rgb(0 0 0 / 28%);
+    isolation: isolate;
     animation: fadein 0.2s ease-in-out;
 
     button {
@@ -88,19 +90,22 @@
     cursor: default;
 }
 
-.playerbar-image-container {
+.image .playerbar-image-container {
     width: 100%;
     height: 100%;
-    border-radius: inherit;
+    background-color: transparent;
+    border-radius: 0;
 }
 
-.playerbar-image {
+.image .playerbar-image {
     display: block;
-    width: 100%;
-    height: 100%;
+    width: calc(100% + 2px);
+    max-width: none;
+    height: calc(100% + 2px);
+    margin: -1px;
     object-fit: cover;
     object-position: center;
-    border-radius: inherit;
+    border-radius: 0;
 }
 
 .radio-image {

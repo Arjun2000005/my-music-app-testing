@@ -1,12 +1,16 @@
 import { closeAllModals, openModal } from '@mantine/modals';
-import { useSuspenseQuery } from '@tanstack/react-query';
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { Suspense, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { generatePath, useNavigate, useParams } from 'react-router';
+import { generatePath, useLocation, useNavigate, useParams } from 'react-router';
 
+import { getCachedEchoPlaylistDetail } from '/@/renderer/api/echo/echo-controller';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
+import { NativeScrollArea } from '/@/renderer/components/native-scroll-area/native-scroll-area';
 import { ListContext, useListContext } from '/@/renderer/context/list-context';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { ClientSideSongFilters } from '/@/renderer/features/playlists/components/client-side-song-filters';
+import { EchoPlaylistPageView } from '/@/renderer/features/playlists/components/echo-playlist-page-view';
 import { PlaylistDetailSongListContent } from '/@/renderer/features/playlists/components/playlist-detail-song-list-content';
 import { PlaylistDetailSongListHeader } from '/@/renderer/features/playlists/components/playlist-detail-song-list-header';
 import {
@@ -17,9 +21,11 @@ import { SaveAsPlaylistForm } from '/@/renderer/features/playlists/components/sa
 import { usePlaylistSongListFilters } from '/@/renderer/features/playlists/hooks/use-playlist-song-list-filters';
 import { useUpdatePlaylist } from '/@/renderer/features/playlists/mutations/update-playlist-mutation';
 import { AnimatedPage } from '/@/renderer/features/shared/components/animated-page';
+import { LibraryHeaderBar } from '/@/renderer/features/shared/components/library-header-bar';
 import { ListWithSidebarContainer } from '/@/renderer/features/shared/components/list-with-sidebar-container';
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
 import {
+    DetailPageSkeleton,
     FilterSidebarSkeleton,
     MediaRowsSkeleton,
 } from '/@/renderer/features/shared/components/page-skeletons';
@@ -27,6 +33,7 @@ import { AppRoute } from '/@/renderer/router/routes';
 import {
     PlaylistTarget,
     useCurrentServer,
+    useCurrentServerId,
     usePageSidebar,
     usePlaylistTarget,
 } from '/@/renderer/store';
@@ -39,8 +46,64 @@ import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
 import { toast } from '/@/shared/components/toast/toast';
-import { LibraryItem, ServerType } from '/@/shared/types/domain-types';
+import { LibraryItem, Playlist, ServerType } from '/@/shared/types/domain-types';
 import { ItemListKey } from '/@/shared/types/types';
+
+const EchoPlaylistDetailRouteContent = ({ playlistId }: { playlistId: string }) => {
+    const scrollAreaRef = useRef<HTMLDivElement>(null);
+    const headerRef = useRef<HTMLDivElement>(null);
+    const serverId = useCurrentServerId() || SERVER_ID_ECHO;
+    const location = useLocation();
+    const locationPlaylist = (location.state as null | { item?: Partial<Playlist> })?.item;
+    const seedPlaylist =
+        locationPlaylist && locationPlaylist.id === playlistId
+            ? (locationPlaylist as Playlist)
+            : undefined;
+
+    const detailQuery = useQuery({
+        ...playlistsQueries.detail({ query: { id: playlistId }, serverId }),
+        initialData: () => getCachedEchoPlaylistDetail(playlistId),
+        placeholderData: seedPlaylist,
+    });
+
+    const songListQuery = useQuery({
+        ...playlistsQueries.songList({ query: { id: playlistId }, serverId }),
+    });
+
+    return (
+        <AnimatedPage key={`playlist-detail-${playlistId}`}>
+            <NativeScrollArea
+                pageHeaderProps={{
+                    children: (
+                        <LibraryHeaderBar>
+                            <LibraryHeaderBar.PlayButton
+                                ids={[playlistId]}
+                                itemType={LibraryItem.PLAYLIST}
+                                songs={songListQuery.data?.items}
+                                variant="default"
+                            />
+                            <LibraryHeaderBar.Title>
+                                {detailQuery.data?.name}
+                            </LibraryHeaderBar.Title>
+                        </LibraryHeaderBar>
+                    ),
+                    offset: 200,
+                    target: headerRef,
+                }}
+                ref={scrollAreaRef}
+            >
+                <EchoPlaylistPageView
+                    headerRef={headerRef as React.Ref<HTMLDivElement>}
+                    isLoading={detailQuery.isLoading}
+                    isLoadingTracks={songListQuery.isLoading}
+                    playlist={detailQuery.data}
+                    playlistId={playlistId}
+                    songs={songListQuery.data?.items || []}
+                />
+            </NativeScrollArea>
+        </AnimatedPage>
+    );
+};
 
 const PlaylistSongListFiltersSidebar = () => {
     const { t } = useTranslation();
@@ -301,11 +364,25 @@ const PlaylistDetailSongListRoute = () => {
 };
 
 const PlaylistDetailSongListRouteWithBoundary = () => {
+    const server = useCurrentServer();
     const { playlistId } = useParams() as { playlistId: string };
+
+    if (!server || server.id === SERVER_ID_ECHO) {
+        return (
+            <PageErrorBoundary>
+                <EchoPlaylistDetailRouteContent
+                    key={`echo-playlist-${playlistId}`}
+                    playlistId={playlistId}
+                />
+            </PageErrorBoundary>
+        );
+    }
 
     return (
         <PageErrorBoundary>
-            <PlaylistDetailSongListRoute key={playlistId} />
+            <Suspense fallback={<DetailPageSkeleton />} key={`playlist-suspense-${playlistId}`}>
+                <PlaylistDetailSongListRoute key={playlistId} />
+            </Suspense>
         </PageErrorBoundary>
     );
 };

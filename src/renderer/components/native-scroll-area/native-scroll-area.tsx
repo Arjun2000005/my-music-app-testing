@@ -1,5 +1,6 @@
 import { useOverlayScrollbars } from 'overlayscrollbars-react';
 import { CSSProperties, forwardRef, memo, ReactNode, Ref, useEffect, useRef } from 'react';
+import { useLocation, useNavigationType } from 'react-router';
 
 import styles from './native-scroll-area.module.css';
 
@@ -25,6 +26,8 @@ const BaseNativeScrollArea = forwardRef(
         ref: Ref<HTMLDivElement>,
     ) => {
         const { windowBarStyle } = useWindowSettings();
+        const location = useLocation();
+        const navigationType = useNavigationType();
         const containerRef = useRef<HTMLDivElement | null>(null);
         const viewportRef = useRef<HTMLDivElement | null>(null);
 
@@ -85,6 +88,26 @@ const BaseNativeScrollArea = forwardRef(
                 }
             }
         }, [hasPageHeader, initialize]);
+
+        // Ensure forward navigations between detail landing pages start cleanly at top.
+        useEffect(() => {
+            if (navigationType === 'POP') return;
+            const rafId = requestAnimationFrame(() => {
+                if (viewportRef.current) {
+                    viewportRef.current.scrollTop = 0;
+                }
+                const osViewport = containerRef.current?.querySelector(
+                    '[data-overlayscrollbars-viewport]',
+                );
+                if (osViewport instanceof HTMLElement) {
+                    osViewport.scrollTop = 0;
+                }
+                if (hasPageHeader && containerRef.current) {
+                    containerRef.current.setAttribute('data-scrolled', 'false');
+                }
+            });
+            return () => cancelAnimationFrame(rafId);
+        }, [hasPageHeader, location.pathname, navigationType]);
 
         const mergedRef = useMergedRef(ref, containerRef);
 

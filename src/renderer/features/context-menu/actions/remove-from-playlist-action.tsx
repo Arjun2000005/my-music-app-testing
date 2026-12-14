@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { useRemoveFromPlaylist } from '/@/renderer/features/playlists/mutations/remove-from-playlist-mutation';
 import { useCurrentServerId } from '/@/renderer/store';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
@@ -64,7 +65,10 @@ export const RemoveFromPlaylistAction = ({ items }: RemoveFromPlaylistActionProp
         });
     }, [handleRemoveFromPlaylist, ids, playlistId, t]);
 
-    if (ids.length === 0 || !playlistId) return null;
+    const isRemoteEcho =
+        serverId === SERVER_ID_ECHO && Boolean(playlistId) && !playlistId!.startsWith('pl_');
+
+    if (isRemoteEcho || ids.length === 0 || !playlistId) return null;
 
     return (
         <ContextMenu.Item leftIcon="remove" onSelect={openRemoveFromPlaylistModal}>

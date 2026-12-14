@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 
 import { api } from '/@/renderer/api';
-import { queryKeys } from '/@/renderer/api/query-keys';
+import { invalidatePlaylistQueries } from '/@/renderer/features/playlists/mutations/playlist-optimistic-updates';
 import { MutationHookArgs } from '/@/renderer/lib/react-query';
 import { SetPlaylistSongsArgs } from '/@/shared/types/domain-types';
 
@@ -17,23 +17,11 @@ export const useUpdatePlaylistTracks = (args: MutationHookArgs) => {
                 apiClientProps: { serverId: args.apiClientProps.serverId },
             }),
         onSuccess: (_data, variables) => {
-            const { apiClientProps, body } = variables;
-            const serverId = apiClientProps.serverId;
-
-            if (!serverId) return;
-
-            queryClient.invalidateQueries({
-                queryKey: queryKeys.playlists.list(serverId),
-            });
-
-            if (body?.id) {
-                queryClient.invalidateQueries({
-                    queryKey: queryKeys.playlists.detail(serverId, body.id),
-                });
-                queryClient.invalidateQueries({
-                    queryKey: queryKeys.playlists.songList(serverId, body.id),
-                });
-            }
+            invalidatePlaylistQueries(
+                queryClient,
+                variables.apiClientProps.serverId,
+                variables.body?.id,
+            );
         },
         ...options,
     });

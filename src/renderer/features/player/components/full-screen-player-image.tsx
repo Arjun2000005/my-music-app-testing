@@ -57,11 +57,13 @@ import { ExplicitStatus, LibraryItem } from '/@/shared/types/domain-types';
 import { PlayerRepeat, PlayerShuffle, PlayerStatus } from '/@/shared/types/types';
 
 export interface FullScreenPlayerImageProps {
+    isCoverFocused?: boolean;
     layout?: 'horizontal' | 'vertical';
+    onToggleCoverFocus?: () => void;
 }
 
 const LAYOUT_TRANSITION = {
-    duration: 0.5,
+    duration: 0.34,
     ease: [0.22, 1, 0.36, 1],
 } as const;
 
@@ -314,6 +316,7 @@ export interface FramedCoverArtProps {
         onAvailableChange?: (available: boolean) => void;
         title?: null | string;
     };
+    onClick?: (e: MouseEvent<HTMLDivElement>) => void;
     onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
     placeholderIcon?: 'emptyArtistImage' | 'itemAlbum' | 'radio';
     shape?: 'circle' | 'rounded';
@@ -338,6 +341,7 @@ export const FramedCoverArt = memo(
         isPaused = false,
         keepPreviousWhileLoading = false,
         motionCover,
+        onClick,
         onContextMenu,
         placeholderIcon = 'itemAlbum',
         shape = 'rounded',
@@ -406,6 +410,7 @@ export const FramedCoverArt = memo(
                     className,
                 )}
                 initial={false}
+                onClick={onClick}
                 onContextMenu={onContextMenu}
                 transition={
                     shouldReduceMotion
@@ -480,12 +485,13 @@ export const FramedCoverArt = memo(
 FramedCoverArt.displayName = 'FramedCoverArt';
 
 interface FullscreenCoverArtProps {
+    onClick?: (e: MouseEvent<HTMLDivElement>) => void;
     onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
     onMotionAvailableChange?: (available: boolean) => void;
 }
 
 const FullscreenCoverArt = memo(
-    ({ onContextMenu, onMotionAvailableChange }: FullscreenCoverArtProps) => {
+    ({ onClick, onContextMenu, onMotionAvailableChange }: FullscreenCoverArtProps) => {
         const isRadioActive = useIsRadioActive();
         const isPlayingRadio = useIsPlayingRadio();
         const { currentStationArt, stationName } = useRadioPlayer();
@@ -540,6 +546,7 @@ const FullscreenCoverArt = memo(
                           }
                         : undefined
                 }
+                onClick={onClick}
                 onContextMenu={onContextMenu}
                 placeholderIcon={isRadioActive ? 'radio' : 'itemAlbum'}
                 src={activeUrl}
@@ -881,12 +888,6 @@ const FullscreenTransportControls = memo(
                     </button>
                 </Tooltip>
 
-                {showMotionToggle && (
-                    <div className={styles.motionToggleSlot}>
-                        <MotionCoverToggle stopPropagation variant="fullscreen" />
-                    </div>
-                )}
-
                 <Tooltip label={repeatLabel} openDelay={300}>
                     <button
                         aria-label={repeatLabel}
@@ -909,6 +910,12 @@ const FullscreenTransportControls = memo(
                         />
                     </button>
                 </Tooltip>
+
+                {showMotionToggle && (
+                    <div className={styles.motionToggleSlot}>
+                        <MotionCoverToggle stopPropagation variant="fullscreen" />
+                    </div>
+                )}
             </div>
         );
     },
@@ -916,11 +923,16 @@ const FullscreenTransportControls = memo(
 
 FullscreenTransportControls.displayName = 'FullscreenTransportControls';
 
-export const FullScreenPlayerImage = ({ layout = 'vertical' }: FullScreenPlayerImageProps) => {
+export const FullScreenPlayerImage = ({
+    isCoverFocused = false,
+    layout = 'vertical',
+    onToggleCoverFocus,
+}: FullScreenPlayerImageProps) => {
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
     const { blurExplicitImages } = useGeneralSettings();
-    const horizontal = layout === 'horizontal';
+    const shouldReduceMotion = useReducedMotion();
+    const horizontal = layout === 'horizontal' && !isCoverFocused;
     const [availableMotionKey, setAvailableMotionKey] = useState('');
 
     const explicitBlurred =
@@ -939,6 +951,15 @@ export const FullScreenPlayerImage = ({ layout = 'vertical' }: FullScreenPlayerI
         [motionTrackKey],
     );
 
+    const handleCoverClick = useCallback(
+        (e: MouseEvent<HTMLDivElement>) => {
+            if (!onToggleCoverFocus) return;
+            e.stopPropagation();
+            onToggleCoverFocus();
+        },
+        [onToggleCoverFocus],
+    );
+
     const handleContextMenu = useCallback(
         (e: MouseEvent<HTMLDivElement>) => {
             if (!currentSong) return;
@@ -954,36 +975,59 @@ export const FullScreenPlayerImage = ({ layout = 'vertical' }: FullScreenPlayerI
 
     return (
         <div className={clsx(styles.playerContainer, 'full-screen-player-image-container')}>
-            <motion.div
-                className={clsx(styles.linerColumn, horizontal && styles.linerColumnHorizontal)}
-                layout
-                transition={LAYOUT_TRANSITION}
+            <div
+                className={clsx(
+                    styles.linerColumn,
+                    horizontal && styles.linerColumnHorizontal,
+                    isCoverFocused && styles.linerColumnCoverFocused,
+                )}
             >
-                <motion.div
-                    className={clsx(styles.coverSlot, horizontal && styles.coverSlotHorizontal)}
-                    layout
-                    transition={LAYOUT_TRANSITION}
+                <div
+                    className={clsx(
+                        styles.coverSlot,
+                        horizontal && styles.coverSlotHorizontal,
+                        onToggleCoverFocus && styles.coverSlotInteractive,
+                    )}
                 >
                     <FullscreenCoverArt
+                        onClick={onToggleCoverFocus ? handleCoverClick : undefined}
                         onContextMenu={handleContextMenu}
                         onMotionAvailableChange={handleMotionAvailableChange}
                     />
-                </motion.div>
+                </div>
 
                 <motion.div
+                    animate={
+                        isCoverFocused
+                            ? { height: 0, opacity: 0, overflow: 'hidden' }
+                            : {
+                                  height: 'auto',
+                                  opacity: 1,
+                                  overflow: 'hidden',
+                                  transitionEnd: { overflow: 'visible' },
+                              }
+                    }
+                    aria-hidden={isCoverFocused}
                     className={clsx(
-                        styles.controlsSlot,
-                        horizontal && styles.controlsSlotHorizontal,
+                        styles.controlsCollapse,
+                        isCoverFocused && styles.controlsCollapseHidden,
                     )}
-                    layout="position"
-                    transition={LAYOUT_TRANSITION}
+                    initial={false}
+                    transition={shouldReduceMotion ? REDUCED_MOTION_TRANSITION : LAYOUT_TRANSITION}
                 >
-                    <FullscreenTrackInfo onContextMenu={handleContextMenu} />
-                    <FullscreenTimeline key={currentSong?._uniqueId || 'no-song'} />
-                    <FullscreenTransportControls hasAnimatedCover={hasAnimatedCover} />
-                    <FullscreenVolumeControl />
+                    <div
+                        className={clsx(
+                            styles.controlsSlot,
+                            horizontal && styles.controlsSlotHorizontal,
+                        )}
+                    >
+                        <FullscreenTrackInfo onContextMenu={handleContextMenu} />
+                        <FullscreenTimeline key={currentSong?._uniqueId || 'no-song'} />
+                        <FullscreenTransportControls hasAnimatedCover={hasAnimatedCover} />
+                        <FullscreenVolumeControl />
+                    </div>
                 </motion.div>
-            </motion.div>
+            </div>
         </div>
     );
 };

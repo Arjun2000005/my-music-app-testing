@@ -149,14 +149,34 @@ export const splitRunsBySeparator = (runs: any[] | undefined): any[][] => {
 export const extractArtists = (runs: any[] | undefined): Artist[] => {
     if (!Array.isArray(runs)) return [];
     const artists: Artist[] = [];
+    const nonArtistLabels = new Set([
+        'album',
+        'artist',
+        'ep',
+        'episode',
+        'live performance',
+        'playlist',
+        'podcast',
+        'single',
+        'song',
+        'track',
+        'video',
+    ]);
 
     for (const run of runs) {
         const text = cleanText(run?.text);
         if (!text || text === '&' || text === ',' || text === '/') continue;
         if (parseDurationSeconds(text) !== null) continue;
-        if (/^\d+(\.\d+)?[kmb]?\s*(views|plays)$/i.test(text)) continue;
+        if (
+            /^[\d.,]+\s*[kmb]?\s*(views|plays|listeners|monthly listeners|subscribers)$/i.test(text)
+        ) {
+            continue;
+        }
+        if (/^\d{4}$/.test(text) && !run?.navigationEndpoint) continue;
 
         const browseId = run?.navigationEndpoint?.browseEndpoint?.browseId;
+        if (!browseId && nonArtistLabels.has(text.toLowerCase())) continue;
+
         artists.push({
             id: browseId || null,
             name: text,

@@ -130,6 +130,7 @@ export const FullScreenPlayer = () => {
     const { setStore } = useFullScreenPlayerStoreActions();
     const { webAudio } = usePlaybackSettings();
     const [hasLyricsPanel, setHasLyricsPanel] = useState(true);
+    const [isCoverFocused, setIsCoverFocused] = useState(false);
 
     useLayoutEffect(() => {
         if (activeTab !== 'lyrics') {
@@ -146,11 +147,28 @@ export const FullScreenPlayer = () => {
         }
     }, []);
 
+    const handleToggleCoverFocus = useCallback(() => {
+        setIsCoverFocused((prev) => !prev);
+    }, []);
+
+    useEffect(() => {
+        if (!isCoverFocused) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.stopPropagation();
+                setIsCoverFocused(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
+    }, [isCoverFocused]);
+
     const showSidePanel =
         activeTab === 'queue' ||
         activeTab === 'related' ||
         (activeTab === 'lyrics' && hasLyricsPanel) ||
         (activeTab === 'visualizer' && webAudio);
+    const effectiveShowSidePanel = showSidePanel && !isCoverFocused;
 
     const isRadioActive = useIsRadioActive();
     const { isPlaying: isRadioPlaying } = useRadioPlayer();
@@ -253,47 +271,53 @@ export const FullScreenPlayer = () => {
             fullWindow={activeTab === 'lyrics'}
             opacity={opacity}
         >
-            <Group
-                className={clsx(
-                    'full-screen-player-controls-container',
-                    controlsVisible && 'full-screen-player-controls-container-visible',
-                )}
-                gap="sm"
-                onMouseEnter={() => {
-                    controlsHoveredRef.current = true;
-                    if (hideControlsTimerRef.current) {
-                        clearTimeout(hideControlsTimerRef.current);
-                        hideControlsTimerRef.current = null;
-                    }
-                    if (!controlsVisibleRef.current) {
-                        controlsVisibleRef.current = true;
-                        setControlsVisible(true);
-                    }
-                }}
-                onMouseLeave={() => {
-                    controlsHoveredRef.current = false;
-                    scheduleControlsHide();
-                }}
-                p="0.5rem"
-                pos="absolute"
-                style={{
-                    background: `rgb(var(--theme-colors-background-transparent))`,
-                    left: 0,
-                    top: 0,
-                }}
-            >
-                <SharedFullscreenPlayerSettings showListConfig={false} />
-            </Group>
+            {!isCoverFocused && (
+                <Group
+                    className={clsx(
+                        'full-screen-player-controls-container',
+                        controlsVisible && 'full-screen-player-controls-container-visible',
+                    )}
+                    gap="sm"
+                    onMouseEnter={() => {
+                        controlsHoveredRef.current = true;
+                        if (hideControlsTimerRef.current) {
+                            clearTimeout(hideControlsTimerRef.current);
+                            hideControlsTimerRef.current = null;
+                        }
+                        if (!controlsVisibleRef.current) {
+                            controlsVisibleRef.current = true;
+                            setControlsVisible(true);
+                        }
+                    }}
+                    onMouseLeave={() => {
+                        controlsHoveredRef.current = false;
+                        scheduleControlsHide();
+                    }}
+                    p="0.5rem"
+                    pos="absolute"
+                    style={{
+                        background: `rgb(var(--theme-colors-background-transparent))`,
+                        left: 0,
+                        top: 0,
+                    }}
+                >
+                    <SharedFullscreenPlayerSettings showListConfig={false} />
+                </Group>
+            )}
             <div className={styles.responsiveContainer}>
                 <div
                     className={clsx(styles.imageColumn, {
-                        [styles.imageColumnFull]: !showSidePanel,
+                        [styles.imageColumnFull]: !effectiveShowSidePanel,
                     })}
                 >
-                    <FullScreenPlayerImage layout={showSidePanel ? 'vertical' : 'horizontal'} />
+                    <FullScreenPlayerImage
+                        isCoverFocused={isCoverFocused}
+                        layout="vertical"
+                        onToggleCoverFocus={handleToggleCoverFocus}
+                    />
                 </div>
                 <FullScreenPlayerQueue
-                    isPanelVisible={showSidePanel}
+                    isPanelVisible={effectiveShowSidePanel}
                     onLyricsAvailabilityChange={handleLyricsAvailabilityChange}
                 />
             </div>

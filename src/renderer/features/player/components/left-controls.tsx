@@ -179,18 +179,9 @@ export const LeftControls = () => {
                                 <Group align="center" gap="xs" wrap="nowrap">
                                     <Text
                                         className={PlaybackSelectors.songTitle}
-                                        component={Link}
                                         fw={500}
-                                        isLink
                                         onContextMenu={handleToggleContextMenu}
                                         overflow="hidden"
-                                        to={
-                                            currentSong?.albumId
-                                                ? generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, {
-                                                      albumId: currentSong.albumId,
-                                                  })
-                                                : AppRoute.NOW_PLAYING
-                                        }
                                     >
                                         {title || '—'}
                                         {currentSong?.trackSubtitle && (

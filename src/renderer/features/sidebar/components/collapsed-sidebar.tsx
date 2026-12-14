@@ -12,7 +12,7 @@ import {
     useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LuFolder, LuHeart, LuListMusic, LuPlus } from 'react-icons/lu';
+import { LuListMusic, LuPlus } from 'react-icons/lu';
 import { RiSettings3Fill } from 'react-icons/ri';
 import { TbSmartHome } from 'react-icons/tb';
 import { generatePath, NavLink, useLocation } from 'react-router';
@@ -20,6 +20,7 @@ import { generatePath, NavLink, useLocation } from 'react-router';
 import styles from './collapsed-sidebar.module.css';
 
 import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
+import echoLogoUrl from '/@/renderer/assets/echo-logo.png';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { openCreatePlaylistModal } from '/@/renderer/features/playlists/components/create-playlist-form';
@@ -41,7 +42,7 @@ import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
 import { LibraryItem, Playlist, PlaylistListSort, SortOrder } from '/@/shared/types/domain-types';
 import { Platform } from '/@/shared/types/types';
 
-const DEFAULT_SLOT_PITCH = 48;
+const DEFAULT_SLOT_PITCH = 60;
 const DRAG_THRESHOLD_PX = 5;
 
 const getPlaylistOrderKey = (serverId: string | undefined) =>
@@ -61,24 +62,45 @@ interface NavRailButtonProps {
     to: string;
 }
 
-const PlaylistFolderIcon = ({ size = 20 }: { size?: number }) => (
-    <svg
-        aria-hidden="true"
-        fill="none"
-        height={size}
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={1.85}
-        viewBox="0 0 24 24"
-        width={size}
-    >
-        <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-        <path d="M7.5 12h4.5" />
-        <path d="M7.5 15.5H11" />
-        <path d="M16.5 15.5V11l1.7.55" />
-        <circle cx="15" cy="15.8" r="1.4" />
+const SolidHeartTileIcon = ({ size = 25 }: { size?: number }) => (
+    <svg aria-hidden="true" fill="currentColor" height={size} viewBox="0 0 24 24" width={size}>
+        <path d="M12 20.4c-.35 0-.7-.12-1-.35C7.15 17.18 3.5 13.75 3.5 9.65 3.5 6.82 5.64 4.75 8.32 4.75c1.56 0 2.93.75 3.68 1.92.75-1.17 2.12-1.92 3.68-1.92 2.68 0 4.82 2.07 4.82 4.9 0 4.1-3.65 7.53-7.5 10.4-.3.23-.65.35-1 .35Z" />
     </svg>
+);
+
+const SolidFolderTileIcon = ({ size = 25 }: { size?: number }) => (
+    <svg aria-hidden="true" fill="currentColor" height={size} viewBox="0 0 24 24" width={size}>
+        <path d="M4.8 5.25h4.1c.68 0 1.32.3 1.75.83l.92 1.12c.24.29.6.45.97.45h6.66c1.27 0 2.3 1.03 2.3 2.3v6.5c0 1.27-1.03 2.3-2.3 2.3H4.8c-1.27 0-2.3-1.03-2.3-2.3V7.55c0-1.27 1.03-2.3 2.3-2.3Z" />
+    </svg>
+);
+
+const PlaylistTileIcon = ({ size = 25 }: { size?: number }) => (
+    <svg aria-hidden="true" fill="currentColor" height={size} viewBox="0 0 24 24" width={size}>
+        <rect height="2.3" rx="1.15" width="16" x="3.5" y="6" />
+        <rect height="2.3" rx="1.15" width="10.4" x="3.5" y="10.8" />
+        <rect height="2.3" rx="1.15" width="8.2" x="3.5" y="15.6" />
+        <path d="M14.8 11.4c0-.66.72-1.06 1.28-.72l4.65 2.86c.53.33.53 1.1 0 1.43l-4.65 2.86c-.56.34-1.28-.06-1.28-.72V11.4Z" />
+    </svg>
+);
+
+const LibraryTileButton = ({ icon, isActive, label, to }: NavRailButtonProps) => (
+    <div
+        className={clsx(styles.libraryTileSlot, {
+            [styles.libraryTileSlotActive]: isActive,
+        })}
+    >
+        <Tooltip label={label} openDelay={0} position="right" withinPortal>
+            <NavLink
+                aria-label={label}
+                className={clsx(styles.libraryTile, {
+                    [styles.libraryTileActive]: isActive,
+                })}
+                to={to}
+            >
+                {icon}
+            </NavLink>
+        </Tooltip>
+    </div>
 );
 
 const NavRailButton = ({ icon, isActive, label, to }: NavRailButtonProps) => (
@@ -94,6 +116,24 @@ const NavRailButton = ({ icon, isActive, label, to }: NavRailButtonProps) => (
         </NavLink>
     </Tooltip>
 );
+
+const PlaylistRailTileCover = ({ imageUrl }: { imageUrl?: null | string }) => {
+    const [failedSrc, setFailedSrc] = useState<null | string>(null);
+
+    if (imageUrl && failedSrc !== imageUrl) {
+        return (
+            <img
+                alt=""
+                className={styles.playlistTileCover}
+                draggable={false}
+                onError={() => setFailedSrc(imageUrl)}
+                src={imageUrl}
+            />
+        );
+    }
+
+    return <LuListMusic size={23} strokeWidth={1.85} />;
+};
 
 export const CollapsedSidebar = () => {
     const { t } = useTranslation();
@@ -123,6 +163,14 @@ export const CollapsedSidebar = () => {
         }),
         enabled: Boolean(server?.id),
     });
+
+    const refetchPlaylists = playlistsQuery.refetch;
+    useEffect(() => {
+        if (server?.id && server.id !== SERVER_ID_ECHO) return;
+        const sync = () => void refetchPlaylists();
+        window.addEventListener('echo:playlists-updated', sync);
+        return () => window.removeEventListener('echo:playlists-updated', sync);
+    }, [refetchPlaylists, server?.id]);
 
     const ownedPlaylists = useMemo(() => {
         const items = playlistsQuery.data?.items;
@@ -286,10 +334,21 @@ export const CollapsedSidebar = () => {
                 [styles.web]: windowBarStyle === Platform.WEB,
             })}
         >
+            <div className={styles.brandSlot}>
+                <NavLink aria-label="Echo Home" className={styles.brandLink} to={AppRoute.HOME}>
+                    <img
+                        alt="Echo"
+                        className={styles.brandLogo}
+                        draggable={false}
+                        src={echoLogoUrl}
+                    />
+                </NavLink>
+            </div>
+
             <div className={styles.scrollSection}>
                 <div className={styles.navGroup}>
                     <NavRailButton
-                        icon={<TbSmartHome size={22} strokeWidth={1.85} />}
+                        icon={<TbSmartHome size={27} strokeWidth={1.85} />}
                         isActive={isHomeActive}
                         label={t('page.sidebar.home')}
                         to={AppRoute.HOME}
@@ -299,20 +358,20 @@ export const CollapsedSidebar = () => {
                 <div aria-hidden="true" className={styles.divider} />
 
                 <div className={styles.tileGroup}>
-                    <NavRailButton
-                        icon={<LuHeart size={20} strokeWidth={1.85} />}
+                    <LibraryTileButton
+                        icon={<SolidHeartTileIcon size={25} />}
                         isActive={isFavoritesActive}
                         label={t('page.sidebar.favorites')}
                         to={AppRoute.FAVORITES}
                     />
-                    <NavRailButton
-                        icon={<LuFolder size={20} strokeWidth={1.85} />}
+                    <LibraryTileButton
+                        icon={<SolidFolderTileIcon size={25} />}
                         isActive={isFoldersActive}
                         label={t('page.sidebar.folders', 'Folders')}
                         to={AppRoute.LIBRARY_FOLDERS}
                     />
-                    <NavRailButton
-                        icon={<PlaylistFolderIcon size={20} />}
+                    <LibraryTileButton
+                        icon={<PlaylistTileIcon size={25} />}
                         isActive={isPlaylistsActive}
                         label={t('page.sidebar.playlists')}
                         to={AppRoute.PLAYLISTS}
@@ -322,22 +381,6 @@ export const CollapsedSidebar = () => {
                 <div aria-hidden="true" className={styles.divider} />
 
                 <div className={styles.playlistGroup} ref={playlistGroupRef}>
-                    <Tooltip
-                        label={t('action.createPlaylist')}
-                        openDelay={0}
-                        position="right"
-                        withinPortal
-                    >
-                        <button
-                            aria-label={t('action.createPlaylist')}
-                            className={styles.addPlaylistButton}
-                            onClick={(e) => openCreatePlaylistModal(server ?? undefined, e)}
-                            type="button"
-                        >
-                            <LuPlus size={19} strokeWidth={2} />
-                        </button>
-                    </Tooltip>
-
                     {orderedPlaylists.map((playlist, index) => {
                         const playlistPath = generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
                             playlistId: playlist.id,
@@ -371,9 +414,16 @@ export const CollapsedSidebar = () => {
                             playlist.name
                         );
 
+                        const normalizedPathname = pathname.replace(/\/+$/, '');
+                        const normalizedPlaylistPath = playlistPath.replace(/\/+$/, '');
+                        const isPlaylistActive =
+                            normalizedPathname === normalizedPlaylistPath ||
+                            normalizedPathname.startsWith(`${normalizedPlaylistPath}/`);
+
                         return (
                             <div
                                 className={clsx(styles.playlistItem, {
+                                    [styles.playlistItemActive]: isPlaylistActive,
                                     [styles.playlistItemAnimating]:
                                         isDraggingAny && !isItemDragging,
                                     [styles.playlistItemDragging]: isItemDragging,
@@ -393,7 +443,7 @@ export const CollapsedSidebar = () => {
                                     <NavLink
                                         aria-label={playlist.name}
                                         className={clsx(styles.tile, styles.playlistTile, {
-                                            [styles.playlistTileActive]: pathname === playlistPath,
+                                            [styles.playlistTileActive]: isPlaylistActive,
                                             [styles.playlistTileDragging]: isItemDragging,
                                         })}
                                         draggable={false}
@@ -404,12 +454,28 @@ export const CollapsedSidebar = () => {
                                         state={{ item: playlist }}
                                         to={playlistPath}
                                     >
-                                        <LuListMusic size={18} strokeWidth={1.85} />
+                                        <PlaylistRailTileCover imageUrl={playlist.imageUrl} />
                                     </NavLink>
                                 </Tooltip>
                             </div>
                         );
                     })}
+
+                    <Tooltip
+                        label={t('action.createPlaylist')}
+                        openDelay={0}
+                        position="right"
+                        withinPortal
+                    >
+                        <button
+                            aria-label={t('action.createPlaylist')}
+                            className={styles.addPlaylistButton}
+                            onClick={(e) => openCreatePlaylistModal(server ?? undefined, e)}
+                            type="button"
+                        >
+                            <LuPlus size={24} strokeWidth={2} />
+                        </button>
+                    </Tooltip>
                 </div>
             </div>
 
@@ -427,13 +493,13 @@ export const CollapsedSidebar = () => {
                             onClick={openSystemMonitorModal}
                             type="button"
                         >
-                            <Icon color="primary" icon="activity" size="lg" />
+                            <Icon color="primary" icon="activity" size={24} />
                         </button>
                     </Tooltip>
                 ) : null}
 
                 <NavRailButton
-                    icon={<RiSettings3Fill size={22} />}
+                    icon={<RiSettings3Fill size={27} />}
                     isActive={isSettingsActive}
                     label={t('page.sidebar.settings', 'Settings')}
                     to={AppRoute.SETTINGS}

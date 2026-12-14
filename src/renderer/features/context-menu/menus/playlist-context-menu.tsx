@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { AddToPlaylistAction } from '/@/renderer/features/context-menu/actions/add-to-playlist-action';
 import { DeletePlaylistAction } from '/@/renderer/features/context-menu/actions/delete-playlist-action';
 import { EditPlaylistAction } from '/@/renderer/features/context-menu/actions/edit-playlist-action';
@@ -26,9 +27,14 @@ export const PlaylistContextMenu = ({ items, type }: PlaylistContextMenuProps) =
     const canEditPublic = permissions.playlists.editPublic;
 
     const includesNonOwnedPublic = items.some((item) => item.public && item.ownerId !== userId);
+    const includesRemoteEchoPlaylist = items.some(
+        (item) => item._serverId === SERVER_ID_ECHO && !item.id.startsWith('pl_'),
+    );
 
-    const canEditPlaylist = canEditPublic || !includesNonOwnedPublic;
-    const canDeletePlaylist = canEditPublic || !includesNonOwnedPublic;
+    const canEditPlaylist =
+        !includesRemoteEchoPlaylist && (canEditPublic || !includesNonOwnedPublic);
+    const canDeletePlaylist =
+        !includesRemoteEchoPlaylist && (canEditPublic || !includesNonOwnedPublic);
 
     return (
         <ContextMenu.Content

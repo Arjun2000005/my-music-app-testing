@@ -1,17 +1,28 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import isElectron from 'is-electron';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    KeyboardEvent as ReactKeyboardEvent,
+    MouseEvent as ReactMouseEvent,
+    useCallback,
+    useEffect,
+    useId,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavigateFunction, useNavigate, useSearchParams } from 'react-router';
+import { generatePath, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 
 import styles from './echo-search-view.module.css';
 
 import {
+    cacheEchoSongs,
+    getEchoFavoriteSongsList,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
     prefetchEchoPlaylistPage,
-    prefetchEchoVideoInfo,
+    toggleEchoFavoriteSong,
     useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
 import {
@@ -19,1026 +30,1477 @@ import {
     EchoArtistItem,
     EchoPlaylistItem,
     EchoSongItem,
-    isSongFavorite,
+    mapEchoAlbumToFeishinAlbum,
+    mapEchoArtistToFeishinAlbumArtist,
+    mapEchoPlaylistToFeishinPlaylist,
     mapEchoSongToFeishinSong,
+    SERVER_ID_ECHO,
     upgradeThumbnailUrl,
 } from '/@/renderer/api/echo/echo-data-adapter';
+import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
+import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
+    FilterKey,
+    formatSearchDuration,
+    isNonVideoSearchItem,
+    normalizeSearchFilter,
+    sanitizeSearchSummaries,
+    SEARCH_FILTER_OPTIONS,
+    SearchSummaryShelf,
+} from '/@/renderer/features/search/utils/echo-search-utils';
+import {
+    MediaGridSkeleton,
     MediaRowsSkeleton,
-    SearchViewSkeleton,
 } from '/@/renderer/features/shared/components/page-skeletons';
-import { usePlayerActions, usePlayerSong } from '/@/renderer/store';
+import { AppRoute } from '/@/renderer/router/routes';
+import { usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
-import { Image } from '/@/shared/components/image/image';
-import { Play } from '/@/shared/types/types';
+import { ExplicitStatus, LibraryItem } from '/@/shared/types/domain-types';
+import { Play, PlayerStatus } from '/@/shared/types/types';
 
 const ECHO_API_BASE =
     typeof window !== 'undefined' && !isElectron() && window.location?.origin
         ? `${window.location.origin}/api`
         : 'http://127.0.0.1:5000/api';
 
-export type FilterKey =
-    | 'albums'
-    | 'all'
-    | 'artists'
-    | 'community_playlists'
-    | 'featured_playlists'
-    | 'songs'
-    | 'videos';
-
-interface SearchFilterOption {
-    id: FilterKey;
-    label: string;
+interface ArtistRef {
+    id?: null | string;
+    name: string;
 }
 
-const FILTER_OPTIONS: SearchFilterOption[] = [
-    { id: 'all', label: 'All' },
-    { id: 'songs', label: 'Songs' },
-    { id: 'videos', label: 'Videos' },
-    { id: 'albums', label: 'Albums' },
-    { id: 'artists', label: 'Artist' },
-    { id: 'community_playlists', label: 'Community Playlist' },
-    { id: 'featured_playlists', label: 'Featured Playlist' },
-];
-
-interface FilteredSearchData {
+interface SearchFilteredResponse {
     continuation: null | string;
     items: any[];
 }
 
 interface SearchSummaryResponse {
-    summaries: {
-        items: any[];
-        title: string;
-    }[];
-    topResult: any | null;
+    summaries: SearchSummaryShelf[];
+    topResult: any;
 }
 
-function buildSearchAlbumSeed(album: EchoAlbumItem) {
-    return {
-        albumArtistName: album.artists?.map((a) => a.name).join(', ') || undefined,
-        id: album.id || album.browseId,
-        imageUrl: getSearchAlbumThumbnail(album) || null,
-        name: album.title,
-        releaseYear: album.year ? Number(album.year) || null : null,
-    };
+function getShelfCategoryFilter(lowerTitle: string): FilterKey | null {
+    if (lowerTitle.includes('song')) return 'songs';
+    if (lowerTitle.includes('album')) return 'albums';
+    if (lowerTitle.includes('artist')) return 'artists';
+    if (lowerTitle.includes('community')) return 'community_playlists';
+    if (lowerTitle.includes('featured')) return 'featured_playlists';
+    if (lowerTitle.includes('playlist')) return 'community_playlists';
+    return null;
 }
 
-function getSearchAlbumThumbnail(album: { id?: string; thumbnail?: null | string }): string {
-    return upgradeThumbnailUrl(album.thumbnail) || album.thumbnail || '';
+function handleCardKeyDown(e: ReactKeyboardEvent<HTMLElement>, action: () => void) {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        action();
+    }
 }
 
-function openSongAlbum(navigate: NavigateFunction, song: EchoSongItem) {
-    const albumId = song.album?.id;
-    if (!albumId || !song.album?.name) return;
-    const thumb = upgradeThumbnailUrl(song.thumbnail) || song.thumbnail || null;
-    prefetchEchoAlbumPage(albumId, thumb);
-    navigate(`/library/albums/${albumId}`, {
-        state: {
-            item: {
-                albumArtistName: song.artists?.map((a) => a.name).join(', ') || undefined,
-                id: albumId,
-                imageUrl: thumb,
-                name: song.album.name,
-            },
-        },
-    });
+function resolveSearchThumb(item: any): null | string {
+    if (!item) return null;
+    return (
+        upgradeThumbnailUrl(item.thumbnail) ||
+        item.thumbnail ||
+        (item.id && item.type === 'song' ? `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg` : null)
+    );
 }
+
+function scrollSearchContainerToTop(container: HTMLElement | null) {
+    if (!container) return;
+    const osViewport = container.closest('[data-overlayscrollbars-viewport]');
+    if (osViewport instanceof HTMLElement) {
+        osViewport.scrollTop = 0;
+    }
+    let parent: HTMLElement | null = container.parentElement;
+    while (parent) {
+        if (parent.scrollTop > 0) {
+            parent.scrollTop = 0;
+        }
+        parent = parent.parentElement;
+    }
+}
+
+const CutoutPlayIcon = () => {
+    const maskId = `echo-search-cutout-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+    return (
+        <svg aria-hidden="true" className={styles.cardPlaySvg} viewBox="0 0 32 32">
+            <defs>
+                <mask id={maskId}>
+                    <rect fill="white" height="32" width="32" />
+                    <path
+                        d="M12.4 10.2C12.4 9.5 13.18 9.08 13.76 9.46L22.55 15.26C23.08 15.61 23.08 16.39 22.55 16.74L13.76 22.54C13.18 22.92 12.4 22.5 12.4 21.8Z"
+                        fill="black"
+                    />
+                </mask>
+            </defs>
+            <circle cx="16" cy="16" fill="currentColor" mask={`url(#${maskId})`} r="15" />
+        </svg>
+    );
+};
 
 export const EchoSearchView = () => {
     const { t } = useTranslation();
-    const navigate = useNavigate();
-    const queryClient = useQueryClient();
     const [searchParams, setSearchParams] = useSearchParams();
-    const { addToQueueByType } = usePlayerActions();
+    const navigate = useNavigate();
+    const navigationType = useNavigationType();
+    const queryClient = useQueryClient();
+    const player = usePlayer();
     const currentSong = usePlayerSong();
+    const playerStatus = usePlayerStatus();
+    const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
+    const containerRef = useRef<HTMLDivElement>(null);
 
     const query = searchParams.get('query') || '';
     const trimmedQuery = query.trim();
-    const activeFilter = (searchParams.get('filter') as FilterKey) || 'all';
+    const rawFilterParam = searchParams.get('filter');
+    const activeFilter = normalizeSearchFilter(rawFilterParam);
 
-    const [loadingMore, setLoadingMore] = useState(false);
-    const [favoritesState, setFavoritesState] = useState<Record<string, boolean>>({});
-
-    const sentinelRef = useRef<HTMLDivElement | null>(null);
-
-    const handleSelectFilter = (filterKey: FilterKey) => {
-        const newParams = new URLSearchParams(searchParams);
-        if (filterKey === 'all') {
-            newParams.delete('filter');
-        } else {
-            newParams.set('filter', filterKey);
+    // Strip removed filters (such as legacy ?filter=videos) from the URL cleanly.
+    useEffect(() => {
+        if (rawFilterParam && rawFilterParam !== activeFilter) {
+            const next = new URLSearchParams(searchParams);
+            next.delete('filter');
+            setSearchParams(next, { replace: true });
         }
-        setSearchParams(newParams);
-    };
+    }, [activeFilter, rawFilterParam, searchParams, setSearchParams]);
 
-    const toggleFavorite = (e: React.MouseEvent, song: EchoSongItem) => {
-        e.stopPropagation();
-        try {
-            const raw = localStorage.getItem('echo_user_favorites');
-            let favs: any[] = raw ? JSON.parse(raw) : [];
-            const isFav = favs.some((f) => f.id === song.id);
-            if (isFav) {
-                favs = favs.filter((f) => f.id !== song.id);
-            } else {
-                favs.push({
-                    ...mapEchoSongToFeishinSong(song),
-                    userFavorite: true,
-                });
-            }
-            localStorage.setItem('echo_user_favorites', JSON.stringify(favs));
-            setFavoritesState((prev) => ({ ...prev, [song.id]: !isFav }));
-        } catch (err) {
-            console.error('Failed to toggle favorite', err);
-        }
-    };
+    // Scroll search view cleanly to top when switching filter tabs or starting a new query.
+    useEffect(() => {
+        if (navigationType === 'POP') return;
+        const rafId = requestAnimationFrame(() => {
+            scrollSearchContainerToTop(containerRef.current);
+        });
+        return () => cancelAnimationFrame(rafId);
+    }, [activeFilter, navigationType, trimmedQuery]);
 
-    const playSongItem = useCallback(
-        (song: EchoSongItem, _allSongs?: EchoSongItem[], asVideo = false) => {
-            if (asVideo) {
-                prefetchEchoVideoInfo(song.id);
+    // Synced favorites set backed by echo_user_favorites + live controller event.
+    const [favIds, setFavIds] = useState<Set<string>>(
+        () => new Set(getEchoFavoriteSongsList().map((s) => s.id)),
+    );
+
+    useEffect(() => {
+        const refreshFavorites = () => {
+            setFavIds(new Set(getEchoFavoriteSongsList().map((s) => s.id)));
+        };
+        window.addEventListener('echo:favorites-updated', refreshFavorites);
+        window.addEventListener('storage', refreshFavorites);
+        return () => {
+            window.removeEventListener('echo:favorites-updated', refreshFavorites);
+            window.removeEventListener('storage', refreshFavorites);
+        };
+    }, []);
+
+    const handleToggleFavorite = useCallback(
+        (song: any) => {
+            if (!song?.id) return;
+            const feishinSong = mapEchoSongToFeishinSong(song as EchoSongItem, 0);
+            toggleEchoFavoriteSong(feishinSong);
+            setFavIds(new Set(getEchoFavoriteSongsList().map((s) => s.id)));
+            queryClient.invalidateQueries({ queryKey: ['favorites'] });
+            queryClient.invalidateQueries({ queryKey: ['songs', 'favorite'] });
+        },
+        [queryClient],
+    );
+
+    const handlePlaySong = useCallback(
+        (song: any) => {
+            if (!song?.id) return;
+            if (currentSong?.id === song.id) {
+                player.mediaTogglePlayPause();
+                return;
             }
-            const mapped = mapEchoSongToFeishinSong(song, 0);
-            const singleTrack = asVideo
-                ? { ...mapped, _isVideo: true, _videoCategory: 'video' as const }
-                : mapped;
-            addToQueueByType([singleTrack], Play.NOW, singleTrack.id, {
-                contextId: singleTrack.id,
-                contextName: singleTrack.name,
-                seedSongId: singleTrack.id,
+            const feishinSong = mapEchoSongToFeishinSong(song as EchoSongItem, 0);
+            cacheEchoSongs([feishinSong]);
+            player.addToQueueByData([feishinSong], Play.NOW, feishinSong.id, undefined, undefined, {
+                contextId: feishinSong.id,
+                contextName: feishinSong.name,
+                seedSongId: feishinSong.id,
                 type: 'song',
             });
         },
-        [addToQueueByType],
+        [currentSong?.id, player],
     );
 
+    const handlePlayCollection = useCallback(
+        (itemType: LibraryItem, id: string) => {
+            if (!id) return;
+            player.addToQueueByFetch(SERVER_ID_ECHO, [id], itemType, Play.NOW);
+        },
+        [player],
+    );
+
+    const openArtist = useCallback(
+        (artist: ArtistRef, thumbnail?: null | string) => {
+            if (artist.id && !artist.id.startsWith('artist_')) {
+                prefetchEchoArtistPage(artist.id, artist.name);
+                navigate(
+                    generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
+                        albumArtistId: artist.id,
+                    }),
+                    {
+                        state: {
+                            item: mapEchoArtistToFeishinAlbumArtist({
+                                id: artist.id,
+                                thumbnail: thumbnail || null,
+                                title: artist.name,
+                                type: 'artist',
+                            } as EchoArtistItem),
+                        },
+                    },
+                );
+                return;
+            }
+            if (artist.name) {
+                navigate(`/search?query=${encodeURIComponent(artist.name)}&filter=artists`);
+            }
+        },
+        [navigate],
+    );
+
+    const openAlbum = useCallback(
+        (albumItem: any) => {
+            const albumId = albumItem?.id || albumItem?.browseId;
+            if (!albumId) {
+                if (albumItem?.title || albumItem?.name) {
+                    navigate(
+                        `/search?query=${encodeURIComponent(albumItem.title || albumItem.name)}&filter=albums`,
+                    );
+                }
+                return;
+            }
+            const thumb = resolveSearchThumb(albumItem);
+            const normalized: EchoAlbumItem = {
+                artists: albumItem.artists,
+                browseId: albumId,
+                explicit: Boolean(albumItem.explicit),
+                id: albumId,
+                playlistId: albumItem.playlistId || albumId,
+                thumbnail: thumb,
+                title: albumItem.title || albumItem.name || 'Album',
+                type: 'album',
+                year: albumItem.year ? Number(albumItem.year) || null : null,
+            };
+            prefetchEchoAlbumPage(albumId, thumb);
+            navigate(generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, { albumId }), {
+                state: { item: mapEchoAlbumToFeishinAlbum(normalized) },
+            });
+        },
+        [navigate],
+    );
+
+    const openSongAlbum = useCallback(
+        (song: any) => {
+            const albumId = song?.album?.id;
+            const albumName = song?.album?.name?.trim();
+            if (albumId && !albumId.startsWith('album_')) {
+                openAlbum({
+                    artists: song.artists,
+                    explicit: song.explicit,
+                    id: albumId,
+                    thumbnail: resolveSearchThumb(song),
+                    title: albumName || song.title,
+                });
+                return;
+            }
+            if (albumName && song?.id) {
+                openAlbum({
+                    artists: song.artists,
+                    explicit: song.explicit,
+                    id: `album_${song.id}`,
+                    thumbnail: resolveSearchThumb(song),
+                    title: albumName,
+                });
+            }
+        },
+        [openAlbum],
+    );
+
+    const openPlaylist = useCallback(
+        (pl: any) => {
+            if (!pl?.id) return;
+            const thumb = resolveSearchThumb(pl);
+            prefetchEchoPlaylistPage(pl.id, thumb);
+            navigate(generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, { playlistId: pl.id }), {
+                state: {
+                    item: mapEchoPlaylistToFeishinPlaylist({
+                        author: pl.author || null,
+                        id: pl.id,
+                        songCountText: pl.songCountText || null,
+                        thumbnail: thumb,
+                        title: pl.title || 'Playlist',
+                        type: 'playlist',
+                    } as EchoPlaylistItem),
+                },
+            });
+        },
+        [navigate],
+    );
+
+    const openSongContextMenu = useCallback((e: ReactMouseEvent, song: any) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!song?.id) return;
+        const feishinSong = mapEchoSongToFeishinSong(song as EchoSongItem, 0);
+        cacheEchoSongs([feishinSong]);
+        ContextMenuController.call({
+            cmd: { items: [feishinSong], type: LibraryItem.SONG },
+            event: e,
+        });
+    }, []);
+
+    const openAlbumContextMenu = useCallback((e: ReactMouseEvent, albumItem: any) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const albumId = albumItem?.id || albumItem?.browseId;
+        if (!albumId) return;
+        const mapped = mapEchoAlbumToFeishinAlbum({
+            ...(albumItem as EchoAlbumItem),
+            browseId: albumId,
+            id: albumId,
+            title: albumItem.title || albumItem.name || 'Album',
+        });
+        ContextMenuController.call({
+            cmd: { items: [mapped], type: LibraryItem.ALBUM },
+            event: e,
+        });
+    }, []);
+
+    const openArtistContextMenu = useCallback((e: ReactMouseEvent, artistItem: any) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!artistItem?.id) return;
+        const mapped = mapEchoArtistToFeishinAlbumArtist(artistItem as EchoArtistItem);
+        ContextMenuController.call({
+            cmd: { items: [mapped], type: LibraryItem.ALBUM_ARTIST },
+            event: e,
+        });
+    }, []);
+
+    const openPlaylistContextMenu = useCallback((e: ReactMouseEvent, pl: any) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!pl?.id) return;
+        const mapped = mapEchoPlaylistToFeishinPlaylist(pl as EchoPlaylistItem);
+        ContextMenuController.call({
+            cmd: { items: [mapped], type: LibraryItem.PLAYLIST },
+            event: e,
+        });
+    }, []);
+
+    const handleFilterChange = (filterId: FilterKey) => {
+        const next = new URLSearchParams(searchParams);
+        if (filterId === 'all') {
+            next.delete('filter');
+        } else {
+            next.set('filter', filterId);
+        }
+        setSearchParams(next);
+    };
+
+    // Query 1: All Results (Summary)
     const summaryQuery = useQuery<SearchSummaryResponse>({
-        enabled: Boolean(trimmedQuery) && activeFilter === 'all',
-        gcTime: 1000 * 60 * 20,
+        enabled: Boolean(trimmedQuery && activeFilter === 'all'),
         queryFn: async () => {
             const res = await axios.get<SearchSummaryResponse>(`${ECHO_API_BASE}/search/summary`, {
                 params: { q: trimmedQuery },
             });
             return res.data;
         },
-        queryKey: ['echo-search', 'summary', trimmedQuery],
-        staleTime: 1000 * 60 * 5,
+        queryKey: ['echo-search-summary', trimmedQuery],
+        staleTime: 60000,
     });
 
-    const filteredQuery = useQuery<FilteredSearchData>({
-        enabled: Boolean(trimmedQuery) && activeFilter !== 'all',
-        gcTime: 1000 * 60 * 20,
+    // Query 2: Filtered Results
+    const [filteredItems, setFilteredItems] = useState<any[]>([]);
+    const [filteredContinuation, setFilteredContinuation] = useState<null | string>(null);
+    const [isLoadingMore, setIsLoadingMore] = useState(false);
+
+    const filteredQuery = useQuery<SearchFilteredResponse>({
+        enabled: Boolean(trimmedQuery && activeFilter !== 'all'),
         queryFn: async () => {
-            const res = await axios.get(`${ECHO_API_BASE}/search`, {
+            const res = await axios.get<SearchFilteredResponse>(`${ECHO_API_BASE}/search`, {
+                params: { filter: activeFilter, q: trimmedQuery },
+            });
+            return res.data;
+        },
+        queryKey: ['echo-search-filtered', trimmedQuery, activeFilter],
+        staleTime: 60000,
+    });
+
+    useEffect(() => {
+        if (filteredQuery.data) {
+            setFilteredItems((filteredQuery.data.items || []).filter(isNonVideoSearchItem));
+            setFilteredContinuation(filteredQuery.data.continuation || null);
+        }
+    }, [filteredQuery.data]);
+
+    useEffect(() => {
+        setFilteredItems([]);
+        setFilteredContinuation(null);
+    }, [trimmedQuery, activeFilter]);
+
+    const sanitizedAll = useMemo(() => {
+        if (!summaryQuery.data) {
+            return { companionSongs: [], summaries: [], topResult: null };
+        }
+        return sanitizeSearchSummaries(
+            summaryQuery.data.summaries || [],
+            summaryQuery.data.topResult,
+        );
+    }, [summaryQuery.data]);
+
+    // Preload top Echo Artist pages cleanly
+    useEffect(() => {
+        const topArtistIds = new Set<string>();
+        const artists: { id: string; title: string }[] = [];
+
+        if (activeFilter === 'all') {
+            if (sanitizedAll.topResult?.type === 'artist' && sanitizedAll.topResult.id) {
+                topArtistIds.add(sanitizedAll.topResult.id);
+                artists.push({
+                    id: sanitizedAll.topResult.id,
+                    title: sanitizedAll.topResult.title,
+                });
+            }
+            for (const shelf of sanitizedAll.summaries) {
+                for (const item of shelf.items) {
+                    if (item.type === 'artist' && item.id && !topArtistIds.has(item.id)) {
+                        topArtistIds.add(item.id);
+                        artists.push({ id: item.id, title: item.title });
+                        if (artists.length >= 6) break;
+                    }
+                }
+                if (artists.length >= 6) break;
+            }
+        } else if (activeFilter === 'artists') {
+            for (const item of filteredItems.slice(0, 6)) {
+                if (item.id) {
+                    artists.push({ id: item.id, title: item.title });
+                }
+            }
+        }
+
+        for (const artist of artists) {
+            prefetchEchoArtistPage(artist.id, artist.title);
+        }
+    }, [activeFilter, filteredItems, sanitizedAll]);
+
+    const handleLoadMore = async () => {
+        if (!filteredContinuation || isLoadingMore) return;
+        setIsLoadingMore(true);
+        try {
+            const res = await axios.get<SearchFilteredResponse>(`${ECHO_API_BASE}/search`, {
                 params: {
+                    continuation: filteredContinuation,
                     filter: activeFilter,
                     q: trimmedQuery,
                 },
             });
-            return {
-                continuation: res.data?.continuation || null,
-                items: res.data?.items || [],
-            };
-        },
-        queryKey: ['echo-search', activeFilter, trimmedQuery],
-        staleTime: 1000 * 60 * 5,
-    });
-
-    const summaryData = summaryQuery.data ?? null;
-    const filteredItems = useMemo(
-        () => filteredQuery.data?.items ?? [],
-        [filteredQuery.data?.items],
-    );
-    const continuation = filteredQuery.data?.continuation ?? null;
-    const loading = activeFilter === 'all' ? summaryQuery.isLoading : filteredQuery.isLoading;
-
-    useEffect(() => {
-        setLoadingMore(false);
-    }, [activeFilter, trimmedQuery]);
-
-    useEffect(() => {
-        const artistsToWarm: Array<{ id: string; title?: string }> = [];
-        if (summaryData?.topResult?.type === 'artist' && summaryData.topResult.id) {
-            artistsToWarm.push({
-                id: summaryData.topResult.id,
-                title: summaryData.topResult.title,
+            const newItems = (res.data?.items || []).filter(isNonVideoSearchItem);
+            setFilteredItems((prev) => {
+                const existingIds = new Set(prev.map((i) => i.id));
+                const unique = newItems.filter((item) => !existingIds.has(item.id));
+                return [...prev, ...unique];
             });
+            setFilteredContinuation(res.data?.continuation || null);
+        } catch {
+            // Keep existing items on pagination error
+        } finally {
+            setIsLoadingMore(false);
         }
-        if (summaryData?.summaries) {
-            for (const shelf of summaryData.summaries) {
-                for (const item of shelf.items || []) {
-                    if (item?.type === 'artist' && item.id) {
-                        artistsToWarm.push({ id: item.id, title: item.title });
-                    }
-                }
-            }
-        }
-        if (activeFilter === 'artists' && filteredItems.length > 0) {
-            for (const item of filteredItems) {
-                if ((item?.type === 'artist' || item?.id?.startsWith?.('UC')) && item.id) {
-                    artistsToWarm.push({ id: item.id, title: item.title });
-                }
-            }
-        }
+    };
 
-        const seen = new Set<string>();
-        for (const artist of artistsToWarm) {
-            if (seen.has(artist.id)) continue;
-            seen.add(artist.id);
-            prefetchEchoArtistPage(artist.id, artist.title);
-            if (seen.size >= 1) break;
-        }
-    }, [activeFilter, filteredItems, summaryData]);
+    const isLoading = activeFilter === 'all' ? summaryQuery.isLoading : filteredQuery.isLoading;
 
-    // IntersectionObserver observing bottom sentinel to dynamically trigger loadMore
-    useEffect(() => {
-        if (!continuation || loadingMore || loading || activeFilter === 'all') return;
-        const currentSentinel = sentinelRef.current;
-        if (!currentSentinel) return;
-
-        let cancelled = false;
-        const triggerLoadMore = async () => {
-            setLoadingMore(true);
-            try {
-                const res = await axios.get(`${ECHO_API_BASE}/search`, {
-                    params: {
-                        continuation,
-                        filter: activeFilter,
-                        q: trimmedQuery,
-                    },
-                });
-                if (cancelled) return;
-                const newItems: any[] = res.data?.items || [];
-                const nextContinuation: null | string = res.data?.continuation || null;
-                queryClient.setQueryData<FilteredSearchData>(
-                    ['echo-search', activeFilter, trimmedQuery],
-                    (prev) => {
-                        const prevItems = prev?.items ?? [];
-                        const seenIds = new Set(prevItems.map((i) => i.id));
-                        const uniqueNew = newItems.filter((i) => !seenIds.has(i.id));
-                        return {
-                            continuation: nextContinuation,
-                            items: [...prevItems, ...uniqueNew],
-                        };
-                    },
-                );
-            } catch (err) {
-                console.error('Failed to load more search results', err);
-            } finally {
-                if (!cancelled) {
-                    setLoadingMore(false);
-                }
-            }
-        };
-
-        const observer = new IntersectionObserver(
-            (entries) => {
-                if (entries[0]?.isIntersecting) {
-                    observer.disconnect();
-                    void triggerLoadMore();
-                }
-            },
-            { rootMargin: '400px' },
-        );
-
-        observer.observe(currentSentinel);
-        return () => {
-            cancelled = true;
-            observer.disconnect();
-        };
-    }, [continuation, loadingMore, loading, activeFilter, trimmedQuery, queryClient]);
-
-    if (!query.trim()) {
+    if (!trimmedQuery) {
         return (
-            <div className={styles.container}>
+            <div className={styles.container} ref={containerRef}>
                 <div className={styles.emptyState}>
-                    <Icon color="muted" icon="search" size="4xl" />
-                    <span className={styles.emptyStateTitle}>
-                        {t('page.search.startSearching', 'Search YouTube Music')}
-                    </span>
-                    <span>
-                        {t(
-                            'page.search.prompt',
-                            'Type in the top search bar to find songs, videos, albums, artists, and playlists.',
-                        )}
-                    </span>
+                    <Icon icon="search" size="2xl" />
+                    <h2 className={styles.emptyStateTitle}>
+                        {t('page.search.emptyTitle', { defaultValue: 'Search' })}
+                    </h2>
+                    <p className={styles.emptyStateSubtitle}>
+                        {t('page.search.emptyPromptNoVideos', {
+                            defaultValue:
+                                'Use the search bar above to find songs, albums, artists, and playlists.',
+                        })}
+                    </p>
                 </div>
             </div>
         );
     }
 
     return (
-        <div className={styles.container}>
-            {/* Filter Chips Bar */}
-            <div
-                className={styles.chipsContainer}
-                onWheel={(e) => {
-                    if (e.deltaY !== 0) {
-                        e.currentTarget.scrollLeft += e.deltaY;
-                    }
-                }}
-            >
-                {FILTER_OPTIONS.map((opt) => {
-                    const isActive = activeFilter === opt.id;
-                    return (
-                        <div
-                            className={`${styles.chip} ${isActive ? styles.chipActive : ''}`}
-                            key={opt.id}
-                            onClick={() => handleSelectFilter(opt.id)}
-                            role="button"
-                            tabIndex={0}
-                        >
-                            {opt.label}
-                        </div>
-                    );
-                })}
+        <div className={styles.container} ref={containerRef}>
+            {/* Filter Tabs Row (Videos intentionally excluded from Search) */}
+            <div className={styles.filterBar} role="tablist">
+                {SEARCH_FILTER_OPTIONS.map((opt) => (
+                    <button
+                        aria-selected={activeFilter === opt.id}
+                        className={`${styles.filterTab} ${activeFilter === opt.id ? styles.filterTabActive : ''}`}
+                        key={opt.id}
+                        onClick={() => handleFilterChange(opt.id)}
+                        role="tab"
+                        type="button"
+                    >
+                        {opt.label}
+                    </button>
+                ))}
             </div>
 
-            {loading && <SearchViewSkeleton />}
+            {isLoading && (
+                <div className={styles.loadingWrap}>
+                    <MediaRowsSkeleton count={5} />
+                    <MediaGridSkeleton count={6} />
+                </div>
+            )}
 
-            {!loading && activeFilter === 'all' && summaryData && (
+            {!isLoading && activeFilter === 'all' && (
                 <AllResultsView
+                    companionSongs={sanitizedAll.companionSongs}
                     currentSongId={currentSong?.id}
-                    favoritesState={favoritesState}
-                    navigate={navigate}
-                    onPlaySong={playSongItem}
-                    onSelectFilter={handleSelectFilter}
-                    onToggleFavorite={toggleFavorite}
-                    summaryData={summaryData}
+                    favIds={favIds}
+                    isPlaybackPaused={isPlaybackPaused}
+                    onMoreClick={handleFilterChange}
+                    onOpenAlbum={openAlbum}
+                    onOpenAlbumMenu={openAlbumContextMenu}
+                    onOpenArtist={openArtist}
+                    onOpenArtistMenu={openArtistContextMenu}
+                    onOpenPlaylist={openPlaylist}
+                    onOpenPlaylistMenu={openPlaylistContextMenu}
+                    onOpenSongAlbum={openSongAlbum}
+                    onOpenSongMenu={openSongContextMenu}
+                    onPlayCollection={handlePlayCollection}
+                    onPlaySong={handlePlaySong}
+                    onToggleFav={handleToggleFavorite}
+                    summaries={sanitizedAll.summaries}
+                    topResult={sanitizedAll.topResult}
                 />
             )}
 
-            {!loading && activeFilter !== 'all' && (
+            {!isLoading && activeFilter !== 'all' && (
                 <FilteredResultsView
                     activeFilter={activeFilter}
+                    continuation={filteredContinuation}
                     currentSongId={currentSong?.id}
-                    favoritesState={favoritesState}
+                    favIds={favIds}
+                    isLoadingMore={isLoadingMore}
+                    isPlaybackPaused={isPlaybackPaused}
                     items={filteredItems}
-                    navigate={navigate}
-                    onPlaySong={playSongItem}
-                    onToggleFavorite={toggleFavorite}
+                    onLoadMore={handleLoadMore}
+                    onOpenAlbum={openAlbum}
+                    onOpenAlbumMenu={openAlbumContextMenu}
+                    onOpenArtist={openArtist}
+                    onOpenArtistMenu={openArtistContextMenu}
+                    onOpenPlaylist={openPlaylist}
+                    onOpenPlaylistMenu={openPlaylistContextMenu}
+                    onOpenSongAlbum={openSongAlbum}
+                    onOpenSongMenu={openSongContextMenu}
+                    onPlayCollection={handlePlayCollection}
+                    onPlaySong={handlePlaySong}
+                    onToggleFav={handleToggleFavorite}
                 />
-            )}
-
-            {/* Bottom Sentinel and Loader for Infinite Scroll */}
-            {!loading && activeFilter !== 'all' && continuation && (
-                <div
-                    ref={sentinelRef}
-                    style={{
-                        alignItems: 'center',
-                        display: 'flex',
-                        justifyContent: 'center',
-                        minHeight: '48px',
-                        padding: '24px 0',
-                        width: '100%',
-                    }}
-                >
-                    {loadingMore && <MediaRowsSkeleton compact count={3} />}
-                </div>
-            )}
-
-            {!loading &&
-                activeFilter === 'all' &&
-                (!summaryData || (!summaryData.topResult && !summaryData.summaries?.length)) && (
-                    <div className={styles.emptyState}>
-                        <Icon color="muted" icon="search" size="3xl" />
-                        <span className={styles.emptyStateTitle}>
-                            {t('page.search.noResults', 'No results found')}
-                        </span>
-                        <span>
-                            {t('page.search.tryDifferent', 'Try searching for something else')}
-                        </span>
-                    </div>
-                )}
-
-            {!loading && activeFilter !== 'all' && filteredItems.length === 0 && (
-                <div className={styles.emptyState}>
-                    <Icon color="muted" icon="search" size="3xl" />
-                    <span className={styles.emptyStateTitle}>
-                        {t('page.search.noResults', 'No results found')}
-                    </span>
-                    <span>{t('page.search.tryDifferent', 'Try searching for something else')}</span>
-                </div>
             )}
         </div>
     );
 };
 
+interface InlineArtistLinksProps {
+    artists?: ArtistRef[];
+    fallbackThumb?: null | string;
+    onOpenArtist: (artist: ArtistRef, thumbnail?: null | string) => void;
+}
+
+const InlineArtistLinks = ({ artists, fallbackThumb, onOpenArtist }: InlineArtistLinksProps) => {
+    if (!artists || artists.length === 0) return null;
+
+    return (
+        <span className={styles.songArtists}>
+            {artists.map((artist, idx) => (
+                <span key={`${artist.id || artist.name}-${idx}`}>
+                    {idx > 0 && ', '}
+                    <button
+                        className={styles.inlineLink}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenArtist(artist, fallbackThumb);
+                        }}
+                        onMouseEnter={() => {
+                            if (artist.id && !artist.id.startsWith('artist_')) {
+                                prefetchEchoArtistPage(artist.id, artist.name);
+                            }
+                        }}
+                        type="button"
+                    >
+                        {artist.name}
+                    </button>
+                </span>
+            ))}
+        </span>
+    );
+};
+
 interface AllResultsViewProps {
+    companionSongs: any[];
     currentSongId?: string;
-    favoritesState: Record<string, boolean>;
-    navigate: NavigateFunction;
-    onPlaySong: (song: EchoSongItem, allSongs?: EchoSongItem[], asVideo?: boolean) => void;
-    onSelectFilter: (filterKey: FilterKey) => void;
-    onToggleFavorite: (e: React.MouseEvent, song: EchoSongItem) => void;
-    summaryData: SearchSummaryResponse;
+    favIds: Set<string>;
+    isPlaybackPaused: boolean;
+    onMoreClick: (filter: FilterKey) => void;
+    onOpenAlbum: (album: any) => void;
+    onOpenAlbumMenu: (e: ReactMouseEvent, album: any) => void;
+    onOpenArtist: (artist: ArtistRef, thumbnail?: null | string) => void;
+    onOpenArtistMenu: (e: ReactMouseEvent, artist: any) => void;
+    onOpenPlaylist: (pl: any) => void;
+    onOpenPlaylistMenu: (e: ReactMouseEvent, pl: any) => void;
+    onOpenSongAlbum: (song: any) => void;
+    onOpenSongMenu: (e: ReactMouseEvent, song: any) => void;
+    onPlayCollection: (itemType: LibraryItem, id: string) => void;
+    onPlaySong: (song: any) => void;
+    onToggleFav: (song: any) => void;
+    summaries: SearchSummaryShelf[];
+    topResult: any;
 }
 
 const AllResultsView = ({
+    companionSongs,
     currentSongId,
-    favoritesState,
-    navigate,
+    favIds,
+    isPlaybackPaused,
+    onMoreClick,
+    onOpenAlbum,
+    onOpenAlbumMenu,
+    onOpenArtist,
+    onOpenArtistMenu,
+    onOpenPlaylist,
+    onOpenPlaylistMenu,
+    onOpenSongAlbum,
+    onOpenSongMenu,
+    onPlayCollection,
     onPlaySong,
-    onSelectFilter,
-    onToggleFavorite,
-    summaryData,
+    onToggleFav,
+    summaries,
+    topResult,
 }: AllResultsViewProps) => {
-    const topResult = summaryData?.topResult;
-    const topArtistCover = useEchoArtistCover(
-        topResult?.type === 'artist' ? (topResult as EchoArtistItem) : null,
+    const resolvedTopArtistThumb = useEchoArtistCover(
+        topResult?.type === 'artist' ? topResult : null,
     );
 
-    // Build top-level sections only when summaryData is populated
-    const { summaries } = summaryData || { summaries: [] };
-
-    // Check top result shelf for companion songs
-    const topShelf = summaries.find((s) => s.title.toLowerCase().includes('top'));
-    const companionSongs = (topShelf?.items || []).filter(
-        (item) => item.id !== topResult?.id && item.type === 'song' && !item.isVideoSong,
+    const visibleShelves = summaries.filter(
+        (shelf) => !shelf.title.toLowerCase().includes('top') && shelf.items.length > 0,
     );
 
-    const handleItemClick = (item: any) => {
-        if (item.type === 'song') {
-            onPlaySong(item);
-        } else if (item.type === 'artist') {
-            navigate(`/library/artists/${item.id}`, {
-                state: {
-                    item: {
-                        id: item.id,
-                        imageUrl: upgradeThumbnailUrl(item.thumbnail) || item.thumbnail || null,
-                        name: item.title,
-                    },
-                },
-            });
-        } else if (item.type === 'album') {
-            const albumSeed = buildSearchAlbumSeed(item as EchoAlbumItem);
-            navigate(`/library/albums/${albumSeed.id}`, {
-                state: { item: albumSeed },
-            });
-        } else if (item.type === 'playlist') {
-            navigate(`/playlists/${item.id}/songs`);
+    if (!topResult && visibleShelves.length === 0) {
+        return (
+            <div className={styles.emptyState}>
+                <Icon icon="search" size="2xl" />
+                <h2 className={styles.emptyStateTitle}>No results found</h2>
+                <p className={styles.emptyStateSubtitle}>
+                    Try another spelling or search for a different song, artist, album, or playlist.
+                </p>
+            </div>
+        );
+    }
+
+    const handleTopResultOpen = () => {
+        if (!topResult) return;
+        if (topResult.type === 'song') {
+            onPlaySong(topResult);
+        } else if (topResult.type === 'artist') {
+            onOpenArtist(
+                { id: topResult.id, name: topResult.title },
+                resolvedTopArtistThumb || resolveSearchThumb(topResult),
+            );
+        } else if (topResult.type === 'album') {
+            onOpenAlbum(topResult);
+        } else if (topResult.type === 'playlist') {
+            onOpenPlaylist(topResult);
         }
     };
 
+    const handleTopResultContextMenu = (e: ReactMouseEvent) => {
+        if (!topResult) return;
+        if (topResult.type === 'song') onOpenSongMenu(e, topResult);
+        else if (topResult.type === 'artist') onOpenArtistMenu(e, topResult);
+        else if (topResult.type === 'album') onOpenAlbumMenu(e, topResult);
+        else if (topResult.type === 'playlist') onOpenPlaylistMenu(e, topResult);
+    };
+
+    const topArtwork =
+        topResult?.type === 'artist'
+            ? resolvedTopArtistThumb || resolveSearchThumb(topResult)
+            : resolveSearchThumb(topResult);
+    const hasCompanions = companionSongs.length > 0;
+    const isTopArtist = topResult?.type === 'artist';
+
     return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 32, width: '100%' }}>
-            {/* 1. TOP RESULT (Matching YouTube Music & Echo Music SearchSummaryPage.kt) */}
+        <>
+            {/* Top Result + Companion Songs */}
             {topResult && (
-                <div className={styles.section}>
+                <section className={styles.section}>
                     <div className={styles.sectionHeader}>
                         <h2 className={styles.sectionTitle}>Top result</h2>
                     </div>
-                    <div className={styles.topResultLayout}>
-                        <div
-                            className={styles.topResultCard}
-                            onClick={() => handleItemClick(topResult)}
-                            onMouseEnter={() => {
-                                if (topResult.type === 'artist') {
-                                    prefetchEchoArtistPage(topResult.id, topResult.title);
-                                } else if (topResult.type === 'album') {
-                                    prefetchEchoAlbumPage(
-                                        topResult.id || topResult.browseId,
-                                        getSearchAlbumThumbnail(topResult),
-                                    );
-                                } else if (topResult.type === 'playlist') {
-                                    prefetchEchoPlaylistPage(topResult.id, topResult.thumbnail);
-                                }
-                            }}
-                            role="button"
-                        >
-                            <Image
-                                alt={topResult.title}
-                                className={`${styles.topResultArtwork} ${
-                                    topResult.type === 'artist' ? styles.topResultArtworkRound : ''
-                                }`}
-                                containerClassName={`${styles.topResultArtwork} ${
-                                    topResult.type === 'artist' ? styles.topResultArtworkRound : ''
-                                }`}
-                                src={
-                                    topResult.type === 'artist'
-                                        ? topArtistCover
-                                        : upgradeThumbnailUrl(topResult.thumbnail) ||
-                                          (topResult.id
-                                              ? `https://i.ytimg.com/vi/${topResult.id}/hqdefault.jpg`
-                                              : '')
-                                }
-                                unloaderIcon={
-                                    topResult.type === 'artist'
-                                        ? 'emptyArtistImage'
-                                        : 'emptySongImage'
-                                }
-                            />
-                            <div className={styles.topResultInfo}>
-                                <h3 className={styles.topResultTitle}>{topResult.title}</h3>
-                                <div className={styles.topResultMeta}>
-                                    <span className={styles.badge}>{topResult.type || 'Song'}</span>
-                                    {topResult.artists?.length > 0 && (
-                                        <span>
-                                            {topResult.artists.map((a: any) => a.name).join(', ')}
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
-                            {topResult.type === 'song' && (
-                                <button
-                                    className={styles.playFloatingButton}
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        onPlaySong(topResult);
-                                    }}
-                                    title="Play"
-                                    type="button"
-                                >
-                                    <Icon icon="mediaPlay" size="lg" />
-                                </button>
-                            )}
-                        </div>
 
-                        {companionSongs.length > 0 && (
-                            <div className={styles.companionList}>
-                                {companionSongs.slice(0, 4).map((s) => (
-                                    <SongRow
-                                        isCurrent={currentSongId === s.id}
-                                        isFav={favoritesState[s.id] ?? isSongFavorite(s.id)}
-                                        key={s.id}
-                                        onOpenAlbum={
-                                            s.album?.id
-                                                ? () => openSongAlbum(navigate, s)
-                                                : undefined
+                    <div
+                        className={`${styles.topResultLayout} ${!hasCompanions ? styles.topResultLayoutSolo : ''}`}
+                    >
+                        <div className={styles.topResultColumn}>
+                            {isTopArtist ? (
+                                <div
+                                    className={styles.topResultArtist}
+                                    onClick={handleTopResultOpen}
+                                    onContextMenu={handleTopResultContextMenu}
+                                    onKeyDown={(e) => handleCardKeyDown(e, handleTopResultOpen)}
+                                    onMouseEnter={() => {
+                                        if (topResult.id) {
+                                            prefetchEchoArtistPage(topResult.id, topResult.title);
                                         }
-                                        onPlay={() => onPlaySong(s, companionSongs)}
-                                        onToggleFav={(e) => onToggleFavorite(e, s)}
-                                        song={s}
-                                    />
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {/* 2. DYNAMIC SHELVES - Render all shelves returned by InnerTube for the search query */}
-            {summaries.map((shelf) => {
-                if (shelf.title.toLowerCase().includes('top')) return null;
-                if (!shelf.items || shelf.items.length === 0) return null;
-
-                const lowerTitle = shelf.title.toLowerCase();
-
-                const isVideoShelf =
-                    lowerTitle.includes('video') || shelf.items.every((it: any) => it.isVideoSong);
-
-                const isArtistShelf =
-                    lowerTitle.includes('artist') ||
-                    shelf.items.every((it: any) => it.type === 'artist');
-
-                const isAlbumShelf =
-                    lowerTitle.includes('album') ||
-                    lowerTitle.includes('single') ||
-                    lowerTitle.includes('ep') ||
-                    shelf.items.every((it: any) => it.type === 'album');
-
-                const isPlaylistShelf =
-                    lowerTitle.includes('playlist') ||
-                    shelf.items.every((it: any) => it.type === 'playlist');
-
-                const isSongShelf =
-                    lowerTitle.includes('song') ||
-                    lowerTitle.includes('track') ||
-                    shelf.items.every((it: any) => it.type === 'song' && !it.isVideoSong);
-
-                let matchingFilter: FilterKey | null = null;
-                if (isSongShelf) matchingFilter = 'songs';
-                else if (isVideoShelf) matchingFilter = 'videos';
-                else if (isAlbumShelf) matchingFilter = 'albums';
-                else if (isArtistShelf) matchingFilter = 'artists';
-                else if (isPlaylistShelf) {
-                    if (lowerTitle.includes('community')) matchingFilter = 'community_playlists';
-                    else if (lowerTitle.includes('featured')) matchingFilter = 'featured_playlists';
-                    else matchingFilter = 'community_playlists';
-                }
-
-                return (
-                    <div className={styles.section} key={shelf.title}>
-                        <div className={styles.sectionHeader}>
-                            <h2 className={styles.sectionTitle}>{shelf.title}</h2>
-                            {matchingFilter && (
-                                <button
-                                    className={styles.chip}
-                                    onClick={() => onSelectFilter(matchingFilter!)}
-                                    style={{
-                                        cursor: 'pointer',
-                                        fontSize: '0.8rem',
-                                        padding: '4px 12px',
                                     }}
-                                    type="button"
+                                    role="button"
+                                    tabIndex={0}
                                 >
-                                    More
-                                </button>
-                            )}
-                        </div>
-
-                        {/* Videos Shelf */}
-                        {isVideoShelf && (
-                            <div className={styles.videoGrid}>
-                                {shelf.items.map((video) => (
-                                    <div
-                                        className={styles.videoCard}
-                                        key={video.id}
-                                        onClick={() => onPlaySong(video, shelf.items, true)}
-                                        onMouseEnter={() =>
-                                            video.id && prefetchEchoVideoInfo(video.id)
-                                        }
-                                        role="button"
-                                    >
-                                        <div className={styles.videoThumbnailWrapper}>
-                                            <Image
-                                                alt={video.title}
-                                                className={styles.videoThumbnail}
-                                                containerClassName={styles.videoThumbnail}
-                                                src={
-                                                    upgradeThumbnailUrl(video.thumbnail) ||
-                                                    `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`
-                                                }
-                                                unloaderIcon="emptyImage"
+                                    <div className={styles.topResultArtistWrap}>
+                                        {topArtwork ? (
+                                            <img
+                                                alt={topResult.title}
+                                                className={styles.topResultArtwork}
+                                                src={topArtwork}
                                             />
-                                            {video.durationText && (
-                                                <span className={styles.videoDurationBadge}>
-                                                    {video.durationText}
-                                                </span>
-                                            )}
-                                            <div className={styles.videoPlayOverlay}>
-                                                <Icon icon="mediaPlay" size="xl" />
+                                        ) : (
+                                            <div className={styles.artworkFallbackBox}>
+                                                <Icon icon="user" size="xl" />
                                             </div>
-                                        </div>
-                                        <h4 className={styles.itemCardTitle}>{video.title}</h4>
-                                        <span className={styles.itemCardSubtitle}>
-                                            {video.artists?.map((a: any) => a.name).join(', ') ||
-                                                'Video'}
-                                        </span>
+                                        )}
+                                        <span
+                                            aria-hidden="true"
+                                            className={styles.topResultArtistDim}
+                                        />
                                     </div>
-                                ))}
-                            </div>
-                        )}
+                                    <div className={styles.topResultArtistText}>
+                                        <h3 className={styles.topResultArtistName}>
+                                            {topResult.title}
+                                        </h3>
+                                        <span className={styles.topResultArtistRole}>Artist</span>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div
+                                    className={`${styles.topResultCard} ${!hasCompanions ? styles.topResultCardSolo : ''}`}
+                                    onClick={handleTopResultOpen}
+                                    onContextMenu={handleTopResultContextMenu}
+                                    onKeyDown={(e) => handleCardKeyDown(e, handleTopResultOpen)}
+                                    onMouseEnter={() => {
+                                        if (topResult.type === 'album') {
+                                            prefetchEchoAlbumPage(
+                                                topResult.id || topResult.browseId,
+                                                topArtwork,
+                                            );
+                                        } else if (topResult.type === 'playlist') {
+                                            prefetchEchoPlaylistPage(topResult.id, topArtwork);
+                                        }
+                                    }}
+                                    role="button"
+                                    tabIndex={0}
+                                >
+                                    <div className={styles.topResultArtworkWrap}>
+                                        {topArtwork ? (
+                                            <img
+                                                alt={topResult.title}
+                                                className={styles.topResultArtwork}
+                                                src={topArtwork}
+                                            />
+                                        ) : (
+                                            <div className={styles.artworkFallbackBox}>
+                                                <Icon icon="disc" size="lg" />
+                                            </div>
+                                        )}
+                                    </div>
 
-                        {/* Songs Shelf - Only songs, no videos */}
-                        {!isVideoShelf && isSongShelf && (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                {shelf.items
-                                    .filter((s) => !s.isVideoSong)
-                                    .map((song) => (
+                                    <div className={styles.topResultBody}>
+                                        <h3 className={styles.topResultTitle}>{topResult.title}</h3>
+                                        <div className={styles.topResultMeta}>
+                                            <span className={styles.typeLabel}>
+                                                {topResult.type}
+                                            </span>
+                                            {topResult.explicit && (
+                                                <ExplicitIndicator
+                                                    explicitStatus={ExplicitStatus.EXPLICIT}
+                                                    size="sm"
+                                                    withSpace={false}
+                                                />
+                                            )}
+                                            {Array.isArray(topResult.artists) &&
+                                                topResult.artists.length > 0 && (
+                                                    <>
+                                                        <span className={styles.metaDot}>-</span>
+                                                        <InlineArtistLinks
+                                                            artists={topResult.artists}
+                                                            onOpenArtist={onOpenArtist}
+                                                        />
+                                                    </>
+                                                )}
+                                            {topResult.type === 'song' && topResult.album?.name && (
+                                                <>
+                                                    <span className={styles.metaDot}>-</span>
+                                                    <button
+                                                        className={styles.inlineLink}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            onOpenSongAlbum(topResult);
+                                                        }}
+                                                        type="button"
+                                                    >
+                                                        {topResult.album.name}
+                                                    </button>
+                                                </>
+                                            )}
+                                            {topResult.type === 'album' && topResult.year && (
+                                                <>
+                                                    <span className={styles.metaDot}>-</span>
+                                                    <span>{topResult.year}</span>
+                                                </>
+                                            )}
+                                            {topResult.type === 'playlist' &&
+                                                topResult.author?.name && (
+                                                    <>
+                                                        <span className={styles.metaDot}>-</span>
+                                                        <button
+                                                            className={styles.inlineLink}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                onOpenArtist(topResult.author);
+                                                            }}
+                                                            type="button"
+                                                        >
+                                                            {topResult.author.name}
+                                                        </button>
+                                                    </>
+                                                )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {hasCompanions && (
+                            <div className={styles.topResultColumn}>
+                                <div className={styles.songList}>
+                                    {companionSongs.slice(0, 4).map((song) => (
                                         <SongRow
                                             isCurrent={currentSongId === song.id}
-                                            isFav={
-                                                favoritesState[song.id] ?? isSongFavorite(song.id)
-                                            }
+                                            isFav={favIds.has(song.id)}
+                                            isPaused={isPlaybackPaused}
                                             key={song.id}
-                                            onOpenAlbum={
-                                                song.album?.id
-                                                    ? () => openSongAlbum(navigate, song)
-                                                    : undefined
-                                            }
-                                            onPlay={() =>
-                                                onPlaySong(
-                                                    song,
-                                                    shelf.items.filter(
-                                                        (it: any) => !it.isVideoSong,
-                                                    ),
-                                                )
-                                            }
-                                            onToggleFav={(e) => onToggleFavorite(e, song)}
+                                            onContextMenu={(e) => onOpenSongMenu(e, song)}
+                                            onOpenAlbum={() => onOpenSongAlbum(song)}
+                                            onOpenArtist={onOpenArtist}
+                                            onPlay={() => onPlaySong(song)}
+                                            onToggleFav={() => onToggleFav(song)}
                                             song={song}
                                         />
                                     ))}
+                                </div>
                             </div>
                         )}
+                    </div>
+                </section>
+            )}
 
-                        {/* Artists Shelf */}
-                        {!isVideoShelf && !isSongShelf && isArtistShelf && (
+            {/* Dynamic Category Shelves */}
+            {visibleShelves.map((shelf) => {
+                const lowerTitle = shelf.title.toLowerCase();
+                const categoryFilter = getShelfCategoryFilter(lowerTitle);
+
+                const isSongs =
+                    lowerTitle.includes('song') || shelf.items.every((it) => it.type === 'song');
+                const isArtists =
+                    lowerTitle.includes('artist') ||
+                    shelf.items.every((it) => it.type === 'artist');
+                const isAlbums =
+                    lowerTitle.includes('album') || shelf.items.every((it) => it.type === 'album');
+                const isPlaylists =
+                    lowerTitle.includes('playlist') ||
+                    shelf.items.every((it) => it.type === 'playlist');
+
+                if (isSongs) {
+                    return (
+                        <section className={styles.section} key={shelf.title}>
+                            <div className={styles.sectionHeader}>
+                                <h2 className={styles.sectionTitle}>{shelf.title}</h2>
+                                {categoryFilter && (
+                                    <button
+                                        className={styles.showMoreBtn}
+                                        onClick={() => onMoreClick(categoryFilter)}
+                                        type="button"
+                                    >
+                                        Show more
+                                    </button>
+                                )}
+                            </div>
+                            <div className={styles.songList}>
+                                {shelf.items.slice(0, 6).map((song) => (
+                                    <SongRow
+                                        isCurrent={currentSongId === song.id}
+                                        isFav={favIds.has(song.id)}
+                                        isPaused={isPlaybackPaused}
+                                        key={song.id}
+                                        onContextMenu={(e) => onOpenSongMenu(e, song)}
+                                        onOpenAlbum={() => onOpenSongAlbum(song)}
+                                        onOpenArtist={onOpenArtist}
+                                        onPlay={() => onPlaySong(song)}
+                                        onToggleFav={() => onToggleFav(song)}
+                                        song={song}
+                                    />
+                                ))}
+                            </div>
+                        </section>
+                    );
+                }
+
+                if (isArtists) {
+                    return (
+                        <section className={styles.section} key={shelf.title}>
+                            <div className={styles.sectionHeader}>
+                                <h2 className={styles.sectionTitle}>{shelf.title}</h2>
+                                {categoryFilter && (
+                                    <button
+                                        className={styles.showMoreBtn}
+                                        onClick={() => onMoreClick(categoryFilter)}
+                                        type="button"
+                                    >
+                                        Show more
+                                    </button>
+                                )}
+                            </div>
                             <div className={styles.cardGrid}>
-                                {shelf.items.map((artist: EchoArtistItem) => (
+                                {shelf.items.slice(0, 6).map((artist) => (
                                     <SearchArtistCard
                                         artist={artist}
                                         key={artist.id}
-                                        onNavigate={(id, seed) =>
-                                            navigate(`/library/artists/${id}`, {
-                                                state: { item: seed },
-                                            })
+                                        onClick={() =>
+                                            onOpenArtist(
+                                                { id: artist.id, name: artist.title },
+                                                artist.thumbnail,
+                                            )
                                         }
+                                        onContextMenu={(e) => onOpenArtistMenu(e, artist)}
+                                    />
+                                ))}
+                            </div>
+                        </section>
+                    );
+                }
+
+                if (isAlbums) {
+                    return (
+                        <section className={styles.section} key={shelf.title}>
+                            <div className={styles.sectionHeader}>
+                                <h2 className={styles.sectionTitle}>{shelf.title}</h2>
+                                {categoryFilter && (
+                                    <button
+                                        className={styles.showMoreBtn}
+                                        onClick={() => onMoreClick(categoryFilter)}
+                                        type="button"
+                                    >
+                                        Show more
+                                    </button>
+                                )}
+                            </div>
+                            <div className={styles.cardGrid}>
+                                {shelf.items.slice(0, 6).map((album) => (
+                                    <SearchAlbumCard
+                                        album={album}
+                                        key={album.id || album.browseId}
+                                        onClick={() => onOpenAlbum(album)}
+                                        onContextMenu={(e) => onOpenAlbumMenu(e, album)}
+                                        onOpenArtist={onOpenArtist}
+                                        onPlay={(e) => {
+                                            e.stopPropagation();
+                                            onPlayCollection(
+                                                LibraryItem.ALBUM,
+                                                album.id || album.browseId,
+                                            );
+                                        }}
+                                    />
+                                ))}
+                            </div>
+                        </section>
+                    );
+                }
+
+                if (isPlaylists) {
+                    return (
+                        <section className={styles.section} key={shelf.title}>
+                            <div className={styles.sectionHeader}>
+                                <h2 className={styles.sectionTitle}>{shelf.title}</h2>
+                                {categoryFilter && (
+                                    <button
+                                        className={styles.showMoreBtn}
+                                        onClick={() => onMoreClick(categoryFilter)}
+                                        type="button"
+                                    >
+                                        Show more
+                                    </button>
+                                )}
+                            </div>
+                            <div className={styles.cardGrid}>
+                                {shelf.items.slice(0, 6).map((pl) => (
+                                    <SearchPlaylistCard
+                                        key={pl.id}
+                                        onClick={() => onOpenPlaylist(pl)}
+                                        onContextMenu={(e) => onOpenPlaylistMenu(e, pl)}
+                                        onOpenArtist={onOpenArtist}
+                                        onPlay={(e) => {
+                                            e.stopPropagation();
+                                            onPlayCollection(LibraryItem.PLAYLIST, pl.id);
+                                        }}
+                                        playlist={pl}
+                                    />
+                                ))}
+                            </div>
+                        </section>
+                    );
+                }
+
+                // Mixed non-video shelf fallback
+                const mixedSongs = shelf.items.filter((it) => it.type === 'song');
+                const mixedCards = shelf.items.filter((it) => it.type !== 'song');
+
+                return (
+                    <section className={styles.section} key={shelf.title}>
+                        <div className={styles.sectionHeader}>
+                            <h2 className={styles.sectionTitle}>{shelf.title}</h2>
+                        </div>
+                        {mixedSongs.length > 0 && (
+                            <div className={styles.songList}>
+                                {mixedSongs.map((song) => (
+                                    <SongRow
+                                        isCurrent={currentSongId === song.id}
+                                        isFav={favIds.has(song.id)}
+                                        isPaused={isPlaybackPaused}
+                                        key={song.id}
+                                        onContextMenu={(e) => onOpenSongMenu(e, song)}
+                                        onOpenAlbum={() => onOpenSongAlbum(song)}
+                                        onOpenArtist={onOpenArtist}
+                                        onPlay={() => onPlaySong(song)}
+                                        onToggleFav={() => onToggleFav(song)}
+                                        song={song}
                                     />
                                 ))}
                             </div>
                         )}
-
-                        {/* Albums Shelf */}
-                        {!isVideoShelf && !isSongShelf && !isArtistShelf && isAlbumShelf && (
+                        {mixedCards.length > 0 && (
                             <div className={styles.cardGrid}>
-                                {shelf.items.map((al: EchoAlbumItem) => {
-                                    const albumSeed = buildSearchAlbumSeed(al);
+                                {mixedCards.map((it) => {
+                                    if (it.type === 'artist') {
+                                        return (
+                                            <SearchArtistCard
+                                                artist={it}
+                                                key={it.id}
+                                                onClick={() =>
+                                                    onOpenArtist(
+                                                        { id: it.id, name: it.title },
+                                                        it.thumbnail,
+                                                    )
+                                                }
+                                                onContextMenu={(e) => onOpenArtistMenu(e, it)}
+                                            />
+                                        );
+                                    }
+                                    if (it.type === 'album') {
+                                        return (
+                                            <SearchAlbumCard
+                                                album={it}
+                                                key={it.id || it.browseId}
+                                                onClick={() => onOpenAlbum(it)}
+                                                onContextMenu={(e) => onOpenAlbumMenu(e, it)}
+                                                onOpenArtist={onOpenArtist}
+                                                onPlay={(e) => {
+                                                    e.stopPropagation();
+                                                    onPlayCollection(
+                                                        LibraryItem.ALBUM,
+                                                        it.id || it.browseId,
+                                                    );
+                                                }}
+                                            />
+                                        );
+                                    }
                                     return (
-                                        <div
-                                            className={styles.itemCard}
-                                            key={al.id}
-                                            onClick={() =>
-                                                navigate(`/library/albums/${albumSeed.id}`, {
-                                                    state: { item: albumSeed },
-                                                })
-                                            }
-                                            onMouseEnter={() =>
-                                                prefetchEchoAlbumPage(
-                                                    albumSeed.id,
-                                                    albumSeed.imageUrl,
-                                                )
-                                            }
-                                            role="button"
-                                        >
-                                            <div className={styles.itemCardArtworkWrapper}>
-                                                <Image
-                                                    alt={al.title}
-                                                    className={styles.itemCardArtwork}
-                                                    containerClassName={styles.itemCardArtwork}
-                                                    src={getSearchAlbumThumbnail(al)}
-                                                    unloaderIcon="emptyAlbumImage"
-                                                />
-                                            </div>
-                                            <h4 className={styles.itemCardTitle}>{al.title}</h4>
-                                            <span className={styles.itemCardSubtitle}>
-                                                {al.artists?.map((a) => a.name).join(', ') ||
-                                                    'Album'}
-                                            </span>
-                                        </div>
+                                        <SearchPlaylistCard
+                                            key={it.id}
+                                            onClick={() => onOpenPlaylist(it)}
+                                            onContextMenu={(e) => onOpenPlaylistMenu(e, it)}
+                                            onOpenArtist={onOpenArtist}
+                                            onPlay={(e) => {
+                                                e.stopPropagation();
+                                                onPlayCollection(LibraryItem.PLAYLIST, it.id);
+                                            }}
+                                            playlist={it}
+                                        />
                                     );
                                 })}
                             </div>
                         )}
-
-                        {/* Playlists Shelf */}
-                        {!isVideoShelf && !isSongShelf && !isArtistShelf && !isAlbumShelf && (
-                            <div className={styles.cardGrid}>
-                                {shelf.items.map((pl: EchoPlaylistItem) => (
-                                    <div
-                                        className={styles.itemCard}
-                                        key={pl.id}
-                                        onClick={() => navigate(`/playlists/${pl.id}/songs`)}
-                                        onMouseEnter={() =>
-                                            prefetchEchoPlaylistPage(pl.id, pl.thumbnail)
-                                        }
-                                        role="button"
-                                    >
-                                        <div className={styles.itemCardArtworkWrapper}>
-                                            <Image
-                                                alt={pl.title}
-                                                className={styles.itemCardArtwork}
-                                                containerClassName={styles.itemCardArtwork}
-                                                src={
-                                                    upgradeThumbnailUrl(pl.thumbnail) ||
-                                                    pl.thumbnail ||
-                                                    ''
-                                                }
-                                                unloaderIcon="emptyPlaylistImage"
-                                            />
-                                        </div>
-                                        <h4 className={styles.itemCardTitle}>{pl.title}</h4>
-                                        <span className={styles.itemCardSubtitle}>
-                                            {pl.author?.name || 'Playlist'}
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
+                    </section>
                 );
             })}
-        </div>
+        </>
     );
 };
 
 interface FilteredResultsViewProps {
     activeFilter: FilterKey;
+    continuation: null | string;
     currentSongId?: string;
-    favoritesState: Record<string, boolean>;
+    favIds: Set<string>;
+    isLoadingMore: boolean;
+    isPlaybackPaused: boolean;
     items: any[];
-    navigate: NavigateFunction;
-    onPlaySong: (song: EchoSongItem, allSongs?: EchoSongItem[], asVideo?: boolean) => void;
-    onToggleFavorite: (e: React.MouseEvent, song: EchoSongItem) => void;
+    onLoadMore: () => void;
+    onOpenAlbum: (album: any) => void;
+    onOpenAlbumMenu: (e: ReactMouseEvent, album: any) => void;
+    onOpenArtist: (artist: ArtistRef, thumbnail?: null | string) => void;
+    onOpenArtistMenu: (e: ReactMouseEvent, artist: any) => void;
+    onOpenPlaylist: (pl: any) => void;
+    onOpenPlaylistMenu: (e: ReactMouseEvent, pl: any) => void;
+    onOpenSongAlbum: (song: any) => void;
+    onOpenSongMenu: (e: ReactMouseEvent, song: any) => void;
+    onPlayCollection: (itemType: LibraryItem, id: string) => void;
+    onPlaySong: (song: any) => void;
+    onToggleFav: (song: any) => void;
 }
 
 const FilteredResultsView = ({
     activeFilter,
+    continuation,
     currentSongId,
-    favoritesState,
+    favIds,
+    isLoadingMore,
+    isPlaybackPaused,
     items,
-    navigate,
+    onLoadMore,
+    onOpenAlbum,
+    onOpenAlbumMenu,
+    onOpenArtist,
+    onOpenArtistMenu,
+    onOpenPlaylist,
+    onOpenPlaylistMenu,
+    onOpenSongAlbum,
+    onOpenSongMenu,
+    onPlayCollection,
     onPlaySong,
-    onToggleFavorite,
+    onToggleFav,
 }: FilteredResultsViewProps) => {
-    // 1. SONGS: Filter strictly to audio songs, excluding all video songs & UGC
-    if (activeFilter === 'songs') {
-        const displaySongs = items.filter(
-            (song: EchoSongItem) => song.type === 'song' && !song.isVideoSong,
-        );
-
+    if (items.length === 0) {
         return (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: '100%' }}>
-                {displaySongs.map((song) => (
-                    <SongRow
-                        isCurrent={currentSongId === song.id}
-                        isFav={favoritesState[song.id] ?? isSongFavorite(song.id)}
-                        key={song.id}
-                        onOpenAlbum={
-                            song.album?.id ? () => openSongAlbum(navigate, song) : undefined
-                        }
-                        onPlay={() => onPlaySong(song, displaySongs)}
-                        onToggleFav={(e) => onToggleFavorite(e, song)}
-                        song={song}
-                    />
-                ))}
+            <div className={styles.emptyState}>
+                <Icon icon="search" size="2xl" />
+                <h2 className={styles.emptyStateTitle}>No results found</h2>
+                <p className={styles.emptyStateSubtitle}>
+                    No matching items found in this category. Try another filter or search term.
+                </p>
             </div>
         );
     }
-
-    // 2. VIDEOS: Video songs & music videos
-    if (activeFilter === 'videos') {
-        const displayVideos = items.filter(
-            (item: any) => item.isVideoSong || item.type === 'video' || item.durationText,
-        );
-
-        return (
-            <div className={styles.videoGrid}>
-                {displayVideos.map((video) => (
-                    <div
-                        className={styles.videoCard}
-                        key={video.id}
-                        onClick={() => onPlaySong(video, displayVideos, true)}
-                        onMouseEnter={() => video.id && prefetchEchoVideoInfo(video.id)}
-                        role="button"
-                    >
-                        <div className={styles.videoThumbnailWrapper}>
-                            <Image
-                                alt={video.title}
-                                className={styles.videoThumbnail}
-                                containerClassName={styles.videoThumbnail}
-                                src={
-                                    upgradeThumbnailUrl(video.thumbnail) ||
-                                    `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`
-                                }
-                                unloaderIcon="emptyImage"
-                            />
-                            {video.durationText && (
-                                <span className={styles.videoDurationBadge}>
-                                    {video.durationText}
-                                </span>
-                            )}
-                            <div className={styles.videoPlayOverlay}>
-                                <Icon icon="mediaPlay" size="xl" />
-                            </div>
-                        </div>
-                        <h4 className={styles.itemCardTitle}>{video.title}</h4>
-                        <span className={styles.itemCardSubtitle}>
-                            {video.artists?.map((a: any) => a.name).join(', ') || 'Video'}
-                        </span>
-                    </div>
-                ))}
-            </div>
-        );
-    }
-
-    // 3. ARTISTS: Channel & Artist items only
-    if (activeFilter === 'artists') {
-        const displayArtists = items.filter(
-            (item: any) => item.type === 'artist' || item.id?.startsWith('UC'),
-        );
-
-        return (
-            <div className={styles.cardGrid}>
-                {displayArtists.map((artist: EchoArtistItem) => (
-                    <SearchArtistCard
-                        artist={artist}
-                        key={artist.id}
-                        onNavigate={(id, seed) =>
-                            navigate(`/library/artists/${id}`, {
-                                state: { item: seed },
-                            })
-                        }
-                    />
-                ))}
-            </div>
-        );
-    }
-
-    // 4. ALBUMS: Strictly albums only
-    if (activeFilter === 'albums') {
-        const displayAlbums = items.filter(
-            (item: any) =>
-                item.type === 'album' ||
-                (!item.type &&
-                    (item.browseId?.startsWith('MPREb_') || item.browseId?.startsWith('OLAK5uy_'))),
-        );
-
-        return (
-            <div className={styles.cardGrid}>
-                {displayAlbums.map((album: EchoAlbumItem) => {
-                    const albumSeed = buildSearchAlbumSeed(album);
-                    return (
-                        <div
-                            className={styles.itemCard}
-                            key={album.id}
-                            onClick={() =>
-                                navigate(`/library/albums/${albumSeed.id}`, {
-                                    state: { item: albumSeed },
-                                })
-                            }
-                            onMouseEnter={() =>
-                                prefetchEchoAlbumPage(albumSeed.id, albumSeed.imageUrl)
-                            }
-                            role="button"
-                        >
-                            <div className={styles.itemCardArtworkWrapper}>
-                                <Image
-                                    alt={album.title}
-                                    className={styles.itemCardArtwork}
-                                    containerClassName={styles.itemCardArtwork}
-                                    src={getSearchAlbumThumbnail(album)}
-                                    unloaderIcon="emptyAlbumImage"
-                                />
-                            </div>
-                            <h4 className={styles.itemCardTitle}>{album.title}</h4>
-                            <span className={styles.itemCardSubtitle}>
-                                {album.artists?.map((a) => a.name).join(', ') || 'Album'}
-                            </span>
-                        </div>
-                    );
-                })}
-            </div>
-        );
-    }
-
-    // 5. PLAYLISTS: Community or featured playlists
-    const displayPlaylists = items.filter(
-        (item: any) => item.type === 'playlist' || item.id?.startsWith('VL'),
-    );
 
     return (
-        <div className={styles.cardGrid}>
-            {displayPlaylists.map((pl: EchoPlaylistItem) => (
-                <div
-                    className={styles.itemCard}
-                    key={pl.id}
-                    onClick={() => navigate(`/playlists/${pl.id}/songs`)}
-                    onMouseEnter={() => prefetchEchoPlaylistPage(pl.id, pl.thumbnail)}
-                    role="button"
-                >
-                    <div className={styles.itemCardArtworkWrapper}>
-                        <Image
-                            alt={pl.title}
-                            className={styles.itemCardArtwork}
-                            containerClassName={styles.itemCardArtwork}
-                            src={upgradeThumbnailUrl(pl.thumbnail) || pl.thumbnail || ''}
-                            unloaderIcon="emptyPlaylistImage"
+        <section className={styles.section}>
+            {activeFilter === 'songs' && (
+                <div className={styles.songList}>
+                    {items.map((song, idx) => (
+                        <SongRow
+                            isCurrent={currentSongId === song.id}
+                            isFav={favIds.has(song.id)}
+                            isPaused={isPlaybackPaused}
+                            key={`${song.id}-${idx}`}
+                            onContextMenu={(e) => onOpenSongMenu(e, song)}
+                            onOpenAlbum={() => onOpenSongAlbum(song)}
+                            onOpenArtist={onOpenArtist}
+                            onPlay={() => onPlaySong(song)}
+                            onToggleFav={() => onToggleFav(song)}
+                            song={song}
                         />
-                    </div>
-                    <h4 className={styles.itemCardTitle}>{pl.title}</h4>
-                    <span className={styles.itemCardSubtitle}>{pl.author?.name || 'Playlist'}</span>
+                    ))}
                 </div>
-            ))}
+            )}
+
+            {activeFilter === 'albums' && (
+                <div className={styles.cardGrid}>
+                    {items.map((album, idx) => (
+                        <SearchAlbumCard
+                            album={album}
+                            key={`${album.id || album.browseId}-${idx}`}
+                            onClick={() => onOpenAlbum(album)}
+                            onContextMenu={(e) => onOpenAlbumMenu(e, album)}
+                            onOpenArtist={onOpenArtist}
+                            onPlay={(e) => {
+                                e.stopPropagation();
+                                onPlayCollection(LibraryItem.ALBUM, album.id || album.browseId);
+                            }}
+                        />
+                    ))}
+                </div>
+            )}
+
+            {activeFilter === 'artists' && (
+                <div className={styles.cardGrid}>
+                    {items.map((artist, idx) => (
+                        <SearchArtistCard
+                            artist={artist}
+                            key={`${artist.id}-${idx}`}
+                            onClick={() =>
+                                onOpenArtist(
+                                    { id: artist.id, name: artist.title },
+                                    artist.thumbnail,
+                                )
+                            }
+                            onContextMenu={(e) => onOpenArtistMenu(e, artist)}
+                        />
+                    ))}
+                </div>
+            )}
+
+            {(activeFilter === 'community_playlists' || activeFilter === 'featured_playlists') && (
+                <div className={styles.cardGrid}>
+                    {items.map((pl, idx) => (
+                        <SearchPlaylistCard
+                            key={`${pl.id}-${idx}`}
+                            onClick={() => onOpenPlaylist(pl)}
+                            onContextMenu={(e) => onOpenPlaylistMenu(e, pl)}
+                            onOpenArtist={onOpenArtist}
+                            onPlay={(e) => {
+                                e.stopPropagation();
+                                onPlayCollection(LibraryItem.PLAYLIST, pl.id);
+                            }}
+                            playlist={pl}
+                        />
+                    ))}
+                </div>
+            )}
+
+            {continuation && (
+                <div className={styles.loadMoreRow}>
+                    <button
+                        className={styles.loadMoreButton}
+                        disabled={isLoadingMore}
+                        onClick={onLoadMore}
+                        type="button"
+                    >
+                        {isLoadingMore ? 'Loading more...' : 'Load more'}
+                    </button>
+                </div>
+            )}
+        </section>
+    );
+};
+
+interface SearchAlbumCardProps {
+    album: any;
+    onClick: () => void;
+    onContextMenu: (e: ReactMouseEvent) => void;
+    onOpenArtist: (artist: ArtistRef, thumbnail?: null | string) => void;
+    onPlay: (e: ReactMouseEvent) => void;
+}
+
+const SearchAlbumCard = ({
+    album,
+    onClick,
+    onContextMenu,
+    onOpenArtist,
+    onPlay,
+}: SearchAlbumCardProps) => {
+    const albumId = album.id || album.browseId;
+    const thumb = resolveSearchThumb(album);
+
+    return (
+        <div
+            className={styles.mediaCard}
+            onClick={onClick}
+            onContextMenu={onContextMenu}
+            onKeyDown={(e) => handleCardKeyDown(e, onClick)}
+            onMouseEnter={() => prefetchEchoAlbumPage(albumId, thumb)}
+            role="button"
+            tabIndex={0}
+        >
+            <div className={styles.mediaCardArtworkWrapper}>
+                {thumb ? (
+                    <img
+                        alt={album.title}
+                        className={styles.mediaCardArtwork}
+                        loading="lazy"
+                        src={thumb}
+                    />
+                ) : (
+                    <div className={styles.artworkFallbackBox}>
+                        <Icon icon="album" size="lg" />
+                    </div>
+                )}
+
+                <span aria-hidden="true" className={styles.cardArtDim} />
+
+                <button
+                    aria-label={`Play ${album.title}`}
+                    className={styles.cardPlayOverlay}
+                    onClick={onPlay}
+                    type="button"
+                >
+                    <CutoutPlayIcon />
+                </button>
+            </div>
+
+            <div className={styles.mediaCardTitleRow}>
+                <span className={styles.mediaCardTitle}>{album.title}</span>
+                {album.explicit && (
+                    <ExplicitIndicator
+                        explicitStatus={ExplicitStatus.EXPLICIT}
+                        size="sm"
+                        withSpace={false}
+                    />
+                )}
+            </div>
+
+            <div className={styles.mediaCardSubtitle}>
+                {Array.isArray(album.artists) && album.artists.length > 0 ? (
+                    <InlineArtistLinks artists={album.artists} onOpenArtist={onOpenArtist} />
+                ) : (
+                    <span>Album</span>
+                )}
+                {album.year ? (
+                    <>
+                        <span className={styles.metaDot}>-</span>
+                        <span>{album.year}</span>
+                    </>
+                ) : null}
+            </div>
         </div>
     );
 };
 
 interface SearchArtistCardProps {
-    artist: EchoArtistItem;
-    onNavigate: (id: string, seed: { id: string; imageUrl: null | string; name: string }) => void;
+    artist: any;
+    onClick: () => void;
+    onContextMenu: (e: ReactMouseEvent) => void;
 }
 
-const SearchArtistCard = ({ artist, onNavigate }: SearchArtistCardProps) => {
-    const artistCover = useEchoArtistCover(artist);
+const SearchArtistCard = ({ artist, onClick, onContextMenu }: SearchArtistCardProps) => {
+    const thumb = useEchoArtistCover(artist);
+
     return (
         <div
-            className={styles.itemCard}
-            onClick={() =>
-                onNavigate(artist.id, {
-                    id: artist.id,
-                    imageUrl: artistCover || null,
-                    name: artist.title,
-                })
-            }
-            onMouseEnter={() => prefetchEchoArtistPage(artist.id, artist.title)}
+            className={`${styles.mediaCard} ${styles.mediaCardArtist}`}
+            onClick={onClick}
+            onContextMenu={onContextMenu}
+            onKeyDown={(e) => handleCardKeyDown(e, onClick)}
+            onMouseEnter={() => artist?.id && prefetchEchoArtistPage(artist.id, artist.title)}
             role="button"
+            tabIndex={0}
         >
-            <div className={`${styles.itemCardArtworkWrapper} ${styles.itemCardArtworkRound}`}>
-                <Image
-                    alt={artist.title}
-                    className={styles.itemCardArtwork}
-                    containerClassName={styles.itemCardArtwork}
-                    src={artistCover}
-                    unloaderIcon="emptyArtistImage"
-                />
+            <div className={`${styles.mediaCardArtworkWrapper} ${styles.mediaCardArtworkRound}`}>
+                {thumb ? (
+                    <img
+                        alt={artist.title}
+                        className={styles.mediaCardArtwork}
+                        loading="lazy"
+                        src={thumb}
+                    />
+                ) : (
+                    <div className={styles.artworkFallbackBox}>
+                        <Icon icon="user" size="lg" />
+                    </div>
+                )}
+                <span aria-hidden="true" className={styles.cardArtDim} />
             </div>
-            <h4 className={styles.itemCardTitle} style={{ textAlign: 'center' }}>
-                {artist.title}
-            </h4>
-            <span className={styles.itemCardSubtitle} style={{ textAlign: 'center' }}>
-                Artist
-            </span>
+
+            <div className={styles.mediaCardTitleRow}>
+                <span className={styles.mediaCardTitle}>{artist.title}</span>
+            </div>
+            <div className={styles.mediaCardSubtitle}>
+                <span>{artist.subscriberCountText || 'Artist'}</span>
+            </div>
+        </div>
+    );
+};
+
+interface SearchPlaylistCardProps {
+    onClick: () => void;
+    onContextMenu: (e: ReactMouseEvent) => void;
+    onOpenArtist: (artist: ArtistRef, thumbnail?: null | string) => void;
+    onPlay: (e: ReactMouseEvent) => void;
+    playlist: any;
+}
+
+const SearchPlaylistCard = ({
+    onClick,
+    onContextMenu,
+    onOpenArtist,
+    onPlay,
+    playlist,
+}: SearchPlaylistCardProps) => {
+    const thumb = resolveSearchThumb(playlist);
+
+    return (
+        <div
+            className={styles.mediaCard}
+            onClick={onClick}
+            onContextMenu={onContextMenu}
+            onKeyDown={(e) => handleCardKeyDown(e, onClick)}
+            onMouseEnter={() => prefetchEchoPlaylistPage(playlist.id, thumb)}
+            role="button"
+            tabIndex={0}
+        >
+            <div className={styles.mediaCardArtworkWrapper}>
+                {thumb ? (
+                    <img
+                        alt={playlist.title}
+                        className={styles.mediaCardArtwork}
+                        loading="lazy"
+                        src={thumb}
+                    />
+                ) : (
+                    <div className={styles.artworkFallbackBox}>
+                        <Icon icon="playlist" size="lg" />
+                    </div>
+                )}
+
+                <span aria-hidden="true" className={styles.cardArtDim} />
+
+                <button
+                    aria-label={`Play ${playlist.title}`}
+                    className={styles.cardPlayOverlay}
+                    onClick={onPlay}
+                    type="button"
+                >
+                    <CutoutPlayIcon />
+                </button>
+            </div>
+
+            <div className={styles.mediaCardTitleRow}>
+                <span className={styles.mediaCardTitle}>{playlist.title}</span>
+            </div>
+            <div className={styles.mediaCardSubtitle}>
+                {playlist.author?.name ? (
+                    <button
+                        className={styles.inlineLink}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenArtist(playlist.author);
+                        }}
+                        type="button"
+                    >
+                        {playlist.author.name}
+                    </button>
+                ) : (
+                    <span>Playlist</span>
+                )}
+                {playlist.songCountText ? (
+                    <>
+                        <span className={styles.metaDot}>-</span>
+                        <span>{playlist.songCountText}</span>
+                    </>
+                ) : null}
+            </div>
         </div>
     );
 };
@@ -1046,70 +1508,167 @@ const SearchArtistCard = ({ artist, onNavigate }: SearchArtistCardProps) => {
 interface SongRowProps {
     isCurrent: boolean;
     isFav: boolean;
-    onOpenAlbum?: () => void;
+    isPaused: boolean;
+    onContextMenu: (e: ReactMouseEvent) => void;
+    onOpenAlbum: () => void;
+    onOpenArtist: (artist: ArtistRef, thumbnail?: null | string) => void;
     onPlay: () => void;
-    onToggleFav: (e: React.MouseEvent) => void;
-    song: EchoSongItem;
+    onToggleFav: () => void;
+    song: any;
 }
 
-const SongRow = ({ isCurrent, isFav, onOpenAlbum, onPlay, onToggleFav, song }: SongRowProps) => {
+const SongRow = ({
+    isCurrent,
+    isFav,
+    isPaused,
+    onContextMenu,
+    onOpenAlbum,
+    onOpenArtist,
+    onPlay,
+    onToggleFav,
+    song,
+}: SongRowProps) => {
     const albumId = song.album?.id;
-    const thumb = upgradeThumbnailUrl(song.thumbnail) || song.thumbnail || null;
+    const albumName = song.album?.name?.trim() || '';
+    const thumb = resolveSearchThumb(song);
+    const durationLabel = formatSearchDuration(song.duration, song.durationText);
+
+    const handleAlbumHover = () => {
+        const targetId = albumId && !albumId.startsWith('album_') ? albumId : `album_${song.id}`;
+        if (targetId && albumName) {
+            prefetchEchoAlbumPage(targetId, thumb);
+        }
+    };
 
     return (
         <div
             className={`${styles.songRow} ${isCurrent ? styles.songRowActive : ''}`}
             onClick={onPlay}
+            onContextMenu={onContextMenu}
+            onKeyDown={(e) => handleCardKeyDown(e, onPlay)}
             role="button"
+            tabIndex={0}
         >
             <div className={styles.songThumbContainer}>
-                <Image
-                    alt={song.title}
-                    className={styles.songThumb}
-                    containerClassName={styles.songThumb}
-                    src={
-                        upgradeThumbnailUrl(song.thumbnail) ||
-                        (song.id ? `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg` : '')
-                    }
-                    unloaderIcon="emptySongImage"
-                />
+                {thumb ? (
+                    <img alt={song.title} className={styles.songThumb} loading="lazy" src={thumb} />
+                ) : (
+                    <div className={styles.artworkFallbackBox}>
+                        <Icon icon="itemSong" size="sm" />
+                    </div>
+                )}
+
                 <div className={styles.songPlayOverlay}>
-                    <Icon icon="mediaPlay" size="md" />
+                    {isCurrent && (
+                        <div
+                            className={`${styles.playingEq} ${isPaused ? styles.playingEqPaused : ''}`}
+                        >
+                            <span className={styles.playingEqBar} />
+                            <span className={styles.playingEqBar} />
+                            <span className={styles.playingEqBar} />
+                            <span className={styles.playingEqBar} />
+                        </div>
+                    )}
+                    <span className={styles.songHoverGlyph}>
+                        <Icon
+                            fill="inherit"
+                            icon={isCurrent && !isPaused ? 'mediaPause' : 'mediaPlay'}
+                            size="sm"
+                        />
+                    </span>
                 </div>
             </div>
+
             <div className={styles.songDetails}>
-                <span className={styles.songTitle}>{song.title}</span>
-                <span className={styles.songSubtitle}>
-                    {song.explicit && <span className={styles.badge}>E</span>}
-                    {song.artists?.map((a) => a.name).join(', ') || 'Unknown Artist'}
-                    {song.album?.name && ' • '}
-                    {song.album?.name &&
-                        (onOpenAlbum && albumId ? (
+                <div className={styles.songTitleRow}>
+                    <span className={styles.songTitle}>{song.title}</span>
+                    {song.explicit && (
+                        <ExplicitIndicator
+                            explicitStatus={ExplicitStatus.EXPLICIT}
+                            size="sm"
+                            withSpace={false}
+                        />
+                    )}
+                </div>
+                <div className={styles.songSubtitle}>
+                    {Array.isArray(song.artists) && song.artists.length > 0 && (
+                        <InlineArtistLinks
+                            artists={song.artists}
+                            fallbackThumb={thumb}
+                            onOpenArtist={onOpenArtist}
+                        />
+                    )}
+                    {albumName && (
+                        <span className={styles.songMobileAlbumInline}>
+                            {Array.isArray(song.artists) && song.artists.length > 0 && (
+                                <span className={styles.metaDot}>-</span>
+                            )}
                             <button
-                                className={styles.songAlbumLink}
+                                className={styles.inlineLink}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     onOpenAlbum();
                                 }}
-                                onMouseEnter={() => prefetchEchoAlbumPage(albumId, thumb)}
+                                onMouseEnter={handleAlbumHover}
+                                title={albumName}
                                 type="button"
                             >
-                                {song.album.name}
+                                {albumName}
                             </button>
-                        ) : (
-                            song.album.name
-                        ))}
-                </span>
+                        </span>
+                    )}
+                </div>
             </div>
-            {song.durationText && <span className={styles.songDuration}>{song.durationText}</span>}
-            <button
-                className={`${styles.favButton} ${isFav ? styles.favButtonActive : ''}`}
-                onClick={onToggleFav}
-                title={isFav ? 'Remove from favorites' : 'Add to favorites'}
-                type="button"
-            >
-                <Icon fill={isFav ? 'primary' : undefined} icon="favorite" size="md" />
-            </button>
+
+            {/* Center Album Column */}
+            <div className={styles.songAlbumCell}>
+                {albumName && (
+                    <button
+                        className={styles.songAlbumLink}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenAlbum();
+                        }}
+                        onMouseEnter={handleAlbumHover}
+                        title={albumName}
+                        type="button"
+                    >
+                        {albumName}
+                    </button>
+                )}
+            </div>
+
+            <div className={styles.songMetaControls}>
+                <button
+                    aria-label={isFav ? 'Remove from favorites' : 'Add to favorites'}
+                    className={`${styles.rowActionBtn} ${isFav ? styles.rowActionBtnActive : ''}`}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFav();
+                    }}
+                    title={isFav ? 'Remove from favorites' : 'Add to favorites'}
+                    type="button"
+                >
+                    <Icon
+                        color={isFav ? 'primary' : undefined}
+                        fill={isFav ? 'primary' : undefined}
+                        icon="favorite"
+                        size="sm"
+                    />
+                </button>
+
+                {durationLabel && <span className={styles.songDuration}>{durationLabel}</span>}
+
+                <button
+                    aria-label={`More options for ${song.title}`}
+                    className={`${styles.rowActionBtn} ${styles.songRowMoreBtn}`}
+                    onClick={onContextMenu}
+                    title="More options"
+                    type="button"
+                >
+                    <Icon icon="ellipsisHorizontal" size="sm" />
+                </button>
+            </div>
         </div>
     );
 };

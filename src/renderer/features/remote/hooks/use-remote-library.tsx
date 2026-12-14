@@ -7,6 +7,7 @@ import { getItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { albumQueries } from '/@/renderer/features/albums/api/album-api';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
+import { invalidatePlaylistQueries } from '/@/renderer/features/playlists/mutations/playlist-optimistic-updates';
 import { radioQueries } from '/@/renderer/features/radio/api/radio-api';
 import { useRadioStore } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { songsQueries } from '/@/renderer/features/songs/api/songs-api';
@@ -430,16 +431,7 @@ export const useRemoteLibrary = () => {
                     query: { id: playlistId },
                 });
 
-                queryClient.invalidateQueries({
-                    exact: false,
-                    queryKey: queryKeys.playlists.list(server.id),
-                });
-                queryClient.invalidateQueries({
-                    queryKey: queryKeys.playlists.detail(server.id, playlistId),
-                });
-                queryClient.invalidateQueries({
-                    queryKey: queryKeys.playlists.songList(server.id, playlistId),
-                });
+                invalidatePlaylistQueries(queryClient, server.id, playlistId);
                 ackOperation(requestId);
             } catch {
                 ackOperation(requestId, 'Failed to add to playlist');

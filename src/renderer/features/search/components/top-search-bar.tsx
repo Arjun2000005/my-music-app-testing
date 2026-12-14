@@ -11,21 +11,29 @@ import {
     useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate, useSearchParams } from 'react-router';
+import { generatePath, useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import styles from './top-search-bar.module.css';
 
 import {
+    cacheEchoSongs,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
     prefetchEchoPlaylistPage,
     useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
 import {
+    EchoAlbumItem,
+    EchoArtistItem,
+    EchoPlaylistItem,
     EchoSongItem,
+    mapEchoAlbumToFeishinAlbum,
+    mapEchoArtistToFeishinAlbumArtist,
+    mapEchoPlaylistToFeishinPlaylist,
     mapEchoSongToFeishinSong,
     upgradeThumbnailUrl,
 } from '/@/renderer/api/echo/echo-data-adapter';
+import { AppRoute } from '/@/renderer/router/routes';
 import { usePlayerActions } from '/@/renderer/store';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Play } from '/@/shared/types/types';
@@ -156,9 +164,17 @@ export const TopSearchBar = () => {
                     params: { q: trimmed },
                     signal: controller.signal,
                 });
+                const rawRecommended = Array.isArray(res.data?.recommendedItems)
+                    ? res.data.recommendedItems
+                    : [];
                 const nextValue = {
                     queries: res.data?.queries || [],
-                    recommendedItems: res.data?.recommendedItems || [],
+                    recommendedItems: rawRecommended.filter(
+                        (item: any) =>
+                            item &&
+                            item.type !== 'video' &&
+                            !(item.type === 'song' && item.isVideoSong),
+                    ),
                 };
                 cacheSearchSuggestion(cacheKey, nextValue);
                 setQueries(nextValue.queries);
@@ -217,6 +233,7 @@ export const TopSearchBar = () => {
 
         if (item.type === 'song') {
             const feishinSong = mapEchoSongToFeishinSong(item as EchoSongItem, 0);
+            cacheEchoSongs([feishinSong]);
             addToQueueByType([feishinSong], Play.NOW, feishinSong.id, {
                 contextId: feishinSong.id,
                 contextName: feishinSong.name,
@@ -224,31 +241,43 @@ export const TopSearchBar = () => {
                 type: 'song',
             });
         } else if (item.type === 'artist') {
-            navigate(`/library/artists/${item.id}`, {
-                state: {
-                    item: {
-                        id: item.id,
-                        imageUrl: upgradeThumbnailUrl(item.thumbnail) || item.thumbnail || null,
-                        name: item.title,
+            navigate(
+                generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
+                    albumArtistId: item.id,
+                }),
+                {
+                    state: {
+                        item: mapEchoArtistToFeishinAlbumArtist(item as EchoArtistItem),
                     },
                 },
-            });
+            );
         } else if (item.type === 'album') {
             const targetId = item.id || item.browseId;
-            navigate(`/library/albums/${targetId}`, {
-                state: {
-                    item: {
-                        albumArtistName:
-                            item.artists?.map((a: any) => a.name).join(', ') || undefined,
-                        id: targetId,
-                        imageUrl: upgradeThumbnailUrl(item.thumbnail) || item.thumbnail || null,
-                        name: item.title,
-                        releaseYear: item.year ? Number(item.year) || null : null,
+            navigate(
+                generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, {
+                    albumId: targetId,
+                }),
+                {
+                    state: {
+                        item: mapEchoAlbumToFeishinAlbum({
+                            ...(item as EchoAlbumItem),
+                            browseId: item.browseId || targetId,
+                            id: targetId,
+                        }),
                     },
                 },
-            });
+            );
         } else if (item.type === 'playlist') {
-            navigate(`/playlists/${item.id}/songs`);
+            navigate(
+                generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
+                    playlistId: item.id,
+                }),
+                {
+                    state: {
+                        item: mapEchoPlaylistToFeishinPlaylist(item as EchoPlaylistItem),
+                    },
+                },
+            );
         }
     };
 

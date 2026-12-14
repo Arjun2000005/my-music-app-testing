@@ -262,7 +262,7 @@ export const SidebarSkeleton = ({ collapsed = false }: { collapsed?: boolean }) 
         return (
             <div className={clsx(styles.sidebarSkeleton, styles.sidebarSkeletonCollapsed)}>
                 {Array.from({ length: 8 }, (_, idx) => (
-                    <Skeleton borderRadius="10px" height="36px" key={idx} width="36px" />
+                    <Skeleton borderRadius="10px" height="44px" key={idx} width="44px" />
                 ))}
             </div>
         );

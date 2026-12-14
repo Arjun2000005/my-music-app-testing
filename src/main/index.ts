@@ -31,6 +31,7 @@ import path, { join } from 'path';
 
 import packageJson from '../../package.json';
 import { startBackendServer, stopBackendServer } from './backend/server';
+import { initializeLocalLibraryConfig } from './backend/services/local-library.service';
 import { getMotionCoverFilePath } from './features/core/artwork/motion-cover';
 import { disableMediaKeys, enableMediaKeys } from './features/core/player/media-keys';
 import { shutdownServer } from './features/core/remote';
@@ -1097,7 +1098,10 @@ if (!singleInstance) {
     });
 
     app.whenReady()
-        .then(() => {
+        .then(async () => {
+            await initializeLocalLibraryConfig(
+                path.join(app.getPath('userData'), 'local-library-roots.json'),
+            );
             startBackendServer().catch((error) => {
                 log.error('Failed to start Echo backend server', error);
             });

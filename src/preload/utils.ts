@@ -76,6 +76,34 @@ const openLogsFolder = async () => {
     return ipcRenderer.invoke('logger-open-folder');
 };
 
+const localGetSources = async (): Promise<{ musicPath: string; roots: string[] }> => {
+    return ipcRenderer.invoke('local-get-sources');
+};
+
+const localSelectFolders = async (): Promise<{
+    added: string[];
+    canceled: boolean;
+    roots: string[];
+}> => {
+    return ipcRenderer.invoke('local-select-folders');
+};
+
+const localSelectFiles = async (): Promise<{
+    added: string[];
+    canceled: boolean;
+    roots: string[];
+}> => {
+    return ipcRenderer.invoke('local-select-files');
+};
+
+const localAddDefaultMusic = async (): Promise<{ musicPath: string; roots: string[] }> => {
+    return ipcRenderer.invoke('local-add-default-music');
+};
+
+const localRemoveSource = async (sourcePath: string): Promise<{ roots: string[] }> => {
+    return ipcRenderer.invoke('local-remove-source', sourcePath);
+};
+
 const exportDiagnostics = async (payload?: {
     logLevel?: null | string;
     rendererSettings?: null | Record<string, unknown>;
@@ -227,6 +255,11 @@ export const utils = {
     isLinux,
     isMacOS,
     isWindows,
+    localAddDefaultMusic,
+    localGetSources,
+    localRemoveSource,
+    localSelectFiles,
+    localSelectFolders,
     mainMessageListener,
     offBatchProgress,
     onBatchProgress,

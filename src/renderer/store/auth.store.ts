@@ -20,6 +20,7 @@ export const DEFAULT_ECHO_SERVER: ServerListItemWithCredential = {
     features: {
         [ServerFeature.LYRICS_MULTIPLE_STRUCTURED]: [1],
         [ServerFeature.LYRICS_SINGLE_STRUCTURED]: [1],
+        [ServerFeature.PLAYLIST_IMAGE_UPLOAD]: [1],
     },
     id: SERVER_ID_ECHO,
     isAdmin: true,

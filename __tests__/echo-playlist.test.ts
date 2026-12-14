@@ -1,0 +1,329 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { axiosGetMock } = vi.hoisted(() => ({
+    axiosGetMock: vi.fn(),
+}));
+
+vi.mock('axios', () => ({
+    default: {
+        get: axiosGetMock,
+        isCancel: () => false,
+    },
+}));
+
+vi.mock(
+    '/@/shared/api/jellyfin/jellyfin-types',
+    async () => import('../src/shared/api/jellyfin/jellyfin-types'),
+);
+vi.mock(
+    '/@/shared/api/navidrome/navidrome-types',
+    async () => import('../src/shared/api/navidrome/navidrome-types'),
+);
+vi.mock('/@/shared/types/domain-types', async () => import('../src/shared/types/domain-types'));
+vi.mock('/@/shared/types/features-types', async () => import('../src/shared/types/features-types'));
+vi.mock('/@/shared/types/types', async () => import('../src/shared/types/types'));
+vi.mock(
+    '/@/shared/utils/youtube-video-id',
+    async () => import('../src/shared/utils/youtube-video-id'),
+);
+vi.mock('/@/renderer/utils/logger', () => ({
+    logger: {
+        debug: vi.fn(),
+        error: vi.fn(),
+        info: vi.fn(),
+        warn: vi.fn(),
+    },
+}));
+vi.mock('/@/renderer/lib/zustand', async () => import('../src/renderer/lib/zustand'));
+vi.mock(
+    '/@/renderer/api/echo/echo-data-adapter',
+    async () => import('../src/renderer/api/echo/echo-data-adapter'),
+);
+vi.mock(
+    '/@/renderer/features/lyrics/api/lyrics-utils',
+    async () => import('../src/renderer/features/lyrics/api/lyrics-utils'),
+);
+
+import {
+    cacheEchoSongs,
+    EchoController,
+    getCachedEchoPlaylistDetail,
+    getCachedEchoSong,
+} from '../src/renderer/api/echo/echo-controller';
+import {
+    mapEchoSongToFeishinSong,
+    SERVER_ID_ECHO,
+} from '../src/renderer/api/echo/echo-data-adapter';
+import { DEFAULT_ECHO_SERVER } from '../src/renderer/store/auth.store';
+import { PlaylistListSort, SortOrder } from '../src/shared/types/domain-types';
+import { ServerFeature } from '../src/shared/types/features-types';
+
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+
+describe('Echo Playlist Lifecycle & Cover Persistence', () => {
+    const storeMap = new Map<string, string>();
+    const apiClientProps = { serverId: SERVER_ID_ECHO };
+
+    beforeEach(() => {
+        storeMap.clear();
+        axiosGetMock.mockReset();
+
+        vi.stubGlobal('window', {
+            dispatchEvent: vi.fn(),
+        });
+        vi.stubGlobal(
+            'CustomEvent',
+            class CustomEvent {
+                type: string;
+                constructor(type: string) {
+                    this.type = type;
+                }
+            },
+        );
+        vi.stubGlobal('localStorage', {
+            getItem: (key: string) => storeMap.get(key) ?? null,
+            removeItem: (key: string) => {
+                storeMap.delete(key);
+            },
+            setItem: (key: string, value: string) => {
+                storeMap.set(key, value);
+            },
+        });
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('advertises PLAYLIST_IMAGE_UPLOAD feature on DEFAULT_ECHO_SERVER and EchoController.getServerInfo', async () => {
+        expect(DEFAULT_ECHO_SERVER.features[ServerFeature.PLAYLIST_IMAGE_UPLOAD]).toEqual([1]);
+
+        const serverInfo = await EchoController.getServerInfo({ apiClientProps });
+        expect(serverInfo.features[ServerFeature.PLAYLIST_IMAGE_UPLOAD]).toEqual([1]);
+    });
+
+    it('creates a playlist, uploads a local image cover, and preserves it when tracks are added or removed', async () => {
+        const created = await EchoController.createPlaylist({
+            apiClientProps,
+            body: { comment: 'Night drive mix', name: 'Midnight' },
+        });
+        expect(created?.id).toMatch(/^pl_/);
+
+        await EchoController.uploadPlaylistImage?.({
+            apiClientProps,
+            body: { image: PNG_BYTES },
+            query: { id: created!.id },
+        });
+
+        let detail = await EchoController.getPlaylistDetail({
+            apiClientProps,
+            query: { id: created!.id },
+        });
+        expect(detail.uploadedImage).toMatch(/^data:image\/png;base64,/);
+        expect(detail.imageUrl).toBe(detail.uploadedImage);
+
+        axiosGetMock.mockImplementation(async (url: string) => {
+            if (url.endsWith('/song/vid-1')) {
+                return {
+                    data: {
+                        artists: [{ id: 'UC1', name: 'Artist One' }],
+                        duration: 180,
+                        explicit: false,
+                        id: 'vid-1',
+                        thumbnail: 'https://i.ytimg.com/vi/vid-1/hqdefault.jpg',
+                        title: 'First Track',
+                    },
+                };
+            }
+            if (url.endsWith('/song/vid-2')) {
+                return {
+                    data: {
+                        artists: [{ id: 'UC2', name: 'Artist Two' }],
+                        duration: 210,
+                        explicit: true,
+                        id: 'vid-2',
+                        thumbnail: 'https://i.ytimg.com/vi/vid-2/hqdefault.jpg',
+                        title: 'Second Track',
+                    },
+                };
+            }
+            throw new Error(`Unexpected url: ${url}`);
+        });
+
+        await EchoController.addToPlaylist({
+            apiClientProps,
+            body: { songId: ['vid-1', 'vid-2'] },
+            query: { id: created!.id },
+        });
+
+        detail = await EchoController.getPlaylistDetail({
+            apiClientProps,
+            query: { id: created!.id },
+        });
+        expect(detail.songCount).toBe(2);
+        expect(detail.duration).toBe(390000);
+        // Must preserve custom local uploaded cover rather than overwriting with song cover
+        expect(detail.imageUrl).toBe(detail.uploadedImage);
+        expect(getCachedEchoPlaylistDetail(created!.id)?.imageUrl).toBe(detail.uploadedImage);
+
+        const list = await EchoController.getPlaylistList({
+            apiClientProps,
+            query: {
+                sortBy: PlaylistListSort.NAME,
+                sortOrder: SortOrder.ASC,
+                startIndex: 0,
+            },
+        });
+        expect(list.items[0].imageUrl).toBe(detail.uploadedImage);
+
+        // Removing custom image reverts cover cleanly to track 0 artwork
+        await EchoController.deletePlaylistImage?.({
+            apiClientProps,
+            query: { id: created!.id },
+        });
+
+        detail = await EchoController.getPlaylistDetail({
+            apiClientProps,
+            query: { id: created!.id },
+        });
+        expect(detail.uploadedImage).toBeUndefined();
+        expect(detail.imageUrl).toContain('vid-1');
+    });
+
+    it('supports duplicate removal by playlistItemId, reordering tracks, and clean deletion', async () => {
+        const created = await EchoController.createPlaylist({
+            apiClientProps,
+            body: { name: 'Reorder Test' },
+        });
+        const playlistId = created!.id;
+
+        axiosGetMock.mockImplementation(async (url: string) => {
+            const id = url.split('/').pop()!;
+            return {
+                data: {
+                    artists: [{ id: 'UC1', name: 'Tester' }],
+                    duration: id === 's1' ? 100 : 200,
+                    explicit: false,
+                    id,
+                    thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+                    title: `Track ${id}`,
+                },
+            };
+        });
+
+        await EchoController.addToPlaylist({
+            apiClientProps,
+            body: { songId: ['s1', 's2', 's1'] },
+            query: { id: playlistId },
+        });
+
+        let songsRes = await EchoController.getPlaylistSongList({
+            apiClientProps,
+            query: { id: playlistId },
+        });
+        expect(songsRes.items).toHaveLength(3);
+        expect(songsRes.items[0].playlistItemId).not.toBe(songsRes.items[2].playlistItemId);
+
+        // Reorder: move track 2 (s1 copy) to index 0
+        await EchoController.movePlaylistItem?.({
+            apiClientProps,
+            query: {
+                endingIndex: 0,
+                playlistId,
+                startingIndex: 2,
+                trackId: songsRes.items[2].playlistItemId!,
+            },
+        });
+
+        songsRes = await EchoController.getPlaylistSongList({
+            apiClientProps,
+            query: { id: playlistId },
+        });
+        expect(songsRes.items.map((s) => s.id)).toEqual(['s1', 's1', 's2']);
+
+        // Remove only the first occurrence by its unique playlistItemId
+        await EchoController.removeFromPlaylist({
+            apiClientProps,
+            query: {
+                id: playlistId,
+                songId: [songsRes.items[0].playlistItemId!],
+            },
+        });
+
+        songsRes = await EchoController.getPlaylistSongList({
+            apiClientProps,
+            query: { id: playlistId },
+        });
+        expect(songsRes.items.map((s) => s.id)).toEqual(['s1', 's2']);
+
+        // Delete playlist cleans storage and cache
+        await EchoController.deletePlaylist({
+            apiClientProps,
+            query: { id: playlistId },
+        });
+        expect(getCachedEchoPlaylistDetail(playlistId)).toBeUndefined();
+        expect(await EchoController.getPlaylistListCount({ apiClientProps, query: {} })).toBe(0);
+    });
+
+    it('adds pre-cached songs immediately without network calls and resolves uncached ids in parallel', async () => {
+        const created = await EchoController.createPlaylist({
+            apiClientProps,
+            body: { name: 'Instant Add' },
+        });
+        const playlistId = created!.id;
+
+        const preCached = mapEchoSongToFeishinSong({
+            artists: [{ id: 'UC_PRE', name: 'Instant Artist' }],
+            duration: 195,
+            explicit: false,
+            id: 'pre-1',
+            thumbnail: 'https://i.ytimg.com/vi/pre-1/hqdefault.jpg',
+            title: 'Instant Track',
+        });
+        cacheEchoSongs(preCached);
+        expect(getCachedEchoSong('pre-1')?.name).toBe('Instant Track');
+
+        await EchoController.addToPlaylist({
+            apiClientProps,
+            body: { songId: ['pre-1'] },
+            query: { id: playlistId },
+        });
+
+        expect(axiosGetMock).not.toHaveBeenCalled();
+
+        const songsRes = await EchoController.getPlaylistSongList({
+            apiClientProps,
+            query: { id: playlistId },
+        });
+        expect(songsRes.items).toHaveLength(1);
+        expect(songsRes.items[0].name).toBe('Instant Track');
+        expect(songsRes.items[0].artistName).toBe('Instant Artist');
+
+        axiosGetMock.mockImplementation(async (url: string) => {
+            const id = url.split('/').pop()!;
+            return {
+                data: {
+                    artists: [{ id: 'UC_NET', name: 'Net Artist' }],
+                    duration: 120,
+                    explicit: false,
+                    id,
+                    thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+                    title: `Fetched ${id}`,
+                },
+            };
+        });
+
+        await EchoController.addToPlaylist({
+            apiClientProps,
+            body: { songId: ['net-1', 'net-2'] },
+            query: { id: playlistId },
+        });
+
+        expect(axiosGetMock).toHaveBeenCalledTimes(2);
+        const updatedSongsRes = await EchoController.getPlaylistSongList({
+            apiClientProps,
+            query: { id: playlistId },
+        });
+        expect(updatedSongsRes.items.map((s) => s.id)).toEqual(['pre-1', 'net-1', 'net-2']);
+    });
+});

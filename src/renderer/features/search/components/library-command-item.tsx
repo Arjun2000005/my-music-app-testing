@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import styles from './library-command-item.module.css';
 
+import { cacheEchoSongs } from '/@/renderer/api/echo/echo-controller';
 import { ItemImage } from '/@/renderer/components/item-image/item-image';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
@@ -129,6 +130,9 @@ export const LibraryCommandItem = ({
                 break;
             case LibraryItem.QUEUE_SONG:
             case LibraryItem.SONG:
+                if (song) {
+                    cacheEchoSongs(song);
+                }
                 modalProps.songId = [id];
                 break;
             default:
@@ -143,7 +147,7 @@ export const LibraryCommandItem = ({
             size: 'lg',
             title: t('page.contextMenu.addToPlaylist'),
         });
-    }, [id, itemType, t]);
+    }, [id, itemType, song, t]);
 
     const [isHovered, setIsHovered] = useState(false);
 

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import styles from './add-to-playlist-context-modal.module.css';
 
 import { api } from '/@/renderer/api';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { queryKeys } from '/@/renderer/api/query-keys';
 import { ItemImage } from '/@/renderer/components/item-image/item-image';
 import {
@@ -17,6 +18,7 @@ import {
 } from '/@/renderer/features/player/utils';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { useAddToPlaylist } from '/@/renderer/features/playlists/mutations/add-to-playlist-mutation';
+import { useCreatePlaylist } from '/@/renderer/features/playlists/mutations/create-playlist-mutation';
 import { queryClient } from '/@/renderer/lib/react-query';
 import { useCurrentServerId } from '/@/renderer/store';
 import { formatDurationString } from '/@/renderer/utils';
@@ -55,7 +57,7 @@ export const AddToPlaylistContextModal = ({
     const { t } = useTranslation();
     const { albumId, artistId, folderId, genreId, initialSelectedIds, playlistId, songId } =
         innerProps;
-    const serverId = useCurrentServerId();
+    const serverId = useCurrentServerId() || SERVER_ID_ECHO;
     const [isLoading, setIsLoading] = useState(false);
     const [search, setSearch] = useState<string>('');
     const [focusedRowIndex, setFocusedRowIndex] = useState<null | number>(null);
@@ -79,6 +81,7 @@ export const AddToPlaylistContextModal = ({
         setSkipDuplicates(event.value);
     });
 
+    const createPlaylistMutation = useCreatePlaylist({});
     const addToPlaylistMutation = useAddToPlaylist({});
 
     const playlistList = useQuery(
@@ -155,7 +158,9 @@ export const AddToPlaylistContextModal = ({
 
         setIsLoading(true);
         const allSongIds: string[] = [];
-        let totalTracksAdded = 0;
+        let candidateTracks = 0;
+        let succeededTracks = 0;
+        let succeededPlaylists = 0;
 
         try {
             if (albumId && albumId.length > 0) {
@@ -203,6 +208,7 @@ export const AddToPlaylistContextModal = ({
             }
 
             const playlistIds = [...values.selectedPlaylistIds];
+            const createdNamesById = new Map<string, string>();
 
             if (allSongIds.length === 0) {
                 setIsLoading(false);
@@ -219,7 +225,7 @@ export const AddToPlaylistContextModal = ({
             if (values.newPlaylists) {
                 for (const playlist of values.newPlaylists) {
                     try {
-                        const response = await api.controller.createPlaylist({
+                        const response = await createPlaylistMutation.mutateAsync({
                             apiClientProps: { serverId },
                             body: {
                                 name: playlist,
@@ -229,6 +235,7 @@ export const AddToPlaylistContextModal = ({
 
                         if (response?.id) {
                             playlistIds.push(response.id);
+                            createdNamesById.set(response.id, playlist);
                         }
                     } catch (error: any) {
                         toast.error({
@@ -239,11 +246,13 @@ export const AddToPlaylistContextModal = ({
                 }
             }
 
-            for (const playlistId of playlistIds) {
+            const addTasks: Promise<void>[] = [];
+
+            for (const targetPlaylistId of playlistIds) {
                 let songsToAdd = allSongIds;
 
                 if (values.skipDuplicates) {
-                    const queryKey = queryKeys.playlists.songListIds(serverId, playlistId);
+                    const queryKey = queryKeys.playlists.songListIds(serverId, targetPlaylistId);
 
                     const playlistSongsRes = await queryClient.fetchQuery({
                         queryFn: ({ signal }) => {
@@ -253,19 +262,20 @@ export const AddToPlaylistContextModal = ({
                                     signal,
                                 },
                                 query: {
-                                    id: playlistId,
+                                    id: targetPlaylistId,
                                 },
                             });
                         },
                         queryKey,
+                        staleTime: 0,
                     });
 
                     const playlistSongIds = playlistSongsRes?.items;
                     const uniqueSongIds: string[] = [];
 
-                    for (const songId of allSongIds) {
-                        if (!playlistSongIds?.includes(songId)) {
-                            uniqueSongIds.push(songId);
+                    for (const sid of allSongIds) {
+                        if (!playlistSongIds?.includes(sid)) {
+                            uniqueSongIds.push(sid);
                         }
                     }
 
@@ -276,31 +286,39 @@ export const AddToPlaylistContextModal = ({
                     continue;
                 }
 
-                totalTracksAdded += songsToAdd.length;
+                candidateTracks += songsToAdd.length;
+                const playlistLabel =
+                    createdNamesById.get(targetPlaylistId) ||
+                    playlistSelect.find((playlist) => playlist.value === targetPlaylistId)?.label ||
+                    targetPlaylistId;
 
-                addToPlaylistMutation.mutate(
-                    {
-                        apiClientProps: { serverId },
-                        body: { songId: songsToAdd },
-                        query: { id: playlistId },
-                    },
-                    {
-                        onError: (err) => {
+                addTasks.push(
+                    addToPlaylistMutation
+                        .mutateAsync({
+                            apiClientProps: { serverId },
+                            body: { songId: songsToAdd },
+                            query: { id: targetPlaylistId },
+                        })
+                        .then(() => {
+                            succeededTracks += songsToAdd.length;
+                            succeededPlaylists += 1;
+                        })
+                        .catch((err) => {
                             toast.error({
-                                message: `[${
-                                    playlistSelect.find((playlist) => playlist.value === playlistId)
-                                        ?.label
-                                }] ${err.message}`,
+                                message: `[${playlistLabel}] ${err.message}`,
                                 title: t('error.genericError'),
                             });
-                        },
-                    },
+                        }),
                 );
+            }
+
+            if (addTasks.length > 0) {
+                await Promise.all(addTasks);
             }
 
             setIsLoading(false);
 
-            if (totalTracksAdded === 0) {
+            if (candidateTracks === 0) {
                 toast.info({
                     message: t('form.addToPlaylist.noneAdded', {
                         playlist: t('entity.playlistWithCount', {
@@ -311,13 +329,15 @@ export const AddToPlaylistContextModal = ({
                 return;
             }
 
-            toast.success({
-                message: t('form.addToPlaylist.success', {
-                    message: totalTracksAdded,
-                    numOfPlaylists: playlistIds.length,
-                }),
-            });
-            closeModal(id);
+            if (succeededPlaylists > 0) {
+                toast.success({
+                    message: t('form.addToPlaylist.success', {
+                        message: succeededTracks,
+                        numOfPlaylists: succeededPlaylists,
+                    }),
+                });
+                closeModal(id);
+            }
         } catch (error: any) {
             setIsLoading(false);
             toast.error({

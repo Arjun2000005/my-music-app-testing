@@ -11,11 +11,15 @@ import {
     fetchEchoArtistItems,
     fetchEchoArtistPage,
     fetchEchoArtistPortrait,
+    getEchoFavoriteSongIds,
+    isEchoArtistFavorite,
     isWeekndArtist,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
     prefetchEchoPlaylistPage,
     prefetchEchoVideoInfo,
+    toggleEchoFavoriteArtist,
+    toggleEchoFavoriteSong,
     useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
 import {
@@ -25,6 +29,7 @@ import {
     EchoSongItem,
     EchoYTItem,
     mapEchoSongToFeishinSong,
+    SERVER_ID_ECHO,
     upgradeThumbnailUrl,
 } from '/@/renderer/api/echo/echo-data-adapter';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
@@ -42,7 +47,7 @@ import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/expli
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
 import { AlbumArtist, ExplicitStatus, LibraryItem, Song } from '/@/shared/types/domain-types';
-import { Play, PlayerStatus } from '/@/shared/types/types';
+import { Play, PlayerStatus, ServerType } from '/@/shared/types/types';
 
 interface EchoArtistPageViewProps {
     artistId: string;
@@ -171,6 +176,76 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
     ]);
 
     const [showAllTopSongs, setShowAllTopSongs] = useState(false);
+    const [isArtistFavorite, setIsArtistFavorite] = useState(() =>
+        Boolean(seedArtist?.userFavorite || isEchoArtistFavorite(artistId)),
+    );
+    const [favSongIds, setFavSongIds] = useState<Set<string>>(() => getEchoFavoriteSongIds());
+
+    useEffect(() => {
+        const targetId = pageData?.artist?.id || artistId;
+        setIsArtistFavorite(
+            Boolean(
+                seedArtist?.userFavorite ||
+                isEchoArtistFavorite(artistId) ||
+                isEchoArtistFavorite(targetId),
+            ),
+        );
+    }, [artistId, pageData?.artist?.id, seedArtist?.userFavorite]);
+
+    useEffect(() => {
+        const syncFavorites = () => {
+            const targetId = pageData?.artist?.id || artistId;
+            setIsArtistFavorite(isEchoArtistFavorite(artistId) || isEchoArtistFavorite(targetId));
+            setFavSongIds(getEchoFavoriteSongIds());
+        };
+        window.addEventListener('echo:favorites-updated', syncFavorites);
+        return () => window.removeEventListener('echo:favorites-updated', syncFavorites);
+    }, [artistId, pageData?.artist?.id]);
+
+    const handleToggleArtistFavorite = useCallback(() => {
+        const targetId = pageData?.artist?.id || artistId;
+        const artistRecord: AlbumArtist = {
+            _itemType: LibraryItem.ALBUM_ARTIST,
+            _serverId: SERVER_ID_ECHO,
+            _serverType: ServerType.SUBSONIC,
+            albumCount: seedArtist?.albumCount ?? null,
+            biography: pageData?.description || seedArtist?.biography || null,
+            blurHash: null,
+            dominantColor: null,
+            duration: null,
+            genres: [],
+            id: targetId,
+            imageId: null,
+            imageUrl: artistPortraitSrc || seedArtist?.imageUrl || null,
+            lastPlayedAt: null,
+            mbz: null,
+            missing: false,
+            name: artistName,
+            playCount: null,
+            ratedAt: null,
+            similarArtists: null,
+            songCount: seedArtist?.songCount ?? null,
+            starredAt: null,
+            thumbHash: null,
+            userFavorite: isArtistFavorite,
+            userRating: null,
+        };
+        const nextFav = toggleEchoFavoriteArtist(artistRecord);
+        setIsArtistFavorite(nextFav);
+    }, [
+        artistId,
+        artistName,
+        artistPortraitSrc,
+        isArtistFavorite,
+        pageData?.artist?.id,
+        pageData?.description,
+        seedArtist,
+    ]);
+
+    const handleToggleSongFavorite = useCallback((song: Song) => {
+        toggleEchoFavoriteSong(song);
+        setFavSongIds(getEchoFavoriteSongIds());
+    }, []);
 
     // Deterministic 9 Section Categorization
     const {
@@ -444,6 +519,21 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
 
             {/* 1. ARTIST HERO SECTION */}
             <div className={styles.hero} ref={headerRef}>
+                <button
+                    aria-label={isArtistFavorite ? 'Remove artist from favorites' : 'Like artist'}
+                    className={`${styles.heroFavoriteBtn} ${
+                        isArtistFavorite ? styles.heroFavoriteBtnActive : ''
+                    }`}
+                    onClick={handleToggleArtistFavorite}
+                    type="button"
+                >
+                    <Icon
+                        fill={isArtistFavorite ? 'primary' : undefined}
+                        icon="favorite"
+                        size={15}
+                    />
+                    <span>{isArtistFavorite ? 'Liked' : 'Like'}</span>
+                </button>
                 <div className={styles.heroForeground}>
                     <div className={styles.heroAvatarSlot}>
                         <FramedCoverArt
@@ -531,12 +621,16 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                                 <TopSongRow
                                     albumIds={albumIds}
                                     index={idx}
+                                    isFavorite={
+                                        favSongIds.has(song.id) || Boolean(song.userFavorite)
+                                    }
                                     isPlaybackPaused={isPlaybackPaused}
                                     isPlaying={currentSong?.id === song.id}
                                     key={song.id}
                                     onContextMenu={(e) => handleSongContextMenu(e, song)}
                                     onOpenAlbum={handleOpenAlbum}
                                     onPlay={() => handlePlaySongAtIndex(idx)}
+                                    onToggleFavorite={() => handleToggleSongFavorite(song)}
                                     singleIds={singleIds}
                                     song={song}
                                 />
@@ -550,12 +644,17 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                                         <TopSongRow
                                             albumIds={albumIds}
                                             index={songIndex}
+                                            isFavorite={
+                                                favSongIds.has(song.id) ||
+                                                Boolean(song.userFavorite)
+                                            }
                                             isPlaybackPaused={isPlaybackPaused}
                                             isPlaying={currentSong?.id === song.id}
                                             key={song.id}
                                             onContextMenu={(e) => handleSongContextMenu(e, song)}
                                             onOpenAlbum={handleOpenAlbum}
                                             onPlay={() => handlePlaySongAtIndex(songIndex)}
+                                            onToggleFavorite={() => handleToggleSongFavorite(song)}
                                             singleIds={singleIds}
                                             song={song}
                                         />
@@ -752,11 +851,13 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
 interface TopSongRowProps {
     albumIds?: Set<string>;
     index: number;
+    isFavorite?: boolean;
     isPlaybackPaused?: boolean;
     isPlaying: boolean;
     onContextMenu: (e: React.MouseEvent<HTMLElement>) => void;
     onOpenAlbum: (albumId: string, albumName?: string, imageUrl?: null | string) => void;
     onPlay: () => void;
+    onToggleFavorite?: () => void;
     singleIds?: Set<string>;
     song: Song;
 }
@@ -765,11 +866,13 @@ const TopSongRow: FC<TopSongRowProps> = memo(
     ({
         albumIds,
         index,
+        isFavorite = false,
         isPlaybackPaused = false,
         isPlaying,
         onContextMenu,
         onOpenAlbum,
         onPlay,
+        onToggleFavorite,
         singleIds,
         song,
     }) => {
@@ -860,6 +963,25 @@ const TopSongRow: FC<TopSongRowProps> = memo(
                     )}
                 </div>
                 <div className={styles.topSongMetaControls}>
+                    {onToggleFavorite && (
+                        <button
+                            aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                            className={`${styles.topSongActionBtn} ${styles.topSongActionBtnFavorite} ${
+                                isFavorite ? styles.topSongActionBtnActive : ''
+                            }`}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleFavorite();
+                            }}
+                            type="button"
+                        >
+                            <Icon
+                                fill={isFavorite ? 'primary' : undefined}
+                                icon="favorite"
+                                size={16}
+                            />
+                        </button>
+                    )}
                     {durationText && <span className={styles.topSongDuration}>{durationText}</span>}
                     <button
                         aria-label="More options"
@@ -1243,6 +1365,14 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
         return { albumIds: albums, singleIds: singles };
     }, [artistPageData?.sections, initialAlbumIds, initialSingleIds]);
 
+    const [favSongIds, setFavSongIds] = useState<Set<string>>(() => getEchoFavoriteSongIds());
+
+    useEffect(() => {
+        const syncFavorites = () => setFavSongIds(getEchoFavoriteSongIds());
+        window.addEventListener('echo:favorites-updated', syncFavorites);
+        return () => window.removeEventListener('echo:favorites-updated', syncFavorites);
+    }, []);
+
     const isExplicitVideoSection = title === 'Videos' || title === 'Live Performances';
     const isVideoSection =
         isExplicitVideoSection ||
@@ -1353,6 +1483,7 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                             <TopSongRow
                                 albumIds={albumIds}
                                 index={idx}
+                                isFavorite={favSongIds.has(song.id) || Boolean(song.userFavorite)}
                                 isPlaybackPaused={isPlaybackPaused}
                                 isPlaying={currentSong?.id === song.id}
                                 key={`${song.id}_${idx}`}
@@ -1374,6 +1505,10 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                                         { type: 'artist' },
                                     )
                                 }
+                                onToggleFavorite={() => {
+                                    toggleEchoFavoriteSong(song);
+                                    setFavSongIds(getEchoFavoriteSongIds());
+                                }}
                                 singleIds={singleIds}
                                 song={song}
                             />

@@ -189,7 +189,7 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
                                 ...state.sidebar,
                                 ...options,
                                 collapsed: true,
-                                leftWidth: '68px',
+                                leftWidth: '80px',
                             };
                         });
                     },
@@ -247,7 +247,7 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
                     collapsed: true,
                     expanded: [],
                     image: false,
-                    leftWidth: '68px',
+                    leftWidth: '80px',
                     rightExpanded: true,
                     rightHeight: '320px',
                     rightWidth: '600px',
@@ -263,7 +263,7 @@ export const useAppStore = createWithEqualityFn<AppSlice>()(
             merge: (persistedState, currentState) => {
                 const merged = merge(currentState, persistedState);
                 merged.sidebar.collapsed = true;
-                merged.sidebar.leftWidth = '68px';
+                merged.sidebar.leftWidth = '80px';
                 return merged;
             },
             migrate: (persistedState, version) => {

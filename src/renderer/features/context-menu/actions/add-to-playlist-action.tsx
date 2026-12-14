@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '/@/renderer/api';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { queryKeys } from '/@/renderer/api/query-keys';
 import {
     getAlbumArtistSongsById,
@@ -35,7 +36,7 @@ interface AddToPlaylistActionProps {
 export const AddToPlaylistAction = ({ items, itemType }: AddToPlaylistActionProps) => {
     const { t } = useTranslation();
     const server = useCurrentServer();
-    const serverId = useCurrentServerId();
+    const serverId = useCurrentServerId() || SERVER_ID_ECHO;
     const queryClient = useQueryClient();
     const [searchTerm, setSearchTerm] = useState('');
     const [skipDuplicates, setSkipDuplicates] = useLocalStorage({
@@ -52,7 +53,7 @@ export const AddToPlaylistAction = ({ items, itemType }: AddToPlaylistActionProp
                 sortOrder: SortOrder.ASC,
                 startIndex: 0,
             },
-            serverId: server?.id,
+            serverId: server?.id || serverId,
         }),
     );
 
@@ -226,6 +227,7 @@ export const AddToPlaylistAction = ({ items, itemType }: AddToPlaylistActionProp
                             });
                         },
                         queryKey,
+                        staleTime: 0,
                     });
 
                     const playlistSongIds = playlistSongsRes?.items;
@@ -247,26 +249,15 @@ export const AddToPlaylistAction = ({ items, itemType }: AddToPlaylistActionProp
                     return;
                 }
 
-                addToPlaylistMutation.mutate(
-                    {
-                        apiClientProps: { serverId },
-                        body: {
-                            songId: songsToAdd,
-                        },
-                        query: {
-                            id: playlistId,
-                        },
+                await addToPlaylistMutation.mutateAsync({
+                    apiClientProps: { serverId },
+                    body: {
+                        songId: songsToAdd,
                     },
-                    {
-                        onError: (err) => {
-                            toast.error({
-                                message: err.message,
-                                title: t('error.genericError'),
-                            });
-                        },
-                        onSuccess: () => {},
+                    query: {
+                        id: playlistId,
                     },
-                );
+                });
 
                 toast.success({
                     message: t('form.addToPlaylist.success', {

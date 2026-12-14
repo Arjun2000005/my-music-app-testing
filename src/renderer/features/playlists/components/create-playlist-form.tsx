@@ -1,17 +1,21 @@
 import { t } from 'i18next';
-import { MouseEvent, useRef, useState } from 'react';
+import { MouseEvent, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { cacheEchoSongs } from '/@/renderer/api/echo/echo-controller';
 import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import {
     PlaylistQueryBuilder,
     PlaylistQueryBuilderRef,
 } from '/@/renderer/features/playlists/components/playlist-query-builder';
+import { PlaylistCoverField } from '/@/renderer/features/playlists/components/update-playlist-form';
 import { useAddToPlaylist } from '/@/renderer/features/playlists/mutations/add-to-playlist-mutation';
 import { useCreatePlaylist } from '/@/renderer/features/playlists/mutations/create-playlist-mutation';
+import { useUploadPlaylistImage } from '/@/renderer/features/playlists/mutations/upload-playlist-image-mutation';
 import { convertQueryGroupToNDQuery } from '/@/renderer/features/playlists/utils';
 import { useCurrentServer } from '/@/renderer/store';
 import { hasFeature } from '/@/shared/api/utils';
+import { Flex } from '/@/shared/components/flex/flex';
 import { Group } from '/@/shared/components/group/group';
 import { closeAllModals, openModal } from '/@/shared/components/modal/modal';
 import { ModalButton } from '/@/shared/components/modal/model-shared';
@@ -41,6 +45,7 @@ export const CreatePlaylistForm = ({ onCancel, songs }: CreatePlaylistFormProps)
 
     const createPlaylistMutation = useCreatePlaylist({});
     const addToPlaylistMutation = useAddToPlaylist({});
+    const uploadImageMutation = useUploadPlaylistImage({});
 
     const server = useCurrentServer();
     const queryBuilderRef = useRef<PlaylistQueryBuilderRef>(null);
@@ -55,10 +60,23 @@ export const CreatePlaylistForm = ({ onCancel, songs }: CreatePlaylistFormProps)
     });
     const [isSmartPlaylist, setIsSmartPlaylist] = useState(false);
     const [step, setStep] = useState<1 | 2>(1);
+    const [pendingFile, setPendingFile] = useState<File | null>(null);
+    const [pendingPreviewUrl, setPendingPreviewUrl] = useState<null | string>(null);
+    const [isSaving, setIsSaving] = useState(false);
+
+    useEffect(() => {
+        if (!pendingFile) {
+            setPendingPreviewUrl(null);
+            return;
+        }
+        const url = URL.createObjectURL(pendingFile);
+        setPendingPreviewUrl(url);
+        return () => URL.revokeObjectURL(url);
+    }, [pendingFile]);
 
     const isPrefilledPlaylist = !!songs && songs.length > 0;
 
-    const handleSubmit = form.onSubmit((values) => {
+    const handleSubmit = form.onSubmit(async (values) => {
         if (!server) return;
 
         // If creating a smart playlist and we're on the first step, advance to step 2
@@ -88,8 +106,9 @@ export const CreatePlaylistForm = ({ onCancel, songs }: CreatePlaylistFormProps)
                   }
                 : undefined;
 
-        createPlaylistMutation.mutate(
-            {
+        setIsSaving(true);
+        try {
+            const data = await createPlaylistMutation.mutateAsync({
                 apiClientProps: { serverId: server.id },
                 body: {
                     ...values,
@@ -97,112 +116,132 @@ export const CreatePlaylistForm = ({ onCancel, songs }: CreatePlaylistFormProps)
                     name: values.name.trim(),
                     ...(rules ? { queryBuilderRules: rules } : {}),
                 },
-            },
-            {
-                onError: (err) => {
+            });
+
+            if (pendingFile && data?.id) {
+                try {
+                    const buffer = await pendingFile.arrayBuffer();
+                    await uploadImageMutation.mutateAsync({
+                        apiClientProps: { serverId: server.id },
+                        body: { image: new Uint8Array(buffer) },
+                        query: { id: data.id },
+                    });
+                } catch (uploadErr: any) {
                     toast.error({
-                        message: err.message,
+                        message: uploadErr?.message,
                         title: t('error.genericError'),
                     });
-                },
-                onSuccess: (data) => {
-                    toast.success({
-                        message: t('form.createPlaylist.success'),
-                    });
+                }
+            }
 
-                    handlePlaylistPrefilling(data?.id);
+            if (songs && songs.length > 0 && data?.id) {
+                cacheEchoSongs(songs);
+                await addToPlaylistMutation.mutateAsync({
+                    apiClientProps: { serverId: server.id },
+                    body: { songId: songs.map((song) => song.id) },
+                    query: { id: data.id },
+                });
+            }
 
-                    onCancel();
-                },
-            },
-        );
+            toast.success({
+                message: t('form.createPlaylist.success'),
+            });
+
+            onCancel();
+        } catch (err: any) {
+            toast.error({
+                message: err?.message,
+                title: t('error.genericError'),
+            });
+        } finally {
+            setIsSaving(false);
+        }
     });
 
-    const handlePlaylistPrefilling = (playlistId?: string) => {
-        if (!songs || !playlistId) {
-            return;
-        }
-
-        const allSongIds = songs.map((song) => song.id);
-
-        addToPlaylistMutation.mutate(
-            {
-                apiClientProps: { serverId: server.id },
-                body: { songId: allSongIds },
-                query: { id: playlistId },
-            },
-            {
-                onError: (err) => {
-                    toast.error({
-                        message: `${err.message}`,
-                        title: t('error.genericError'),
-                    });
-                },
-            },
-        );
-    };
-
     const isPublicDisplayed = hasFeature(server, ServerFeature.PUBLIC_PLAYLIST);
+    const isCoverImageDisplayed =
+        hasFeature(server, ServerFeature.PLAYLIST_IMAGE_UPLOAD) || server?.id === SERVER_ID_ECHO;
     const isDescriptionDisplayed =
         !server?.type ||
         server.type === ServerType.NAVIDROME ||
         server.type === ServerType.SUBSONIC ||
         server.id === SERVER_ID_ECHO;
-    const isSubmitDisabled = !form.values.name.trim() || createPlaylistMutation.isPending;
+    const isSubmitDisabled = !form.values.name.trim() || isSaving;
+
+    const mainFields = (
+        <>
+            <TextInput
+                data-autofocus
+                label={t('form.createPlaylist.input', {
+                    context: 'name',
+                })}
+                required
+                {...form.getInputProps('name')}
+            />
+            {isDescriptionDisplayed && (
+                <Textarea
+                    autosize
+                    label={t('form.createPlaylist.input', {
+                        context: 'description',
+                    })}
+                    minRows={3}
+                    placeholder={t('common.optional', 'Optional')}
+                    {...form.getInputProps('comment')}
+                />
+            )}
+            <Group>
+                {isPublicDisplayed && (
+                    <Switch
+                        label={t('form.createPlaylist.input', {
+                            context: 'public',
+                        })}
+                        {...form.getInputProps('public', {
+                            type: 'checkbox',
+                        })}
+                    />
+                )}
+                {server?.type === ServerType.NAVIDROME &&
+                    hasFeature(server, ServerFeature.PLAYLISTS_SMART) &&
+                    !isPrefilledPlaylist && (
+                        <Switch
+                            checked={isSmartPlaylist}
+                            label="Is smart playlist?"
+                            onChange={(e) => {
+                                const next = e.currentTarget.checked;
+                                setIsSmartPlaylist(next);
+                                if (!next) {
+                                    setStep(1);
+                                }
+                            }}
+                        />
+                    )}
+            </Group>
+        </>
+    );
 
     return (
         <form onSubmit={handleSubmit}>
             <Stack>
-                {step === 1 && (
-                    <>
-                        <TextInput
-                            data-autofocus
-                            label={t('form.createPlaylist.input', {
-                                context: 'name',
-                            })}
-                            required
-                            {...form.getInputProps('name')}
-                        />
-                        {isDescriptionDisplayed && (
-                            <Textarea
-                                autosize
-                                label={t('form.createPlaylist.input', {
-                                    context: 'description',
-                                })}
-                                minRows={3}
-                                placeholder={t('common.optional', 'Optional')}
-                                {...form.getInputProps('comment')}
+                {step === 1 &&
+                    (isCoverImageDisplayed ? (
+                        <Flex align="flex-start" gap="lg" wrap="wrap">
+                            <PlaylistCoverField
+                                onClearPending={() => setPendingFile(null)}
+                                onFileSelect={(file) => {
+                                    if (!file) return;
+                                    setPendingFile(file);
+                                }}
+                                pendingFile={pendingFile}
+                                pendingPreviewUrl={pendingPreviewUrl}
+                                size={172}
                             />
-                        )}
-                        <Group>
-                            {isPublicDisplayed && (
-                                <Switch
-                                    label={t('form.createPlaylist.input', {
-                                        context: 'public',
-                                    })}
-                                    {...form.getInputProps('public', {
-                                        type: 'checkbox',
-                                    })}
-                                />
-                            )}
-                            {server?.type === ServerType.NAVIDROME &&
-                                hasFeature(server, ServerFeature.PLAYLISTS_SMART) &&
-                                !isPrefilledPlaylist && (
-                                    <Switch
-                                        checked={isSmartPlaylist}
-                                        label="Is smart playlist?"
-                                        onChange={(e) => {
-                                            const next = e.currentTarget.checked;
-                                            setIsSmartPlaylist(next);
-                                            if (!next) {
-                                                setStep(1);
-                                            }
-                                        }}
-                                    />
-                                )}
-                        </Group>
-                    </>
-                )}
+                            <Stack gap="sm" style={{ flex: '1 1 220px', minWidth: 0 }}>
+                                {mainFields}
+                            </Stack>
+                        </Flex>
+                    ) : (
+                        mainFields
+                    ))}
 
                 {isSmartPlaylist && step === 2 && (
                     <Stack pt="1rem">
@@ -223,12 +262,18 @@ export const CreatePlaylistForm = ({ onCancel, songs }: CreatePlaylistFormProps)
                             Back
                         </ModalButton>
                     )}
-                    <ModalButton onClick={onCancel} px="2xl" uppercase variant="subtle">
+                    <ModalButton
+                        disabled={isSaving}
+                        onClick={onCancel}
+                        px="2xl"
+                        uppercase
+                        variant="subtle"
+                    >
                         {t('common.cancel')}
                     </ModalButton>
                     <ModalButton
                         disabled={isSubmitDisabled}
-                        loading={createPlaylistMutation.isPending}
+                        loading={isSaving}
                         type="submit"
                         variant="filled"
                     >
@@ -240,6 +285,18 @@ export const CreatePlaylistForm = ({ onCancel, songs }: CreatePlaylistFormProps)
     );
 };
 
+const getCreateModalSize = (server?: ServerListItem) => {
+    if (server?.type === ServerType.NAVIDROME) return 'xl';
+    if (
+        hasFeature(server ?? null, ServerFeature.PLAYLIST_IMAGE_UPLOAD) ||
+        !server ||
+        server.id === SERVER_ID_ECHO
+    ) {
+        return 'lg';
+    }
+    return 'sm';
+};
+
 export const openCreatePlaylistModal = (
     server?: ServerListItem,
     e?: MouseEvent<HTMLButtonElement>,
@@ -248,7 +305,7 @@ export const openCreatePlaylistModal = (
 
     openModal({
         children: <CreatePlaylistForm onCancel={() => closeAllModals()} />,
-        size: server?.type === ServerType?.NAVIDROME ? 'xl' : 'sm',
+        size: getCreateModalSize(server),
         title: t('form.createPlaylist.title'),
     });
 };
@@ -262,7 +319,7 @@ export const openCreatePrefilledPlaylistModal = (
 
     openModal({
         children: <CreatePlaylistForm onCancel={() => closeAllModals()} songs={songs} />,
-        size: server?.type === ServerType?.NAVIDROME ? 'xl' : 'sm',
+        size: getCreateModalSize(server),
         title: t('form.createPrefilledPlaylist.title'),
     });
 };

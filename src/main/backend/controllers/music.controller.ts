@@ -667,7 +667,7 @@ export class MusicController {
             }
 
             const filterParam = filter ? SEARCH_FILTERS[filter] : undefined;
-            const cacheKey = `search:${q}:${filter || 'all'}:${continuation || 'first'}`;
+            const cacheKey = `search:v2:${q}:${filter || 'all'}:${continuation || 'first'}`;
 
             const result = await cache.getOrFetch(cacheKey, 300, async () => {
                 const raw = await innertubeService.search(q, filterParam, continuation);
@@ -712,7 +712,7 @@ export class MusicController {
                 return;
             }
 
-            const cacheKey = `summary:${q.trim().toLowerCase()}`;
+            const cacheKey = `summary:v2:${q.trim().toLowerCase()}`;
             const result = await cache.getOrFetch(cacheKey, 300, async () => {
                 const raw = await innertubeService.search(q);
                 return parseSearchSummary(raw);

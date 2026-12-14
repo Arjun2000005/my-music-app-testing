@@ -1,11 +1,14 @@
+import { openContextModal } from '@mantine/modals';
 import { t } from 'i18next';
-import { useCallback } from 'react';
+import { type MouseEvent, useCallback } from 'react';
 
+import { cacheEchoSongs } from '/@/renderer/api/echo/echo-controller';
 import { DlnaCastButton } from '/@/renderer/features/player/components/dlna-cast-button';
 import { DlnaVolumeButton } from '/@/renderer/features/player/components/dlna/volume-button';
 import { FullscreenVolumeControl } from '/@/renderer/features/player/components/fullscreen-volume-control';
 import { SleepTimerButton } from '/@/renderer/features/player/components/sleep-timer-button';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import { useIsRadioActive } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { useAudioDevices } from '/@/renderer/features/settings/components/playback/audio-settings';
 import { useCreateFavorite } from '/@/renderer/features/shared/mutations/create-favorite-mutation';
 import { useDeleteFavorite } from '/@/renderer/features/shared/mutations/delete-favorite-mutation';
@@ -45,10 +48,51 @@ export const RightControls = () => {
                 <VideoButton />
                 <LyricsButton />
                 {showFavorites && <FavoriteButton />}
+                <AddToPlaylistButton />
                 <RightSidebarButton />
                 {playbackType === PlayerType.DLNA ? <DlnaVolumeButton /> : <VolumeButton />}
             </Group>
         </Flex>
+    );
+};
+
+const AddToPlaylistButton = () => {
+    const currentSong = usePlayerSong();
+    const isRadioActive = useIsRadioActive();
+
+    if (isRadioActive) {
+        return null;
+    }
+
+    const handleAddToPlaylist = (e: MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if (!currentSong?.id) return;
+        cacheEchoSongs(currentSong);
+        openContextModal({
+            innerProps: {
+                songId: [currentSong.id],
+            },
+            modal: 'addToPlaylist',
+            size: 'lg',
+            title: t('page.contextMenu.addToPlaylist'),
+        });
+    };
+
+    return (
+        <ActionIcon
+            disabled={!currentSong?.id}
+            icon="playlistAdd"
+            iconProps={{ size: 'lg' }}
+            onClick={handleAddToPlaylist}
+            role="button"
+            size="sm"
+            tooltip={{
+                disabled: !currentSong?.id,
+                label: t('action.addToPlaylist'),
+                openDelay: 0,
+            }}
+            variant="subtle"
+        />
     );
 };
 

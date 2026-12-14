@@ -18,11 +18,13 @@ import { DragDropZone } from '/@/shared/components/drag-drop-zone/drag-drop-zone
 import { FileButton } from '/@/shared/components/file-button/file-button';
 import { Flex } from '/@/shared/components/flex/flex';
 import { Group } from '/@/shared/components/group/group';
+import { Icon } from '/@/shared/components/icon/icon';
 import { ModalButton } from '/@/shared/components/modal/model-shared';
 import { Select } from '/@/shared/components/select/select';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Switch } from '/@/shared/components/switch/switch';
 import { TextInput } from '/@/shared/components/text-input/text-input';
+import { Text } from '/@/shared/components/text/text';
 import { Textarea } from '/@/shared/components/textarea/textarea';
 import { toast } from '/@/shared/components/toast/toast';
 import { useForm } from '/@/shared/hooks/use-form';
@@ -131,7 +133,8 @@ export const UpdatePlaylistContextModal = ({
         server?.type === ServerType.NAVIDROME ||
         server?.type === ServerType.SUBSONIC ||
         server?.id === SERVER_ID_ECHO;
-    const isCoverImageDisplayed = hasFeature(server, ServerFeature.PLAYLIST_IMAGE_UPLOAD);
+    const isCoverImageDisplayed =
+        hasFeature(server, ServerFeature.PLAYLIST_IMAGE_UPLOAD) || server?.id === SERVER_ID_ECHO;
     const isSubmitDisabled = !form.values.name || isSaving;
     const hadUploadedCover = !!playlistImage?.uploadedImage;
 
@@ -229,42 +232,46 @@ export const UpdatePlaylistContextModal = ({
 
 const COVER_SIZE = 240;
 
-function PlaylistCoverField({
-    hadUploadedCover,
+export function PlaylistCoverField({
+    hadUploadedCover = false,
     onClearPending,
     onFileSelect,
     onToggleRemoveCover,
     pendingFile,
     pendingPreviewUrl,
     playlistImage,
-    removeCustomCover,
+    removeCustomCover = false,
+    size = COVER_SIZE,
 }: {
-    hadUploadedCover: boolean;
+    hadUploadedCover?: boolean;
     onClearPending: () => void;
     onFileSelect: (file: File | null) => void;
-    onToggleRemoveCover: () => void;
+    onToggleRemoveCover?: () => void;
     pendingFile: File | null;
     pendingPreviewUrl: null | string;
     playlistImage?: PlaylistImageProps;
-    removeCustomCover: boolean;
+    removeCustomCover?: boolean;
+    size?: number;
 }) {
+    const { t } = useTranslation();
     const server = useCurrentServer();
 
     const showServerCover = !pendingPreviewUrl && !removeCustomCover;
     const previewId = showServerCover ? playlistImage?.imageId || undefined : undefined;
     const previewSrc = pendingPreviewUrl || (showServerCover ? playlistImage?.imageUrl || '' : '');
+    const hasPreview = Boolean(previewId || previewSrc);
 
     const secondaryAction = () => {
         if (pendingFile) {
             onClearPending();
             return;
         }
-        if (hadUploadedCover) {
+        if (hadUploadedCover && onToggleRemoveCover) {
             onToggleRemoveCover();
         }
     };
 
-    const secondaryDisabled = !pendingFile && !hadUploadedCover;
+    const secondaryDisabled = !pendingFile && !(hadUploadedCover && onToggleRemoveCover);
 
     const secondaryIcon = pendingFile ? 'x' : removeCustomCover ? 'arrowLeft' : 'delete';
 
@@ -286,28 +293,32 @@ function PlaylistCoverField({
                     );
                 }}
             </FileButton>
-            <ActionIcon
-                disabled={secondaryDisabled}
-                icon={secondaryIcon}
-                iconProps={{ size: 'lg' }}
-                onClick={secondaryAction}
-                radius="xl"
-                size="sm"
-                style={{ pointerEvents: 'auto' }}
-                variant="default"
-            />
+            {(!secondaryDisabled || hadUploadedCover) && (
+                <ActionIcon
+                    disabled={secondaryDisabled}
+                    icon={secondaryIcon}
+                    iconProps={{ size: 'lg' }}
+                    onClick={secondaryAction}
+                    radius="xl"
+                    size="sm"
+                    style={{ pointerEvents: 'auto' }}
+                    variant="default"
+                />
+            )}
         </>
     );
 
     return (
         <Box
             style={{
+                background: 'rgb(255 255 255 / 4%)',
+                border: '1px solid var(--theme-colors-border)',
                 borderRadius: 'var(--mantine-radius-md)',
                 flexShrink: 0,
-                height: COVER_SIZE,
+                height: size,
                 overflow: 'hidden',
                 position: 'relative',
-                width: COVER_SIZE,
+                width: size,
             }}
         >
             <DragDropZone
@@ -321,21 +332,55 @@ function PlaylistCoverField({
                     width: '100%',
                 }}
             >
-                <ItemImage
-                    blurHash={showServerCover ? (playlistImage?.blurHash ?? null) : null}
-                    dominantColor={showServerCover ? (playlistImage?.dominantColor ?? null) : null}
-                    enableViewport={false}
-                    id={previewId}
-                    itemType={LibraryItem.PLAYLIST}
-                    serverId={server?.id}
-                    src={previewSrc}
-                    thumbHash={showServerCover ? (playlistImage?.thumbHash ?? null) : null}
-                    type="header"
-                />
+                {hasPreview ? (
+                    <ItemImage
+                        blurHash={showServerCover ? (playlistImage?.blurHash ?? null) : null}
+                        dominantColor={
+                            showServerCover ? (playlistImage?.dominantColor ?? null) : null
+                        }
+                        enableViewport={false}
+                        id={previewId}
+                        itemType={LibraryItem.PLAYLIST}
+                        serverId={server?.id}
+                        src={previewSrc}
+                        thumbHash={showServerCover ? (playlistImage?.thumbHash ?? null) : null}
+                        type="header"
+                    />
+                ) : (
+                    <FileButton accept="image/*" onChange={onFileSelect}>
+                        {({ onClick }: { onClick: () => void }) => (
+                            <button
+                                onClick={onClick}
+                                style={{
+                                    alignItems: 'center',
+                                    background: 'transparent',
+                                    border: 'none',
+                                    color: 'var(--theme-colors-foreground-muted)',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 8,
+                                    height: '100%',
+                                    justifyContent: 'center',
+                                    padding: 12,
+                                    textAlign: 'center',
+                                    width: '100%',
+                                }}
+                                type="button"
+                            >
+                                <Icon icon="uploadImage" size={26} />
+                                <Text isMuted size="xs">
+                                    {t('form.createPlaylist.chooseImage', 'Choose local image')}
+                                </Text>
+                            </button>
+                        )}
+                    </FileButton>
+                )}
                 <Group
                     gap={4}
                     style={{
                         background: 'rgba(0, 0, 0, 0.55)',
+                        borderRadius: 'var(--mantine-radius-xl)',
                         bottom: 6,
                         padding: 4,
                         pointerEvents: 'none',

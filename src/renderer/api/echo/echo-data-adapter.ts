@@ -146,6 +146,10 @@ export const upgradeThumbnailUrl = (
     let upgraded = url.trim();
     if (!upgraded) return '';
 
+    if (upgraded.startsWith('data:') || upgraded.startsWith('blob:')) {
+        return upgraded;
+    }
+
     if (upgraded.startsWith('//')) {
         upgraded = `https:${upgraded}`;
     }
@@ -526,8 +530,8 @@ export const mapEchoPlaylistToFeishinPlaylist = (playlist: EchoPlaylistItem): Pl
         imageId: highResThumbnail || playlist.id,
         imageUrl: highResThumbnail,
         name: playlist.title,
-        owner: 'echo',
-        ownerId: playlist.author?.id || 'echo-user',
+        owner: playlist.author?.name || null,
+        ownerId: playlist.author?.id || 'echo-remote',
         public: true,
         size: null,
         songCount: null,

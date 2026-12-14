@@ -39,6 +39,7 @@ import {
     LyricsResponse,
     Playlist,
     PlaylistDetailResponse,
+    RelatedArtist,
     SearchResponse,
     ServerType,
     Song,
@@ -55,6 +56,8 @@ const ECHO_API_BASE =
 
 const STORAGE_KEY_PLAYLISTS = 'echo_user_playlists';
 const STORAGE_KEY_FAVORITES = 'echo_user_favorites';
+const STORAGE_KEY_FAVORITE_ALBUMS = 'echo_user_favorite_albums';
+const STORAGE_KEY_FAVORITE_ARTISTS = 'echo_user_favorite_artists';
 const STORAGE_PREFIX_PLAYLIST_SONGS = 'echo_playlist_songs_';
 const STORAGE_KEY_PLAY_HISTORY = 'echo_play_history';
 const STORAGE_KEY_ALBUM_HISTORY = 'echo_album_history';
@@ -118,6 +121,55 @@ export interface EchoHomeSection {
     label?: null | string;
     thumbnail?: null | string;
     title: string;
+}
+
+export interface EchoLocalFolderNode {
+    fileCount: number;
+    id: string;
+    name: string;
+    path: string;
+    subfolders: EchoLocalFolderNode[];
+}
+
+export interface EchoLocalLibraryData {
+    entries: EchoLocalTrackEntry[];
+    folders: EchoLocalFolderNode[];
+    roots: string[];
+    scannedAt: string;
+    songs: Song[];
+}
+
+export interface EchoLocalScannedSong {
+    album: string;
+    albumArtist: string;
+    artist: string;
+    artists: string[];
+    bitRate: null | number;
+    channels: null | number;
+    codec: null | string;
+    container: string;
+    discNumber: number;
+    durationMs: number;
+    fileName: string;
+    folderId: string;
+    folderName: string;
+    folderPath: string;
+    genres: string[];
+    hasArtwork: boolean;
+    id: string;
+    modifiedAt: string;
+    path: string;
+    rootPath: string;
+    sampleRate: null | number;
+    size: number;
+    title: string;
+    trackNumber: number;
+    year: null | number;
+}
+
+export interface EchoLocalTrackEntry {
+    raw: EchoLocalScannedSong;
+    song: Song;
 }
 
 export interface EchoMoodGenreCategory {
@@ -203,6 +255,128 @@ export async function fetchEchoHomePage(args?: {
         chips: res.data?.chips || [],
         continuation: res.data?.continuation || null,
         sections: res.data?.sections || [],
+    };
+}
+
+export async function fetchEchoLocalLibrary(): Promise<EchoLocalLibraryData> {
+    const res = await axios.get<{
+        folders: EchoLocalFolderNode[];
+        roots: string[];
+        scannedAt: string;
+        songs: EchoLocalScannedSong[];
+    }>(`${ECHO_API_BASE}/local/library`);
+
+    const favIds = getEchoFavoriteSongIds();
+    const rawSongs = Array.isArray(res.data?.songs) ? res.data.songs : [];
+    const nowIso = new Date().toISOString();
+
+    const entries: EchoLocalTrackEntry[] = rawSongs.map((raw) => {
+        const imageUrl = raw.hasArtwork
+            ? `${ECHO_API_BASE}/local/artwork?path=${encodeURIComponent(raw.path)}`
+            : null;
+        const artistList = raw.artists?.length
+            ? raw.artists
+            : [raw.artist || raw.albumArtist || 'Unknown Artist'];
+        const artists: RelatedArtist[] = artistList.map((name) => ({
+            id: buildLocalEntityKey('local_artist', name),
+            imageId: null,
+            imageUrl,
+            name,
+            userFavorite: false,
+            userRating: null,
+        }));
+        const albumName = raw.album || raw.folderName || 'Local Files';
+        const albumKeySource = `${raw.albumArtist || raw.artist || ''}::${albumName}`;
+        const albumId = buildLocalEntityKey('local_album', albumKeySource);
+        const genres: Genre[] = (raw.genres || []).map((name, idx) => ({
+            _itemType: LibraryItem.GENRE,
+            _serverId: SERVER_ID_ECHO,
+            _serverType: ServerType.SUBSONIC,
+            albumCount: null,
+            id: `local_genre_${idx}_${name}`,
+            imageId: null,
+            imageUrl: null,
+            name,
+            songCount: null,
+        }));
+
+        const song: Song = {
+            _itemType: LibraryItem.SONG,
+            _serverId: SERVER_ID_ECHO,
+            _serverType: ServerType.SUBSONIC,
+            album: albumName,
+            albumArtistName: raw.albumArtist || artistList[0] || 'Unknown Artist',
+            albumArtists: artists,
+            albumId,
+            artistName: artistList.join(', '),
+            artists,
+            bitDepth: 16,
+            bitRate: raw.bitRate || 0,
+            blurHash: null,
+            bpm: null,
+            channels: raw.channels || 2,
+            codec: raw.codec || raw.container || null,
+            comment: null,
+            compilation: false,
+            container: raw.container || null,
+            createdAt: raw.modifiedAt || nowIso,
+            date: raw.year ? String(raw.year) : null,
+            discNumber: raw.discNumber || 1,
+            discSubtitle: null,
+            duration: raw.durationMs || 0,
+            explicitStatus: ExplicitStatus.CLEAN,
+            folderId: raw.folderPath || raw.rootPath || null,
+            gain: null,
+            genres,
+            id: raw.id,
+            imageId: imageUrl ? raw.id : null,
+            imageUrl,
+            lastPlayedAt: null,
+            libraryId: 1,
+            libraryName: 'Local Music',
+            lyrics: null,
+            mbzAlbumId: null,
+            mbzAlbumType: null,
+            mbzRecordingId: null,
+            mbzReleaseGroupId: null,
+            mbzTrackId: null,
+            missing: false,
+            name: raw.title || raw.fileName,
+            originalDate: null,
+            originalYear: raw.year || null,
+            participants: null,
+            path: raw.path,
+            peak: null,
+            playCount: 0,
+            playlistItemId: raw.id,
+            releaseDate: raw.year ? String(raw.year) : null,
+            releaseYear: raw.year || null,
+            sampleRate: raw.sampleRate || 44100,
+            size: raw.size || 0,
+            sortName: raw.title || raw.fileName,
+            tags: null,
+            thumbHash: null,
+            trackNumber: raw.trackNumber || 0,
+            trackSubtitle: null,
+            updatedAt: raw.modifiedAt || nowIso,
+            userFavorite: favIds.has(raw.id),
+            userRating: null,
+            videoId: undefined,
+            year: raw.year || null,
+        };
+
+        return { raw, song };
+    });
+
+    const songs = entries.map((e) => e.song);
+    registerLocalEchoSongs(songs);
+
+    return {
+        entries,
+        folders: Array.isArray(res.data?.folders) ? res.data.folders : [],
+        roots: Array.isArray(res.data?.roots) ? res.data.roots : [],
+        scannedAt: res.data?.scannedAt || nowIso,
+        songs,
     };
 }
 
@@ -342,8 +516,20 @@ export function getEchoAllPlaylistSongs(): Song[] {
     return songs;
 }
 
+export function getEchoFavoriteAlbumsList(): Album[] {
+    return getStoredFavoriteAlbums().map((a) => ({ ...a, userFavorite: true }));
+}
+
+export function getEchoFavoriteArtistsList(): AlbumArtist[] {
+    return getStoredFavoriteArtists().map((a) => ({ ...a, userFavorite: true }));
+}
+
+export function getEchoFavoriteSongIds(): Set<string> {
+    return new Set(getStoredFavorites().map((f) => f.id));
+}
+
 export function getEchoFavoriteSongsList(): Song[] {
-    return getStoredFavorites();
+    return getStoredFavorites().map((s) => ({ ...s, userFavorite: true }));
 }
 
 export function getEchoHiddenQuickPickIds(): string[] {
@@ -390,6 +576,15 @@ export function getEchoPlayHistory(): EchoPlayHistoryEntry[] {
     }
 }
 
+export function getEchoUserPlaylistsList(): Playlist[] {
+    return getStoredPlaylists().map((pl) => {
+        const songs = getStoredPlaylistSongs(pl.id);
+        const synced = applyPlaylistComputedMeta(pl, songs);
+        cachedPlaylists.set(synced.id, synced);
+        return synced;
+    });
+}
+
 export function hideEchoQuickPickSong(songId: string): void {
     try {
         const current = getEchoHiddenQuickPickIds();
@@ -401,6 +596,21 @@ export function hideEchoQuickPickSong(songId: string): void {
     } catch {
         // ignore storage errors
     }
+}
+
+export function isEchoAlbumFavorite(albumId?: null | string): boolean {
+    if (!albumId) return false;
+    return getStoredFavoriteAlbums().some((a) => a.id === albumId);
+}
+
+export function isEchoArtistFavorite(artistId?: null | string): boolean {
+    if (!artistId) return false;
+    return getStoredFavoriteArtists().some((a) => a.id === artistId);
+}
+
+export function isEchoSongFavorite(songId?: null | string): boolean {
+    if (!songId) return false;
+    return getStoredFavorites().some((f) => f.id === songId);
 }
 
 export function isRealEchoAlbumMeta(albumId?: null | string, albumName?: null | string): boolean {
@@ -522,6 +732,50 @@ export function recordEchoSongPlay(
     }
 }
 
+export function registerLocalEchoSongs(songs: Song[]): void {
+    for (const song of songs) {
+        if (!song?.id) continue;
+        cachedSongs.set(song.id, song);
+        if (song.imageUrl) {
+            cacheImageUrl(song.id, song.imageUrl);
+        }
+    }
+}
+
+export function toggleEchoFavoriteAlbum(album: Album): boolean {
+    const favorites = getStoredFavoriteAlbums();
+    const isFav = favorites.some((a) => a.id === album.id);
+    if (isFav) {
+        if (cachedAlbums.has(album.id)) {
+            cachedAlbums.get(album.id)!.userFavorite = false;
+        }
+        saveStoredFavoriteAlbums(favorites.filter((a) => a.id !== album.id));
+        return false;
+    }
+
+    const nextAlbum: Album = { ...album, userFavorite: true };
+    cachedAlbums.set(nextAlbum.id, nextAlbum);
+    saveStoredFavoriteAlbums([nextAlbum, ...favorites]);
+    return true;
+}
+
+export function toggleEchoFavoriteArtist(artist: AlbumArtist): boolean {
+    const favorites = getStoredFavoriteArtists();
+    const isFav = favorites.some((a) => a.id === artist.id);
+    if (isFav) {
+        if (cachedArtists.has(artist.id)) {
+            cachedArtists.get(artist.id)!.userFavorite = false;
+        }
+        saveStoredFavoriteArtists(favorites.filter((a) => a.id !== artist.id));
+        return false;
+    }
+
+    const nextArtist: AlbumArtist = { ...artist, userFavorite: true };
+    rememberEchoArtist(nextArtist);
+    saveStoredFavoriteArtists([nextArtist, ...favorites]);
+    return true;
+}
+
 export function toggleEchoFavoriteSong(input: EchoSongItem | Song): boolean {
     const favorites = getStoredFavorites();
     const isFav = favorites.some((f) => f.id === input.id);
@@ -541,6 +795,120 @@ export function toggleEchoFavoriteSong(input: EchoSongItem | Song): boolean {
     cachedSongs.set(mapped.id, mapped);
     saveStoredFavorites([mapped, ...favorites]);
     return true;
+}
+
+function applyPlaylistComputedMeta(playlist: Playlist, songs: Song[]): Playlist {
+    const duration = getPlaylistDurationMs(songs);
+    const customCover = playlist.uploadedImage || null;
+    const fallbackSong = songs.find((song) => Boolean(song?.imageUrl));
+    const imageUrl = customCover || fallbackSong?.imageUrl || null;
+    const imageId = customCover ? playlist.id : fallbackSong?.imageId || null;
+
+    return {
+        ...playlist,
+        duration,
+        imageId,
+        imageUrl,
+        songCount: songs.length,
+    };
+}
+
+function buildLocalEntityKey(prefix: string, rawName: string): string {
+    const slug = rawName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+    return `${prefix}_${slug || 'unknown'}`;
+}
+
+function detectImageMimeType(bytes: Uint8Array): string {
+    if (
+        bytes.length >= 4 &&
+        bytes[0] === 0x89 &&
+        bytes[1] === 0x50 &&
+        bytes[2] === 0x4e &&
+        bytes[3] === 0x47
+    ) {
+        return 'image/png';
+    }
+    if (
+        bytes.length >= 4 &&
+        bytes[0] === 0x47 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x38
+    ) {
+        return 'image/gif';
+    }
+    if (
+        bytes.length >= 12 &&
+        bytes[0] === 0x52 &&
+        bytes[1] === 0x49 &&
+        bytes[2] === 0x46 &&
+        bytes[3] === 0x46 &&
+        bytes[8] === 0x57 &&
+        bytes[9] === 0x45 &&
+        bytes[10] === 0x42 &&
+        bytes[11] === 0x50
+    ) {
+        return 'image/webp';
+    }
+    const headerSample = new TextDecoder().decode(bytes.subarray(0, 64)).trimStart().toLowerCase();
+    if (headerSample.startsWith('<svg') || headerSample.startsWith('<?xml')) {
+        return 'image/svg+xml';
+    }
+    return 'image/jpeg';
+}
+
+function ensureUniquePlaylistSongs(songs: Song[], playlistId: string): Song[] {
+    const usedIds = new Set<string>();
+    return songs.map((song, idx) => {
+        const baseItemId = song.playlistItemId || song.id;
+        let playlistItemId = baseItemId;
+        if (!playlistItemId || usedIds.has(playlistItemId)) {
+            playlistItemId = `${playlistId}_${song.id}_${idx}`;
+            while (usedIds.has(playlistItemId)) {
+                playlistItemId = `${playlistItemId}_${Math.random().toString(36).slice(2, 6)}`;
+            }
+        }
+        usedIds.add(playlistItemId);
+        if (song.playlistItemId === playlistItemId) {
+            return song;
+        }
+        return {
+            ...song,
+            playlistItemId,
+        };
+    });
+}
+
+function getPlaylistDurationMs(songs: Song[]): number {
+    return songs.reduce((sum, song) => sum + Math.max(0, Number(song?.duration) || 0), 0);
+}
+
+function getStoredFavoriteAlbums(): Album[] {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_FAVORITE_ALBUMS);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter((a: any) => typeof a?.id === 'string' && a.id.trim());
+    } catch {
+        return [];
+    }
+}
+
+function getStoredFavoriteArtists(): AlbumArtist[] {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_FAVORITE_ARTISTS);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter((a: any) => typeof a?.id === 'string' && a.id.trim());
+    } catch {
+        return [];
+    }
 }
 
 function getStoredFavorites(): Song[] {
@@ -656,6 +1024,24 @@ function normalizeAlbumSignature(name?: null | string, artistName?: null | strin
     return `${cleanName}::${cleanArtist}`;
 }
 
+function saveStoredFavoriteAlbums(albums: Album[]): void {
+    try {
+        localStorage.setItem(STORAGE_KEY_FAVORITE_ALBUMS, JSON.stringify(albums));
+        window.dispatchEvent(new CustomEvent('echo:favorites-updated'));
+    } catch (e) {
+        console.error('Failed to save favorite albums to localStorage', e);
+    }
+}
+
+function saveStoredFavoriteArtists(artists: AlbumArtist[]): void {
+    try {
+        localStorage.setItem(STORAGE_KEY_FAVORITE_ARTISTS, JSON.stringify(artists));
+        window.dispatchEvent(new CustomEvent('echo:favorites-updated'));
+    } catch (e) {
+        console.error('Failed to save favorite artists to localStorage', e);
+    }
+}
+
 function saveStoredFavorites(songs: Song[]): void {
     try {
         localStorage.setItem(STORAGE_KEY_FAVORITES, JSON.stringify(songs));
@@ -668,6 +1054,7 @@ function saveStoredFavorites(songs: Song[]): void {
 function saveStoredPlaylists(playlists: Playlist[]): void {
     try {
         localStorage.setItem(STORAGE_KEY_PLAYLISTS, JSON.stringify(playlists));
+        window.dispatchEvent(new CustomEvent('echo:playlists-updated'));
     } catch (e) {
         console.error('Failed to save playlists to localStorage', e);
     }
@@ -679,9 +1066,112 @@ function saveStoredPlaylistSongs(playlistId: string, songs: Song[]): void {
             `${STORAGE_PREFIX_PLAYLIST_SONGS}${playlistId}`,
             JSON.stringify(songs),
         );
+        window.dispatchEvent(new CustomEvent('echo:playlists-updated'));
     } catch (e) {
         console.error('Failed to save playlist songs to localStorage', e);
     }
+}
+
+function syncStoredEchoPlaylistMetadata(playlistId: string, songs: Song[]): null | Playlist {
+    const stored = getStoredPlaylists();
+    const storedIndex = stored.findIndex((p) => p.id === playlistId);
+    const existing = storedIndex !== -1 ? stored[storedIndex] : cachedPlaylists.get(playlistId);
+    if (!existing) {
+        return null;
+    }
+
+    const updated = applyPlaylistComputedMeta(existing, songs);
+    cachedPlaylists.set(playlistId, updated);
+
+    if (storedIndex !== -1) {
+        stored[storedIndex] = updated;
+        saveStoredPlaylists(stored);
+    }
+    return updated;
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+}
+
+const PLAYLIST_COVER_MAX_DIM = 512;
+
+async function encodePlaylistImageFileBytes(bytes: Uint8Array): Promise<string> {
+    const mime = detectImageMimeType(bytes);
+    const rawDataUrl = `data:${mime};base64,${uint8ArrayToBase64(bytes)}`;
+
+    if (
+        mime === 'image/svg+xml' ||
+        (mime === 'image/gif' && bytes.byteLength <= 450_000) ||
+        typeof document === 'undefined' ||
+        typeof URL?.createObjectURL !== 'function'
+    ) {
+        return rawDataUrl;
+    }
+
+    const blobCopy = new Uint8Array(bytes.byteLength);
+    blobCopy.set(bytes);
+    const objectUrl = URL.createObjectURL(new Blob([blobCopy], { type: mime }));
+
+    try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error('Image decode failed'));
+            el.src = objectUrl;
+        });
+
+        const naturalWidth = img.naturalWidth || img.width;
+        const naturalHeight = img.naturalHeight || img.height;
+        if (!naturalWidth || !naturalHeight) {
+            return rawDataUrl;
+        }
+
+        const scale = Math.min(1, PLAYLIST_COVER_MAX_DIM / Math.max(naturalWidth, naturalHeight));
+        const targetWidth = Math.max(1, Math.round(naturalWidth * scale));
+        const targetHeight = Math.max(1, Math.round(naturalHeight * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+            return rawDataUrl;
+        }
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+        const webpUrl = canvas.toDataURL('image/webp', 0.86);
+        if (webpUrl.startsWith('data:image/webp')) {
+            return webpUrl;
+        }
+        return canvas.toDataURL('image/jpeg', 0.86);
+    } catch {
+        return rawDataUrl;
+    } finally {
+        URL.revokeObjectURL(objectUrl);
+    }
+}
+
+function hydratePlaylistFavoriteStatus(songs: Song[]): Song[] {
+    const favoriteIds = new Set(getStoredFavorites().map((f) => f.id));
+    if (favoriteIds.size === 0) {
+        return songs;
+    }
+    return songs.map((song) => {
+        const isFav = favoriteIds.has(song.id);
+        if (song.userFavorite === isFav) {
+            return song;
+        }
+        return {
+            ...song,
+            userFavorite: isFav,
+        };
+    });
 }
 
 function upsertEchoAlbumHistoryEntry(
@@ -1329,6 +1819,16 @@ export interface EchoVideoFormat {
     width: number;
 }
 
+export function cacheEchoSongs(songs: Song | Song[] | undefined): void {
+    if (!songs) return;
+    const list = Array.isArray(songs) ? songs : [songs];
+    for (const song of list) {
+        if (song?.id) {
+            cachedSongs.set(song.id, song);
+        }
+    }
+}
+
 export async function fetchEchoAlbumMeta(
     albumTitle?: null | string,
     artistName?: null | string,
@@ -1481,7 +1981,59 @@ export function getCachedEchoAlbumDetail(albumId?: string): AlbumDetailResponse 
     return getFreshCacheEntry(albumDetailCache, albumId);
 }
 
+export function getCachedEchoPlaylistDetail(
+    playlistId?: string,
+): PlaylistDetailResponse | undefined {
+    if (!playlistId) return undefined;
+    const cached = cachedPlaylists.get(playlistId);
+    if (cached) return cached;
+    if (playlistId.startsWith('pl_')) {
+        const stored = getStoredPlaylists().find((p) => p.id === playlistId);
+        if (stored) {
+            const hydrated = applyPlaylistComputedMeta(stored, getStoredPlaylistSongs(playlistId));
+            cachedPlaylists.set(playlistId, hydrated);
+            return hydrated;
+        }
+    }
+    return undefined;
+}
+
+export function getCachedEchoSong(songId?: null | string): Song | undefined {
+    if (!songId) return undefined;
+    const direct = cachedSongs.get(songId);
+    if (direct) return direct;
+
+    const fromFav = getStoredFavorites().find((f) => f.id === songId);
+    if (fromFav) {
+        cachedSongs.set(fromFav.id, fromFav);
+        return fromFav;
+    }
+
+    const fromHistory = getEchoPlayHistory().find((entry) => entry.song.id === songId)?.song;
+    if (fromHistory) {
+        cachedSongs.set(fromHistory.id, fromHistory);
+        return fromHistory;
+    }
+
+    for (const pl of getStoredPlaylists()) {
+        const match = getStoredPlaylistSongs(pl.id).find((s) => s.id === songId);
+        if (match) {
+            cachedSongs.set(match.id, match);
+            return match;
+        }
+    }
+
+    return undefined;
+}
+
 export function getEchoStreamUrl(songId: string): string {
+    if (songId.startsWith('local_')) {
+        const localSong = getCachedEchoSong(songId);
+        if (localSong?.path) {
+            return `${ECHO_API_BASE}/local/stream?path=${encodeURIComponent(localSong.path)}`;
+        }
+        return `${ECHO_API_BASE}/local/stream?id=${encodeURIComponent(songId)}`;
+    }
     return `${ECHO_API_BASE}/stream/${songId}`;
 }
 
@@ -1786,45 +2338,44 @@ export const EchoController: InternalControllerEndpoint = {
         if (!playlistId || songIds.length === 0) return null;
 
         const currentSongs = getStoredPlaylistSongs(playlistId);
-        const newSongs: Song[] = [];
+        const resolvedSongs = await Promise.all(
+            songIds.map(async (sid) => {
+                let song = getCachedEchoSong(sid);
+                if (!song && !sid.startsWith('local_')) {
+                    try {
+                        const res = await axios.get(`${ECHO_API_BASE}/song/${sid}`);
+                        if (res.data?.id) {
+                            song = mapEchoSongToFeishinSong(res.data as EchoSongItem);
+                            cachedSongs.set(song.id, song);
+                        }
+                    } catch {
+                        // fall back to minimal stub if offline
+                    }
+                }
+                if (!song) {
+                    song = mapEchoSongToFeishinSong({
+                        artists: [{ id: null, name: 'Unknown Artist' }],
+                        explicit: false,
+                        id: sid,
+                        thumbnail: sid.startsWith('local_')
+                            ? null
+                            : `https://i.ytimg.com/vi/${sid}/hqdefault.jpg`,
+                        title: 'Song',
+                    });
+                }
+                return song;
+            }),
+        );
 
-        for (const sid of songIds) {
-            let song = cachedSongs.get(sid);
-            if (!song) {
-                song = mapEchoSongToFeishinSong({
-                    artists: [{ id: null, name: 'Unknown Artist' }],
-                    explicit: false,
-                    id: sid,
-                    thumbnail: `https://i.ytimg.com/vi/${sid}/hqdefault.jpg`,
-                    title: 'Song',
-                });
-            }
-            if (song) {
-                newSongs.push(song);
-            }
-        }
+        const baseTs = Date.now();
+        const newSongs: Song[] = resolvedSongs.map((song, idx) => ({
+            ...song,
+            playlistItemId: `${playlistId}_${song.id}_${baseTs}_${idx}`,
+        }));
 
-        const updatedSongs = [...currentSongs, ...newSongs];
+        const updatedSongs = ensureUniquePlaylistSongs([...currentSongs, ...newSongs], playlistId);
         saveStoredPlaylistSongs(playlistId, updatedSongs);
-
-        const pl = cachedPlaylists.get(playlistId);
-        if (pl) {
-            pl.songCount = updatedSongs.length;
-            if (updatedSongs.length > 0 && updatedSongs[0].imageUrl) {
-                pl.imageUrl = updatedSongs[0].imageUrl;
-                pl.imageId = updatedSongs[0].imageId;
-            }
-        }
-        const storedPls = getStoredPlaylists();
-        const storedPl = storedPls.find((p) => p.id === playlistId);
-        if (storedPl) {
-            storedPl.songCount = updatedSongs.length;
-            if (updatedSongs.length > 0 && updatedSongs[0].imageUrl) {
-                storedPl.imageUrl = updatedSongs[0].imageUrl;
-                storedPl.imageId = updatedSongs[0].imageId;
-            }
-            saveStoredPlaylists(storedPls);
-        }
+        syncStoredEchoPlaylistMetadata(playlistId, updatedSongs);
 
         return null;
     },
@@ -1839,13 +2390,97 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     createFavorite: async ({ query }) => {
-        const ids = Array.isArray(query.id) ? query.id : [query.id];
+        const ids = (Array.isArray(query.id) ? query.id : [query.id]).filter(Boolean);
+        if (ids.length === 0) return null;
+
+        if (query.type === LibraryItem.ALBUM) {
+            const storedAlbums = getStoredFavoriteAlbums();
+            for (const id of ids) {
+                let album = cachedAlbums.get(id) || albumDetailCache.get(id)?.data;
+                if (!album) {
+                    try {
+                        album = await fetchEchoAlbumDetailData(id);
+                    } catch {
+                        // ignore
+                    }
+                }
+                if (album) {
+                    album.userFavorite = true;
+                    cachedAlbums.set(album.id, album);
+                }
+                if (!storedAlbums.some((a) => a.id === id)) {
+                    const entry: Album = album
+                        ? { ...album, userFavorite: true }
+                        : mapEchoAlbumToFeishinAlbum({
+                              browseId: id,
+                              explicit: false,
+                              id,
+                              playlistId: id,
+                              thumbnail: null,
+                              title: 'Album',
+                          });
+                    storedAlbums.unshift({ ...entry, userFavorite: true });
+                }
+            }
+            saveStoredFavoriteAlbums(storedAlbums);
+            return null;
+        }
+
+        if (query.type === LibraryItem.ALBUM_ARTIST || query.type === LibraryItem.ARTIST) {
+            const storedArtists = getStoredFavoriteArtists();
+            for (const id of ids) {
+                let artist = cachedArtists.get(id);
+                if (!artist) {
+                    const cachedPage = artistPageDataCache.get(id);
+                    if (cachedPage?.artist) {
+                        artist = mapEchoArtistToFeishinAlbumArtist(cachedPage.artist);
+                    } else {
+                        try {
+                            const page = await fetchEchoArtistPage(id);
+                            if (page?.artist) {
+                                artist = mapEchoArtistToFeishinAlbumArtist(page.artist);
+                            }
+                        } catch {
+                            // ignore
+                        }
+                    }
+                }
+                if (artist) {
+                    artist.userFavorite = true;
+                    rememberEchoArtist(artist);
+                }
+                if (!storedArtists.some((a) => a.id === id)) {
+                    const entry: AlbumArtist = artist
+                        ? { ...artist, userFavorite: true }
+                        : mapEchoArtistToFeishinAlbumArtist({
+                              id,
+                              thumbnail: null,
+                              title: 'Artist',
+                          });
+                    storedArtists.unshift({ ...entry, userFavorite: true });
+                }
+            }
+            saveStoredFavoriteArtists(storedArtists);
+            return null;
+        }
+
         const storedFavorites = getStoredFavorites();
         for (const id of ids) {
-            if (!id) continue;
-            const song = cachedSongs.get(id);
+            let song = getCachedEchoSong(id);
+            if (!song && !id.startsWith('local_')) {
+                try {
+                    const res = await axios.get(`${ECHO_API_BASE}/song/${id}`);
+                    if (res.data?.id) {
+                        song = mapEchoSongToFeishinSong(res.data as EchoSongItem);
+                        cachedSongs.set(song.id, song);
+                    }
+                } catch {
+                    // fall back to minimal stub
+                }
+            }
             if (song) {
                 song.userFavorite = true;
+                cachedSongs.set(song.id, song);
             }
             if (!storedFavorites.some((f) => f.id === id)) {
                 const favSong =
@@ -1877,7 +2512,7 @@ export const EchoController: InternalControllerEndpoint = {
             blurHash: null,
             description: body.comment?.trim() || null,
             dominantColor: null,
-            duration: null,
+            duration: 0,
             evaluatedAt: null,
             genres: [],
             id,
@@ -1886,7 +2521,7 @@ export const EchoController: InternalControllerEndpoint = {
             name: body.name,
             owner: 'echo',
             ownerId: 'echo-user',
-            public: true,
+            public: false,
             size: null,
             songCount: 0,
             thumbHash: null,
@@ -1901,7 +2536,33 @@ export const EchoController: InternalControllerEndpoint = {
     deleteArtistImage: async () => true,
 
     deleteFavorite: async ({ query }) => {
-        const ids = Array.isArray(query.id) ? query.id : [query.id];
+        const ids = (Array.isArray(query.id) ? query.id : [query.id]).filter(Boolean);
+        if (ids.length === 0) return null;
+
+        if (query.type === LibraryItem.ALBUM) {
+            let storedAlbums = getStoredFavoriteAlbums();
+            for (const id of ids) {
+                if (cachedAlbums.has(id)) {
+                    cachedAlbums.get(id)!.userFavorite = false;
+                }
+                storedAlbums = storedAlbums.filter((a) => a.id !== id);
+            }
+            saveStoredFavoriteAlbums(storedAlbums);
+            return null;
+        }
+
+        if (query.type === LibraryItem.ALBUM_ARTIST || query.type === LibraryItem.ARTIST) {
+            let storedArtists = getStoredFavoriteArtists();
+            for (const id of ids) {
+                if (cachedArtists.has(id)) {
+                    cachedArtists.get(id)!.userFavorite = false;
+                }
+                storedArtists = storedArtists.filter((a) => a.id !== id);
+            }
+            saveStoredFavoriteArtists(storedArtists);
+            return null;
+        }
+
         let storedFavorites = getStoredFavorites();
         for (const id of ids) {
             if (id && cachedSongs.has(id)) {
@@ -1931,7 +2592,32 @@ export const EchoController: InternalControllerEndpoint = {
         return null;
     },
 
-    deletePlaylistImage: async () => true,
+    deletePlaylistImage: async ({ query }) => {
+        const playlistId = query.id;
+        if (!playlistId) return true;
+
+        const stored = getStoredPlaylists();
+        const storedIdx = stored.findIndex((p) => p.id === playlistId);
+        const songs = playlistId.startsWith('pl_') ? getStoredPlaylistSongs(playlistId) : [];
+
+        if (storedIdx !== -1) {
+            const withoutCustom = { ...stored[storedIdx] };
+            delete withoutCustom.uploadedImage;
+            const synced = applyPlaylistComputedMeta(withoutCustom, songs);
+            stored[storedIdx] = synced;
+            saveStoredPlaylists(stored);
+            cachedPlaylists.set(playlistId, synced);
+        } else {
+            const cached = cachedPlaylists.get(playlistId);
+            if (cached) {
+                const withoutCustom = { ...cached };
+                delete withoutCustom.uploadedImage;
+                cachedPlaylists.set(playlistId, applyPlaylistComputedMeta(withoutCustom, songs));
+            }
+        }
+
+        return true;
+    },
 
     getAlbumArtistDetail: async ({ query }): Promise<AlbumArtistDetailResponse> => {
         const id = query.id;
@@ -1940,6 +2626,7 @@ export const EchoController: InternalControllerEndpoint = {
             if (pageData && pageData.artist) {
                 const artist = mapEchoArtistToFeishinAlbumArtist(pageData.artist);
                 artist.biography = pageData.description || null;
+                artist.userFavorite = isEchoArtistFavorite(artist.id);
                 return artist;
             }
 
@@ -1948,6 +2635,7 @@ export const EchoController: InternalControllerEndpoint = {
             const artistItem: EchoArtistItem = data.artist || { id, title: 'Artist' };
             const artist = mapEchoArtistToFeishinAlbumArtist(artistItem);
             artist.biography = data.description || null;
+            artist.userFavorite = isEchoArtistFavorite(artist.id);
             rememberEchoArtist(artist, artist.id !== id ? id : undefined);
             return artist;
         } catch {
@@ -1974,7 +2662,7 @@ export const EchoController: InternalControllerEndpoint = {
                 songCount: null,
                 starredAt: null,
                 thumbHash: null,
-                userFavorite: false,
+                userFavorite: isEchoArtistFavorite(id),
                 userRating: null,
             };
             return fallback;
@@ -2025,6 +2713,28 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     getAlbumArtistList: async ({ query }) => {
+        if ((query as any)?.favorite) {
+            let favArtists = getEchoFavoriteArtistsList();
+            if (query.searchTerm?.trim()) {
+                const q = query.searchTerm.trim().toLowerCase();
+                favArtists = favArtists.filter((a) => a.name.toLowerCase().includes(q));
+            }
+            const dir = query.sortOrder === 'DESC' ? -1 : 1;
+            if (query.sortBy === 'name') {
+                favArtists = [...favArtists].sort((a, b) => a.name.localeCompare(b.name) * dir);
+            }
+            for (const a of favArtists) {
+                rememberEchoArtist(a);
+            }
+            const start = query.startIndex || 0;
+            const limit = query.limit || 50;
+            return {
+                items: favArtists.slice(start, start + limit),
+                startIndex: start,
+                totalRecordCount: favArtists.length,
+            };
+        }
+
         let artists: AlbumArtist[] = Array.from(cachedArtists.values());
 
         if (artists.length === 0 || query.searchTerm) {
@@ -2055,14 +2765,21 @@ export const EchoController: InternalControllerEndpoint = {
         };
     },
 
-    getAlbumArtistListCount: async () => {
+    getAlbumArtistListCount: async ({ query } = {} as any) => {
+        if (query?.favorite) {
+            return getStoredFavoriteArtists().length;
+        }
         return cachedArtists.size || 50;
     },
 
     getAlbumDetail: async ({ query }): Promise<AlbumDetailResponse> => {
         const id = query.id;
         try {
-            return await fetchEchoAlbumDetailData(id);
+            const detail = await fetchEchoAlbumDetailData(id);
+            return {
+                ...detail,
+                userFavorite: isEchoAlbumFavorite(detail.id) || isEchoAlbumFavorite(id),
+            };
         } catch {
             const fallback = cachedAlbums.get(id) || {
                 _itemType: LibraryItem.ALBUM,
@@ -2109,7 +2826,7 @@ export const EchoController: InternalControllerEndpoint = {
                 thumbHash: null,
                 trackYearRange: null,
                 updatedAt: new Date().toISOString(),
-                userFavorite: false,
+                userFavorite: isEchoAlbumFavorite(id),
                 userRating: null,
                 version: null,
             };
@@ -2130,6 +2847,41 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     getAlbumList: async ({ query }): Promise<AlbumListResponse> => {
+        if ((query as any)?.favorite) {
+            let favAlbums = getEchoFavoriteAlbumsList();
+            if (query.searchTerm?.trim()) {
+                const q = query.searchTerm.trim().toLowerCase();
+                favAlbums = favAlbums.filter(
+                    (a) =>
+                        a.name.toLowerCase().includes(q) ||
+                        a.albumArtistName?.toLowerCase().includes(q),
+                );
+            }
+            const dir = query.sortOrder === 'DESC' ? -1 : 1;
+            if (query.sortBy === 'name') {
+                favAlbums = [...favAlbums].sort((a, b) => a.name.localeCompare(b.name) * dir);
+            } else if (query.sortBy === 'albumArtist') {
+                favAlbums = [...favAlbums].sort(
+                    (a, b) =>
+                        (a.albumArtistName || '').localeCompare(b.albumArtistName || '') * dir,
+                );
+            } else if (query.sortBy === 'year' || query.sortBy === 'releaseDate') {
+                favAlbums = [...favAlbums].sort(
+                    (a, b) => ((a.releaseYear || 0) - (b.releaseYear || 0)) * dir,
+                );
+            }
+            for (const a of favAlbums) {
+                cachedAlbums.set(a.id, a);
+            }
+            const start = query.startIndex || 0;
+            const limit = query.limit || 50;
+            return {
+                items: favAlbums.slice(start, start + limit),
+                startIndex: start,
+                totalRecordCount: favAlbums.length,
+            };
+        }
+
         let albums: Album[] = [];
 
         const artistId =
@@ -2245,7 +2997,10 @@ export const EchoController: InternalControllerEndpoint = {
         };
     },
 
-    getAlbumListCount: async () => {
+    getAlbumListCount: async ({ query } = {} as any) => {
+        if (query?.favorite) {
+            return getStoredFavoriteAlbums().length;
+        }
         return cachedAlbums.size || 50;
     },
 
@@ -2499,8 +3254,8 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     getLyrics: async ({ query }): Promise<LyricsResponse> => {
-        let song = cachedSongs.get(query.songId);
-        if (!song && query.songId) {
+        let song = getCachedEchoSong(query.songId);
+        if (!song && query.songId && !query.songId.startsWith('local_')) {
             try {
                 const songRes = await axios.get(`${ECHO_API_BASE}/song/${query.songId}`);
                 if (songRes.data) {
@@ -2571,19 +3326,16 @@ export const EchoController: InternalControllerEndpoint = {
     getPlaylistDetail: async ({ query }): Promise<PlaylistDetailResponse> => {
         const id = query.id;
         if (id.startsWith('pl_')) {
-            const playlist =
-                cachedPlaylists.get(id) || getStoredPlaylists().find((p) => p.id === id);
-            const songs = getStoredPlaylistSongs(id);
+            const stored = getStoredPlaylists().find((p) => p.id === id);
+            const playlist = stored || cachedPlaylists.get(id);
+            const songs = ensureUniquePlaylistSongs(getStoredPlaylistSongs(id), id);
             for (const s of songs) {
                 cachedSongs.set(s.id, s);
             }
             if (playlist) {
-                playlist.songCount = songs.length;
-                if (songs.length > 0 && songs[0].imageUrl) {
-                    playlist.imageUrl = songs[0].imageUrl;
-                    playlist.imageId = songs[0].imageId;
-                }
-                return playlist;
+                const synced = applyPlaylistComputedMeta(playlist, songs);
+                cachedPlaylists.set(id, synced);
+                return synced;
             }
         }
 
@@ -2591,11 +3343,18 @@ export const EchoController: InternalControllerEndpoint = {
             const data = await fetchEchoPlaylistRaw(id);
             const playlistItem: EchoPlaylistItem = data.playlist || { id, title: 'Playlist' };
             const playlist = mapEchoPlaylistToFeishinPlaylist(playlistItem);
-            (data.songs || []).forEach((s: EchoSongItem, idx: number) => {
+            const mappedSongs = (data.songs || []).map((s: EchoSongItem, idx: number) => {
                 const song = mapEchoSongToFeishinSong(s, idx);
                 cachedSongs.set(song.id, song);
+                return song;
             });
 
+            playlist.songCount = mappedSongs.length;
+            playlist.duration = getPlaylistDurationMs(mappedSongs);
+            if (!playlist.imageUrl && mappedSongs[0]?.imageUrl) {
+                playlist.imageUrl = mappedSongs[0].imageUrl;
+                playlist.imageId = mappedSongs[0].imageId;
+            }
             cachedPlaylists.set(playlist.id, playlist);
 
             return playlist;
@@ -2615,7 +3374,7 @@ export const EchoController: InternalControllerEndpoint = {
                 imageUrl: null,
                 name: 'Playlist',
                 owner: 'echo',
-                ownerId: 'echo',
+                ownerId: 'echo-remote',
                 public: true,
                 size: null,
                 songCount: 0,
@@ -2626,10 +3385,25 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     getPlaylistList: async ({ query }) => {
-        const userPlaylists = getStoredPlaylists();
-        for (const pl of userPlaylists) {
-            cachedPlaylists.set(pl.id, pl);
-        }
+        const storedPlaylists = getStoredPlaylists().map((pl) => {
+            const songs = getStoredPlaylistSongs(pl.id);
+            const synced = applyPlaylistComputedMeta(pl, songs);
+            cachedPlaylists.set(synced.id, synced);
+            return synced;
+        });
+
+        const dir = query.sortOrder === 'DESC' ? -1 : 1;
+        const userPlaylists = [...storedPlaylists].sort((a, b) => {
+            switch (query.sortBy) {
+                case 'duration':
+                    return ((a.duration || 0) - (b.duration || 0)) * dir;
+                case 'songCount':
+                    return ((a.songCount || 0) - (b.songCount || 0)) * dir;
+                case 'name':
+                default:
+                    return a.name.localeCompare(b.name) * dir;
+            }
+        });
 
         // Only search remote YouTube playlists if an explicit searchTerm is provided
         if (query.searchTerm && query.searchTerm.trim()) {
@@ -2647,7 +3421,9 @@ export const EchoController: InternalControllerEndpoint = {
                 // fallback
             }
 
-            const combined = [...userPlaylists];
+            const q = query.searchTerm.trim().toLowerCase();
+            const matchingLocal = userPlaylists.filter((pl) => pl.name.toLowerCase().includes(q));
+            const combined = [...matchingLocal];
             for (const rp of remotePlaylists) {
                 if (!combined.some((p) => p.id === rp.id)) {
                     combined.push(rp);
@@ -2702,24 +3478,31 @@ export const EchoController: InternalControllerEndpoint = {
 
     getPlaylistSongList: async ({ query }): Promise<SongListResponse> => {
         if (query.id.startsWith('pl_')) {
-            const songs = getStoredPlaylistSongs(query.id);
-            for (const s of songs) {
+            const rawSongs = getStoredPlaylistSongs(query.id);
+            const uniqueSongs = ensureUniquePlaylistSongs(rawSongs, query.id);
+            if (uniqueSongs.some((s, idx) => s !== rawSongs[idx])) {
+                saveStoredPlaylistSongs(query.id, uniqueSongs);
+            }
+            const hydratedSongs = hydratePlaylistFavoriteStatus(uniqueSongs);
+            for (const s of hydratedSongs) {
                 cachedSongs.set(s.id, s);
             }
             return {
-                items: songs,
+                items: hydratedSongs,
                 startIndex: 0,
-                totalRecordCount: songs.length,
+                totalRecordCount: hydratedSongs.length,
             };
         }
 
         try {
             const data = await fetchEchoPlaylistRaw(query.id);
-            const songs = (data?.songs || []).map((s: EchoSongItem, idx: number) => {
-                const song = mapEchoSongToFeishinSong(s, idx);
-                cachedSongs.set(song.id, song);
-                return song;
-            });
+            const songs = hydratePlaylistFavoriteStatus(
+                (data?.songs || []).map((s: EchoSongItem, idx: number) => {
+                    const song = mapEchoSongToFeishinSong(s, idx);
+                    cachedSongs.set(song.id, song);
+                    return song;
+                }),
+            );
             return {
                 items: songs,
                 startIndex: 0,
@@ -2806,6 +3589,7 @@ export const EchoController: InternalControllerEndpoint = {
             features: {
                 [ServerFeature.LYRICS_MULTIPLE_STRUCTURED]: [1],
                 [ServerFeature.LYRICS_SINGLE_STRUCTURED]: [1],
+                [ServerFeature.PLAYLIST_IMAGE_UPLOAD]: [1],
             },
             id: SERVER_ID_ECHO,
             version: '1.0.0',
@@ -2888,9 +3672,34 @@ export const EchoController: InternalControllerEndpoint = {
 
     getSongList: async ({ query }): Promise<SongListResponse> => {
         if (query.favorite) {
-            const favorites = getStoredFavorites();
+            let favorites = getEchoFavoriteSongsList();
             for (const f of favorites) {
                 cachedSongs.set(f.id, f);
+            }
+            if (query.searchTerm?.trim()) {
+                const q = query.searchTerm.trim().toLowerCase();
+                favorites = favorites.filter(
+                    (s) =>
+                        s.name.toLowerCase().includes(q) ||
+                        s.artistName?.toLowerCase().includes(q) ||
+                        s.album?.toLowerCase().includes(q),
+                );
+            }
+            const dir = query.sortOrder === 'DESC' ? -1 : 1;
+            if (query.sortBy === 'name') {
+                favorites = [...favorites].sort((a, b) => a.name.localeCompare(b.name) * dir);
+            } else if (query.sortBy === 'artist') {
+                favorites = [...favorites].sort(
+                    (a, b) => (a.artistName || '').localeCompare(b.artistName || '') * dir,
+                );
+            } else if (query.sortBy === 'album') {
+                favorites = [...favorites].sort(
+                    (a, b) => (a.album || '').localeCompare(b.album || '') * dir,
+                );
+            } else if (query.sortBy === 'duration') {
+                favorites = [...favorites].sort(
+                    (a, b) => ((a.duration || 0) - (b.duration || 0)) * dir,
+                );
             }
             const start = query.startIndex || 0;
             const limit = query.limit || 50;
@@ -3039,8 +3848,8 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     getStructuredLyrics: async ({ query }): Promise<StructuredLyric[]> => {
-        let song = cachedSongs.get(query.songId);
-        if (!song && query.songId) {
+        let song = getCachedEchoSong(query.songId);
+        if (!song && query.songId && !query.songId.startsWith('local_')) {
             try {
                 const songRes = await axios.get(`${ECHO_API_BASE}/song/${query.songId}`);
                 if (songRes.data) {
@@ -3221,7 +4030,31 @@ export const EchoController: InternalControllerEndpoint = {
 
     jukeboxControl: async () => ({}),
 
-    movePlaylistItem: async () => {},
+    movePlaylistItem: async ({ query }) => {
+        const playlistId = query.playlistId;
+        if (!playlistId || !playlistId.startsWith('pl_')) return;
+
+        const currentSongs = ensureUniquePlaylistSongs(
+            getStoredPlaylistSongs(playlistId),
+            playlistId,
+        );
+        const { endingIndex, startingIndex } = query;
+        if (
+            startingIndex < 0 ||
+            startingIndex >= currentSongs.length ||
+            endingIndex < 0 ||
+            endingIndex >= currentSongs.length ||
+            startingIndex === endingIndex
+        ) {
+            return;
+        }
+
+        const updatedSongs = [...currentSongs];
+        const [moved] = updatedSongs.splice(startingIndex, 1);
+        updatedSongs.splice(endingIndex, 0, moved);
+        saveStoredPlaylistSongs(playlistId, updatedSongs);
+        syncStoredEchoPlaylistMetadata(playlistId, updatedSongs);
+    },
 
     refreshItems: async () => {
         return null;
@@ -3229,24 +4062,26 @@ export const EchoController: InternalControllerEndpoint = {
 
     removeFromPlaylist: async ({ query }) => {
         const playlistId = query.id;
-        const currentSongs = getStoredPlaylistSongs(playlistId);
+        const currentSongs = ensureUniquePlaylistSongs(
+            getStoredPlaylistSongs(playlistId),
+            playlistId,
+        );
         let updatedSongs = [...currentSongs];
 
         if (typeof (query as any).index === 'number') {
             updatedSongs.splice((query as any).index, 1);
         } else if (query.songId) {
-            const idsToRemove = Array.isArray(query.songId) ? query.songId : [query.songId];
-            updatedSongs = updatedSongs.filter((s) => !idsToRemove.includes(s.id));
+            const idsToRemove = new Set(
+                Array.isArray(query.songId) ? query.songId : [query.songId],
+            );
+            updatedSongs = updatedSongs.filter((s) => {
+                const itemId = s.playlistItemId || s.id;
+                return !idsToRemove.has(itemId) && !idsToRemove.has(s.id);
+            });
         }
+
         saveStoredPlaylistSongs(playlistId, updatedSongs);
-        const pl = cachedPlaylists.get(playlistId);
-        if (pl) pl.songCount = updatedSongs.length;
-        const stored = getStoredPlaylists();
-        const storedPl = stored.find((p) => p.id === playlistId);
-        if (storedPl) {
-            storedPl.songCount = updatedSongs.length;
-            saveStoredPlaylists(stored);
-        }
+        syncStoredEchoPlaylistMetadata(playlistId, updatedSongs);
         return null;
     },
 
@@ -3283,18 +4118,28 @@ export const EchoController: InternalControllerEndpoint = {
 
             const addYTItem = (item: any) => {
                 if (!item) return;
+                if (item.type === 'video' || item.type === 'playlist') return;
+                if (item.type === 'song' && item.isVideoSong) return;
+
                 if (item.type === 'song' || (item.id && !item.browseId)) {
-                    const song = mapEchoSongToFeishinSong(item as EchoSongItem, songs.length);
-                    songs.push(song);
-                    cachedSongs.set(song.id, song);
+                    if (!songs.some((s) => s.id === item.id)) {
+                        const song = mapEchoSongToFeishinSong(item as EchoSongItem, songs.length);
+                        songs.push(song);
+                        cachedSongs.set(song.id, song);
+                    }
                 } else if (item.browseId?.startsWith('MPREb_') || item.type === 'album') {
-                    const album = mapEchoAlbumToFeishinAlbum(item as EchoAlbumItem);
-                    albums.push(album);
-                    cachedAlbums.set(album.id, album);
+                    const albumId = item.browseId || item.id;
+                    if (!albums.some((a) => a.id === albumId)) {
+                        const album = mapEchoAlbumToFeishinAlbum(item as EchoAlbumItem);
+                        albums.push(album);
+                        cachedAlbums.set(album.id, album);
+                    }
                 } else if (item.browseId?.startsWith('UC') || item.type === 'artist') {
-                    const artist = mapEchoArtistToFeishinAlbumArtist(item as EchoArtistItem);
-                    albumArtists.push(artist);
-                    rememberEchoArtist(artist);
+                    if (!albumArtists.some((a) => a.id === item.id)) {
+                        const artist = mapEchoArtistToFeishinAlbumArtist(item as EchoArtistItem);
+                        albumArtists.push(artist);
+                        rememberEchoArtist(artist);
+                    }
                 }
             };
 
@@ -3303,6 +4148,7 @@ export const EchoController: InternalControllerEndpoint = {
             }
 
             for (const summary of data.summaries || []) {
+                if (summary?.title?.toLowerCase().includes('video')) continue;
                 for (const item of summary.items || []) {
                     addYTItem(item);
                 }
@@ -3314,6 +4160,7 @@ export const EchoController: InternalControllerEndpoint = {
                         params: { filter: 'songs', q },
                     });
                     for (const item of songsRes.data?.items || []) {
+                        if (item?.type === 'video' || item?.isVideoSong) continue;
                         if (!songs.some((s) => s.id === item.id)) {
                             const song = mapEchoSongToFeishinSong(
                                 item as EchoSongItem,
@@ -3375,7 +4222,35 @@ export const EchoController: InternalControllerEndpoint = {
         }
     },
 
-    setPlaylistSongs: async () => {
+    setPlaylistSongs: async ({ body }) => {
+        const playlistId = body?.id;
+        if (!playlistId || !playlistId.startsWith('pl_') || !Array.isArray(body?.songIds)) {
+            return null;
+        }
+
+        const remaining = [
+            ...ensureUniquePlaylistSongs(getStoredPlaylistSongs(playlistId), playlistId),
+        ];
+        const reordered: Song[] = [];
+
+        for (const targetId of body.songIds) {
+            let matchIdx = remaining.findIndex((s) => s.playlistItemId === targetId);
+            if (matchIdx === -1) {
+                matchIdx = remaining.findIndex((s) => s.id === targetId);
+            }
+            if (matchIdx !== -1) {
+                reordered.push(remaining.splice(matchIdx, 1)[0]);
+            } else if (cachedSongs.has(targetId)) {
+                reordered.push({
+                    ...cachedSongs.get(targetId)!,
+                    playlistItemId: `${playlistId}_${targetId}_${reordered.length}`,
+                });
+            }
+        }
+
+        const updatedSongs = ensureUniquePlaylistSongs(reordered, playlistId);
+        saveStoredPlaylistSongs(playlistId, updatedSongs);
+        syncStoredEchoPlaylistMetadata(playlistId, updatedSongs);
         return null;
     },
 
@@ -3392,17 +4267,24 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     updatePlaylist: async ({ body, query }) => {
-        const pl = cachedPlaylists.get(query.id);
-        if (pl) {
-            if (body.name) pl.name = body.name;
-            if (body.comment !== undefined) pl.description = body.comment.trim() || null;
-        }
         const stored = getStoredPlaylists();
         const storedPl = stored.find((p) => p.id === query.id);
+        const songs = query.id.startsWith('pl_') ? getStoredPlaylistSongs(query.id) : [];
+
         if (storedPl) {
-            if (body.name) storedPl.name = body.name;
+            if (body.name) storedPl.name = body.name.trim() || storedPl.name;
             if (body.comment !== undefined) storedPl.description = body.comment.trim() || null;
+            const synced = applyPlaylistComputedMeta(storedPl, songs);
+            const idx = stored.indexOf(storedPl);
+            stored[idx] = synced;
             saveStoredPlaylists(stored);
+            cachedPlaylists.set(query.id, synced);
+        } else {
+            const pl = cachedPlaylists.get(query.id);
+            if (pl) {
+                if (body.name) pl.name = body.name.trim() || pl.name;
+                if (body.comment !== undefined) pl.description = body.comment.trim() || null;
+            }
         }
         return null;
     },
@@ -3411,5 +4293,42 @@ export const EchoController: InternalControllerEndpoint = {
 
     uploadInternetRadioStationImage: async () => true,
 
-    uploadPlaylistImage: async () => true,
+    uploadPlaylistImage: async ({ body, query }) => {
+        const playlistId = query?.id;
+        if (!playlistId || !body?.image) {
+            return true;
+        }
+
+        const dataUrl = await encodePlaylistImageFileBytes(body.image);
+        const stored = getStoredPlaylists();
+        const storedIdx = stored.findIndex((p) => p.id === playlistId);
+        const songs = playlistId.startsWith('pl_') ? getStoredPlaylistSongs(playlistId) : [];
+
+        if (storedIdx !== -1) {
+            const withCover: Playlist = applyPlaylistComputedMeta(
+                {
+                    ...stored[storedIdx],
+                    imageId: playlistId,
+                    imageUrl: dataUrl,
+                    uploadedImage: dataUrl,
+                },
+                songs,
+            );
+            stored[storedIdx] = withCover;
+            saveStoredPlaylists(stored);
+            cachedPlaylists.set(playlistId, withCover);
+        } else {
+            const cached = cachedPlaylists.get(playlistId);
+            if (cached) {
+                cachedPlaylists.set(playlistId, {
+                    ...cached,
+                    imageId: playlistId,
+                    imageUrl: dataUrl,
+                    uploadedImage: dataUrl,
+                });
+            }
+        }
+
+        return true;
+    },
 };

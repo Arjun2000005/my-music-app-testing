@@ -41,8 +41,8 @@
     }
 
     .slider-hitbox {
-        flex: 0 0 var(--volume-slider-width, 104px);
-        width: var(--volume-slider-width, 104px);
+        flex: 0 0 var(--volume-slider-width, 124px);
+        width: var(--volume-slider-width, 124px);
     }
 }
 

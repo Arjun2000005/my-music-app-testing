@@ -10,9 +10,13 @@ import styles from './echo-album-page-view.module.css';
 
 import {
     fetchEchoAlbumMeta,
+    getEchoFavoriteSongIds,
+    isEchoAlbumFavorite,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
     recordEchoAlbumPlay,
+    toggleEchoFavoriteAlbum,
+    toggleEchoFavoriteSong,
 } from '/@/renderer/api/echo/echo-controller';
 import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
@@ -67,6 +71,25 @@ export const EchoAlbumPageView = ({
     const [isDescriptionOverflowing, setIsDescriptionOverflowing] = useState(false);
     const [descriptionModalOpen, descriptionModalHandlers] = useDisclosure(false);
     const [coverModalOpen, coverModalHandlers] = useDisclosure(false);
+    const [isAlbumFavorite, setIsAlbumFavorite] = useState(() =>
+        Boolean(album?.userFavorite || isEchoAlbumFavorite(album?.id || albumId)),
+    );
+    const [favSongIds, setFavSongIds] = useState<Set<string>>(() => getEchoFavoriteSongIds());
+
+    useEffect(() => {
+        setIsAlbumFavorite(
+            Boolean(album?.userFavorite || isEchoAlbumFavorite(album?.id || albumId)),
+        );
+    }, [album?.id, album?.userFavorite, albumId]);
+
+    useEffect(() => {
+        const syncFavorites = () => {
+            setIsAlbumFavorite(isEchoAlbumFavorite(album?.id || albumId));
+            setFavSongIds(getEchoFavoriteSongIds());
+        };
+        window.addEventListener('echo:favorites-updated', syncFavorites);
+        return () => window.removeEventListener('echo:favorites-updated', syncFavorites);
+    }, [album?.id, albumId]);
 
     const { data: albumMeta } = useQuery({
         enabled: Boolean(album?.name && album.name !== 'Album'),
@@ -199,6 +222,17 @@ export const EchoAlbumPageView = ({
         },
         [album],
     );
+
+    const handleToggleAlbumFavorite = useCallback(() => {
+        if (!album) return;
+        const nextFav = toggleEchoFavoriteAlbum(album);
+        setIsAlbumFavorite(nextFav);
+    }, [album]);
+
+    const handleToggleSongFavorite = useCallback((song: Song) => {
+        toggleEchoFavoriteSong(song);
+        setFavSongIds(getEchoFavoriteSongIds());
+    }, []);
 
     const handleSongContextMenu = useCallback(
         (event: React.MouseEvent<HTMLElement>, song: Song) => {
@@ -389,6 +423,34 @@ export const EchoAlbumPageView = ({
                                 <Icon icon="mediaPlay" size={14} />
                                 <span>{t('player.play', 'Play')}</span>
                             </button>
+                            {album && (
+                                <button
+                                    aria-label={
+                                        isAlbumFavorite
+                                            ? t(
+                                                  'action.removeFromFavorites',
+                                                  'Remove from favorites',
+                                              )
+                                            : t('action.addToFavorites', 'Add to favorites')
+                                    }
+                                    className={`${styles.favoritePillBtn} ${
+                                        isAlbumFavorite ? styles.favoritePillBtnActive : ''
+                                    }`}
+                                    onClick={handleToggleAlbumFavorite}
+                                    type="button"
+                                >
+                                    <Icon
+                                        fill={isAlbumFavorite ? 'primary' : undefined}
+                                        icon="favorite"
+                                        size={15}
+                                    />
+                                    <span>
+                                        {isAlbumFavorite
+                                            ? t('common.liked', 'Liked')
+                                            : t('action.addToFavorites', 'Like')}
+                                    </span>
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -413,11 +475,15 @@ export const EchoAlbumPageView = ({
                                     )}
                                     <AlbumTrackRow
                                         displayNumber={song.trackNumber || idx + 1}
+                                        isFavorite={
+                                            favSongIds.has(song.id) || Boolean(song.userFavorite)
+                                        }
                                         isPlaybackPaused={isPlaybackPaused}
                                         isPlaying={currentSong?.id === song.id}
                                         onContextMenu={(e) => handleSongContextMenu(e, song)}
                                         onOpenArtist={handleOpenArtist}
                                         onPlay={() => handlePlayTrack(song)}
+                                        onToggleFavorite={() => handleToggleSongFavorite(song)}
                                         song={song}
                                         subtitleArtists={subtitleArtists}
                                     />
@@ -540,11 +606,13 @@ export const EchoAlbumPageView = ({
 
 interface AlbumTrackRowProps {
     displayNumber: number;
+    isFavorite: boolean;
     isPlaybackPaused: boolean;
     isPlaying: boolean;
     onContextMenu: (event: React.MouseEvent<HTMLElement>) => void;
     onOpenArtist: (artistId?: null | string, artistName?: string) => void;
     onPlay: () => void;
+    onToggleFavorite: () => void;
     song: Song;
     subtitleArtists: null | RelatedArtist[];
 }
@@ -552,11 +620,13 @@ interface AlbumTrackRowProps {
 const AlbumTrackRow = memo(
     ({
         displayNumber,
+        isFavorite,
         isPlaybackPaused,
         isPlaying,
         onContextMenu,
         onOpenArtist,
         onPlay,
+        onToggleFavorite,
         song,
         subtitleArtists,
     }: AlbumTrackRowProps) => {
@@ -633,6 +703,19 @@ const AlbumTrackRow = memo(
                     )}
                 </div>
                 <div className={styles.trackMetaControls}>
+                    <button
+                        aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                        className={`${styles.trackActionBtn} ${styles.trackActionBtnFavorite} ${
+                            isFavorite ? styles.trackActionBtnActive : ''
+                        }`}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavorite();
+                        }}
+                        type="button"
+                    >
+                        <Icon fill={isFavorite ? 'primary' : undefined} icon="favorite" size={16} />
+                    </button>
                     {durationText && <span className={styles.trackDuration}>{durationText}</span>}
                     <button
                         aria-label="More options"

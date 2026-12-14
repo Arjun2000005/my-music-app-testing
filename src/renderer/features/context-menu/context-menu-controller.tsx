@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { createCallable } from 'react-call';
 import { useParams } from 'react-router';
 
+import { cacheEchoSongs } from '/@/renderer/api/echo/echo-controller';
 import { AlbumArtistContextMenu } from '/@/renderer/features/context-menu/menus/album-artist-context-menu';
 import { AlbumContextMenu } from '/@/renderer/features/context-menu/menus/album-context-menu';
 import { ArtistContextMenu } from '/@/renderer/features/context-menu/menus/artist-context-menu';
@@ -37,6 +38,16 @@ export const ContextMenuController = createCallable<ContextMenuControllerProps, 
 
         const triggerRef = useRef<HTMLDivElement>(null);
         const isExecuted = useRef<boolean>(false);
+
+        useEffect(() => {
+            if (
+                cmd.type === LibraryItem.SONG ||
+                cmd.type === LibraryItem.PLAYLIST_SONG ||
+                cmd.type === LibraryItem.QUEUE_SONG
+            ) {
+                cacheEchoSongs(cmd.items);
+            }
+        }, [cmd]);
 
         useEffect(() => {
             if (isExecuted.current) {
