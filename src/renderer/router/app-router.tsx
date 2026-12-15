@@ -1,7 +1,16 @@
 import { lazy, Suspense } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router';
 
+import AlbumDetailRoute from '/@/renderer/features/albums/routes/album-detail-route';
+import AlbumArtistDetailMoreRoute from '/@/renderer/features/artists/routes/album-artist-detail-more-route';
+import AlbumArtistDetailRoute from '/@/renderer/features/artists/routes/album-artist-detail-route';
+import FavoritesRoute from '/@/renderer/features/favorites/routes/favorites-route';
+import FolderListRoute from '/@/renderer/features/folders/routes/folder-list-route';
+import HomeRoute from '/@/renderer/features/home/routes/home-route';
 import { ShuffleAllContextModal } from '/@/renderer/features/player/components/shuffle-all-modal';
+import PlaylistDetailSongListRoute from '/@/renderer/features/playlists/routes/playlist-detail-song-list-route';
+import PlaylistListRoute from '/@/renderer/features/playlists/routes/playlist-list-route';
+import SearchRoute from '/@/renderer/features/search/routes/search-route';
 import { ModalContentSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 
 const LazySettingsContextModal = lazy(() =>
@@ -31,32 +40,14 @@ const AlbumListRoute = lazy(() => import('/@/renderer/features/albums/routes/alb
 
 const SongListRoute = lazy(() => import('/@/renderer/features/songs/routes/song-list-route'));
 
-const PlaylistDetailSongListRoute = lazy(
-    () => import('/@/renderer/features/playlists/routes/playlist-detail-song-list-route'),
-);
-
-const PlaylistListRoute = lazy(
-    () => import('/@/renderer/features/playlists/routes/playlist-list-route'),
-);
-
 const InvalidRoute = lazy(
     () => import('/@/renderer/features/action-required/routes/invalid-route'),
 );
-
-const HomeRoute = lazy(() => import('/@/renderer/features/home/routes/home-route'));
 
 const ArtistListRoute = lazy(() => import('/@/renderer/features/artists/routes/artist-list-route'));
 
 const AlbumArtistListRoute = lazy(
     () => import('/@/renderer/features/artists/routes/album-artist-list-route'),
-);
-
-const AlbumArtistDetailRoute = lazy(
-    () => import('/@/renderer/features/artists/routes/album-artist-detail-route'),
-);
-
-const AlbumArtistDetailMoreRoute = lazy(
-    () => import('/@/renderer/features/artists/routes/album-artist-detail-more-route'),
 );
 
 const AlbumArtistDetailTopSongsListRoute = lazy(
@@ -65,10 +56,6 @@ const AlbumArtistDetailTopSongsListRoute = lazy(
 
 const AlbumArtistDetailFavoriteSongsListRoute = lazy(
     () => import('../features/artists/routes/album-artist-detail-favorite-songs-list-route'),
-);
-
-const AlbumDetailRoute = lazy(
-    () => import('/@/renderer/features/albums/routes/album-detail-route'),
 );
 
 const DummyAlbumDetailRoute = lazy(
@@ -81,13 +68,7 @@ const GenreDetailRoute = lazy(
     () => import('/@/renderer/features/genres/routes/genre-detail-route'),
 );
 
-const FolderListRoute = lazy(() => import('/@/renderer/features/folders/routes/folder-list-route'));
-
 const RadioListRoute = lazy(() => import('/@/renderer/features/radio/routes/radio-list-route'));
-
-const SearchRoute = lazy(() => import('/@/renderer/features/search/routes/search-route'));
-
-const FavoritesRoute = lazy(() => import('/@/renderer/features/favorites/routes/favorites-route'));
 
 const SettingsRoute = lazy(() => import('/@/renderer/features/settings/routes/settings-route'));
 

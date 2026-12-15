@@ -19,6 +19,7 @@ import {
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { useAddToPlaylist } from '/@/renderer/features/playlists/mutations/add-to-playlist-mutation';
 import { useCreatePlaylist } from '/@/renderer/features/playlists/mutations/create-playlist-mutation';
+import { EchoPlaylistCollage } from '/@/renderer/features/shared/components/echo-library-items';
 import { queryClient } from '/@/renderer/lib/react-query';
 import { useCurrentServerId } from '/@/renderer/store';
 import { formatDurationString } from '/@/renderer/utils';
@@ -349,30 +350,23 @@ export const AddToPlaylistContextModal = ({
 
     const handleSelectItem = useCallback(
         (item: { value: string }) => {
-            const currentIds = form.values.selectedPlaylistIds;
-            if (currentIds.includes(item.value)) {
-                form.setFieldValue(
-                    'selectedPlaylistIds',
-                    currentIds.filter((id) => id !== item.value),
-                );
-            } else {
-                form.setFieldValue('selectedPlaylistIds', [...currentIds, item.value]);
-            }
+            form.setFieldValue('selectedPlaylistIds', (currentIds) =>
+                currentIds.includes(item.value)
+                    ? currentIds.filter((selectedId) => selectedId !== item.value)
+                    : [...currentIds, item.value],
+            );
         },
         [form],
     );
 
     const handleCheckboxChange = useCallback(
         (itemValue: string, checked: boolean) => {
-            const currentIds = form.values.selectedPlaylistIds;
-            if (checked) {
-                form.setFieldValue('selectedPlaylistIds', [...currentIds, itemValue]);
-            } else {
-                form.setFieldValue(
-                    'selectedPlaylistIds',
-                    currentIds.filter((id) => id !== itemValue),
-                );
-            }
+            form.setFieldValue('selectedPlaylistIds', (currentIds) => {
+                if (checked) {
+                    return currentIds.includes(itemValue) ? currentIds : [...currentIds, itemValue];
+                }
+                return currentIds.filter((selectedId) => selectedId !== itemValue);
+            });
         },
         [form],
     );
@@ -383,10 +377,9 @@ export const AddToPlaylistContextModal = ({
     }, [form, search]);
 
     const handleRemoveSelectedPlaylist = useCallback(
-        (playlistId: string) => {
-            form.setFieldValue(
-                'selectedPlaylistIds',
-                form.values.selectedPlaylistIds.filter((id) => id !== playlistId),
+        (selectedPlaylistId: string) => {
+            form.setFieldValue('selectedPlaylistIds', (currentIds) =>
+                currentIds.filter((existingId) => existingId !== selectedPlaylistId),
             );
         },
         [form],
@@ -497,9 +490,8 @@ export const AddToPlaylistContextModal = ({
                                                 onChange={(event) => {
                                                     handleCheckboxChange(
                                                         item.value,
-                                                        event.target.checked,
+                                                        event.currentTarget.checked,
                                                     );
-                                                    event.preventDefault();
                                                 }}
                                                 onClick={(e) => e.stopPropagation()}
                                                 tabIndex={-1}
@@ -593,17 +585,28 @@ const PlaylistTableItem = memo(
                 <Grid align="center" gap="xs" w="100%">
                     <Grid.Col span="content">
                         <Flex align="center" justify="center" px="sm">
-                            <ItemImage
-                                blurHash={item.blurHash}
-                                dominantColor={item.dominantColor}
-                                id={item.imageId}
-                                imageContainerProps={{
-                                    className: styles.imageContainer,
-                                }}
-                                itemType={LibraryItem.PLAYLIST}
-                                thumbHash={item.thumbHash}
-                                type="table"
-                            />
+                            {!item.uploadedImage &&
+                            item.coverCollageUrls &&
+                            item.coverCollageUrls.length >= 4 ? (
+                                <div className={styles.imageContainer}>
+                                    <EchoPlaylistCollage
+                                        alt={item.label}
+                                        urls={item.coverCollageUrls}
+                                    />
+                                </div>
+                            ) : (
+                                <ItemImage
+                                    blurHash={item.blurHash}
+                                    dominantColor={item.dominantColor}
+                                    id={item.imageId}
+                                    imageContainerProps={{
+                                        className: styles.imageContainer,
+                                    }}
+                                    itemType={LibraryItem.PLAYLIST}
+                                    thumbHash={item.thumbHash}
+                                    type="table"
+                                />
+                            )}
                         </Flex>
                     </Grid.Col>
                     <Grid.Col className={styles.gridCol} span="auto">

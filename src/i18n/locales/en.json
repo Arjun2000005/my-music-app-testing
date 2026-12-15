@@ -643,7 +643,7 @@
             "title": "$t(entity.genre, {\"count\": 2})"
         },
         "folderList": {
-            "title": "$t(entity.folder, {\"count\": 2})"
+            "title": "Local"
         },
         "globalSearch": {
             "commands": {
@@ -731,7 +731,7 @@
             "collections": "Collections",
             "artists": "Artists",
             "favorites": "Favorites",
-            "folders": "Folders",
+            "folders": "Local",
             "genres": "Genres",
             "home": "Home",
             "radio": "Radio Stations",

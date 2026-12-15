@@ -9,6 +9,7 @@ import styles from './echo-playlist-page-view.module.css';
 import {
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
+    resolveAutoPlaylistCovers,
 } from '/@/renderer/api/echo/echo-controller';
 import { SERVER_ID_ECHO, upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
@@ -18,7 +19,9 @@ import { openUpdatePlaylistModal } from '/@/renderer/features/playlists/componen
 import { useRemoveFromPlaylist } from '/@/renderer/features/playlists/mutations/remove-from-playlist-mutation';
 import { useUpdatePlaylistTracks } from '/@/renderer/features/playlists/mutations/update-playlist-tracks-mutation';
 import { useUploadPlaylistImage } from '/@/renderer/features/playlists/mutations/upload-playlist-image-mutation';
+import { EchoPlaylistCollage } from '/@/renderer/features/shared/components/echo-library-items';
 import {
+    DetailLoadFallback,
     DetailPageSkeleton,
     MediaRowsSkeleton,
 } from '/@/renderer/features/shared/components/page-skeletons';
@@ -46,6 +49,7 @@ interface EchoPlaylistPageViewProps {
     headerRef?: React.Ref<HTMLDivElement>;
     isLoading?: boolean;
     isLoadingTracks?: boolean;
+    onRetry?: () => void;
     playlist?: Playlist;
     playlistId: string;
     songs: Song[];
@@ -55,6 +59,7 @@ export const EchoPlaylistPageView = ({
     headerRef,
     isLoading,
     isLoadingTracks,
+    onRetry,
     playlist,
     playlistId,
     songs,
@@ -133,8 +138,20 @@ export const EchoPlaylistPageView = ({
 
     const canReorder = isOwnedPlaylist && !normalizedSearch && songs.length > 1;
     const title = playlist?.name || 'Playlist';
-    const coverUrl =
-        playlist?.imageUrl || songs.find((song) => Boolean(song.imageUrl))?.imageUrl || '';
+    const autoHeroCovers = useMemo(() => {
+        if (playlist?.uploadedImage) return [];
+        const fromSongs = resolveAutoPlaylistCovers(songs);
+        if (fromSongs.length > 0) return fromSongs;
+        return playlist?.coverCollageUrls || [];
+    }, [playlist?.coverCollageUrls, playlist?.uploadedImage, songs]);
+    const heroCollageUrls = useMemo(
+        () =>
+            autoHeroCovers.length >= 4
+                ? autoHeroCovers.slice(0, 4).map((url) => upgradeThumbnailUrl(url, 'artist') || url)
+                : [],
+        [autoHeroCovers],
+    );
+    const coverUrl = playlist?.uploadedImage || autoHeroCovers[0] || playlist?.imageUrl || '';
     const coverHdUrl = (coverUrl && upgradeThumbnailUrl(coverUrl, 'artist')) || coverUrl;
 
     const handleDirectCoverUpload = useCallback(
@@ -338,8 +355,19 @@ export const EchoPlaylistPageView = ({
         [],
     );
 
-    if (isLoading && !playlist) {
-        return <DetailPageSkeleton />;
+    if (!playlist) {
+        if (isLoading) {
+            return <DetailPageSkeleton />;
+        }
+        return (
+            <DetailLoadFallback
+                backLabel={t('common.back', { defaultValue: 'Back' })}
+                message={t('common.error', { defaultValue: 'Unable to load playlist details.' })}
+                onBack={() => navigate(-1)}
+                onRetry={onRetry}
+                retryLabel={t('common.retry', { defaultValue: 'Retry' })}
+            />
+        );
     }
 
     const totalDurationMs =
@@ -425,7 +453,7 @@ export const EchoPlaylistPageView = ({
                             aria-label={title}
                             className={styles.heroCoverTrigger}
                             onClick={() => {
-                                if (coverUrl) {
+                                if (heroCollageUrls.length === 4 || coverUrl) {
                                     coverModalHandlers.open();
                                 } else if (isOwnedPlaylist && playlist) {
                                     void openUpdatePlaylistModal({ playlist });
@@ -433,13 +461,17 @@ export const EchoPlaylistPageView = ({
                             }}
                             type="button"
                         >
-                            <Image
-                                alt={title}
-                                className={styles.heroCoverImg}
-                                containerClassName={styles.heroCoverImg}
-                                src={coverUrl}
-                                unloaderIcon="emptyPlaylistImage"
-                            />
+                            {heroCollageUrls.length === 4 ? (
+                                <EchoPlaylistCollage alt={title} urls={heroCollageUrls} />
+                            ) : (
+                                <Image
+                                    alt={title}
+                                    className={styles.heroCoverImg}
+                                    containerClassName={styles.heroCoverImg}
+                                    src={coverUrl}
+                                    unloaderIcon="emptyPlaylistImage"
+                                />
+                            )}
                         </button>
 
                         {isOwnedPlaylist && (
@@ -734,7 +766,7 @@ export const EchoPlaylistPageView = ({
             {typeof document !== 'undefined' &&
                 createPortal(
                     <AnimatePresence>
-                        {coverModalOpen && coverHdUrl && (
+                        {coverModalOpen && (heroCollageUrls.length === 4 || coverHdUrl) && (
                             <motion.div
                                 animate={{ opacity: 1 }}
                                 className={styles.coverLightboxBackdrop}
@@ -749,11 +781,23 @@ export const EchoPlaylistPageView = ({
                                     initial={{ opacity: 0, scale: 0.92 }}
                                     transition={{ damping: 26, stiffness: 260, type: 'spring' }}
                                 >
-                                    <TiltedCard
-                                        altText={title}
-                                        imageSrc={coverHdUrl}
-                                        onClick={(e) => e.stopPropagation()}
-                                    />
+                                    {heroCollageUrls.length === 4 ? (
+                                        <div
+                                            className={styles.coverLightboxCollage}
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            <EchoPlaylistCollage
+                                                alt={title}
+                                                urls={heroCollageUrls}
+                                            />
+                                        </div>
+                                    ) : (
+                                        <TiltedCard
+                                            altText={title}
+                                            imageSrc={coverHdUrl}
+                                            onClick={(e) => e.stopPropagation()}
+                                        />
+                                    )}
                                 </motion.div>
                             </motion.div>
                         )}

@@ -323,3 +323,48 @@ export const SystemMonitorOverviewSkeleton = () => {
         </Stack>
     );
 };
+
+interface DetailLoadFallbackProps {
+    backLabel?: string;
+    message: string;
+    onBack?: () => void;
+    onRetry?: () => void;
+    retryLabel?: string;
+}
+
+export const DetailLoadFallback = ({
+    backLabel = 'Back',
+    message,
+    onBack,
+    onRetry,
+    retryLabel = 'Retry',
+}: DetailLoadFallbackProps) => {
+    return (
+        <div className={styles.detailLoadFallback}>
+            <p className={styles.detailLoadFallbackMessage}>{message}</p>
+            <div className={styles.detailLoadFallbackActions}>
+                {onBack && (
+                    <button
+                        className={styles.detailLoadFallbackButton}
+                        onClick={onBack}
+                        type="button"
+                    >
+                        {backLabel}
+                    </button>
+                )}
+                {onRetry && (
+                    <button
+                        className={clsx(
+                            styles.detailLoadFallbackButton,
+                            styles.detailLoadFallbackPrimary,
+                        )}
+                        onClick={onRetry}
+                        type="button"
+                    >
+                        {retryLabel}
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+};

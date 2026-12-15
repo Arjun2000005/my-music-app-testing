@@ -375,7 +375,7 @@ export const DlnaCastButton = () => {
             <Popover.Target>
                 <ActionIcon
                     icon="cast"
-                    iconProps={{ color: isConnected ? 'primary' : undefined, size: 'lg' }}
+                    iconProps={{ color: isConnected ? 'primary' : undefined, size: 'xl' }}
                     onClick={(e) => {
                         e.stopPropagation();
                         const opening = !showPopover;

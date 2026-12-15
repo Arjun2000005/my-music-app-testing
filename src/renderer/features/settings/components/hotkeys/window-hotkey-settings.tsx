@@ -11,6 +11,7 @@ import { useHotkeySettings, usePlaybackSettings, useSettingsStoreActions } from 
 import { Switch } from '/@/shared/components/switch/switch';
 
 const localSettings = isElectron() ? window.api.localSettings : null;
+const isLinuxPlatform = Boolean(isElectron() && window.api.utils?.isLinux());
 
 export const WindowHotkeySettings = memo(() => {
     const { t } = useTranslation();
@@ -55,7 +56,7 @@ export const WindowHotkeySettings = memo(() => {
             description: t('setting.globalMediaHotkeys', {
                 context: 'description',
             }),
-            isHidden: !isElectron(),
+            isHidden: !isElectron() || isLinuxPlatform,
             title: t('setting.globalMediaHotkeys'),
         },
     ];

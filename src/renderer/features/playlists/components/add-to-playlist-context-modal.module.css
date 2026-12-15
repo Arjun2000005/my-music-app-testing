@@ -13,6 +13,8 @@
 .image-container {
     width: 3rem;
     height: 3rem;
+    overflow: hidden;
+    border-radius: 6px;
 }
 
 .label-text {

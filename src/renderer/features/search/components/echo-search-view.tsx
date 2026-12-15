@@ -52,6 +52,7 @@ import {
     MediaGridSkeleton,
     MediaRowsSkeleton,
 } from '/@/renderer/features/shared/components/page-skeletons';
+import { deriveSearchFilteredState } from '/@/renderer/features/shared/utils/navigation-state';
 import { AppRoute } from '/@/renderer/router/routes';
 import { usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
@@ -401,9 +402,10 @@ export const EchoSearchView = () => {
     // Query 1: All Results (Summary)
     const summaryQuery = useQuery<SearchSummaryResponse>({
         enabled: Boolean(trimmedQuery && activeFilter === 'all'),
-        queryFn: async () => {
+        queryFn: async ({ signal }) => {
             const res = await axios.get<SearchSummaryResponse>(`${ECHO_API_BASE}/search/summary`, {
                 params: { q: trimmedQuery },
+                signal,
             });
             return res.data;
         },
@@ -411,16 +413,21 @@ export const EchoSearchView = () => {
         staleTime: 60000,
     });
 
-    // Query 2: Filtered Results
-    const [filteredItems, setFilteredItems] = useState<any[]>([]);
-    const [filteredContinuation, setFilteredContinuation] = useState<null | string>(null);
+    // Query 2: Filtered Results (keep base items derived from query data so Back/Forward never wipes cached results)
+    const filterCacheKey = `${trimmedQuery}::${activeFilter}`;
+    const [extraPagesState, setExtraPagesState] = useState<{
+        continuation?: null | string;
+        items: any[];
+        key: string;
+    }>({ items: [], key: '' });
     const [isLoadingMore, setIsLoadingMore] = useState(false);
 
     const filteredQuery = useQuery<SearchFilteredResponse>({
         enabled: Boolean(trimmedQuery && activeFilter !== 'all'),
-        queryFn: async () => {
+        queryFn: async ({ signal }) => {
             const res = await axios.get<SearchFilteredResponse>(`${ECHO_API_BASE}/search`, {
                 params: { filter: activeFilter, q: trimmedQuery },
+                signal,
             });
             return res.data;
         },
@@ -428,17 +435,16 @@ export const EchoSearchView = () => {
         staleTime: 60000,
     });
 
-    useEffect(() => {
-        if (filteredQuery.data) {
-            setFilteredItems((filteredQuery.data.items || []).filter(isNonVideoSearchItem));
-            setFilteredContinuation(filteredQuery.data.continuation || null);
-        }
-    }, [filteredQuery.data]);
-
-    useEffect(() => {
-        setFilteredItems([]);
-        setFilteredContinuation(null);
-    }, [trimmedQuery, activeFilter]);
+    const { continuation: filteredContinuation, items: filteredItems } = useMemo(
+        () =>
+            deriveSearchFilteredState(
+                filteredQuery.data,
+                extraPagesState,
+                filterCacheKey,
+                isNonVideoSearchItem,
+            ),
+        [extraPagesState, filterCacheKey, filteredQuery.data],
+    );
 
     const sanitizedAll = useMemo(() => {
         if (!summaryQuery.data) {
@@ -488,6 +494,7 @@ export const EchoSearchView = () => {
 
     const handleLoadMore = async () => {
         if (!filteredContinuation || isLoadingMore) return;
+        const requestKey = filterCacheKey;
         setIsLoadingMore(true);
         try {
             const res = await axios.get<SearchFilteredResponse>(`${ECHO_API_BASE}/search`, {
@@ -498,12 +505,16 @@ export const EchoSearchView = () => {
                 },
             });
             const newItems = (res.data?.items || []).filter(isNonVideoSearchItem);
-            setFilteredItems((prev) => {
-                const existingIds = new Set(prev.map((i) => i.id));
+            setExtraPagesState((prev) => {
+                const prevItems = prev.key === requestKey ? prev.items : [];
+                const existingIds = new Set(prevItems.map((i) => i.id));
                 const unique = newItems.filter((item) => !existingIds.has(item.id));
-                return [...prev, ...unique];
+                return {
+                    continuation: res.data?.continuation || null,
+                    items: [...prevItems, ...unique],
+                    key: requestKey,
+                };
             });
-            setFilteredContinuation(res.data?.continuation || null);
         } catch {
             // Keep existing items on pagination error
         } finally {

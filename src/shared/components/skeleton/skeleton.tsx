@@ -27,7 +27,7 @@ export function BaseSkeleton({
     className,
     containerClassName,
     count = 1,
-    delayMs = 120,
+    delayMs = 0,
     direction = 'ltr',
     enableAnimation = true,
     height,

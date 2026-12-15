@@ -664,9 +664,9 @@ async function createWindow(first = true): Promise<void> {
         targetWindow.webContents.downloadURL(url);
     });
 
-    const globalMediaKeysEnabled = store.get('global_media_hotkeys', !isWindows()) as boolean;
+    const globalMediaKeysEnabled = store.get('global_media_hotkeys', isMacOS()) as boolean;
 
-    if (globalMediaKeysEnabled) {
+    if (globalMediaKeysEnabled && !isLinux()) {
         enableMediaKeys(mainWindow);
     }
 
@@ -864,8 +864,10 @@ const shouldDisableMediaFeatures =
 
 const chromiumDisabledFeatures: string[] = [];
 // Fractional scaling on Wayland: https://github.com/jeffvli/feishin/issues/1271#issuecomment-4063326712
+// Also disable GlobalShortcutsPortal on Linux so Chromium/Electron does not show GNOME's
+// "Add Keyboard Shortcuts" system prompt on startup (Linux hardware media keys use MPRIS).
 if (isLinux()) {
-    chromiumDisabledFeatures.push('WaylandFractionalScaleV1');
+    chromiumDisabledFeatures.push('WaylandFractionalScaleV1', 'GlobalShortcutsPortal');
 }
 if (shouldDisableMediaFeatures) {
     chromiumDisabledFeatures.push('HardwareMediaKeyHandling', 'MediaSessionService');
@@ -961,30 +963,34 @@ const HOTKEY_ACTIONS: Record<BindingActions, () => void> = {
         getMainWindow()?.webContents.send('renderer-player-volume-up'),
 };
 
+let hasRegisteredGlobalShortcuts = false;
+
 ipcMain.on(
     'set-global-shortcuts',
     (
         _event,
         data: Record<BindingActions, { allowGlobal: boolean; hotkey: string; isGlobal: boolean }>,
     ) => {
-        // Since we're not tracking the previous shortcuts, we need to unregister all of them
-        globalShortcut.unregisterAll();
+        const globalEntries = Object.keys(data).filter((shortcut) => {
+            const entry = data[shortcut as BindingActions];
+            return Boolean(entry.isGlobal && entry.hotkey && entry.hotkey !== '');
+        });
 
-        for (const shortcut of Object.keys(data)) {
-            const isGlobalHotkey = data[shortcut as BindingActions].isGlobal;
-            const isValidHotkey =
-                data[shortcut as BindingActions].hotkey &&
-                data[shortcut as BindingActions].hotkey !== '';
+        // Avoid touching X11/Wayland globalShortcut portal APIs on startup when no global shortcuts exist
+        if (hasRegisteredGlobalShortcuts) {
+            globalShortcut.unregisterAll();
+            hasRegisteredGlobalShortcuts = false;
+        }
 
-            if (isGlobalHotkey && isValidHotkey) {
-                const accelerator = hotkeyToElectronAccelerator(
-                    data[shortcut as BindingActions].hotkey,
-                );
+        for (const shortcut of globalEntries) {
+            const accelerator = hotkeyToElectronAccelerator(
+                data[shortcut as BindingActions].hotkey,
+            );
 
-                globalShortcut.register(accelerator, () => {
-                    HOTKEY_ACTIONS[shortcut as BindingActions]();
-                });
-            }
+            globalShortcut.register(accelerator, () => {
+                HOTKEY_ACTIONS[shortcut as BindingActions]();
+            });
+            hasRegisteredGlobalShortcuts = true;
         }
 
         playbackMenuAccelerators = {
@@ -1007,9 +1013,9 @@ ipcMain.on(
             rebuildMainMenu();
         }
 
-        const globalMediaKeysEnabled = store.get('global_media_hotkeys', !isWindows()) as boolean;
+        const globalMediaKeysEnabled = store.get('global_media_hotkeys', isMacOS()) as boolean;
 
-        if (globalMediaKeysEnabled) {
+        if (globalMediaKeysEnabled && !isLinux()) {
             enableMediaKeys(mainWindow);
         }
     },
@@ -1048,7 +1054,10 @@ ipcMain.handle('get-system-username', () => {
 });
 
 app.on('window-all-closed', () => {
-    globalShortcut.unregisterAll();
+    if (hasRegisteredGlobalShortcuts || !isLinux()) {
+        globalShortcut.unregisterAll();
+        hasRegisteredGlobalShortcuts = false;
+    }
     // Respect the OSX convention of having the application in memory even
     // after all windows have been closed
     if (isMacOS()) {

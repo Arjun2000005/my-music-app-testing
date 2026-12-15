@@ -22,6 +22,7 @@ import {
     extractArtists,
     extractThumbnail,
     isExplicit,
+    parseDurationSeconds,
     runsToText,
     splitRunsBySeparator,
 } from './helpers';
@@ -59,9 +60,30 @@ export const parseMusicTwoRowItem = (renderer: any): null | YTItem => {
         const artists = extractArtists(secondaryGroups[0]);
         const album = extractAlbum(secondaryGroups[1]?.[0]);
 
+        let duration: null | number = null;
+        let durationText: null | string = null;
+        const rawLengthText = runsToText(renderer.lengthText?.runs);
+        const parsedLength = parseDurationSeconds(rawLengthText);
+        if (parsedLength !== null) {
+            duration = parsedLength;
+            durationText = rawLengthText;
+        } else {
+            for (let i = secondaryGroups.length - 1; i >= 0; i--) {
+                const groupText = runsToText(secondaryGroups[i]);
+                const parsedGroup = parseDurationSeconds(groupText);
+                if (parsedGroup !== null) {
+                    duration = parsedGroup;
+                    durationText = groupText;
+                    break;
+                }
+            }
+        }
+
         const song: SongItem = {
             album,
             artists,
+            duration,
+            durationText: durationText || null,
             explicit,
             id: watchEndpoint.videoId,
             shareLink: `https://music.youtube.com/watch?v=${watchEndpoint.videoId}`,

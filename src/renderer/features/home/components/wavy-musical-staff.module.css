@@ -4,16 +4,22 @@
     max-width: 860px;
     height: clamp(88px, 10vw, 130px);
     margin-top: clamp(2px, 0.6vh, 8px);
+    contain: strict;
     overflow: hidden;
     pointer-events: none;
     user-select: none;
     mask-image: linear-gradient(
         90deg,
         transparent 0%,
-        rgb(0 0 0 / 100%) 2%,
-        rgb(0 0 0 / 100%) 98%,
+        rgb(0 0 0 / 32%) 4.5%,
+        rgb(0 0 0 / 78%) 9.5%,
+        rgb(0 0 0 / 100%) 15%,
+        rgb(0 0 0 / 100%) 79%,
+        rgb(0 0 0 / 72%) 89%,
+        rgb(0 0 0 / 26%) 95%,
         transparent 100%
     );
+    transform: translateZ(0);
 }
 
 .staff-svg {
@@ -38,12 +44,9 @@
     transition: opacity 260ms ease;
 }
 
-.clef-group {
-    will-change: transform, opacity;
-}
-
+.clef-group,
 .note-group {
-    will-change: transform, opacity;
+    will-change: auto;
 }
 
 .staff-stop {

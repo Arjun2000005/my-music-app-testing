@@ -19,7 +19,7 @@ import {
     getSavedLocalRoots,
     removeLocalRoot,
 } from '/@/main/backend/services/local-library.service';
-import { isWindows } from '/@/main/env';
+import { isLinux, isMacOS, isWindows } from '/@/main/env';
 import log, { setDiagnosticsSettingsGetter } from '/@/main/logger';
 import { Platform, type TitleTheme } from '/@/shared/types/types';
 
@@ -115,7 +115,7 @@ export const store = new Store<any>({
         customYouLyPlusUrl: '',
         disable_auto_updates: false,
         enableNeteaseTranslation: false,
-        global_media_hotkeys: !isWindows(),
+        global_media_hotkeys: isMacOS(),
         lyrics: [
             'LocalFile',
             'BiniLyrics',
@@ -180,6 +180,13 @@ if (isWindows() && !store.get('smtc_default_applied', false)) {
     }
 
     store.set('smtc_default_applied', true);
+}
+
+if (isLinux() && !store.get('mpris_default_applied', false)) {
+    if (store.get('global_media_hotkeys', false)) {
+        store.set('global_media_hotkeys', false);
+    }
+    store.set('mpris_default_applied', true);
 }
 
 setDiagnosticsSettingsGetter(() => ({

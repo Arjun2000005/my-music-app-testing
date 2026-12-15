@@ -24,6 +24,7 @@ import echoLogoUrl from '/@/renderer/assets/echo-logo.png';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { openCreatePlaylistModal } from '/@/renderer/features/playlists/components/create-playlist-form';
+import { EchoPlaylistCollage } from '/@/renderer/features/shared/components/echo-library-items';
 import {
     appendMissingPlaylistIds,
     computeSiblingOffsetY,
@@ -117,8 +118,18 @@ const NavRailButton = ({ icon, isActive, label, to }: NavRailButtonProps) => (
     </Tooltip>
 );
 
-const PlaylistRailTileCover = ({ imageUrl }: { imageUrl?: null | string }) => {
+const PlaylistRailTileCover = ({
+    collageUrls,
+    imageUrl,
+}: {
+    collageUrls?: string[];
+    imageUrl?: null | string;
+}) => {
     const [failedSrc, setFailedSrc] = useState<null | string>(null);
+
+    if (collageUrls && collageUrls.length >= 4) {
+        return <EchoPlaylistCollage urls={collageUrls} />;
+    }
 
     if (imageUrl && failedSrc !== imageUrl) {
         return (
@@ -367,7 +378,7 @@ export const CollapsedSidebar = () => {
                     <LibraryTileButton
                         icon={<SolidFolderTileIcon size={25} />}
                         isActive={isFoldersActive}
-                        label={t('page.sidebar.folders', 'Folders')}
+                        label={t('page.sidebar.folders', 'Local')}
                         to={AppRoute.LIBRARY_FOLDERS}
                     />
                     <LibraryTileButton
@@ -454,7 +465,14 @@ export const CollapsedSidebar = () => {
                                         state={{ item: playlist }}
                                         to={playlistPath}
                                     >
-                                        <PlaylistRailTileCover imageUrl={playlist.imageUrl} />
+                                        <PlaylistRailTileCover
+                                            collageUrls={
+                                                playlist.uploadedImage
+                                                    ? undefined
+                                                    : playlist.coverCollageUrls
+                                            }
+                                            imageUrl={playlist.imageUrl}
+                                        />
                                     </NavLink>
                                 </Tooltip>
                             </div>

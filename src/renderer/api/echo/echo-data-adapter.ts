@@ -120,6 +120,15 @@ export interface EchoPlaylistItem {
 export interface EchoSongItem {
     album?: EchoAlbum | null;
     artists: EchoArtist[];
+    bestFormat?: null | {
+        audioChannels?: number;
+        audioQuality?: string;
+        audioSampleRate?: string;
+        bitrate?: number;
+        codec?: string;
+        container?: string;
+        contentLength?: string;
+    };
     duration?: null | number;
     durationText?: null | string;
     explicit: boolean;
@@ -136,7 +145,7 @@ export type EchoYTItem = EchoAlbumItem | EchoArtistItem | EchoPlaylistItem | Ech
 
 export const SERVER_ID_ECHO = 'echo-music';
 
-export type ThumbnailVariant = 'artist' | 'banner' | 'square';
+export type ThumbnailVariant = 'artist' | 'banner' | 'card' | 'square' | 'thumb';
 
 export const upgradeThumbnailUrl = (
     url: null | string | undefined,
@@ -178,12 +187,20 @@ export const upgradeThumbnailUrl = (
                 ? '=s1200-c-k-no'
                 : variant === 'artist'
                   ? '=s800-c-k-no'
-                  : '=s544-c-k-no'
+                  : variant === 'thumb'
+                    ? '=s226-c-k-no'
+                    : variant === 'card'
+                      ? '=s360-c-k-no'
+                      : '=s544-c-k-no'
             : variant === 'banner'
               ? '=w1600-l90-rj'
               : variant === 'artist'
                 ? '=w1080-h1080-p-l90-rj'
-                : '=w544-h544-l90-rj';
+                : variant === 'thumb'
+                  ? '=w226-h226-l90-rj'
+                  : variant === 'card'
+                    ? '=w360-h360-l90-rj'
+                    : '=w544-h544-l90-rj';
         return `${baseUrl}${sizeParam}${queryParams}`;
     }
 
@@ -198,7 +215,11 @@ export const upgradeThumbnailUrl = (
                 ? '=s1200-c-k-no'
                 : variant === 'artist'
                   ? '=s800-c-k-no'
-                  : '=s544-c-k-no';
+                  : variant === 'thumb'
+                    ? '=s226-c-k-no'
+                    : variant === 'card'
+                      ? '=s360-c-k-no'
+                      : '=s544-c-k-no';
         return `${baseUrl}${sizeParam}${queryParams}`;
     }
 
@@ -313,6 +334,22 @@ export const isSongFavorite = (songId: string): boolean => {
     }
 };
 
+const parseDurationTextMs = (durationText?: null | string): number => {
+    if (!durationText || typeof durationText !== 'string') return 0;
+    const parts = durationText
+        .trim()
+        .split(':')
+        .map((part) => Number.parseInt(part, 10));
+    if (parts.length === 0 || parts.some((num) => !Number.isFinite(num) || num < 0)) {
+        return 0;
+    }
+    let totalSeconds = 0;
+    for (const part of parts) {
+        totalSeconds = totalSeconds * 60 + part;
+    }
+    return totalSeconds > 0 ? totalSeconds * 1000 : 0;
+};
+
 export const mapEchoSongToFeishinSong = (song: EchoSongItem, index = 0): Song => {
     const artistName = song.artists?.map((a) => a.name).join(', ') || 'Unknown Artist';
     const albumName = song.album?.name || null;
@@ -334,6 +371,19 @@ export const mapEchoSongToFeishinSong = (song: EchoSongItem, index = 0): Song =>
         };
     });
 
+    const streamBitrateKbps = song.bestFormat?.bitrate
+        ? Math.round(song.bestFormat.bitrate / 1000)
+        : 256;
+    const streamSampleRate = song.bestFormat?.audioSampleRate
+        ? Number.parseInt(song.bestFormat.audioSampleRate, 10) || 44100
+        : 44100;
+    const streamChannels = song.bestFormat?.audioChannels || 2;
+    const streamCodec = song.bestFormat?.codec || 'aac';
+    const streamContainer = song.bestFormat?.container || 'm4a';
+    const streamSize = song.bestFormat?.contentLength
+        ? Number.parseInt(song.bestFormat.contentLength, 10) || 0
+        : 0;
+
     return {
         _itemType: LibraryItem.SONG,
         _serverId: SERVER_ID_ECHO,
@@ -345,14 +395,14 @@ export const mapEchoSongToFeishinSong = (song: EchoSongItem, index = 0): Song =>
         artistName,
         artists,
         bitDepth: 16,
-        bitRate: 256,
+        bitRate: streamBitrateKbps,
         blurHash: null,
         bpm: null,
-        channels: 2,
-        codec: 'aac',
+        channels: streamChannels,
+        codec: streamCodec,
         comment: null,
         compilation: false,
-        container: 'm4a',
+        container: streamContainer,
         createdAt: new Date().toISOString(),
         date: null,
         discNumber: 1,
@@ -361,7 +411,7 @@ export const mapEchoSongToFeishinSong = (song: EchoSongItem, index = 0): Song =>
             ? song.duration > 10000
                 ? song.duration
                 : song.duration * 1000
-            : 0,
+            : parseDurationTextMs(song.durationText),
         explicitStatus: song.explicit ? ExplicitStatus.EXPLICIT : ExplicitStatus.CLEAN,
         folderId: null,
         gain: null,
@@ -389,8 +439,8 @@ export const mapEchoSongToFeishinSong = (song: EchoSongItem, index = 0): Song =>
         playlistItemId: song.id,
         releaseDate: null,
         releaseYear: null,
-        sampleRate: 44100,
-        size: 0,
+        sampleRate: streamSampleRate,
+        size: streamSize,
         sortName: song.title,
         tags: null,
         thumbHash: null,

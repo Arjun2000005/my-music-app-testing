@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { axiosGetMock } = vi.hoisted(() => ({
@@ -300,5 +302,76 @@ describe('Echo Favorites, Local Library Adapter, and Live Playlist Events', () =
             query: { songId: localSong.id },
         });
         expect(axiosGetMock).not.toHaveBeenCalledWith(expect.stringContaining('/song/local_'));
+    });
+
+    it('renders EchoFavoritesView and EchoLocalView as songs-only using EchoCollectionHero, custom covers, and top backdrop without tabs/search/sort/sources', () => {
+        const favoritesSource = readFileSync(
+            join(
+                process.cwd(),
+                'src/renderer/features/favorites/components/echo-favorites-view.tsx',
+            ),
+            'utf8',
+        );
+        const localSource = readFileSync(
+            join(process.cwd(), 'src/renderer/features/folders/components/echo-local-view.tsx'),
+            'utf8',
+        );
+        const playlistsSource = readFileSync(
+            join(
+                process.cwd(),
+                'src/renderer/features/playlists/components/echo-playlists-view.tsx',
+            ),
+            'utf8',
+        );
+        const sharedHeroSource = readFileSync(
+            join(process.cwd(), 'src/renderer/features/shared/components/echo-library-items.tsx'),
+            'utf8',
+        );
+        const sharedCssSource = readFileSync(
+            join(
+                process.cwd(),
+                'src/renderer/features/shared/components/echo-library-items.module.css',
+            ),
+            'utf8',
+        );
+        const enLocale = JSON.parse(
+            readFileSync(join(process.cwd(), 'src/i18n/locales/en.json'), 'utf8'),
+        );
+
+        expect(sharedHeroSource).toContain('EchoCollectionHero');
+        expect(sharedHeroSource).toContain('collectionHeroCoverBox');
+        expect(sharedHeroSource).toContain('collectionHeroBackdrop');
+        expect(sharedHeroSource).toContain('KawarpBackground');
+        expect(sharedCssSource).toContain('--theme-colors-primary');
+        expect(sharedCssSource).toContain('color: #fff');
+
+        expect(favoritesSource).toContain('EchoCollectionHero');
+        expect(favoritesSource).toContain('favoriteFilled');
+        expect(favoritesSource).not.toContain('filterBar');
+        expect(favoritesSource).not.toContain('searchInput');
+        expect(favoritesSource).not.toContain('Recently liked');
+        expect(favoritesSource).not.toContain('getEchoFavoriteAlbumsList');
+        expect(favoritesSource).not.toContain('getEchoFavoriteArtistsList');
+
+        expect(localSource).toContain('EchoCollectionHero');
+        expect(localSource).toContain('coverColor="#009e8e"');
+        expect(localSource).toContain('folderFilled');
+        expect(localSource).not.toContain('sourceStrip');
+        expect(localSource).not.toContain('All sources');
+        expect(localSource).not.toContain('filterBar');
+        expect(localSource).not.toContain('searchInput');
+        expect(localSource).not.toContain('sortSelect');
+        expect(localSource).not.toContain('groupedAlbums');
+        expect(localSource).not.toContain('groupedArtists');
+
+        expect(playlistsSource).toContain('EchoCollectionHero');
+        expect(playlistsSource).toContain('coverColor="#5300a3"');
+        expect(playlistsSource).toContain('playlistFilled');
+        expect(playlistsSource).not.toContain('searchInput');
+        expect(playlistsSource).not.toContain('sortSelect');
+        expect(playlistsSource).not.toContain('Recently added');
+
+        expect(enLocale.page.folderList.title).toBe('Local');
+        expect(enLocale.page.sidebar.folders).toBe('Local');
     });
 });

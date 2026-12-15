@@ -1500,7 +1500,7 @@ const initialState: SettingsState = {
             zoomIn: { allowGlobal: true, hotkey: '', isGlobal: false },
             zoomOut: { allowGlobal: true, hotkey: '', isGlobal: false },
         },
-        globalMediaHotkeys: !utils?.isWindows(),
+        globalMediaHotkeys: Boolean(utils?.isMacOS()),
     },
     lists: {
         ['albumDetail']: {
@@ -3030,10 +3030,14 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     state.general.volumeWidth = 124;
                 }
 
+                if (version < 42 && utils?.isLinux() && state.hotkeys?.globalMediaHotkeys) {
+                    state.hotkeys.globalMediaHotkeys = false;
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 41,
+            version: 42,
         },
     ),
 );

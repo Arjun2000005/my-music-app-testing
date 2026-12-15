@@ -96,6 +96,10 @@ const EchoPlaylistDetailRouteContent = ({ playlistId }: { playlistId: string }) 
                     headerRef={headerRef as React.Ref<HTMLDivElement>}
                     isLoading={detailQuery.isLoading}
                     isLoadingTracks={songListQuery.isLoading}
+                    onRetry={() => {
+                        void detailQuery.refetch();
+                        void songListQuery.refetch();
+                    }}
                     playlist={detailQuery.data}
                     playlistId={playlistId}
                     songs={songListQuery.data?.items || []}

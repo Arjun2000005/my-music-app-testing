@@ -486,6 +486,7 @@ export const AuroraBackground = memo(
 
             let raf = 0;
             let last = 0;
+            let lastDrawMs = 0;
             let visible = true;
 
             const render = () => {
@@ -516,7 +517,15 @@ export const AuroraBackground = memo(
                 raf = 0;
                 if (!visible || document.hidden) return;
                 const s = settingsRef.current;
-                const dt = last ? clamp((now - last) / 1000, 0.0005, 0.05) : 1 / 60;
+
+                // Cap ambient aurora redraw cadence (~36fps) so active scrolling keeps GPU headroom
+                if (!paletteTransitioning && lastDrawMs && now - lastDrawMs < 26 && !s.paused) {
+                    raf = requestAnimationFrame(frame);
+                    return;
+                }
+                lastDrawMs = now;
+
+                const dt = last ? clamp((now - last) / 1000, 0.0005, 0.08) : 1 / 60;
                 last = now;
 
                 syncTargetPalette();

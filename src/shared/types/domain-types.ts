@@ -362,6 +362,7 @@ export type Playlist = {
     _serverId: string;
     _serverType: ServerType;
     blurHash: null | string;
+    coverCollageUrls?: string[];
     description: null | string;
     dominantColor: null | string;
     duration: null | number;

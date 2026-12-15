@@ -155,7 +155,7 @@ import {
 } from 'react-icons/lu';
 import { MdOutlineVisibility, MdOutlineVisibilityOff } from 'react-icons/md';
 import { PiMouseLeftClickFill, PiMouseRightClickFill } from 'react-icons/pi';
-import { RiPlayListAddLine } from 'react-icons/ri';
+import { RiFolder3Fill, RiHeartFill, RiPlayListAddLine, RiPlayListFill } from 'react-icons/ri';
 
 import styles from './icon.module.css';
 import lastfmLogoIcon from './lastfm_logo_icon.png';
@@ -344,10 +344,12 @@ export const AppIcon = {
     expandAll: LuChevronsUpDown,
     externalLink: LuExternalLink,
     favorite: LuHeart,
+    favoriteFilled: RiHeartFill,
     fileJson: LuFileJson,
     filter: LuListFilter,
     folder: LuFolderOpen,
     folderClosed: LuFolderClosed,
+    folderFilled: RiFolder3Fill,
     genre: LuFlag,
     goToItem: LuCornerDownRight,
     group: LuGroup,
@@ -406,6 +408,7 @@ export const AppIcon = {
     playlist: LuListMusic,
     playlistAdd: LuListPlus,
     playlistDelete: LuListMinus,
+    playlistFilled: RiPlayListFill,
     plus: LuPlus,
     queryBuilder: LuWrench,
     queue: LuList,
@@ -477,9 +480,12 @@ export interface IconProps extends Omit<IconBaseProps, 'color' | 'fill' | 'size'
 }
 
 export const FILLED_GLYPH_ICONS = new Set<keyof typeof AppIcon>([
+    'favoriteFilled',
+    'folderFilled',
     'mediaRandom',
     'mouseLeftClick',
     'mouseRightClick',
+    'playlistFilled',
     'spinner',
     'visibility',
     'visibilityOff',

@@ -18,10 +18,25 @@
 }
 
 .compact-image-container {
+    position: relative;
     width: 100%;
     height: 100%;
     overflow: hidden;
     border-radius: var(--theme-radius-md);
+
+    &::after {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+        pointer-events: none;
+        content: '';
+        border-radius: inherit;
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%);
+
+        @mixin light {
+            box-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%);
+        }
+    }
 }
 
 .compact-image-container img {

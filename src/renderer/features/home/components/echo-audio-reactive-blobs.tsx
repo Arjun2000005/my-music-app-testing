@@ -226,9 +226,8 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
             { beatPulse: 0, flexDrive: 0, impulseKick: 0, microRaw: 0, normalizedBand: 0 },
             { beatPulse: 0, flexDrive: 0, impulseKick: 0, microRaw: 0, normalizedBand: 0 },
         ];
-        const ringPrimaryColors = ['', '', ''];
-        const lastAppliedColors = ['', '', ''];
         const ringSettled = [false, false, false];
+        let lastFrameCommitMs = 0;
 
         const shouldRun = () => isVisible && !document.hidden && !isFullScreenCoveredRef.current;
 
@@ -238,6 +237,12 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                 return;
             }
             rafId = requestAnimationFrame(tick);
+
+            // Avoid redundant >60fps DOM writes on high-refresh monitors while keeping smooth dt integration
+            if (lastFrameCommitMs && nowMs - lastFrameCommitMs < 15) {
+                return;
+            }
+            lastFrameCommitMs = nowMs;
 
             const dtSec = Math.min(0.05, Math.max(0.004, (nowMs - lastTimeMs) / 1000));
             lastTimeMs = nowMs;
@@ -450,11 +455,6 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
             ringInputs[1].beatPulse = beatPulse1;
             ringInputs[2].beatPulse = beatPulse2;
 
-            const currentPalette = paletteRef.current;
-            ringPrimaryColors[0] = currentPalette.ring0[0];
-            ringPrimaryColors[1] = currentPalette.ring1[0];
-            ringPrimaryColors[2] = currentPalette.ring2[0];
-
             const coupledState = coupledStateRef.current;
             stepCoupledBanglesPhysics({
                 activeSignal,
@@ -478,19 +478,16 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                     coupledState.impulseReserves[i] === 0 &&
                     ringInputs[i].beatPulse === 0 &&
                     coupledState.microImpulses[i] === 0;
-                const colorChanged = ringPrimaryColors[i] !== lastAppliedColors[i];
 
-                if (isCalm && ringSettled[i] && !colorChanged && !playingChanged) {
+                if (isCalm && ringSettled[i] && !playingChanged) {
                     continue;
                 }
 
                 ringSettled[i] = isCalm;
-                lastAppliedColors[i] = ringPrimaryColors[i];
 
-                el.style.transform = `translate(-50%, -50%) scale(${frame.scaleX.toFixed(4)}, ${frame.scaleY.toFixed(4)})`;
+                // Animate only transform & opacity per frame so radial mask & drop-shadow stay cached on GPU
+                el.style.transform = `translate3d(-50%, -50%, 0) scale(${frame.scaleX.toFixed(4)}, ${frame.scaleY.toFixed(4)})`;
                 el.style.opacity = (playing ? frame.opacity : 0.76).toFixed(3);
-                el.style.setProperty('--ring-width', `${frame.ringWidthPx.toFixed(2)}px`);
-                el.style.filter = `drop-shadow(0 0 ${frame.glowPx.toFixed(1)}px ${ringPrimaryColors[i]}) brightness(${frame.brightness.toFixed(3)})`;
             }
         };
 
@@ -539,6 +536,7 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                 }}
                 style={{
                     background: `linear-gradient(135deg, ${activePalette.ring0[0]}, ${activePalette.ring0[1]})`,
+                    filter: `drop-shadow(0 0 11px ${activePalette.ring0[0]})`,
                 }}
             />
             <div
@@ -548,6 +546,7 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                 }}
                 style={{
                     background: `linear-gradient(135deg, ${activePalette.ring1[0]}, ${activePalette.ring1[1]})`,
+                    filter: `drop-shadow(0 0 12px ${activePalette.ring1[0]})`,
                 }}
             />
             <div
@@ -557,6 +556,7 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                 }}
                 style={{
                     background: `linear-gradient(135deg, ${activePalette.ring2[0]}, ${activePalette.ring2[1]})`,
+                    filter: `drop-shadow(0 0 13px ${activePalette.ring2[0]})`,
                 }}
             />
         </div>

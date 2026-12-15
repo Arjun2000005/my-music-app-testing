@@ -22,16 +22,21 @@
     background: var(--theme-colors-surface, rgb(255 255 255 / 8%));
     border: 1px solid var(--theme-colors-border, rgb(255 255 255 / 10%));
     border-radius: 50%;
-    transition: background 0.15s ease, transform 0.1s ease, border-color 0.15s ease;
+    transition: background 0.15s ease, transform 0.1s ease, border-color 0.15s ease, opacity 0.15s ease;
     -webkit-app-region: no-drag;
 
-    &:hover {
+    &:disabled {
+        cursor: default;
+        opacity: 0.35;
+    }
+
+    &:not(:disabled):hover {
         background: rgb(255 255 255 / 18%);
         border-color: rgb(255 255 255 / 25%);
         transform: scale(1.04);
     }
 
-    &:active {
+    &:not(:disabled):active {
         background: rgb(255 255 255 / 22%);
         transform: scale(0.96);
     }

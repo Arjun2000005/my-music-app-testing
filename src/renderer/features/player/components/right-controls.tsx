@@ -82,7 +82,7 @@ const AddToPlaylistButton = () => {
         <ActionIcon
             disabled={!currentSong?.id}
             icon="playlistAdd"
-            iconProps={{ size: 'lg' }}
+            iconProps={{ size: 'xl' }}
             onClick={handleAddToPlaylist}
             role="button"
             size="sm"
@@ -110,7 +110,7 @@ const VideoButton = () => {
             icon="video"
             iconProps={{
                 color: videoExpanded ? 'primary' : undefined,
-                size: 'lg',
+                size: 'xl',
             }}
             onClick={(e) => {
                 e.stopPropagation();
@@ -141,7 +141,7 @@ const LyricsButton = () => {
             icon="microphone"
             iconProps={{
                 color: activeTab === 'lyrics' && isFullScreenPlayerExpanded ? 'primary' : undefined,
-                size: 'lg',
+                size: 'xl',
             }}
             onClick={(e) => {
                 e.stopPropagation();
@@ -207,7 +207,7 @@ const FavoriteButton = () => {
     return (
         <ActionIcon
             icon="favorite"
-            iconProps={{ fill: currentSong?.userFavorite ? 'primary' : undefined, size: 'lg' }}
+            iconProps={{ fill: currentSong?.userFavorite ? 'primary' : undefined, size: 'xl' }}
             onClick={(e) => {
                 e.stopPropagation();
                 handleToggleFavorite(currentSong);
@@ -231,7 +231,7 @@ const RightSidebarButton = () => {
             icon={isSidebarRightExpanded ? 'panelRightClose' : 'panelRightOpen'}
             iconProps={{
                 color: isSidebarRightExpanded ? 'primary' : undefined,
-                size: 'lg',
+                size: 'xl',
             }}
             onClick={(e) => {
                 e.stopPropagation();

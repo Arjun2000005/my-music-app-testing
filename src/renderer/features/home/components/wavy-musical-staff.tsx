@@ -548,6 +548,7 @@ export const WavyMusicalStaff = memo(
             let rafId = 0;
             let isVisible = true;
             let lastTimeMs = performance.now();
+            let lastCommitMs = 0;
             const noiseHistogram = new Uint16Array(256);
             const audioFeatures: StaffAudioFeatures = { bass: 0, mid: 0, treble: 0 };
             const lastLinePaths: string[] = [];
@@ -675,6 +676,14 @@ export const WavyMusicalStaff = memo(
 
             const tick = (nowMs: number) => {
                 rafId = 0;
+
+                if (lastCommitMs && nowMs - lastCommitMs < 15) {
+                    if (shouldScheduleNextFrame()) {
+                        rafId = requestAnimationFrame(tick);
+                    }
+                    return;
+                }
+                lastCommitMs = nowMs;
 
                 const dtSec = Math.min(0.05, Math.max(0.004, (nowMs - lastTimeMs) / 1000));
                 lastTimeMs = nowMs;
@@ -895,11 +904,6 @@ export const WavyMusicalStaff = memo(
             [config.noteCount],
         );
 
-        const maskX = -60;
-        const maskY = -40;
-        const maskW = config.viewBoxWidth + 120;
-        const maskH = config.viewBoxHeight + 80;
-
         return (
             <div
                 aria-hidden="true"
@@ -912,87 +916,6 @@ export const WavyMusicalStaff = memo(
                     viewBox={`0 0 ${config.viewBoxWidth} ${config.viewBoxHeight}`}
                 >
                     <defs>
-                        <filter
-                            height="180%"
-                            id={`${uid}-edge-blur`}
-                            width="124%"
-                            x="-12%"
-                            y="-40%"
-                        >
-                            <feGaussianBlur stdDeviation="5.5 3.6" />
-                        </filter>
-
-                        <linearGradient
-                            gradientUnits="userSpaceOnUse"
-                            id={`${uid}-focus-grad`}
-                            x1="0"
-                            x2={config.viewBoxWidth}
-                            y1="0"
-                            y2="0"
-                        >
-                            <stop offset="0%" stopColor="#000" />
-                            <stop offset="5%" stopColor="#323232" />
-                            <stop offset="12%" stopColor="#fff" />
-                            <stop offset="76%" stopColor="#fff" />
-                            <stop offset="88%" stopColor="#262626" />
-                            <stop offset="96%" stopColor="#000" />
-                            <stop offset="100%" stopColor="#000" />
-                        </linearGradient>
-
-                        <mask
-                            height={maskH}
-                            id={`${uid}-focus-mask`}
-                            maskUnits="userSpaceOnUse"
-                            width={maskW}
-                            x={maskX}
-                            y={maskY}
-                        >
-                            <rect
-                                fill={`url(#${uid}-focus-grad)`}
-                                height={maskH}
-                                width={maskW}
-                                x={maskX}
-                                y={maskY}
-                            />
-                        </mask>
-
-                        <linearGradient
-                            gradientUnits="userSpaceOnUse"
-                            id={`${uid}-blur-grad`}
-                            x1="0"
-                            x2={config.viewBoxWidth}
-                            y1="0"
-                            y2="0"
-                        >
-                            <stop offset="0%" stopColor="#000" />
-                            <stop offset="3.5%" stopColor="#a8a8a8" />
-                            <stop offset="8.5%" stopColor="#e8e8e8" />
-                            <stop offset="16%" stopColor="#242424" />
-                            <stop offset="50%" stopColor="#141414" />
-                            <stop offset="73%" stopColor="#282828" />
-                            <stop offset="84%" stopColor="#f2f2f2" />
-                            <stop offset="93.5%" stopColor="#727272" />
-                            <stop offset="99%" stopColor="#000" />
-                            <stop offset="100%" stopColor="#000" />
-                        </linearGradient>
-
-                        <mask
-                            height={maskH}
-                            id={`${uid}-blur-mask`}
-                            maskUnits="userSpaceOnUse"
-                            width={maskW}
-                            x={maskX}
-                            y={maskY}
-                        >
-                            <rect
-                                fill={`url(#${uid}-blur-grad)`}
-                                height={maskH}
-                                width={maskW}
-                                x={maskX}
-                                y={maskY}
-                            />
-                        </mask>
-
                         <linearGradient
                             gradientUnits="userSpaceOnUse"
                             id={`${uid}-clef-grad`}
@@ -1087,75 +1010,110 @@ export const WavyMusicalStaff = memo(
                         )}
                     </defs>
 
-                    <g mask={`url(#${uid}-focus-mask)`}>
-                        <g id={`${uid}-scene`}>
-                            <g>
-                                {lineIndices.map((lineIdx) => {
-                                    const isMiddleAccent = lineIdx === 2;
-                                    return (
-                                        <path
-                                            className={
-                                                isMiddleAccent
-                                                    ? styles.staffLineAccent
-                                                    : styles.staffLine
-                                            }
-                                            key={lineIdx}
-                                            ref={(el) => {
-                                                linePathRefs.current[lineIdx] = el;
-                                            }}
-                                            stroke={
-                                                isMiddleAccent
-                                                    ? `url(#${uid}-line-grad)`
-                                                    : undefined
-                                            }
-                                            strokeOpacity={
-                                                isMiddleAccent
-                                                    ? 0.62
-                                                    : (STAFF_LINE_BASE_OPACITIES[lineIdx] ?? 0.24)
-                                            }
-                                        />
-                                    );
-                                })}
-                            </g>
-
-                            <g>
-                                {noteSlots.map((slotIndex) => (
-                                    <g
-                                        className={styles.noteGroup}
-                                        key={slotIndex}
-                                        opacity={0}
+                    <g id={`${uid}-scene`}>
+                        <g>
+                            {lineIndices.map((lineIdx) => {
+                                const isMiddleAccent = lineIdx === 2;
+                                return (
+                                    <path
+                                        className={
+                                            isMiddleAccent
+                                                ? styles.staffLineAccent
+                                                : styles.staffLine
+                                        }
+                                        key={lineIdx}
                                         ref={(el) => {
-                                            noteGroupRefs.current[slotIndex] = el;
+                                            linePathRefs.current[lineIdx] = el;
                                         }}
-                                    >
-                                        <use
-                                            href={`#${uid}-note-eighth-up-orange`}
-                                            ref={(el) => {
-                                                noteUseRefs.current[slotIndex] = el;
-                                            }}
-                                        />
-                                    </g>
-                                ))}
-                            </g>
+                                        stroke={
+                                            isMiddleAccent ? `url(#${uid}-line-grad)` : undefined
+                                        }
+                                        strokeOpacity={
+                                            isMiddleAccent
+                                                ? 0.62
+                                                : (STAFF_LINE_BASE_OPACITIES[lineIdx] ?? 0.24)
+                                        }
+                                    />
+                                );
+                            })}
+                        </g>
 
+                        <g>
+                            {noteSlots.map((slotIndex) => (
+                                <g
+                                    className={styles.noteGroup}
+                                    key={slotIndex}
+                                    opacity={0}
+                                    ref={(el) => {
+                                        noteGroupRefs.current[slotIndex] = el;
+                                    }}
+                                >
+                                    <use
+                                        href={`#${uid}-note-eighth-up-orange`}
+                                        ref={(el) => {
+                                            noteUseRefs.current[slotIndex] = el;
+                                        }}
+                                    />
+                                </g>
+                            ))}
+                        </g>
+
+                        <g
+                            className={styles.clefGroup}
+                            opacity={0.94}
+                            ref={(el) => {
+                                clefGroupRefs.current[0] = el;
+                            }}
+                        >
+                            <path
+                                d={TREBLE_CLEF_SPINE_PATH}
+                                fill="none"
+                                opacity={0.18}
+                                ref={(el) => {
+                                    clefGlowRefs.current[0] = el;
+                                }}
+                                stroke={`url(#${uid}-clef-grad)`}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth="7.4"
+                            />
+                            <path
+                                d={TREBLE_CLEF_SPINE_PATH}
+                                fill="none"
+                                stroke={`url(#${uid}-clef-grad)`}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                strokeWidth="2.8"
+                            />
+                            <path
+                                d={TREBLE_CLEF_ACCENT_PATH}
+                                fill="none"
+                                stroke={`url(#${uid}-clef-grad)`}
+                                strokeLinecap="round"
+                                strokeWidth="4.6"
+                            />
+                            <circle cx="-6.6" cy="19.6" fill={`url(#${uid}-clef-grad)`} r="3.4" />
+                        </g>
+
+                        {config.showSecondaryClef && (
                             <g
                                 className={styles.clefGroup}
-                                opacity={0.94}
+                                opacity={0.36}
                                 ref={(el) => {
-                                    clefGroupRefs.current[0] = el;
+                                    clefGroupRefs.current[1] = el;
                                 }}
                             >
                                 <path
                                     d={TREBLE_CLEF_SPINE_PATH}
                                     fill="none"
-                                    opacity={0.18}
+                                    opacity={0.12}
                                     ref={(el) => {
-                                        clefGlowRefs.current[0] = el;
+                                        clefGlowRefs.current[1] = el;
                                     }}
                                     stroke={`url(#${uid}-clef-grad)`}
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
-                                    strokeWidth="7.4"
+                                    strokeWidth="6.0"
                                 />
                                 <path
                                     d={TREBLE_CLEF_SPINE_PATH}
@@ -1163,74 +1121,24 @@ export const WavyMusicalStaff = memo(
                                     stroke={`url(#${uid}-clef-grad)`}
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
-                                    strokeWidth="2.8"
+                                    strokeWidth="2.5"
                                 />
                                 <path
                                     d={TREBLE_CLEF_ACCENT_PATH}
                                     fill="none"
                                     stroke={`url(#${uid}-clef-grad)`}
                                     strokeLinecap="round"
-                                    strokeWidth="4.6"
+                                    strokeWidth="3.8"
                                 />
                                 <circle
                                     cx="-6.6"
                                     cy="19.6"
                                     fill={`url(#${uid}-clef-grad)`}
-                                    r="3.4"
+                                    r="2.9"
                                 />
                             </g>
-
-                            {config.showSecondaryClef && (
-                                <g
-                                    className={styles.clefGroup}
-                                    opacity={0.36}
-                                    ref={(el) => {
-                                        clefGroupRefs.current[1] = el;
-                                    }}
-                                >
-                                    <path
-                                        d={TREBLE_CLEF_SPINE_PATH}
-                                        fill="none"
-                                        opacity={0.12}
-                                        ref={(el) => {
-                                            clefGlowRefs.current[1] = el;
-                                        }}
-                                        stroke={`url(#${uid}-clef-grad)`}
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        strokeWidth="6.0"
-                                    />
-                                    <path
-                                        d={TREBLE_CLEF_SPINE_PATH}
-                                        fill="none"
-                                        stroke={`url(#${uid}-clef-grad)`}
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        strokeWidth="2.5"
-                                    />
-                                    <path
-                                        d={TREBLE_CLEF_ACCENT_PATH}
-                                        fill="none"
-                                        stroke={`url(#${uid}-clef-grad)`}
-                                        strokeLinecap="round"
-                                        strokeWidth="3.8"
-                                    />
-                                    <circle
-                                        cx="-6.6"
-                                        cy="19.6"
-                                        fill={`url(#${uid}-clef-grad)`}
-                                        r="2.9"
-                                    />
-                                </g>
-                            )}
-                        </g>
+                        )}
                     </g>
-
-                    <use
-                        filter={`url(#${uid}-edge-blur)`}
-                        href={`#${uid}-scene`}
-                        mask={`url(#${uid}-blur-mask)`}
-                    />
                 </svg>
             </div>
         );

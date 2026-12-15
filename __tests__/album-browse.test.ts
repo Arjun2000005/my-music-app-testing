@@ -124,4 +124,20 @@ describe('album browse parsing and cache guards', () => {
         expect(third.songs).toEqual(['track-1']);
         expect(calls).toBe(2);
     });
+
+    it('extracts song duration and durationText from parseMusicTwoRowItem subtitle runs when present', () => {
+        const parsed = parseMusicTwoRowItem({
+            navigationEndpoint: { watchEndpoint: { videoId: 'vid_two_row_1' } },
+            subtitle: {
+                runs: [{ text: 'The Weeknd' }, { text: ' • ' }, { text: '3:42' }],
+            },
+            title: { runs: [{ text: 'Cry For Me' }] },
+        });
+        expect(parsed).not.toBeNull();
+        expect(parsed?.type).toBe('song');
+        if (parsed?.type === 'song') {
+            expect(parsed.duration).toBe(222);
+            expect(parsed.durationText).toBe('3:42');
+        }
+    });
 });

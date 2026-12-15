@@ -23,6 +23,7 @@ import { ContextMenuController } from '/@/renderer/features/context-menu/context
 import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
+    DetailLoadFallback,
     DetailPageSkeleton,
     MediaRowsSkeleton,
 } from '/@/renderer/features/shared/components/page-skeletons';
@@ -48,6 +49,7 @@ interface EchoAlbumPageViewProps {
     headerRef?: React.Ref<HTMLDivElement>;
     isLoading?: boolean;
     isLoadingTracks?: boolean;
+    onRetry?: () => void;
 }
 
 export const EchoAlbumPageView = ({
@@ -56,6 +58,7 @@ export const EchoAlbumPageView = ({
     headerRef,
     isLoading,
     isLoadingTracks,
+    onRetry,
 }: EchoAlbumPageViewProps) => {
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -245,8 +248,19 @@ export const EchoAlbumPageView = ({
         [],
     );
 
-    if (isLoading && !album) {
-        return <DetailPageSkeleton />;
+    if (!album) {
+        if (isLoading) {
+            return <DetailPageSkeleton />;
+        }
+        return (
+            <DetailLoadFallback
+                backLabel={t('common.back', { defaultValue: 'Back' })}
+                message={t('common.error', { defaultValue: 'Unable to load album details.' })}
+                onBack={() => navigate(-1)}
+                onRetry={onRetry}
+                retryLabel={t('common.retry', { defaultValue: 'Retry' })}
+            />
+        );
     }
 
     const coverUrl = album?.imageUrl || '';

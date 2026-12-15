@@ -6,8 +6,10 @@
     justify-content: center;
     width: clamp(250px, 27vw, 350px);
     height: clamp(240px, 30vh, 330px);
+    contain: strict;
     pointer-events: none;
     user-select: none;
+    transform: translateZ(0);
 }
 
 .blob {

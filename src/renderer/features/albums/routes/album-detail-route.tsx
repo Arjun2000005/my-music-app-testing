@@ -68,6 +68,7 @@ const EchoAlbumDetailRouteContent = ({ albumId }: { albumId: string }) => {
                     headerRef={headerRef as React.Ref<HTMLDivElement>}
                     isLoading={detailQuery.isLoading}
                     isLoadingTracks={detailQuery.isPlaceholderData && detailQuery.isFetching}
+                    onRetry={() => void detailQuery.refetch()}
                 />
             </NativeScrollArea>
         </AnimatedPage>

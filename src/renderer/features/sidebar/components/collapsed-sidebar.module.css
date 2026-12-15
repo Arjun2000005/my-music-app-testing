@@ -311,6 +311,7 @@
 }
 
 .playlist-item-animating {
+    pointer-events: none;
     transition: transform 0.17s cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -325,11 +326,7 @@
 .playlist-tile {
     padding: 0;
     overflow: hidden;
-    cursor: grab;
-
-    &:active {
-        cursor: grabbing;
-    }
+    cursor: pointer;
 }
 
 .playlist-tile-cover {

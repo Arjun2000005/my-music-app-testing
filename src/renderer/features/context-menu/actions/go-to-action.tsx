@@ -16,26 +16,42 @@ export const GoToAction = ({ items }: GoToActionProps) => {
 
     const { albumId, artists } = useMemo(() => {
         const firstItem = items[0];
-
-        switch (firstItem._itemType) {
-            case LibraryItem.ALBUM:
-                return {
-                    albumId: firstItem.id,
-                    artists: firstItem.albumArtists || [],
-                };
-            case LibraryItem.SONG:
-                return {
-                    albumId: firstItem.albumId,
-                    artists:
-                        (firstItem.artists?.length ? firstItem.artists : firstItem.albumArtists) ||
-                        [],
-                };
-            default:
-                return {
-                    albumId: null,
-                    artists: [],
-                };
+        if (!firstItem) {
+            return { albumId: null, artists: [] };
         }
+
+        if (firstItem._itemType === LibraryItem.ALBUM) {
+            return {
+                albumId:
+                    firstItem.id && !firstItem.id.startsWith('local_album_') ? firstItem.id : null,
+                artists: (firstItem.albumArtists || []).filter(
+                    (a) => Boolean(a.id) && !a.id.startsWith('local_artist_'),
+                ),
+            };
+        }
+
+        const itemType = firstItem._itemType as LibraryItem;
+        if (
+            itemType === LibraryItem.SONG ||
+            itemType === LibraryItem.PLAYLIST_SONG ||
+            itemType === LibraryItem.QUEUE_SONG
+        ) {
+            const songItem = firstItem as QueueSong | Song;
+            return {
+                albumId:
+                    songItem.albumId && !songItem.albumId.startsWith('local_album_')
+                        ? songItem.albumId
+                        : null,
+                artists: (
+                    (songItem.artists?.length ? songItem.artists : songItem.albumArtists) || []
+                ).filter((a) => Boolean(a.id) && !a.id.startsWith('local_artist_')),
+            };
+        }
+
+        return {
+            albumId: null,
+            artists: [],
+        };
     }, [items]);
 
     const handleGoToAlbum = useCallback(() => {
@@ -53,7 +69,7 @@ export const GoToAction = ({ items }: GoToActionProps) => {
     const hasAlbum = !!albumId;
 
     return (
-        <ContextMenu.Submenu disabled={items.length !== 1}>
+        <ContextMenu.Submenu disabled={items.length !== 1 || (!hasAlbum && artists.length === 0)}>
             <ContextMenu.SubmenuTarget>
                 <ContextMenu.Item
                     leftIcon="externalLink"

@@ -16,6 +16,7 @@ import { openCreatePlaylistModal } from '/@/renderer/features/playlists/componen
 import { openUpdatePlaylistModal } from '/@/renderer/features/playlists/components/update-playlist-modal';
 import { useDeletePlaylist } from '/@/renderer/features/playlists/mutations/delete-playlist-mutation';
 import {
+    EchoCollectionHero,
     EchoEmptyState,
     EchoMediaCard,
     formatEchoTotalDuration,
@@ -30,8 +31,6 @@ import { toast } from '/@/shared/components/toast/toast';
 import { LibraryItem, Playlist } from '/@/shared/types/domain-types';
 import { Play } from '/@/shared/types/types';
 
-type PlaylistSort = 'duration' | 'name' | 'recent' | 'songCount';
-
 export const EchoPlaylistsView = () => {
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -40,9 +39,6 @@ export const EchoPlaylistsView = () => {
     const deletePlaylistMutation = useDeletePlaylist({});
 
     const [playlists, setPlaylists] = useState<Playlist[]>(() => getEchoUserPlaylistsList());
-    const [searchQuery, setSearchQuery] = useState('');
-    const [sortMode, setSortMode] = useState<PlaylistSort>('recent');
-    const [sortDesc, setSortDesc] = useState(false);
 
     const reloadPlaylists = useCallback(() => {
         setPlaylists(getEchoUserPlaylistsList());
@@ -53,35 +49,6 @@ export const EchoPlaylistsView = () => {
         window.addEventListener('echo:playlists-updated', reloadPlaylists);
         return () => window.removeEventListener('echo:playlists-updated', reloadPlaylists);
     }, [reloadPlaylists]);
-
-    const normalizedQuery = searchQuery.trim().toLowerCase();
-
-    const filteredPlaylists = useMemo(() => {
-        const list = normalizedQuery
-            ? playlists.filter(
-                  (pl) =>
-                      pl.name?.toLowerCase().includes(normalizedQuery) ||
-                      pl.description?.toLowerCase().includes(normalizedQuery),
-              )
-            : [...playlists];
-
-        if (sortMode === 'recent') {
-            return sortDesc ? list.reverse() : list;
-        }
-
-        const dir = sortDesc ? -1 : 1;
-        return list.sort((a, b) => {
-            switch (sortMode) {
-                case 'duration':
-                    return ((a.duration || 0) - (b.duration || 0)) * dir;
-                case 'songCount':
-                    return ((a.songCount || 0) - (b.songCount || 0)) * dir;
-                case 'name':
-                default:
-                    return (a.name || '').localeCompare(b.name || '') * dir;
-            }
-        });
-    }, [normalizedQuery, playlists, sortDesc, sortMode]);
 
     const handleOpenPlaylist = useCallback(
         (playlist: Playlist) => {
@@ -150,102 +117,46 @@ export const EchoPlaylistsView = () => {
     );
 
     const totalSongs = useMemo(
-        () => filteredPlaylists.reduce((sum, p) => sum + (p.songCount || 0), 0),
-        [filteredPlaylists],
+        () => playlists.reduce((sum, p) => sum + (p.songCount || 0), 0),
+        [playlists],
     );
 
     const totalDurationMs = useMemo(
-        () => filteredPlaylists.reduce((sum, p) => sum + (p.duration || 0), 0),
-        [filteredPlaylists],
+        () => playlists.reduce((sum, p) => sum + (p.duration || 0), 0),
+        [playlists],
     );
 
     const subtitleText = useMemo(() => {
-        const plLabel = `${filteredPlaylists.length} ${
-            filteredPlaylists.length === 1 ? 'playlist' : 'playlists'
-        }`;
-        if (filteredPlaylists.length === 0) return 'Create and organize your own collections';
+        const plLabel = `${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'}`;
+        if (playlists.length === 0) return 'Create and organize your own collections';
         const tracksLabel = `${totalSongs} ${totalSongs === 1 ? 'track' : 'tracks'}`;
         const durLabel = formatEchoTotalDuration(totalDurationMs);
         return durLabel
             ? `${plLabel} · ${tracksLabel} · ${durLabel}`
             : `${plLabel} · ${tracksLabel}`;
-    }, [filteredPlaylists.length, totalDurationMs, totalSongs]);
+    }, [playlists.length, totalDurationMs, totalSongs]);
 
     return (
-        <div className={styles.pageContainer}>
-            <header className={styles.pageHeader}>
-                <div className={styles.pageHeading}>
-                    <h1 className={styles.pageTitle}>
-                        {t('page.playlistList.title', 'Playlists')}
-                    </h1>
-                    <div className={styles.pageSubtitle}>{subtitleText}</div>
-                </div>
-
-                <div className={styles.headerActions}>
-                    <button
-                        className={styles.primaryPillBtn}
-                        onClick={handleCreatePlaylist}
-                        type="button"
-                    >
-                        <Icon icon="add" size={15} />
-                        <span>{t('action.createPlaylist', 'New playlist')}</span>
-                    </button>
-                </div>
-            </header>
-
-            {playlists.length > 0 && (
-                <div className={styles.controlsRow}>
-                    <div />
-                    <div className={styles.toolbarTools}>
-                        <div className={styles.searchBox}>
-                            <Icon icon="search" size={14} />
-                            <input
-                                aria-label={t('common.search', 'Search')}
-                                className={styles.searchInput}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder={t('common.search', 'Filter playlists')}
-                                type="text"
-                                value={searchQuery}
-                            />
-                            {searchQuery && (
-                                <button
-                                    aria-label="Clear search"
-                                    className={styles.searchClearBtn}
-                                    onClick={() => setSearchQuery('')}
-                                    type="button"
-                                >
-                                    <Icon icon="x" size={12} />
-                                </button>
-                            )}
-                        </div>
-
-                        <select
-                            aria-label="Sort playlists"
-                            className={styles.sortSelect}
-                            onChange={(e) => setSortMode(e.target.value as PlaylistSort)}
-                            value={sortMode}
-                        >
-                            <option value="recent">Recently added</option>
-                            <option value="name">Name</option>
-                            <option value="songCount">Track count</option>
-                            <option value="duration">Duration</option>
-                        </select>
-
-                        <button
-                            aria-label={sortDesc ? 'Sort ascending' : 'Sort descending'}
-                            className={styles.secondaryPillBtn}
-                            onClick={() => setSortDesc((prev) => !prev)}
-                            type="button"
-                        >
-                            <Icon icon={sortDesc ? 'sortDesc' : 'sortAsc'} size={14} />
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {filteredPlaylists.length > 0 ? (
+        <EchoCollectionHero
+            actions={
+                <button
+                    className={styles.heroPlayPillBtn}
+                    onClick={handleCreatePlaylist}
+                    type="button"
+                >
+                    <Icon icon="add" size={15} />
+                    <span>{t('action.createPlaylist', 'New playlist')}</span>
+                </button>
+            }
+            coverColor="#5300a3"
+            coverIcon="playlistFilled"
+            kicker={t('page.sidebar.collections', 'Collections')}
+            subtitle={subtitleText}
+            title={t('page.playlistList.title', 'Playlists')}
+        >
+            {playlists.length > 0 ? (
                 <div className={styles.mediaGrid}>
-                    {filteredPlaylists.map((playlist) => {
+                    {playlists.map((playlist) => {
                         const count = playlist.songCount || 0;
                         const dur = formatEchoTotalDuration(playlist.duration);
                         const trackSummary = `${count} ${count === 1 ? 'track' : 'tracks'}`;
@@ -286,6 +197,9 @@ export const EchoPlaylistsView = () => {
                                         </button>
                                     </>
                                 }
+                                collageUrls={
+                                    playlist.uploadedImage ? undefined : playlist.coverCollageUrls
+                                }
                                 fallbackIcon="emptyPlaylistImage"
                                 imageUrl={playlist.imageUrl}
                                 key={playlist.id}
@@ -310,26 +224,20 @@ export const EchoPlaylistsView = () => {
             ) : (
                 <EchoEmptyState
                     actions={
-                        !normalizedQuery ? (
-                            <button
-                                className={styles.primaryPillBtn}
-                                onClick={handleCreatePlaylist}
-                                type="button"
-                            >
-                                <Icon icon="add" size={15} />
-                                <span>{t('action.createPlaylist', 'Create playlist')}</span>
-                            </button>
-                        ) : undefined
+                        <button
+                            className={styles.primaryPillBtn}
+                            onClick={handleCreatePlaylist}
+                            type="button"
+                        >
+                            <Icon icon="add" size={15} />
+                            <span>{t('action.createPlaylist', 'Create playlist')}</span>
+                        </button>
                     }
-                    description={
-                        normalizedQuery
-                            ? 'No playlists match your current filter.'
-                            : 'Build custom playlists with local cover art and mix songs from streaming and your local folders.'
-                    }
+                    description="Build custom playlists with local cover art and mix songs from streaming and your local folders."
                     icon="emptyPlaylistImage"
-                    title={normalizedQuery ? 'No matching playlists' : 'No playlists yet'}
+                    title="No playlists yet"
                 />
             )}
-        </div>
+        </EchoCollectionHero>
     );
 };

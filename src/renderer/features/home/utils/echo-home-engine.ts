@@ -2,9 +2,26 @@ import type {
     EchoAlbumHistoryEntry,
     EchoPlayHistoryEntry,
 } from '/@/renderer/api/echo/echo-controller';
+import type {
+    PlaybackHistoryEntry,
+    PlaybackHistorySnapshot,
+} from '/@/renderer/features/player/engine/playback-history';
 
-import { EchoArtistItem, EchoYTItem } from '/@/renderer/api/echo/echo-data-adapter';
-import { Album, Song } from '/@/shared/types/domain-types';
+import {
+    EchoAlbumItem,
+    EchoArtistItem,
+    EchoPlaylistItem,
+    EchoYTItem,
+} from '/@/renderer/api/echo/echo-data-adapter';
+import {
+    getSongCanonicalIds,
+    getSongTrackKey,
+} from '/@/renderer/features/player/engine/playback-history';
+import {
+    rankRecommendationCandidates,
+    TaggedCandidate,
+} from '/@/renderer/features/player/engine/recommendation-engine';
+import { Album, AlbumArtist, Song } from '/@/shared/types/domain-types';
 
 export interface HomeLanguageOption {
     chartMatch: string;
@@ -42,6 +59,45 @@ export const HOME_LANGUAGE_OPTIONS: HomeLanguageOption[] = [
     { chartMatch: 'latin', exploreCategories: ['Latin'], id: 'latin', label: 'Latin' },
 ];
 
+export interface ArtistAffinityEntry {
+    artist: EchoArtistItem;
+    canonicalId: string;
+    nameKey: string;
+    score: number;
+}
+
+export interface EchoHomeAlbumEntry {
+    data: EchoAlbumItem;
+    id: string;
+    kind: 'album';
+    reason?: string;
+    subtitle: string;
+    thumbnail: string;
+    title: string;
+}
+
+export type EchoHomeCollectionEntry =
+    | EchoHomeAlbumEntry
+    | {
+          data: EchoPlaylistItem;
+          id: string;
+          kind: 'playlist';
+          subtitle: string;
+          thumbnail: string;
+          title: string;
+      };
+
+export interface EchoHomeSnapshotState {
+    albumsForYou: EchoHomeAlbumEntry[];
+    artists: EchoArtistItem[];
+    forgottenFavorites: Song[];
+    frequentSongs: Song[];
+    jumpBackIn: JumpBackInAlbum[];
+    madeForYou: EchoHomeCollectionEntry[];
+    quickPicks: Song[];
+    stage: ListenerStage;
+}
+
 export interface HeroSpotlightItem {
     badge: 'Featured Pick' | 'From Your Library' | 'Picked For You' | 'Recently Played';
     song: Song;
@@ -67,10 +123,28 @@ export interface LanguageBrowseTarget {
     title: string;
 }
 
+export type ListenerStage = 'established' | 'new' | 'warming';
+
 export type TimeOfDay = 'afternoon' | 'evening' | 'morning' | 'night';
+
+export interface UserTasteProfile {
+    albumAffinity: Map<string, number>;
+    artistByName: Map<string, ArtistAffinityEntry>;
+    artistScores: Map<string, ArtistAffinityEntry>;
+    diverseSeeds: Song[];
+    favoriteIds: Set<string>;
+    skippedIds: Set<string>;
+    skippedKeys: Set<string>;
+    stage: ListenerStage;
+    topArtistIds: string[];
+    topArtists: EchoArtistItem[];
+}
 
 const SEVEN_DAYS_MS = 7 * 86_400_000;
 const THREE_DAYS_MS = 3 * 86_400_000;
+const MIN_REWARD_PLAY_MS = 30_000;
+const SNAPSHOT_STORAGE_PREFIX = 'echo_home_snapshot_v3:';
+const SNAPSHOT_MAX_ITEMS = 12;
 
 export function buildQuickPicksList(args: {
     editorialSongs: Song[];
@@ -110,6 +184,346 @@ export function buildQuickPicksList(args: {
     }
 
     return picks;
+}
+
+export function buildSongExcludeSet(songs: Song[]): Set<string> {
+    const excluded = new Set<string>();
+    for (const song of songs) {
+        if (!song) continue;
+        if (song.id) excluded.add(song.id);
+        for (const cid of getSongCanonicalIds(song)) {
+            excluded.add(cid);
+        }
+        const trackKey = getSongTrackKey(song);
+        if (trackKey !== '|') {
+            excluded.add(trackKey);
+        }
+    }
+    return excluded;
+}
+
+export function buildUserTasteProfile(args: {
+    albumHistory?: EchoAlbumHistoryEntry[];
+    excludedIds?: Set<string>;
+    favoriteAlbums?: Album[];
+    favoriteArtists?: AlbumArtist[];
+    favorites: Song[];
+    history: EchoPlayHistoryEntry[];
+    now?: number;
+    playbackSnapshot?: PlaybackHistorySnapshot;
+    playlistSongs?: Song[];
+    timeOfDay?: TimeOfDay;
+}): UserTasteProfile {
+    const {
+        albumHistory = [],
+        excludedIds = new Set<string>(),
+        favoriteAlbums = [],
+        favoriteArtists = [],
+        favorites,
+        history,
+        now = Date.now(),
+        playbackSnapshot,
+        playlistSongs = [],
+        timeOfDay = getTimeContext().timeOfDay,
+    } = args;
+
+    const favoriteIds = new Set<string>();
+    for (const fav of favorites) {
+        const key = getSongKey(fav);
+        if (fav.id) favoriteIds.add(fav.id);
+        if (key) favoriteIds.add(key);
+    }
+
+    const skippedIds = new Set<string>(excludedIds);
+    const skippedKeys = new Set<string>();
+    const artistScores = new Map<string, ArtistAffinityEntry>();
+    const artistByName = new Map<string, ArtistAffinityEntry>();
+    const albumAffinity = new Map<string, number>();
+
+    const bumpArtistScore = (
+        rawArtist: { id?: null | string; imageUrl?: null | string; name?: null | string },
+        delta: number,
+    ) => {
+        const cleanName = rawArtist.name?.trim();
+        if (!cleanName) return;
+        const nameKey = cleanName.toLowerCase();
+        if (nameKey === 'unknown artist' || nameKey === 'various artists' || nameKey === 'album') {
+            return;
+        }
+
+        const rawId = rawArtist.id?.trim() || '';
+        const cleanId = rawId.startsWith('artist_') ? rawId.replace(/^artist_/, '') : rawId;
+        const isChannelId = cleanId.startsWith('UC');
+        const mapKey = isChannelId ? cleanId : `name:${nameKey}`;
+
+        let existing =
+            artistScores.get(mapKey) || (isChannelId ? artistByName.get(nameKey) : undefined);
+        if (!existing && !isChannelId) {
+            existing = artistByName.get(nameKey);
+        }
+
+        if (existing) {
+            existing.score += delta;
+            if (isChannelId && !existing.canonicalId.startsWith('UC')) {
+                artistScores.delete(existing.canonicalId);
+                existing.canonicalId = cleanId;
+                existing.artist = {
+                    ...existing.artist,
+                    id: cleanId,
+                    shareLink: `https://music.youtube.com/channel/${cleanId}`,
+                    thumbnail: existing.artist.thumbnail || rawArtist.imageUrl || null,
+                };
+                artistScores.set(cleanId, existing);
+            } else if (!existing.artist.thumbnail && rawArtist.imageUrl) {
+                existing.artist.thumbnail = rawArtist.imageUrl;
+            }
+            return;
+        }
+
+        const canonicalId = isChannelId ? cleanId : rawId || `artist_${cleanName}`;
+        const entry: ArtistAffinityEntry = {
+            artist: {
+                id: canonicalId,
+                shareLink: isChannelId ? `https://music.youtube.com/channel/${cleanId}` : undefined,
+                subscriberCountText: null,
+                thumbnail: rawArtist.imageUrl || null,
+                title: cleanName,
+                type: 'artist',
+            },
+            canonicalId,
+            nameKey,
+            score: delta,
+        };
+        artistScores.set(canonicalId, entry);
+        artistByName.set(nameKey, entry);
+    };
+
+    const bumpSongArtists = (song: Song, delta: number) => {
+        if (song.artists?.length) {
+            song.artists.forEach((a, idx) => bumpArtistScore(a, idx === 0 ? delta : delta * 0.65));
+            return;
+        }
+        if (song.artistName) {
+            for (const part of song.artistName.split(/[,&]/)) {
+                bumpArtistScore({ name: part }, delta * 0.8);
+            }
+        }
+    };
+
+    const bumpAlbumScore = (
+        albumId: null | string | undefined,
+        albumName: null | string | undefined,
+        artistName: null | string | undefined,
+        delta: number,
+    ) => {
+        if (!isRealAlbumMeta(albumId, albumName)) return;
+        const cleanId = albumId!.trim();
+        albumAffinity.set(cleanId, (albumAffinity.get(cleanId) ?? 0) + delta);
+        const sig = buildAlbumMergeSignature(albumName, artistName);
+        if (sig) {
+            albumAffinity.set(`sig:${sig}`, (albumAffinity.get(`sig:${sig}`) ?? 0) + delta);
+        }
+    };
+
+    for (const favArtist of favoriteArtists) {
+        bumpArtistScore(favArtist, 20);
+    }
+
+    for (const favAlbum of favoriteAlbums) {
+        bumpAlbumScore(favAlbum.id, favAlbum.name, favAlbum.albumArtistName, 14);
+        for (const a of favAlbum.albumArtists || []) {
+            bumpArtistScore(a, 8);
+        }
+    }
+
+    for (const fav of favorites) {
+        bumpSongArtists(fav, 7);
+        bumpAlbumScore(fav.albumId, fav.album, fav.albumArtistName || fav.artistName, 5);
+    }
+
+    for (const plSong of playlistSongs) {
+        bumpSongArtists(plSong, 3.5);
+        bumpAlbumScore(
+            plSong.albumId,
+            plSong.album,
+            plSong.albumArtistName || plSong.artistName,
+            2.5,
+        );
+    }
+
+    for (const alb of albumHistory) {
+        const ageHours = Math.max(0, now - alb.lastPlayedAt) / 3_600_000;
+        const decay = Math.exp(-ageHours / 120);
+        const weight =
+            (2.5 + Math.log1p(alb.playCount) * 2.2 + Math.log1p(alb.totalPlayMs / 60_000) * 1.4) *
+            decay;
+        bumpAlbumScore(alb.albumId, alb.name, alb.albumArtistName, weight);
+        if (alb.albumArtistName) {
+            bumpArtistScore({ imageUrl: alb.imageUrl, name: alb.albumArtistName }, weight * 0.75);
+        }
+    }
+
+    const scoredSeedMap = new Map<string, { score: number; song: Song }>();
+
+    for (const entry of history) {
+        const song = entry.song;
+        if (!song?.id) continue;
+        const key = getSongKey(song);
+        const sig = getNormalizedTrackSignature(song);
+        const stats = lookupPlaybackStats(song, playbackSnapshot);
+
+        const effectivePlays = Math.max(entry.playCount, stats?.playCount ?? 0);
+        const effectivePlayedMs = Math.max(entry.totalPlayMs, stats?.playedMs ?? 0);
+        const skipCount = stats?.skipCount ?? 0;
+        const lastPlayedAt = Math.max(entry.lastPlayedAt, stats?.lastPlayedAt ?? 0);
+
+        if (isHeavilySkipped(effectivePlays, effectivePlayedMs, skipCount, lastPlayedAt, now)) {
+            skippedIds.add(song.id);
+            if (key) skippedIds.add(key);
+            if (sig !== '|') skippedKeys.add(sig);
+            bumpSongArtists(song, -skipCount * 3);
+            continue;
+        }
+
+        if (excludedIds.has(song.id) || (key && excludedIds.has(key))) continue;
+
+        const ageHours = Math.max(0, now - lastPlayedAt) / 3_600_000;
+        const recencyDecay = Math.exp(-ageHours / 96);
+        const completionBonus =
+            song.duration > 0
+                ? Math.min(1.5, effectivePlayedMs / song.duration) * 3.0
+                : effectivePlayedMs >= MIN_REWARD_PLAY_MS
+                  ? 2.0
+                  : 0;
+
+        let trackScore =
+            scoreTasteEntry(
+                {
+                    ...entry,
+                    lastPlayedAt,
+                    playCount: effectivePlays,
+                    totalPlayMs: effectivePlayedMs,
+                },
+                favoriteIds,
+                timeOfDay,
+                now,
+            ) +
+            completionBonus -
+            skipCount * 4.5;
+
+        if (trackScore < 0) trackScore = 0;
+
+        const artistDelta =
+            (Math.log1p(effectivePlays) * 2.5 +
+                Math.log1p(effectivePlayedMs / 60_000) * 1.8 +
+                completionBonus * 0.6) *
+                recencyDecay -
+            skipCount * 2.5;
+
+        bumpSongArtists(song, artistDelta);
+        bumpAlbumScore(
+            song.albumId,
+            song.album,
+            song.albumArtistName || song.artistName,
+            artistDelta * 0.9,
+        );
+
+        scoredSeedMap.set(key || song.id, { score: trackScore, song });
+    }
+
+    if (playbackSnapshot) {
+        for (const stats of Object.values(playbackSnapshot.statsById)) {
+            if (
+                isHeavilySkipped(
+                    stats.playCount,
+                    stats.playedMs,
+                    stats.skipCount,
+                    stats.lastPlayedAt,
+                    now,
+                )
+            ) {
+                skippedIds.add(stats.id);
+                if (stats.videoId) skippedIds.add(stats.videoId);
+                if (stats.trackKey !== '|') skippedKeys.add(stats.trackKey);
+            }
+        }
+    }
+
+    for (const fav of favorites) {
+        const key = getSongKey(fav);
+        if (!key || excludedIds.has(fav.id) || excludedIds.has(key)) continue;
+        if (!scoredSeedMap.has(key)) {
+            scoredSeedMap.set(key, { score: 5.5, song: fav });
+        }
+    }
+
+    for (const plSong of playlistSongs) {
+        const key = getSongKey(plSong);
+        if (!key || excludedIds.has(plSong.id) || excludedIds.has(key)) continue;
+        if (skippedIds.has(plSong.id) || skippedIds.has(key)) continue;
+        if (!scoredSeedMap.has(key)) {
+            scoredSeedMap.set(key, { score: 3.0, song: plSong });
+        }
+    }
+
+    // Pick diverse seeds so expansion doesn't collapse onto one single artist
+    const rankedSeeds = Array.from(scoredSeedMap.values()).sort((a, b) => b.score - a.score);
+    const diverseSeeds: Song[] = [];
+    const seenSeedArtists = new Set<string>();
+    const seenSeedIds = new Set<string>();
+
+    for (const candidate of rankedSeeds) {
+        const key = getSongKey(candidate.song);
+        if (!key || seenSeedIds.has(key)) continue;
+        const primaryArtist = getPrimaryArtistToken(candidate.song);
+        if (primaryArtist && seenSeedArtists.has(primaryArtist)) continue;
+        seenSeedIds.add(key);
+        if (primaryArtist) seenSeedArtists.add(primaryArtist);
+        diverseSeeds.push(candidate.song);
+        if (diverseSeeds.length >= 3) break;
+    }
+
+    if (diverseSeeds.length < 3) {
+        for (const candidate of rankedSeeds) {
+            const key = getSongKey(candidate.song);
+            if (!key || seenSeedIds.has(key)) continue;
+            seenSeedIds.add(key);
+            diverseSeeds.push(candidate.song);
+            if (diverseSeeds.length >= 3) break;
+        }
+    }
+
+    const sortedArtists = Array.from(artistScores.values())
+        .filter((entry) => entry.score > 0.5)
+        .sort((a, b) => b.score - a.score);
+
+    const topArtists = sortedArtists.map((entry) => entry.artist).slice(0, 12);
+    const topArtistIds = sortedArtists
+        .map((entry) => entry.canonicalId)
+        .filter((id) => id.startsWith('UC'))
+        .slice(0, 4);
+
+    const totalSignals =
+        history.length + favorites.length + playlistSongs.length + albumHistory.length;
+    const stage: ListenerStage =
+        history.length >= 6 || totalSignals >= 10
+            ? 'established'
+            : totalSignals > 0
+              ? 'warming'
+              : 'new';
+
+    return {
+        albumAffinity,
+        artistByName,
+        artistScores,
+        diverseSeeds,
+        favoriteIds,
+        skippedIds,
+        skippedKeys,
+        stage,
+        topArtistIds,
+        topArtists,
+    };
 }
 
 export function extractArtistsFromSongs(songs: Song[], limit = 12): EchoArtistItem[] {
@@ -203,6 +617,385 @@ export function pickSurpriseItem(args: {
     return null;
 }
 
+export function rankMadeForYouCollections(args: {
+    chartPlaylists?: EchoPlaylistItem[];
+    excludeAlbumIds?: Set<string>;
+    homeAlbums?: EchoAlbumItem[];
+    homePlaylists?: EchoPlaylistItem[];
+    limit?: number;
+    tasteProfile: UserTasteProfile;
+}): EchoHomeCollectionEntry[] {
+    const {
+        chartPlaylists = [],
+        excludeAlbumIds = new Set<string>(),
+        homeAlbums = [],
+        homePlaylists = [],
+        limit = 12,
+        tasteProfile,
+    } = args;
+
+    const entries = new Map<string, { entry: EchoHomeCollectionEntry; score: number }>();
+
+    const scoreArtistMatch = (text: string): number => {
+        const lower = text.toLowerCase();
+        let boost = 0;
+        for (const [nameKey, entry] of tasteProfile.artistByName.entries()) {
+            if (nameKey.length >= 2 && lower.includes(nameKey)) {
+                boost = Math.max(boost, entry.score);
+            }
+        }
+        return boost;
+    };
+
+    const addAlbum = (alb: EchoAlbumItem, baseScore: number, idx: number) => {
+        const cleanId = (alb.browseId || alb.id || '').trim();
+        if (!cleanId || excludeAlbumIds.has(cleanId) || !alb.title) return;
+        const entryId = `album:${cleanId}`;
+        if (entries.has(entryId)) return;
+
+        const artistText = alb.artists
+            ?.map((a) => a.name)
+            .filter(Boolean)
+            .join(', ');
+        const affBoost = scoreArtistMatch(`${alb.title} ${artistText || ''}`);
+        const score = baseScore - idx * 0.35 + Math.min(25, affBoost * 1.1);
+        const parts = [artistText || 'Album', alb.year ? String(alb.year) : null].filter(Boolean);
+        entries.set(entryId, {
+            entry: {
+                data: { ...alb, browseId: cleanId, id: cleanId },
+                id: entryId,
+                kind: 'album',
+                subtitle: parts.join(' - '),
+                thumbnail: alb.thumbnail || '',
+                title: alb.title,
+            },
+            score,
+        });
+    };
+
+    const addPlaylist = (
+        pl: EchoPlaylistItem,
+        baseScore: number,
+        idx: number,
+        subtitleFallback: string,
+    ) => {
+        if (!pl.id || !pl.title) return;
+        const entryId = `playlist:${pl.id}`;
+        if (entries.has(entryId)) return;
+
+        const authorText = pl.author?.name?.trim();
+        const affBoost = scoreArtistMatch(`${pl.title} ${authorText || ''}`);
+        const score = baseScore - idx * 0.35 + Math.min(25, affBoost * 1.1);
+        const countText = pl.songCountText?.trim();
+        const parts = [authorText, countText].filter(Boolean);
+        entries.set(entryId, {
+            entry: {
+                data: pl,
+                id: entryId,
+                kind: 'playlist',
+                subtitle: parts.length > 0 ? parts.join(' - ') : subtitleFallback,
+                thumbnail: pl.thumbnail || '',
+                title: pl.title,
+            },
+            score,
+        });
+    };
+
+    const chartBase = tasteProfile.stage === 'new' ? 18 : 6;
+    const homePlaylistBase = tasteProfile.stage === 'new' ? 16 : 15;
+    const homeAlbumBase = tasteProfile.stage === 'new' ? 12 : 14;
+
+    homePlaylists.forEach((pl, idx) => addPlaylist(pl, homePlaylistBase, idx, 'Mix for you'));
+    homeAlbums.forEach((alb, idx) => addAlbum(alb, homeAlbumBase, idx));
+    chartPlaylists.forEach((pl, idx) => addPlaylist(pl, chartBase, idx, 'Popular chart'));
+
+    return Array.from(entries.values())
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
+        .map((item) => item.entry);
+}
+
+export function rankQuickPicksPersonalized(args: {
+    artistSongs?: Song[];
+    avoidIds?: Set<string>;
+    editorialSongs: Song[];
+    excludedIds?: Set<string>;
+    favorites: Song[];
+    history: EchoPlayHistoryEntry[];
+    limit?: number;
+    nextSongs?: Song[];
+    now?: number;
+    playbackSnapshot?: PlaybackHistorySnapshot;
+    playlistSongs: Song[];
+    relatedArtistNames?: string[];
+    relatedSongs: Song[];
+    tasteProfile: UserTasteProfile;
+}): Song[] {
+    const {
+        artistSongs = [],
+        avoidIds = new Set<string>(),
+        editorialSongs,
+        excludedIds = new Set<string>(),
+        favorites,
+        history,
+        limit = 12,
+        nextSongs = [],
+        now = Date.now(),
+        playbackSnapshot,
+        playlistSongs,
+        relatedArtistNames = [],
+        relatedSongs,
+        tasteProfile,
+    } = args;
+
+    if (tasteProfile.stage === 'new') {
+        return buildQuickPicksList({
+            editorialSongs,
+            excludedIds,
+            favorites,
+            history,
+            limit,
+            playlistSongs,
+            relatedSongs,
+        });
+    }
+
+    const hardExcluded = new Set<string>([
+        ...avoidIds,
+        ...excludedIds,
+        ...tasteProfile.skippedIds,
+        ...tasteProfile.skippedKeys,
+    ]);
+
+    const personalizedCandidates: TaggedCandidate[] = [];
+    nextSongs.forEach((song, rankIndex) => {
+        personalizedCandidates.push({ rankIndex, song, source: 'next' });
+    });
+    relatedSongs.forEach((song, rankIndex) => {
+        personalizedCandidates.push({ rankIndex, song, source: 'related' });
+    });
+    artistSongs.forEach((song, rankIndex) => {
+        personalizedCandidates.push({ rankIndex, song, source: 'artist' });
+    });
+    favorites.forEach((song, rankIndex) => {
+        personalizedCandidates.push({ rankIndex, song, source: 'history' });
+    });
+    playlistSongs.forEach((song, rankIndex) => {
+        personalizedCandidates.push({ rankIndex, song, source: 'history' });
+    });
+    history.forEach((entry, rankIndex) => {
+        const ageHours = Math.max(0, now - entry.lastPlayedAt) / 3_600_000;
+        if (ageHours > 2) {
+            personalizedCandidates.push({ rankIndex, song: entry.song, source: 'history' });
+        }
+    });
+
+    const affinityArtists = [
+        ...relatedArtistNames,
+        ...tasteProfile.topArtists.map((artist) => artist.title),
+    ];
+
+    const seeds =
+        tasteProfile.diverseSeeds.length > 0
+            ? tasteProfile.diverseSeeds.slice(0, 3)
+            : favorites.length > 0
+              ? [favorites[0]]
+              : history[0]?.song
+                ? [history[0].song]
+                : [];
+
+    if (seeds.length === 0) {
+        return buildQuickPicksList({
+            editorialSongs,
+            excludedIds: hardExcluded,
+            favorites,
+            history,
+            limit,
+            playlistSongs,
+            relatedSongs,
+        });
+    }
+
+    const perSeedLists = seeds.map((seedSong) => {
+        const homeQueueAnchor = {
+            albumArtists: [],
+            artistName: '',
+            artists: [],
+            id: '__home_queue_anchor__',
+        } as unknown as Song;
+
+        const ranked = rankRecommendationCandidates({
+            candidates: personalizedCandidates,
+            count: limit * 2,
+            excludedIds: hardExcluded,
+            historySnapshot: playbackSnapshot,
+            queuedSongs: [homeQueueAnchor],
+            relatedArtistNames: affinityArtists,
+            seedSong,
+        });
+
+        // Blend global listener artist affinity so multi-artist tastes outrank unseeded candidates
+        return ranked
+            .map((entry) => {
+                const primaryArtist = getPrimaryArtistToken(entry.song);
+                const artistAffinity =
+                    (entry.song.artists?.[0]?.id &&
+                        tasteProfile.artistScores.get(entry.song.artists[0].id)?.score) ||
+                    (primaryArtist && tasteProfile.artistByName.get(primaryArtist)?.score) ||
+                    0;
+                return {
+                    score: entry.score + Math.min(18, artistAffinity * 0.45),
+                    song: entry.song,
+                };
+            })
+            .sort((a, b) => b.score - a.score)
+            .slice(0, limit)
+            .map((item) => item.song);
+    });
+
+    const chosen: Song[] = [];
+    const seenIds = new Set<string>(hardExcluded);
+    const seenKeys = new Set<string>(hardExcluded);
+    const artistCount = new Map<string, number>();
+
+    const tryAddSong = (song: Song, enforceArtistCap: boolean): boolean => {
+        if (!song?.id) return false;
+        const ids = getSongCanonicalIds(song);
+        const key = getSongKey(song) || song.id;
+        const sig = getSongTrackKey(song);
+
+        if (
+            seenIds.has(song.id) ||
+            seenIds.has(key) ||
+            ids.some((id) => seenIds.has(id)) ||
+            (sig !== '|' && seenKeys.has(sig))
+        ) {
+            return false;
+        }
+
+        const primaryArtist = getPrimaryArtistToken(song);
+        const currentCount = primaryArtist ? (artistCount.get(primaryArtist) ?? 0) : 0;
+        if (enforceArtistCap && primaryArtist && currentCount >= 2) {
+            return false;
+        }
+
+        chosen.push(song);
+        seenIds.add(song.id);
+        seenIds.add(key);
+        for (const cid of ids) seenIds.add(cid);
+        if (sig !== '|') seenKeys.add(sig);
+        if (primaryArtist) artistCount.set(primaryArtist, currentCount + 1);
+        return true;
+    };
+
+    const mergedPersonalized = interleaveLists(perSeedLists).slice(0, limit * 3);
+    for (const song of mergedPersonalized) {
+        tryAddSong(song, true);
+        if (chosen.length >= limit) return chosen;
+    }
+
+    // Fill remaining personalized slots across user's next/related/artist pools before editorial backfill
+    if (chosen.length < limit && personalizedCandidates.length > 0) {
+        const weightBySource: Record<TaggedCandidate['source'], number> = {
+            artist: 24,
+            genre: 20,
+            history: 14,
+            library: 10,
+            next: 42,
+            related: 36,
+            similar: 40,
+        };
+        const relaxedPool = [...personalizedCandidates]
+            .sort((a, b) => {
+                const aDur = a.song.duration > 0 ? 4 : 0;
+                const bDur = b.song.duration > 0 ? 4 : 0;
+                const aScore = weightBySource[a.source] - a.rankIndex * 0.5 + aDur;
+                const bScore = weightBySource[b.source] - b.rankIndex * 0.5 + bDur;
+                return bScore - aScore;
+            })
+            .map((entry) => entry.song);
+        for (const song of relaxedPool) {
+            const primaryArtist = getPrimaryArtistToken(song);
+            const currentCount = primaryArtist ? (artistCount.get(primaryArtist) ?? 0) : 0;
+            if (primaryArtist && currentCount >= 4) continue;
+            tryAddSong(song, false);
+            if (chosen.length >= limit) return chosen;
+        }
+    }
+
+    // Only backfill with generic editorial picks when personalized discovery pools are insufficient
+    if (chosen.length < limit && editorialSongs.length > 0) {
+        const orderedEditorial = [...editorialSongs].sort((a, b) => {
+            const aTimed = a.duration > 0 ? 1 : 0;
+            const bTimed = b.duration > 0 ? 1 : 0;
+            return bTimed - aTimed;
+        });
+        const backfillCandidates: TaggedCandidate[] = orderedEditorial.map((song, rankIndex) => ({
+            rankIndex,
+            song,
+            source: 'library',
+        }));
+        const rankedBackfill = rankRecommendationCandidates({
+            candidates: backfillCandidates,
+            count: limit,
+            excludedIds: seenIds,
+            historySnapshot: playbackSnapshot,
+            queuedSongs: chosen,
+            relatedArtistNames: affinityArtists,
+            seedSong: seeds[0],
+        });
+        for (const entry of rankedBackfill) {
+            tryAddSong(entry.song, true);
+            if (chosen.length >= limit) break;
+        }
+    }
+
+    return chosen;
+}
+
+export function readHomeSnapshot(cacheKey: string): null | {
+    data: EchoHomeSnapshotState;
+    updatedAt: number;
+} {
+    try {
+        if (typeof localStorage === 'undefined') return null;
+        const raw = localStorage.getItem(`${SNAPSHOT_STORAGE_PREFIX}${cacheKey}`);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as {
+            data?: Partial<EchoHomeSnapshotState>;
+            updatedAt?: number;
+        };
+        if (!parsed || typeof parsed !== 'object' || !parsed.data) return null;
+
+        return {
+            data: {
+                albumsForYou: Array.isArray(parsed.data.albumsForYou)
+                    ? parsed.data.albumsForYou
+                    : [],
+                artists: Array.isArray(parsed.data.artists) ? parsed.data.artists : [],
+                forgottenFavorites: Array.isArray(parsed.data.forgottenFavorites)
+                    ? parsed.data.forgottenFavorites
+                    : [],
+                frequentSongs: Array.isArray(parsed.data.frequentSongs)
+                    ? parsed.data.frequentSongs
+                    : [],
+                jumpBackIn: Array.isArray(parsed.data.jumpBackIn) ? parsed.data.jumpBackIn : [],
+                madeForYou: Array.isArray(parsed.data.madeForYou) ? parsed.data.madeForYou : [],
+                quickPicks: Array.isArray(parsed.data.quickPicks) ? parsed.data.quickPicks : [],
+                stage:
+                    parsed.data.stage === 'established' ||
+                    parsed.data.stage === 'warming' ||
+                    parsed.data.stage === 'new'
+                        ? parsed.data.stage
+                        : 'new',
+            },
+            updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+        };
+    } catch {
+        return null;
+    }
+}
+
 export function resolveExploreTargetsForLanguages(
     selectedIds: string[],
     moodItems: Array<{ browseId?: null | string; params?: null | string; title: string }>,
@@ -252,7 +1045,6 @@ export function scoreJumpBackInAlbum(
 ): number {
     const ageMs = Math.max(0, now - entry.lastPlayedAt);
     const ageHours = ageMs / 3_600_000;
-    // Spotify-style container LRU recency curve + medium-term warmth
     const recencyScore = 12 / (1 + ageHours / 1.5) + 4 * Math.exp(-ageHours / 72);
     const contextBoost = entry.sourceContext === 'album' ? 2.5 : 0;
     const playMinutes = Math.max(0, entry.totalPlayMs) / 60_000;
@@ -305,91 +1097,158 @@ export function selectForgottenFavorites(args: {
 
     const lastPlayedMap = new Map<string, number>();
     for (const entry of history) {
-        lastPlayedMap.set(entry.song.id, entry.lastPlayedAt);
+        if (!entry?.song) continue;
+        if (entry.song.id) lastPlayedMap.set(entry.song.id, entry.lastPlayedAt);
+        const key = getSongKey(entry.song);
+        if (key) lastPlayedMap.set(key, entry.lastPlayedAt);
     }
 
     const recentTopIds = new Set(history.slice(0, 3).map((e) => e.song.id));
+    const isExcluded = (song: Song): boolean => {
+        if (!song?.id) return true;
+        if (excludeIds.has(song.id)) return true;
+        const key = getSongKey(song);
+        if (key && excludeIds.has(key)) return true;
+        if (getSongCanonicalIds(song).some((cid) => excludeIds.has(cid))) return true;
+        const sig = getSongTrackKey(song);
+        return sig !== '|' && excludeIds.has(sig);
+    };
+
+    const getLastPlayed = (song: Song): number | undefined => {
+        const byId = lastPlayedMap.get(song.id);
+        if (byId !== undefined) return byId;
+        const key = getSongKey(song);
+        return key ? lastPlayedMap.get(key) : undefined;
+    };
 
     const forgotten = favorites
         .filter((song) => {
-            if (!song.id || excludeIds.has(song.id)) return false;
-            const lastPlayed = lastPlayedMap.get(song.id);
+            if (isExcluded(song)) return false;
+            const lastPlayed = getLastPlayed(song);
             if (lastPlayed === undefined) {
                 return !recentTopIds.has(song.id);
             }
             return now - lastPlayed >= THREE_DAYS_MS;
         })
-        .sort((a, b) => (lastPlayedMap.get(a.id) ?? 0) - (lastPlayedMap.get(b.id) ?? 0));
+        .sort((a, b) => (getLastPlayed(a) ?? 0) - (getLastPlayed(b) ?? 0));
+
+    const dedupeOutput = (list: Song[]): Song[] => {
+        const seen = new Set<string>();
+        const out: Song[] = [];
+        for (const song of list) {
+            const key = getSongKey(song) || song.id;
+            const sig = getSongTrackKey(song);
+            if (seen.has(key) || (sig !== '|' && seen.has(sig))) continue;
+            seen.add(key);
+            if (sig !== '|') seen.add(sig);
+            out.push(song);
+            if (out.length >= limit) break;
+        }
+        return out;
+    };
 
     if (forgotten.length > 0) {
-        return forgotten.slice(0, limit);
+        return dedupeOutput(forgotten);
     }
 
-    // Fallback: older saved favorites beyond newest 2
     return favorites.length > 3
-        ? favorites.filter((s) => !recentTopIds.has(s.id) && !excludeIds.has(s.id)).slice(-limit)
+        ? dedupeOutput(
+              favorites.filter((s) => !recentTopIds.has(s.id) && !isExcluded(s)).slice(-limit),
+          )
         : [];
 }
 
-export function selectHeroSpotlightSongs(args: {
-    discoveredSongs: Song[];
+export function selectFrequentListeningSongs(args: {
     excludedIds?: Set<string>;
-    librarySongs: Song[];
+    favorites?: Song[];
+    history: EchoPlayHistoryEntry[];
     limit?: number;
-    recentSongs: Song[];
-}): HeroSpotlightItem[] {
+    now?: number;
+    playbackSnapshot?: PlaybackHistorySnapshot;
+    skippedIds?: Set<string>;
+}): Song[] {
     const {
-        discoveredSongs,
         excludedIds = new Set<string>(),
-        librarySongs,
-        limit = 10,
-        recentSongs,
+        favorites = [],
+        history,
+        limit = 6,
+        now = Date.now(),
+        playbackSnapshot,
+        skippedIds = new Set<string>(),
     } = args;
 
-    if (limit <= 0) return [];
+    const likedSet = new Set(favorites.map((s) => getSongKey(s) || s.id));
+    const scored: Array<{ key: string; score: number; song: Song }> = [];
+    const seenKeys = new Set<string>();
 
-    const dedupe = (songs: Song[], badge: HeroSpotlightItem['badge']): HeroSpotlightItem[] => {
-        const seen = new Set<string>();
-        const list: HeroSpotlightItem[] = [];
-        for (const song of songs) {
-            if (!song.id || excludedIds.has(song.id) || seen.has(song.id)) continue;
-            seen.add(song.id);
-            list.push({ badge, song });
+    for (const entry of history) {
+        const song = entry.song;
+        if (!song?.id) continue;
+        const key = getSongKey(song) || song.id;
+        if (
+            seenKeys.has(key) ||
+            excludedIds.has(song.id) ||
+            excludedIds.has(key) ||
+            skippedIds.has(song.id) ||
+            skippedIds.has(key)
+        ) {
+            continue;
         }
-        return list;
-    };
 
-    const candidates = interleaveLists([
-        dedupe(recentSongs, 'Recently Played'),
-        dedupe(librarySongs, 'From Your Library'),
-        dedupe(discoveredSongs, 'Picked For You'),
-    ]);
+        const stats = lookupPlaybackStats(song, playbackSnapshot);
+        const plays = Math.max(entry.playCount, stats?.playCount ?? 0);
+        const playedMs = Math.max(entry.totalPlayMs, stats?.playedMs ?? 0);
+        const skips = stats?.skipCount ?? 0;
+        const lastPlayedAt = Math.max(entry.lastPlayedAt, stats?.lastPlayedAt ?? 0);
 
-    const seenSongIds = new Set<string>();
-    const seenArt = new Set<string>();
-    const selected: HeroSpotlightItem[] = [];
-    const fallback: HeroSpotlightItem[] = [];
-
-    for (const candidate of candidates) {
-        const { song } = candidate;
-        if (seenSongIds.has(song.id)) continue;
-        seenSongIds.add(song.id);
-
-        const artKeys: string[] = [];
-        if (song.albumId) artKeys.push(`album:${song.albumId}`);
-        const imgKey = normalizeArtworkKey(song.imageUrl);
-        if (imgKey) artKeys.push(`art:${imgKey}`);
-
-        if (artKeys.length === 0 || artKeys.every((k) => !seenArt.has(k))) {
-            artKeys.forEach((k) => seenArt.add(k));
-            selected.push(candidate);
-            if (selected.length >= limit) return selected;
-        } else {
-            fallback.push(candidate);
+        if (isHeavilySkipped(plays, playedMs, skips, lastPlayedAt, now)) {
+            continue;
         }
+
+        const ageHours = Math.max(0, now - lastPlayedAt) / 3_600_000;
+        const recencyBoost = 0.65 + 0.55 * Math.exp(-ageHours / 168);
+        const completionBonus =
+            song.duration > 0
+                ? Math.min(2, playedMs / song.duration) * 2.4
+                : playedMs >= MIN_REWARD_PLAY_MS
+                  ? 1.8
+                  : 0;
+        const favBonus = likedSet.has(key) || likedSet.has(song.id) ? 3.5 : 0;
+
+        const score =
+            (plays * 1.8 + Math.log1p(playedMs / 60_000) * 2.2 + completionBonus + favBonus) *
+                recencyBoost -
+            skips * 4;
+
+        seenKeys.add(key);
+        scored.push({ key, score, song });
     }
 
-    return [...selected, ...fallback].slice(0, limit);
+    scored.sort((a, b) => b.score - a.score);
+
+    const out: Song[] = [];
+    const usedKeys = new Set<string>();
+    const artistCount = new Map<string, number>();
+
+    for (const item of scored) {
+        const primaryArtist = getPrimaryArtistToken(item.song);
+        const count = primaryArtist ? (artistCount.get(primaryArtist) ?? 0) : 0;
+        if (primaryArtist && count >= 2) continue;
+
+        out.push(item.song);
+        usedKeys.add(item.key);
+        if (primaryArtist) artistCount.set(primaryArtist, count + 1);
+        if (out.length >= limit) return out;
+    }
+
+    for (const item of scored) {
+        if (usedKeys.has(item.key)) continue;
+        out.push(item.song);
+        usedKeys.add(item.key);
+        if (out.length >= limit) break;
+    }
+
+    return out;
 }
 
 export function selectJumpBackInAlbums(args: {
@@ -491,8 +1350,6 @@ export function selectJumpBackInAlbums(args: {
         );
     }
 
-    // Backfill parent albums from song play history without double-counting songs
-    // already represented inside albumHistory.
     const songDerivedByKey = new Map<string, ScoredContainer>();
     const songDerivedSigToKey = new Map<string, string>();
     for (const entry of history) {
@@ -657,6 +1514,233 @@ export function selectKeepListening(args: {
     return result;
 }
 
+export function selectPersonalizedAlbums(args: {
+    artistDiscographyAlbums?: EchoAlbumItem[];
+    excludeAlbumIds?: Set<string>;
+    favoriteAlbums?: Album[];
+    favorites?: Song[];
+    homeAlbums?: EchoAlbumItem[];
+    limit?: number;
+    newReleaseAlbums?: EchoAlbumItem[];
+    relatedSongs?: Song[];
+    tasteProfile: UserTasteProfile;
+}): EchoHomeAlbumEntry[] {
+    const {
+        artistDiscographyAlbums = [],
+        excludeAlbumIds = new Set<string>(),
+        favoriteAlbums = [],
+        favorites = [],
+        homeAlbums = [],
+        limit = 8,
+        newReleaseAlbums = [],
+        relatedSongs = [],
+        tasteProfile,
+    } = args;
+
+    interface CandidateAlbum {
+        album: EchoAlbumItem;
+        artistKey: string;
+        cleanId: string;
+        score: number;
+    }
+
+    const candidates = new Map<string, CandidateAlbum>();
+    const sigToKey = new Map<string, string>();
+    const excludedSigs = new Set<string>();
+
+    for (const id of excludeAlbumIds) {
+        if (id.startsWith('sig:')) excludedSigs.add(id.slice(4));
+    }
+
+    const upsertAlbum = (album: EchoAlbumItem, baseScore: number) => {
+        const cleanId = (album.browseId || album.id || '').trim();
+        const title = album.title?.trim();
+        if (!isRealAlbumMeta(cleanId, title)) return;
+        if (excludeAlbumIds.has(cleanId) || !album.thumbnail) return;
+
+        const artistName =
+            album.artists
+                ?.map((a) => a.name)
+                .filter(Boolean)
+                .join(', ') || '';
+        const primaryArtistKey = normalizeTextToken(album.artists?.[0]?.name || artistName);
+        const sig = buildAlbumMergeSignature(title, artistName);
+        if (sig && excludedSigs.has(sig)) return;
+
+        // Compute personal affinity boost
+        let artistAff = 0;
+        for (const art of album.artists || []) {
+            const artId = art.id?.startsWith('artist_') ? art.id.replace(/^artist_/, '') : art.id;
+            const byId = artId ? tasteProfile.artistScores.get(artId)?.score : undefined;
+            const byName = art.name
+                ? tasteProfile.artistByName.get(art.name.trim().toLowerCase())?.score
+                : undefined;
+            artistAff = Math.max(artistAff, byId ?? byName ?? 0);
+        }
+        if (artistAff === 0 && primaryArtistKey) {
+            artistAff = tasteProfile.artistByName.get(primaryArtistKey)?.score ?? 0;
+        }
+
+        const albumAff =
+            (tasteProfile.albumAffinity.get(cleanId) ?? 0) +
+            (sig ? (tasteProfile.albumAffinity.get(`sig:${sig}`) ?? 0) : 0);
+
+        const recencyBonus = album.year && album.year >= 2024 ? 2.0 : 0;
+        const totalScore =
+            baseScore +
+            Math.min(35, artistAff * 1.35) +
+            Math.min(15, albumAff * 0.6) +
+            recencyBonus;
+
+        const existingKey = candidates.has(cleanId) ? cleanId : sig ? sigToKey.get(sig) : undefined;
+
+        if (!existingKey) {
+            candidates.set(cleanId, {
+                album: { ...album, browseId: cleanId, id: cleanId },
+                artistKey: primaryArtistKey,
+                cleanId,
+                score: totalScore,
+            });
+            if (sig) sigToKey.set(sig, cleanId);
+            return;
+        }
+
+        const existing = candidates.get(existingKey)!;
+        const preferIncomingId =
+            isPreferredAlbumId(cleanId) && !isPreferredAlbumId(existing.cleanId);
+        const nextId = preferIncomingId ? cleanId : existing.cleanId;
+        const nextScore = Math.max(existing.score, totalScore) + 2;
+
+        if (nextId !== existingKey) {
+            candidates.delete(existingKey);
+        }
+        candidates.set(nextId, {
+            album: {
+                ...(preferIncomingId ? album : existing.album),
+                browseId: nextId,
+                id: nextId,
+                thumbnail: existing.album.thumbnail || album.thumbnail,
+                year: existing.album.year ?? album.year ?? null,
+            },
+            artistKey: existing.artistKey || primaryArtistKey,
+            cleanId: nextId,
+            score: nextScore,
+        });
+        if (sig) sigToKey.set(sig, nextId);
+    };
+
+    for (const alb of artistDiscographyAlbums) {
+        upsertAlbum(alb, 20);
+    }
+
+    for (const song of relatedSongs) {
+        if (!isRealAlbumMeta(song.albumId, song.album) || !song.imageUrl) continue;
+        upsertAlbum(
+            {
+                artists: song.artists?.map((a) => ({ id: a.id, name: a.name })) || [
+                    { id: null, name: song.albumArtistName || song.artistName },
+                ],
+                browseId: song.albumId,
+                explicit: false,
+                id: song.albumId,
+                playlistId: song.albumId,
+                thumbnail: song.imageUrl,
+                title: song.album!,
+                type: 'album',
+                year: song.releaseYear ?? song.year ?? null,
+            },
+            16,
+        );
+    }
+
+    for (const favAlb of favoriteAlbums) {
+        upsertAlbum(
+            {
+                artists: favAlb.albumArtists?.map((a) => ({ id: a.id, name: a.name })) || [
+                    { id: null, name: favAlb.albumArtistName },
+                ],
+                browseId: favAlb.id,
+                explicit: false,
+                id: favAlb.id,
+                playlistId: favAlb.id,
+                thumbnail: favAlb.imageUrl,
+                title: favAlb.name,
+                type: 'album',
+                year: favAlb.releaseYear ?? null,
+            },
+            18,
+        );
+    }
+
+    for (const favSong of favorites) {
+        if (!isRealAlbumMeta(favSong.albumId, favSong.album) || !favSong.imageUrl) continue;
+        upsertAlbum(
+            {
+                artists: favSong.artists?.map((a) => ({ id: a.id, name: a.name })) || [
+                    { id: null, name: favSong.albumArtistName || favSong.artistName },
+                ],
+                browseId: favSong.albumId,
+                explicit: false,
+                id: favSong.albumId,
+                playlistId: favSong.albumId,
+                thumbnail: favSong.imageUrl,
+                title: favSong.album!,
+                type: 'album',
+                year: favSong.releaseYear ?? favSong.year ?? null,
+            },
+            12,
+        );
+    }
+
+    const baseEditorialWeight = tasteProfile.stage === 'new' ? 16 : 6;
+    homeAlbums.forEach((alb, idx) => upsertAlbum(alb, baseEditorialWeight - idx * 0.25));
+    newReleaseAlbums.forEach((alb, idx) =>
+        upsertAlbum(alb, (tasteProfile.stage === 'new' ? 18 : 7) - idx * 0.25),
+    );
+
+    const ranked = Array.from(candidates.values()).sort((a, b) => b.score - a.score);
+    const selected: CandidateAlbum[] = [];
+    const usedIds = new Set<string>();
+    const artistCounts = new Map<string, number>();
+
+    for (const item of ranked) {
+        if (usedIds.has(item.cleanId)) continue;
+        const count = item.artistKey ? (artistCounts.get(item.artistKey) ?? 0) : 0;
+        if (item.artistKey && count >= 2) continue;
+        selected.push(item);
+        usedIds.add(item.cleanId);
+        if (item.artistKey) artistCounts.set(item.artistKey, count + 1);
+        if (selected.length >= limit) break;
+    }
+
+    if (selected.length < limit) {
+        for (const item of ranked) {
+            if (usedIds.has(item.cleanId)) continue;
+            selected.push(item);
+            usedIds.add(item.cleanId);
+            if (selected.length >= limit) break;
+        }
+    }
+
+    return selected.map(({ album, cleanId }) => {
+        const artistText = album.artists
+            ?.map((artist) => artist.name)
+            .filter(Boolean)
+            .join(', ');
+        const parts = [artistText || 'Album', album.year ? String(album.year) : null].filter(
+            Boolean,
+        );
+        return {
+            data: album,
+            id: `album:${cleanId}`,
+            kind: 'album',
+            subtitle: parts.join(' - '),
+            thumbnail: album.thumbnail || '',
+            title: album.title,
+        };
+    });
+}
+
 export function selectTasteSeeds(args: {
     excludeIds?: Set<string>;
     favorites: Song[];
@@ -707,6 +1791,32 @@ export function selectTasteSeeds(args: {
         .map((item) => item.song);
 }
 
+export function writeHomeSnapshot(
+    cacheKey: string,
+    data: EchoHomeSnapshotState,
+    now = Date.now(),
+): void {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        const compact: EchoHomeSnapshotState = {
+            albumsForYou: data.albumsForYou.slice(0, SNAPSHOT_MAX_ITEMS),
+            artists: data.artists.slice(0, SNAPSHOT_MAX_ITEMS),
+            forgottenFavorites: data.forgottenFavorites.slice(0, 6),
+            frequentSongs: data.frequentSongs.slice(0, 6),
+            jumpBackIn: data.jumpBackIn.slice(0, 8),
+            madeForYou: data.madeForYou.slice(0, SNAPSHOT_MAX_ITEMS),
+            quickPicks: data.quickPicks.slice(0, SNAPSHOT_MAX_ITEMS),
+            stage: data.stage,
+        };
+        localStorage.setItem(
+            `${SNAPSHOT_STORAGE_PREFIX}${cacheKey}`,
+            JSON.stringify({ data: compact, updatedAt: now }),
+        );
+    } catch {
+        // Ignore storage quota or serialization errors
+    }
+}
+
 function buildAlbumMergeSignature(name?: null | string, artistName?: null | string): string {
     const cleanName = (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
     const cleanArtist = (artistName || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -721,6 +1831,43 @@ function buildAlbumMergeSignature(name?: null | string, artistName?: null | stri
     return `${cleanName}::${cleanArtist}`;
 }
 
+function getNormalizedTrackSignature(song?: null | Partial<Song>): string {
+    if (!song) return '|';
+    return `${normalizeTextToken(song.name)}|${getPrimaryArtistToken(song)}`;
+}
+
+function getPrimaryArtistToken(song?: null | Partial<Song>): string {
+    if (!song) return '';
+    const raw =
+        song.artists?.[0]?.name ||
+        song.albumArtists?.[0]?.name ||
+        song.artistName?.split(/[,&]/)[0] ||
+        '';
+    return normalizeTextToken(raw);
+}
+
+function getSongKey(song?: null | Partial<Song>): string {
+    if (!song) return '';
+    if (song.videoId && typeof song.videoId === 'string' && song.videoId.trim()) {
+        return song.videoId.trim();
+    }
+    return song.id?.trim() || '';
+}
+
+function isHeavilySkipped(
+    playCount: number,
+    playedMs: number,
+    skipCount: number,
+    lastPlayedAt: number,
+    now: number,
+): boolean {
+    if (skipCount <= 0) return false;
+    if (skipCount >= 2 && playedMs < MIN_REWARD_PLAY_MS && playCount <= 1) return true;
+    if (skipCount > playCount + 1) return true;
+    const hoursSince = Math.max(0, now - lastPlayedAt) / 3_600_000;
+    return hoursSince < 4 && skipCount >= 1 && playedMs < MIN_REWARD_PLAY_MS && playCount === 0;
+}
+
 function isPreferredAlbumId(albumId: string): boolean {
     return albumId.startsWith('MPREb_') || albumId.startsWith('OLAK5uy_');
 }
@@ -733,8 +1880,32 @@ function isRealAlbumMeta(albumId?: null | string, albumName?: null | string): bo
     return name.toLowerCase() !== 'album';
 }
 
-function normalizeArtworkKey(url: null | string | undefined): null | string {
-    if (!url || typeof url !== 'string') return null;
-    const stripped = url.split('?')[0].split('=')[0].trim();
-    return stripped || null;
+function lookupPlaybackStats(
+    song: Partial<Song>,
+    snapshot?: PlaybackHistorySnapshot,
+): PlaybackHistoryEntry | undefined {
+    if (!snapshot) return undefined;
+    const vid = song.videoId?.trim();
+    if (vid && snapshot.statsById[vid]) {
+        return snapshot.statsById[vid];
+    }
+    if (song.id && snapshot.statsById[song.id]) {
+        return snapshot.statsById[song.id];
+    }
+    const sig = getNormalizedTrackSignature(song);
+    if (sig !== '|' && snapshot.statsByKey[sig]) {
+        return snapshot.statsByKey[sig];
+    }
+    return undefined;
+}
+
+function normalizeTextToken(value?: null | string): string {
+    if (!value) return '';
+    return value
+        .toLowerCase()
+        .replace(/\([^)]*(official|audio|video|lyrics|visualizer|hd|4k|remaster)[^)]*\)/gi, ' ')
+        .replace(/\[[^\]]*\]/g, ' ')
+        .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 }

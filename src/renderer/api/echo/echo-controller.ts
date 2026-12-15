@@ -742,6 +742,62 @@ export function registerLocalEchoSongs(songs: Song[]): void {
     }
 }
 
+export function resolveAutoPlaylistCovers(songs: Song[]): string[] {
+    const seenSongKeys = new Set<string>();
+    const covers: string[] = [];
+
+    for (const song of songs) {
+        const imageUrl = song?.imageUrl?.trim();
+        if (!imageUrl) continue;
+
+        const songKey = resolveSongVideoId(song) || song.id;
+        if (songKey && seenSongKeys.has(songKey)) continue;
+
+        if (songKey) seenSongKeys.add(songKey);
+        covers.push(imageUrl);
+
+        if (covers.length >= 4) break;
+    }
+
+    return covers;
+}
+
+export function resolvePlaylistAutoCoverMeta(
+    playlist: Pick<Playlist, 'id' | 'uploadedImage'>,
+    songs: Song[],
+): {
+    coverCollageUrls?: string[];
+    imageId: null | string;
+    imageUrl: null | string;
+} {
+    const customCover = playlist.uploadedImage || null;
+    if (customCover) {
+        return {
+            coverCollageUrls: undefined,
+            imageId: playlist.id,
+            imageUrl: customCover,
+        };
+    }
+
+    const uniqueCovers = resolveAutoPlaylistCovers(songs);
+    if (uniqueCovers.length === 0) {
+        return {
+            coverCollageUrls: undefined,
+            imageId: null,
+            imageUrl: null,
+        };
+    }
+
+    const firstCoverUrl = uniqueCovers[0];
+    const firstSong = songs.find((song) => song?.imageUrl?.trim() === firstCoverUrl);
+
+    return {
+        coverCollageUrls: uniqueCovers.length >= 4 ? uniqueCovers.slice(0, 4) : undefined,
+        imageId: firstSong?.imageId || null,
+        imageUrl: firstCoverUrl,
+    };
+}
+
 export function toggleEchoFavoriteAlbum(album: Album): boolean {
     const favorites = getStoredFavoriteAlbums();
     const isFav = favorites.some((a) => a.id === album.id);
@@ -799,16 +855,14 @@ export function toggleEchoFavoriteSong(input: EchoSongItem | Song): boolean {
 
 function applyPlaylistComputedMeta(playlist: Playlist, songs: Song[]): Playlist {
     const duration = getPlaylistDurationMs(songs);
-    const customCover = playlist.uploadedImage || null;
-    const fallbackSong = songs.find((song) => Boolean(song?.imageUrl));
-    const imageUrl = customCover || fallbackSong?.imageUrl || null;
-    const imageId = customCover ? playlist.id : fallbackSong?.imageId || null;
+    const coverMeta = resolvePlaylistAutoCoverMeta(playlist, songs);
 
     return {
         ...playlist,
+        coverCollageUrls: coverMeta.coverCollageUrls,
         duration,
-        imageId,
-        imageUrl,
+        imageId: coverMeta.imageId,
+        imageUrl: coverMeta.imageUrl,
         songCount: songs.length,
     };
 }
@@ -3644,15 +3698,39 @@ export const EchoController: InternalControllerEndpoint = {
             const res = await axios.get(`${ECHO_API_BASE}/song/${id}`);
             const data = res.data;
             const song = mapEchoSongToFeishinSong(data);
-            if (
-                !isRealEchoAlbumMeta(song.albumId, song.album) &&
-                previousCached &&
-                isRealEchoAlbumMeta(previousCached.albumId, previousCached.album)
-            ) {
-                song.album = previousCached.album;
-                song.albumId = previousCached.albumId;
-                song.albumArtistName = previousCached.albumArtistName || song.albumArtistName;
-                song.imageUrl = song.imageUrl || previousCached.imageUrl;
+            if (previousCached) {
+                if (
+                    !isRealEchoAlbumMeta(song.albumId, song.album) &&
+                    isRealEchoAlbumMeta(previousCached.albumId, previousCached.album)
+                ) {
+                    song.album = previousCached.album;
+                    song.albumId = previousCached.albumId;
+                    song.albumArtistName = previousCached.albumArtistName || song.albumArtistName;
+                    song.imageUrl = song.imageUrl || previousCached.imageUrl;
+                }
+                if (
+                    previousCached.artists?.length &&
+                    (!song.artists?.length ||
+                        (song.artists.length === 1 && song.artists[0].name === 'Unknown Artist') ||
+                        (previousCached.artists.some((a) => a.id && !a.id.startsWith('artist_')) &&
+                            !song.artists.some((a) => a.id && !a.id.startsWith('artist_'))))
+                ) {
+                    song.artists = previousCached.artists;
+                    song.artistName = previousCached.artistName || song.artistName;
+                }
+                if (!song.genres?.length && previousCached.genres?.length) {
+                    song.genres = previousCached.genres;
+                }
+                song.releaseDate = song.releaseDate || previousCached.releaseDate;
+                song.date = song.date || previousCached.date;
+                song.releaseYear = song.releaseYear ?? previousCached.releaseYear;
+                song.year = song.year ?? previousCached.year;
+                if (previousCached.trackNumber > 0) {
+                    song.trackNumber = previousCached.trackNumber;
+                }
+                if (previousCached.discNumber > 0) {
+                    song.discNumber = previousCached.discNumber;
+                }
             }
             cachedSongs.set(song.id, song);
             return song;

@@ -305,7 +305,7 @@ export const FullscreenVolumeControl = memo(
                 }}
                 type="button"
             >
-                <VolumeMorphIcon level={volumeLevel} size={compact ? 20 : 22} />
+                <VolumeMorphIcon level={volumeLevel} size={compact ? 21 : 22} />
             </button>
         );
 

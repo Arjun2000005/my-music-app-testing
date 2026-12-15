@@ -1,5 +1,6 @@
-import type { KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 
+import clsx from 'clsx';
 import { Fragment, memo, useEffect, useId, useState } from 'react';
 
 import styles from './echo-library-items.module.css';
@@ -10,6 +11,8 @@ import {
     prefetchEchoArtistPage,
     useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
+import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
+import { useAccent, useFullScreenPlayerStore, useThemeSettings } from '/@/renderer/store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { AppIcon, Icon } from '/@/shared/components/icon/icon';
 import { AlbumArtist, ExplicitStatus, Song } from '/@/shared/types/domain-types';
@@ -277,8 +280,37 @@ export const EchoSongRow = memo(
 
 EchoSongRow.displayName = 'EchoSongRow';
 
+interface EchoPlaylistCollageProps {
+    alt?: string;
+    className?: string;
+    urls: string[];
+}
+
+export const EchoPlaylistCollage = memo(
+    ({ alt = '', className, urls }: EchoPlaylistCollageProps) => {
+        const tiles = urls.slice(0, 4);
+        return (
+            <div className={clsx(styles.playlistCollageGrid, className)}>
+                {tiles.map((url, idx) => (
+                    <img
+                        alt={alt ? `${alt} ${idx + 1}` : ''}
+                        className={styles.playlistCollageTile}
+                        draggable={false}
+                        key={`${idx}_${url}`}
+                        loading="lazy"
+                        src={url}
+                    />
+                ))}
+            </div>
+        );
+    },
+);
+
+EchoPlaylistCollage.displayName = 'EchoPlaylistCollage';
+
 interface EchoMediaCardProps {
     actionsOverlay?: ReactNode;
+    collageUrls?: string[];
     fallbackIcon: keyof typeof AppIcon;
     imageUrl?: null | string;
     isExplicit?: boolean;
@@ -293,6 +325,7 @@ interface EchoMediaCardProps {
 export const EchoMediaCard = memo(
     ({
         actionsOverlay,
+        collageUrls,
         fallbackIcon,
         imageUrl,
         isExplicit,
@@ -303,6 +336,8 @@ export const EchoMediaCard = memo(
         subtitle,
         title,
     }: EchoMediaCardProps) => {
+        const showCollage = Boolean(collageUrls && collageUrls.length >= 4);
+
         return (
             <div
                 className={styles.mediaCard}
@@ -314,7 +349,9 @@ export const EchoMediaCard = memo(
                 tabIndex={0}
             >
                 <div className={styles.mediaCardArtworkWrapper}>
-                    {imageUrl ? (
+                    {showCollage ? (
+                        <EchoPlaylistCollage alt={title} urls={collageUrls!} />
+                    ) : imageUrl ? (
                         <img
                             alt={title}
                             className={styles.mediaCardArtwork}
@@ -444,6 +481,132 @@ export const EchoEmptyState = ({ actions, description, icon, title }: EchoEmptyS
             <h2 className={styles.emptyTitle}>{title}</h2>
             <p className={styles.emptyDescription}>{description}</p>
             {actions && <div className={styles.emptyActions}>{actions}</div>}
+        </div>
+    );
+};
+
+interface EchoCollectionHeroProps {
+    actions: ReactNode;
+    children: ReactNode;
+    coverColor?: string;
+    coverIcon: keyof typeof AppIcon;
+    kicker: string;
+    subtitle: string;
+    title: string;
+}
+
+function createPrimaryBackdropDataUrl(primaryColor: string): string {
+    if (typeof document === 'undefined') return '';
+    try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 48;
+        canvas.height = 48;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return '';
+
+        const resolved = primaryColor.trim() || '#fa2d48';
+        ctx.fillStyle = resolved;
+        ctx.fillRect(0, 0, 48, 48);
+
+        const highlight = ctx.createRadialGradient(12, 10, 2, 12, 10, 34);
+        highlight.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
+        highlight.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = highlight;
+        ctx.fillRect(0, 0, 48, 48);
+
+        const shade = ctx.createLinearGradient(0, 0, 48, 48);
+        shade.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        shade.addColorStop(1, 'rgba(0, 0, 0, 0.38)');
+        ctx.fillStyle = shade;
+        ctx.fillRect(0, 0, 48, 48);
+
+        return canvas.toDataURL('image/png');
+    } catch {
+        return '';
+    }
+}
+
+export const EchoCollectionHero = ({
+    actions,
+    children,
+    coverColor,
+    coverIcon,
+    kicker,
+    subtitle,
+    title,
+}: EchoCollectionHeroProps) => {
+    const isFullScreenActive = useFullScreenPlayerStore(
+        (state) => state.expanded || state.visualizerExpanded,
+    );
+    const accent = useAccent();
+    const theme = useThemeSettings();
+    const [backdropImageUrl, setBackdropImageUrl] = useState<string>(() =>
+        coverColor ? createPrimaryBackdropDataUrl(coverColor) : '',
+    );
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        if (coverColor) {
+            setBackdropImageUrl(createPrimaryBackdropDataUrl(coverColor));
+            return;
+        }
+        const readPrimary = () => {
+            const computed = getComputedStyle(document.documentElement);
+            const rawPrimary =
+                computed.getPropertyValue('--theme-colors-primary').trim() ||
+                computed.getPropertyValue('--theme-colors-primary-filled').trim() ||
+                '#fa2d48';
+            setBackdropImageUrl(createPrimaryBackdropDataUrl(rawPrimary));
+        };
+        const rafId = requestAnimationFrame(readPrimary);
+        return () => cancelAnimationFrame(rafId);
+    }, [accent, coverColor, theme]);
+
+    const containerStyle = coverColor
+        ? ({ '--collection-hero-accent': coverColor } as CSSProperties)
+        : undefined;
+
+    return (
+        <div className={styles.collectionContainer} style={containerStyle}>
+            <div aria-hidden="true" className={styles.collectionHeroBackdrop}>
+                {backdropImageUrl && (
+                    <KawarpBackground
+                        animationSpeed={0.45}
+                        bottomFade
+                        className={styles.collectionHeroKawarp}
+                        dynamicBackground
+                        imageUrl={backdropImageUrl}
+                        maxDimension={720}
+                        maxFps={16}
+                        opacity={0.72}
+                        paused={isFullScreenActive}
+                        pauseWhenOffscreen
+                        renderScale={0.65}
+                        showFallback={false}
+                    />
+                )}
+            </div>
+
+            <section className={styles.collectionHero}>
+                <div className={styles.collectionHeroForeground}>
+                    <div aria-hidden="true" className={styles.collectionHeroCoverBox}>
+                        <Icon
+                            className={styles.collectionHeroCoverIcon}
+                            icon={coverIcon}
+                            size={88}
+                        />
+                    </div>
+
+                    <div className={styles.collectionHeroInfo}>
+                        <span className={styles.collectionHeroKicker}>{kicker}</span>
+                        <h1 className={styles.collectionHeroTitle}>{title}</h1>
+                        <div className={styles.collectionHeroSubmeta}>{subtitle}</div>
+                        <div className={styles.collectionHeroActions}>{actions}</div>
+                    </div>
+                </div>
+            </section>
+
+            <section className={styles.collectionTracksSection}>{children}</section>
         </div>
     );
 };

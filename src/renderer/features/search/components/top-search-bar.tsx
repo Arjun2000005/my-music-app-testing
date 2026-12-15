@@ -11,7 +11,13 @@ import {
     useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { generatePath, useLocation, useNavigate, useSearchParams } from 'react-router';
+import {
+    generatePath,
+    useLocation,
+    useNavigate,
+    useNavigationType,
+    useSearchParams,
+} from 'react-router';
 
 import styles from './top-search-bar.module.css';
 
@@ -33,6 +39,10 @@ import {
     mapEchoSongToFeishinSong,
     upgradeThumbnailUrl,
 } from '/@/renderer/api/echo/echo-data-adapter';
+import {
+    computeHistoryNavState,
+    readWindowHistoryIdx,
+} from '/@/renderer/features/shared/utils/navigation-state';
 import { AppRoute } from '/@/renderer/router/routes';
 import { usePlayerActions } from '/@/renderer/store';
 import { Icon } from '/@/shared/components/icon/icon';
@@ -64,8 +74,16 @@ export const TopSearchBar = () => {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const location = useLocation();
+    const navigationType = useNavigationType();
     const [searchParams] = useSearchParams();
     const { addToQueueByType } = usePlayerActions();
+
+    const maxHistoryIdxRef = useRef(readWindowHistoryIdx());
+    const historyNav = computeHistoryNavState(
+        maxHistoryIdxRef.current,
+        readWindowHistoryIdx(),
+        navigationType,
+    );
 
     const inputRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -87,6 +105,16 @@ export const TopSearchBar = () => {
         }
     });
     const [selectedIndex, setSelectedIndex] = useState(-1);
+
+    // Sync history upper bound and dismiss any open dropdown across Back/Forward navigations
+    useEffect(() => {
+        maxHistoryIdxRef.current = historyNav.maxIdx;
+    }, [historyNav.maxIdx]);
+
+    useEffect(() => {
+        setDropdownOpen(false);
+        setSelectedIndex(-1);
+    }, [location.key]);
 
     // Sync input with search route changes
     useEffect(() => {
@@ -366,7 +394,12 @@ export const TopSearchBar = () => {
             <button
                 aria-label={t('common.back', 'Back')}
                 className={styles.navButton}
-                onClick={() => navigate(-1)}
+                disabled={!historyNav.canGoBack}
+                onClick={() => {
+                    if (!historyNav.canGoBack) return;
+                    setDropdownOpen(false);
+                    navigate(-1);
+                }}
                 title={t('common.back', 'Back')}
                 type="button"
             >
@@ -559,7 +592,12 @@ export const TopSearchBar = () => {
             <button
                 aria-label={t('common.forward', 'Forward')}
                 className={styles.navButton}
-                onClick={() => navigate(1)}
+                disabled={!historyNav.canGoForward}
+                onClick={() => {
+                    if (!historyNav.canGoForward) return;
+                    setDropdownOpen(false);
+                    navigate(1);
+                }}
                 title={t('common.forward', 'Forward')}
                 type="button"
             >

@@ -6,7 +6,6 @@ import {
     ItemDetailsModal,
     ItemDetailsModalProps,
 } from '/@/renderer/features/item-details/components/item-details-modal';
-import { useCurrentServer } from '/@/renderer/store';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 
 interface GetInfoActionProps {
@@ -16,10 +15,9 @@ interface GetInfoActionProps {
 
 export const GetInfoAction = ({ disabled, items }: GetInfoActionProps) => {
     const { t } = useTranslation();
-    const server = useCurrentServer();
 
     const onSelect = useCallback(async () => {
-        if (!server || items.length === 0) return;
+        if (items.length === 0) return;
 
         const filteredItems = items.filter(
             (item): item is NonNullable<typeof item> => item !== undefined,
@@ -38,7 +36,7 @@ export const GetInfoAction = ({ disabled, items }: GetInfoActionProps) => {
                     ? filteredItems[0]?.name || t('page.contextMenu.showDetails')
                     : t('page.contextMenu.showDetails'),
         });
-    }, [items, server, t]);
+    }, [items, t]);
 
     return (
         <ContextMenu.Item disabled={disabled} leftIcon="info" onSelect={onSelect}>

@@ -1,7 +1,8 @@
-import type { KeyboardEvent, MouseEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 
 import { useDisclosure } from '@mantine/hooks';
 import clsx from 'clsx';
+import formatDuration from 'format-duration';
 import isElectron from 'is-electron';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { generatePath, useNavigate } from 'react-router';
@@ -16,23 +17,25 @@ import {
     EchoChartSection,
     EchoHomeSection,
     EchoMoodGenreItem,
+    fetchEchoArtistPage,
     fetchEchoBrowsePage,
     fetchEchoChartsPage,
     fetchEchoExplorePage,
     fetchEchoHomePage,
+    fetchEchoNextRadio,
     fetchEchoRelatedPage,
     getCachedEchoAlbumDetail,
+    getCachedEchoSong,
     getEchoAlbumHistory,
     getEchoAllPlaylistSongs,
+    getEchoFavoriteAlbumsList,
+    getEchoFavoriteArtistsList,
     getEchoFavoriteSongsList,
-    getEchoHiddenQuickPickIds,
     getEchoPlayHistory,
-    hideEchoQuickPickSong,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
     prefetchEchoPlaylistPage,
     recordEchoAlbumPlay,
-    toggleEchoFavoriteSong,
     useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
 import {
@@ -46,26 +49,42 @@ import {
     mapEchoPlaylistToFeishinPlaylist,
     mapEchoSongToFeishinSong,
     SERVER_ID_ECHO,
+    type ThumbnailVariant,
     upgradeThumbnailUrl,
 } from '/@/renderer/api/echo/echo-data-adapter';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import {
-    buildQuickPicksList,
+    buildSongExcludeSet,
+    buildUserTasteProfile,
+    EchoHomeAlbumEntry,
+    EchoHomeCollectionEntry,
+    EchoHomeSnapshotState,
     extractArtistsFromSongs,
     getTimeContext,
-    HeroSpotlightItem,
     HOME_LANGUAGE_OPTIONS,
     interleaveLists,
     isAllLanguagesSelection,
     JumpBackInAlbum,
+    ListenerStage,
+    rankMadeForYouCollections,
+    rankQuickPicksPersonalized,
+    readHomeSnapshot,
     resolveExploreTargetsForLanguages,
-    selectHeroSpotlightSongs,
+    selectForgottenFavorites,
+    selectFrequentListeningSongs,
     selectJumpBackInAlbums,
-    selectKeepListening,
-    selectTasteSeeds,
+    selectPersonalizedAlbums,
+    TimeOfDay,
+    UserTasteProfile,
+    writeHomeSnapshot,
 } from '/@/renderer/features/home/utils/echo-home-engine';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import { getPlaybackHistorySnapshot } from '/@/renderer/features/player/engine/playback-history';
+import {
+    buildHomeLanguageCacheKey,
+    createTimedMemoryCache,
+} from '/@/renderer/features/shared/utils/navigation-state';
 import { AppRoute } from '/@/renderer/router/routes';
 import {
     useCurrentServer,
@@ -94,31 +113,12 @@ const CACHED_OS_USER_STORAGE_KEY = 'echo_home_cached_os_user';
 const MAX_USERNAME_LENGTH = 10;
 const DEFAULT_AURORA_STOPS: AuroraAuraStops = ['#423a78', '#423a78', '#423a78'];
 
-interface EchoHomeState {
-    artists: EchoArtistItem[];
-    heroSlides: HeroSpotlightItem[];
-    jumpBackIn: JumpBackInAlbum[];
-    madeForYou: MadeForYouEntry[];
-    quickPicks: Song[];
+interface CachedEchoHomeEntry {
+    data: EchoHomeState;
+    jumpBackInContext: JumpBackInFilterContext;
 }
 
-type MadeForYouEntry =
-    | {
-          data: EchoAlbumItem;
-          id: string;
-          kind: 'album';
-          subtitle: string;
-          thumbnail: string;
-          title: string;
-      }
-    | {
-          data: EchoPlaylistItem;
-          id: string;
-          kind: 'playlist';
-          subtitle: string;
-          thumbnail: string;
-          title: string;
-      };
+type EchoHomeState = EchoHomeSnapshotState;
 
 function formatDisplayName(raw?: null | string): string {
     if (!raw) return '';
@@ -127,19 +127,16 @@ function formatDisplayName(raw?: null | string): string {
     return cleaned.replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
-const EMPTY_HOME_STATE: EchoHomeState = {
-    artists: [],
-    heroSlides: [],
-    jumpBackIn: [],
-    madeForYou: [],
-    quickPicks: [],
-};
+const ECHO_HOME_CACHE_TTL_MS = 1000 * 60 * 5;
+const echoHomeFeedCache = createTimedMemoryCache<CachedEchoHomeEntry>(ECHO_HOME_CACHE_TTL_MS);
+const EMPTY_EXCLUDED_IDS = new Set<string>();
 
 interface ArtworkProps {
     alt: string;
     className: string;
     fallbackIcon?: keyof typeof AppIcon;
     seed?: number;
+    sizeVariant?: ThumbnailVariant;
     src?: null | string;
 }
 
@@ -151,6 +148,173 @@ interface JumpBackInFilterContext {
     languageArtistNames: Set<string>;
     languageSongIds: Set<string>;
     playlistSongs: Song[];
+}
+
+function areSameIds<T extends { id: string }>(prev: T[], next: T[]): boolean {
+    if (prev === next) return true;
+    if (prev.length !== next.length) return false;
+    for (let i = 0; i < prev.length; i++) {
+        if (prev[i].id !== next[i].id) return false;
+    }
+    return true;
+}
+
+function buildExcludedAlbumSet(
+    jumpBackIn: JumpBackInAlbum[],
+    extra?: EchoHomeAlbumEntry[],
+): Set<string> {
+    const out = new Set<string>();
+    for (const alb of jumpBackIn) {
+        if (alb.id) out.add(alb.id);
+        const sig = buildSimpleAlbumSig(alb.name, alb.albumArtistName);
+        if (sig) out.add(`sig:${sig}`);
+    }
+    if (extra) {
+        for (const entry of extra) {
+            const cleanId = entry.data.browseId || entry.data.id;
+            if (cleanId) out.add(cleanId);
+        }
+    }
+    return out;
+}
+
+function buildSimpleAlbumSig(name?: null | string, artist?: null | string): string {
+    const cleanName = (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const cleanArtist = (artist || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (
+        !cleanName ||
+        !cleanArtist ||
+        cleanArtist === 'various artists' ||
+        cleanArtist === 'album'
+    ) {
+        return cleanName;
+    }
+    return `${cleanName}::${cleanArtist}`;
+}
+
+function computeLocalHomeBaseline(args: {
+    allMode: boolean;
+    jumpBackInContext: JumpBackInFilterContext;
+    snapshotData?: EchoHomeState | null;
+    timeOfDay: TimeOfDay;
+}): {
+    hasAnyLocalOrCachedContent: boolean;
+    state: EchoHomeState;
+    tasteProfile: UserTasteProfile;
+} {
+    const { allMode, jumpBackInContext, snapshotData, timeOfDay } = args;
+    const favorites = getEchoFavoriteSongsList();
+    const favoriteAlbums = getEchoFavoriteAlbumsList();
+    const favoriteArtists = getEchoFavoriteArtistsList();
+    const history = getEchoPlayHistory();
+    const albumHistory = getEchoAlbumHistory();
+    const playlistSongs = getEchoAllPlaylistSongs();
+    const hiddenIds = EMPTY_EXCLUDED_IDS;
+    const playbackSnapshot = getPlaybackHistorySnapshot({ externalHistory: history });
+
+    const tasteProfile = buildUserTasteProfile({
+        albumHistory,
+        excludedIds: hiddenIds,
+        favoriteAlbums,
+        favoriteArtists,
+        favorites,
+        history,
+        playbackSnapshot,
+        playlistSongs,
+        timeOfDay,
+    });
+
+    const jumpBackIn = allMode
+        ? selectJumpBackInAlbums({
+              albumHistory,
+              fallbackAlbums: jumpBackInContext.fallbackAlbums,
+              favoriteSongs: favorites,
+              history,
+              limit: 8,
+              playlistSongs,
+          })
+        : snapshotData?.jumpBackIn?.length
+          ? snapshotData.jumpBackIn
+          : [];
+
+    const frequentSongs = selectFrequentListeningSongs({
+        excludedIds: hiddenIds,
+        favorites,
+        history,
+        limit: 6,
+        playbackSnapshot,
+        skippedIds: tasteProfile.skippedIds,
+    });
+
+    const localAlbums = selectPersonalizedAlbums({
+        excludeAlbumIds: buildExcludedAlbumSet(jumpBackIn),
+        favoriteAlbums,
+        favorites,
+        homeAlbums: snapshotData?.albumsForYou.map((e) => e.data) || [],
+        limit: 8,
+        relatedSongs: history.slice(0, 12).map((e) => e.song),
+        tasteProfile,
+    });
+
+    const localQuickPicks = rankQuickPicksPersonalized({
+        avoidIds: buildSongExcludeSet(frequentSongs),
+        editorialSongs: snapshotData?.quickPicks || [],
+        excludedIds: hiddenIds,
+        favorites,
+        history,
+        limit: 12,
+        playbackSnapshot,
+        playlistSongs,
+        relatedSongs: [],
+        tasteProfile,
+    });
+
+    const localArtists = dedupeArtists(
+        [
+            ...tasteProfile.topArtists,
+            ...(tasteProfile.stage === 'established' && tasteProfile.topArtists.length >= 6
+                ? []
+                : snapshotData?.artists || []),
+        ],
+        12,
+    );
+
+    const albumsForYou = localAlbums.length > 0 ? localAlbums : snapshotData?.albumsForYou || [];
+    const quickPicks =
+        localQuickPicks.length > 0 ? localQuickPicks : snapshotData?.quickPicks || [];
+    const forgottenFavorites = selectForgottenFavorites({
+        excludeIds: buildSongExcludeSet([...frequentSongs, ...quickPicks]),
+        favorites,
+        history,
+        limit: 6,
+    });
+    const madeForYou = snapshotData?.madeForYou || [];
+    const artists = localArtists.length > 0 ? localArtists : snapshotData?.artists || [];
+    const stage: ListenerStage = tasteProfile.stage;
+
+    const hasAnyLocalOrCachedContent =
+        jumpBackIn.length > 0 ||
+        albumsForYou.length > 0 ||
+        frequentSongs.length > 0 ||
+        quickPicks.length > 0 ||
+        forgottenFavorites.length > 0 ||
+        madeForYou.length > 0 ||
+        artists.length > 0;
+
+    return {
+        hasAnyLocalOrCachedContent,
+        state: {
+            albumsForYou,
+            artists,
+            forgottenFavorites,
+            frequentSongs,
+            jumpBackIn,
+            madeForYou,
+            quickPicks,
+            stage,
+        },
+        tasteProfile,
+    };
 }
 
 function dedupeArtists(artists: EchoArtistItem[], limit = 12): EchoArtistItem[] {
@@ -174,22 +338,6 @@ function dedupeArtists(artists: EchoArtistItem[], limit = 12): EchoArtistItem[] 
     return out;
 }
 
-function dedupeCollections(entries: MadeForYouEntry[], limit = 12): MadeForYouEntry[] {
-    const seen = new Set<string>();
-    const out: MadeForYouEntry[] = [];
-    for (const entry of entries) {
-        if (!entry.id || seen.has(entry.id)) {
-            continue;
-        }
-        seen.add(entry.id);
-        out.push(entry);
-        if (out.length >= limit) {
-            break;
-        }
-    }
-    return out;
-}
-
 function dedupeSongs(songs: Song[], excludedIds: Set<string>): Song[] {
     const seen = new Set<string>();
     const out: Song[] = [];
@@ -202,6 +350,48 @@ function dedupeSongs(songs: Song[], excludedIds: Set<string>): Song[] {
         out.push(song);
     }
     return out;
+}
+
+function extractAlbumsAndSimilarArtistsFromArtistPages(
+    pages: Array<Awaited<ReturnType<typeof fetchEchoArtistPage>>>,
+): {
+    albums: EchoAlbumItem[];
+    similarArtists: EchoArtistItem[];
+    songs: Song[];
+} {
+    const albums: EchoAlbumItem[] = [];
+    const similarArtists: EchoArtistItem[] = [];
+    const songs: Song[] = [];
+
+    for (const page of pages) {
+        if (!page?.sections?.length) continue;
+        for (const section of page.sections) {
+            if (section.type === 'similar') {
+                for (const item of section.items || []) {
+                    if (isArtistItem(item)) {
+                        similarArtists.push(item);
+                    }
+                }
+                continue;
+            }
+            for (const item of section.items || []) {
+                if (isSongItem(item)) {
+                    songs.push(mapEchoSongToFeishinSong(item, songs.length));
+                } else if (isAlbumItem(item)) {
+                    albums.push({
+                        ...item,
+                        artists: item.artists?.length
+                            ? item.artists
+                            : page.artist
+                              ? [{ id: page.artist.id, name: page.artist.title }]
+                              : [],
+                    });
+                }
+            }
+        }
+    }
+
+    return { albums, similarArtists, songs };
 }
 
 function extractChartsData(
@@ -375,20 +565,10 @@ function resolveJumpBackInAlbumsForContext(ctx: JumpBackInFilterContext): JumpBa
     });
 }
 
-function toAlbumEntry(album: EchoAlbumItem): MadeForYouEntry {
-    const artistText = album.artists
-        ?.map((artist) => artist.name)
-        .filter(Boolean)
-        .join(', ');
-    const parts = [artistText || 'Album', album.year ? String(album.year) : null].filter(Boolean);
-    return {
-        data: album,
-        id: `album:${album.browseId || album.id}`,
-        kind: 'album',
-        subtitle: parts.join(' - '),
-        thumbnail: upgradeThumbnailUrl(album.thumbnail, 'square') || '',
-        title: album.title,
-    };
+function resolveSongListColumns(width: number): 1 | 2 | 3 {
+    if (width <= 620) return 1;
+    if (width <= 980) return 2;
+    return 3;
 }
 
 function toFeishinAlbumFromJumpBackIn(item: JumpBackInAlbum): Album {
@@ -456,32 +636,22 @@ function toFeishinAlbumFromJumpBackIn(item: JumpBackInAlbum): Album {
     };
 }
 
-function toPlaylistEntry(
-    playlist: EchoPlaylistItem,
-    subtitleFallback = 'Updated today',
-): MadeForYouEntry {
-    const authorText = playlist.author?.name?.trim();
-    const countText = playlist.songCountText?.trim();
-    const parts = [authorText, countText].filter(Boolean);
-    return {
-        data: playlist,
-        id: `playlist:${playlist.id}`,
-        kind: 'playlist',
-        subtitle: parts.length > 0 ? parts.join(' - ') : subtitleFallback,
-        thumbnail: upgradeThumbnailUrl(playlist.thumbnail, 'square') || '',
-        title: playlist.title,
-    };
-}
-
 const HomeArtwork = memo(
-    ({ alt, className, fallbackIcon = 'album', seed = 0, src }: ArtworkProps) => {
+    ({
+        alt,
+        className,
+        fallbackIcon = 'album',
+        seed = 0,
+        sizeVariant = 'card',
+        src,
+    }: ArtworkProps) => {
         const [failed, setFailed] = useState(false);
 
         useEffect(() => {
             setFailed(false);
         }, [src]);
 
-        const normalizedUrl = src ? upgradeThumbnailUrl(src, 'square') : '';
+        const normalizedUrl = src ? upgradeThumbnailUrl(src, sizeVariant) : '';
 
         if (normalizedUrl && !failed) {
             return (
@@ -489,7 +659,6 @@ const HomeArtwork = memo(
                     alt={alt}
                     className={clsx(styles.artworkImg, className)}
                     decoding="async"
-                    loading="lazy"
                     onError={() => setFailed(true)}
                     src={normalizedUrl}
                 />
@@ -542,6 +711,499 @@ const TilePlayCutoutIcon = memo(({ playing }: { playing: boolean }) => {
 
 TilePlayCutoutIcon.displayName = 'TilePlayCutoutIcon';
 
+const EchoHomeHeader = memo(
+    ({
+        displayName,
+        fallbackCoverUrl,
+        greeting,
+    }: {
+        displayName: string;
+        fallbackCoverUrl: null | string;
+        greeting: string;
+    }) => {
+        const currentSong = usePlayerSong();
+        const { mode: themeMode } = useAppTheme();
+        const isFullScreenActive = useFullScreenPlayerStore(
+            (state) => state.expanded || state.visualizerExpanded,
+        );
+
+        const playingSongCoverUrl = useItemImageUrl({
+            id: currentSong?.imageId || undefined,
+            imageUrl: currentSong?.imageUrl,
+            itemType: LibraryItem.SONG,
+            serverId: currentSong?._serverId,
+            type: 'itemCard',
+        });
+
+        const ambientCoverUrl = useMemo(() => {
+            const rawUrl = playingSongCoverUrl || fallbackCoverUrl;
+            if (!rawUrl) return null;
+            return upgradeThumbnailUrl(rawUrl, 'thumb') || rawUrl;
+        }, [fallbackCoverUrl, playingSongCoverUrl]);
+
+        const [coverVisuals, setCoverVisuals] = useState<CoverVisuals | null>(null);
+
+        useEffect(() => {
+            if (!ambientCoverUrl) {
+                setCoverVisuals(null);
+                return;
+            }
+
+            const cached = getCachedCoverVisuals(ambientCoverUrl);
+            if (cached) {
+                setCoverVisuals(cached);
+                return;
+            }
+
+            let cancelled = false;
+            void resolveCoverVisuals(ambientCoverUrl).then((visuals) => {
+                if (!cancelled && visuals && (visuals.palette || visuals.auraStops)) {
+                    setCoverVisuals(visuals);
+                }
+            });
+
+            return () => {
+                cancelled = true;
+            };
+        }, [ambientCoverUrl]);
+
+        const resolvedVisuals = getCachedCoverVisuals(ambientCoverUrl) ?? coverVisuals;
+        const auroraStops = resolvedVisuals?.auraStops ?? DEFAULT_AURORA_STOPS;
+
+        return (
+            <>
+                <div aria-hidden="true" className={styles.heroBackdrop}>
+                    <AuroraBackground
+                        amplitude={0.85}
+                        blend={0.55}
+                        brightness={themeMode === 'light' ? 0.92 : 0.86}
+                        className={styles.heroAurora}
+                        colorStops={auroraStops}
+                        direction="top"
+                        dpr={0.65}
+                        glow={0.52}
+                        height={0.38}
+                        intro={false}
+                        layers={2}
+                        lightMode={themeMode === 'light'}
+                        mouseInteraction={false}
+                        opacity={themeMode === 'light' ? 0.62 : 0.92}
+                        paused={isFullScreenActive}
+                        scale={1}
+                        speed={0.85}
+                    />
+                </div>
+                <header className={styles.header}>
+                    <div className={styles.welcomeBlock}>
+                        <p className={styles.welcomeLabel}>{greeting}</p>
+                        <h1 className={styles.userName}>{displayName}</h1>
+                        <WavyMusicalStaff
+                            className={styles.welcomeStaff}
+                            palette={resolvedVisuals?.palette ?? null}
+                        />
+                    </div>
+                    <div className={styles.headerVisual}>
+                        <EchoAudioReactiveBlobs palette={resolvedVisuals?.palette ?? null} />
+                    </div>
+                </header>
+            </>
+        );
+    },
+);
+
+EchoHomeHeader.displayName = 'EchoHomeHeader';
+
+const JumpBackInSection = memo(
+    ({
+        albums,
+        onContextMenu,
+        onHoverAlbum,
+        onOpenAlbum,
+        onPlayOrPauseAlbum,
+    }: {
+        albums: JumpBackInAlbum[];
+        onContextMenu: (event: MouseEvent<HTMLElement>, album: JumpBackInAlbum) => void;
+        onHoverAlbum: (album: JumpBackInAlbum) => void;
+        onOpenAlbum: (album: JumpBackInAlbum) => void;
+        onPlayOrPauseAlbum: (
+            event: MouseEvent,
+            album: JumpBackInAlbum,
+            isCurrentlyActive: boolean,
+        ) => void;
+    }) => {
+        const currentSong = usePlayerSong();
+        const playerStatus = usePlayerStatus();
+        const isPlaying = playerStatus === PlayerStatus.PLAYING;
+
+        if (albums.length === 0) return null;
+
+        return (
+            <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                    <h2 className={styles.sectionTitle}>Jump back in</h2>
+                </div>
+                <div className={styles.jumpList}>
+                    {albums.map((album, idx) => {
+                        const active = Boolean(
+                            currentSong &&
+                            ((currentSong.albumId && currentSong.albumId === album.id) ||
+                                (currentSong.album &&
+                                    currentSong.album.trim().toLowerCase() ===
+                                        album.name.trim().toLowerCase() &&
+                                    (!album.albumArtistName ||
+                                        album.albumArtistName === 'Album' ||
+                                        (
+                                            currentSong.albumArtistName ||
+                                            currentSong.artistName ||
+                                            ''
+                                        )
+                                            .toLowerCase()
+                                            .includes(
+                                                album.albumArtistName.trim().toLowerCase(),
+                                            )))),
+                        );
+                        const playing = active && isPlaying;
+                        return (
+                            <div
+                                className={styles.tile}
+                                key={album.id}
+                                onClick={() => onOpenAlbum(album)}
+                                onContextMenu={(e) => onContextMenu(e, album)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        onOpenAlbum(album);
+                                    }
+                                }}
+                                onMouseEnter={() => onHoverAlbum(album)}
+                                role="button"
+                                tabIndex={0}
+                            >
+                                <span className={styles.tileArtWrap}>
+                                    <HomeArtwork
+                                        alt={album.name}
+                                        className={styles.tileArt}
+                                        fallbackIcon="album"
+                                        seed={idx}
+                                        sizeVariant="thumb"
+                                        src={album.imageUrl}
+                                    />
+                                </span>
+                                <span className={styles.tileMeta}>
+                                    <span
+                                        className={clsx(
+                                            styles.tileText,
+                                            active && styles.activeTileText,
+                                        )}
+                                    >
+                                        {album.name}
+                                    </span>
+                                    <span className={styles.tileSubtext}>
+                                        {album.albumArtistName || 'Album'}
+                                    </span>
+                                </span>
+                                {active && (
+                                    <span
+                                        aria-hidden="true"
+                                        className={clsx(
+                                            styles.playingEq,
+                                            !playing && styles.playingEqPaused,
+                                        )}
+                                    >
+                                        <span className={styles.playingEqBar} />
+                                        <span className={styles.playingEqBar} />
+                                        <span className={styles.playingEqBar} />
+                                        <span className={styles.playingEqBar} />
+                                    </span>
+                                )}
+                                <button
+                                    aria-label={
+                                        playing ? `Pause ${album.name}` : `Play ${album.name}`
+                                    }
+                                    className={styles.tilePlayButton}
+                                    onClick={(e) => onPlayOrPauseAlbum(e, album, active)}
+                                    type="button"
+                                >
+                                    <TilePlayCutoutIcon playing={playing} />
+                                </button>
+                            </div>
+                        );
+                    })}
+                </div>
+            </section>
+        );
+    },
+);
+
+JumpBackInSection.displayName = 'JumpBackInSection';
+
+const HomeSongListSection = memo(
+    ({
+        columns = 3,
+        onContextMenu,
+        onPlaySong,
+        songs,
+        title,
+    }: {
+        columns?: 1 | 2 | 3;
+        onContextMenu: (event: MouseEvent<HTMLElement>, song: Song) => void;
+        onPlaySong: (song: Song, isActiveTrack: boolean) => void;
+        songs: Song[];
+        title: string;
+    }) => {
+        const currentSong = usePlayerSong();
+        const playerStatus = usePlayerStatus();
+        const isPlaying = playerStatus === PlayerStatus.PLAYING;
+        const currentKey = currentSong ? resolveSongVideoId(currentSong) || currentSong.id : '';
+
+        const visibleSongs = useMemo(() => {
+            if (columns <= 1) return songs;
+            const fullRowCount = Math.floor(songs.length / columns) * columns;
+            return songs.slice(0, fullRowCount);
+        }, [columns, songs]);
+
+        if (visibleSongs.length === 0) return null;
+
+        return (
+            <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                    <h2 className={styles.sectionTitle}>{title}</h2>
+                </div>
+                <div className={styles.list}>
+                    {visibleSongs.map((song, idx) => {
+                        const targetKey = resolveSongVideoId(song) || song.id;
+                        const activeTrack = Boolean(
+                            currentSong &&
+                            (currentSong.id === song.id || (targetKey && targetKey === currentKey)),
+                        );
+                        const playing = isPlaying && activeTrack;
+                        const durationText =
+                            song.duration && song.duration > 0 ? formatDuration(song.duration) : '';
+
+                        return (
+                            <div
+                                className={clsx(styles.row, activeTrack && styles.activeRow)}
+                                key={song.id}
+                                onClick={() => onPlaySong(song, activeTrack)}
+                                onContextMenu={(e) => onContextMenu(e, song)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        onPlaySong(song, activeTrack);
+                                    }
+                                }}
+                                role="button"
+                                tabIndex={0}
+                            >
+                                <span className={styles.rowArtWrap}>
+                                    <HomeArtwork
+                                        alt={song.name}
+                                        className={styles.rowArt}
+                                        fallbackIcon="itemSong"
+                                        seed={idx + 3}
+                                        sizeVariant="thumb"
+                                        src={song.imageUrl}
+                                    />
+                                    <span
+                                        aria-hidden="true"
+                                        className={clsx(
+                                            styles.rowThumbOverlay,
+                                            activeTrack && styles.rowThumbOverlayActive,
+                                        )}
+                                    >
+                                        {activeTrack && (
+                                            <span
+                                                className={clsx(
+                                                    styles.playingEq,
+                                                    styles.rowThumbEq,
+                                                    !playing && styles.playingEqPaused,
+                                                )}
+                                            >
+                                                <span className={styles.playingEqBar} />
+                                                <span className={styles.playingEqBar} />
+                                                <span className={styles.playingEqBar} />
+                                                <span className={styles.playingEqBar} />
+                                            </span>
+                                        )}
+                                        <span className={styles.rowThumbPlayIcon}>
+                                            <Icon
+                                                icon={playing ? 'mediaPause' : 'mediaPlay'}
+                                                size="xs"
+                                            />
+                                        </span>
+                                    </span>
+                                </span>
+                                <span className={styles.rowMeta}>
+                                    <b className={styles.rowTitle}>{song.name}</b>
+                                    <small className={styles.muted}>
+                                        {song.artistName || 'Unknown artist'}
+                                    </small>
+                                </span>
+                                {durationText && (
+                                    <span className={styles.rowDuration}>{durationText}</span>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+            </section>
+        );
+    },
+);
+
+HomeSongListSection.displayName = 'HomeSongListSection';
+
+const HomeShelfSection = memo(
+    ({ children, itemCount, title }: { children: ReactNode; itemCount: number; title: string }) => {
+        const shelfRef = useRef<HTMLDivElement | null>(null);
+        const [scrollState, setScrollState] = useState({
+            canScrollLeft: false,
+            canScrollRight: false,
+        });
+
+        const updateScrollButtons = useCallback(() => {
+            const el = shelfRef.current;
+            if (!el) return;
+
+            const maxScrollLeft = el.scrollWidth - el.clientWidth;
+            const nextLeft = el.scrollLeft > 4;
+            const nextRight = maxScrollLeft > 4 && el.scrollLeft < maxScrollLeft - 4;
+
+            setScrollState((prev) =>
+                prev.canScrollLeft === nextLeft && prev.canScrollRight === nextRight
+                    ? prev
+                    : { canScrollLeft: nextLeft, canScrollRight: nextRight },
+            );
+        }, []);
+
+        useEffect(() => {
+            const el = shelfRef.current;
+            if (!el) return undefined;
+
+            updateScrollButtons();
+
+            const handleScroll = () => updateScrollButtons();
+            el.addEventListener('scroll', handleScroll, { passive: true });
+
+            if (typeof ResizeObserver !== 'undefined') {
+                const observer = new ResizeObserver(updateScrollButtons);
+                observer.observe(el);
+                return () => {
+                    el.removeEventListener('scroll', handleScroll);
+                    observer.disconnect();
+                };
+            }
+
+            window.addEventListener('resize', handleScroll);
+            return () => {
+                el.removeEventListener('scroll', handleScroll);
+                window.removeEventListener('resize', handleScroll);
+            };
+        }, [itemCount, updateScrollButtons]);
+
+        const handleScrollBy = useCallback((direction: -1 | 1) => {
+            const el = shelfRef.current;
+            if (!el) return;
+            const step = Math.max(240, Math.round(el.clientWidth * 0.78));
+            el.scrollBy({
+                behavior: 'smooth',
+                left: direction * step,
+            });
+        }, []);
+
+        const showControls = scrollState.canScrollLeft || scrollState.canScrollRight;
+
+        return (
+            <section className={styles.section}>
+                <div className={styles.sectionHeader}>
+                    <h2 className={styles.sectionTitle}>{title}</h2>
+                    {showControls && (
+                        <div className={styles.shelfControls}>
+                            <button
+                                aria-label={`Scroll ${title} left`}
+                                className={styles.shelfControlButton}
+                                disabled={!scrollState.canScrollLeft}
+                                onClick={() => handleScrollBy(-1)}
+                                type="button"
+                            >
+                                <Icon icon="arrowLeftS" size="sm" />
+                            </button>
+                            <button
+                                aria-label={`Scroll ${title} right`}
+                                className={styles.shelfControlButton}
+                                disabled={!scrollState.canScrollRight}
+                                onClick={() => handleScrollBy(1)}
+                                type="button"
+                            >
+                                <Icon icon="arrowRightS" size="sm" />
+                            </button>
+                        </div>
+                    )}
+                </div>
+                <div className={styles.shelf} ref={shelfRef}>
+                    {children}
+                </div>
+            </section>
+        );
+    },
+);
+
+HomeShelfSection.displayName = 'HomeShelfSection';
+
+const HomeCollectionGridSection = memo(
+    ({
+        entries,
+        onContextMenu,
+        onHoverEntry,
+        onOpen,
+        title,
+    }: {
+        entries: EchoHomeCollectionEntry[];
+        onContextMenu: (event: MouseEvent<HTMLElement>, entry: EchoHomeCollectionEntry) => void;
+        onHoverEntry: (entry: EchoHomeCollectionEntry) => void;
+        onOpen: (entry: EchoHomeCollectionEntry) => void;
+        title: string;
+    }) => {
+        if (entries.length === 0) return null;
+
+        return (
+            <HomeShelfSection itemCount={entries.length} title={title}>
+                {entries.map((entry, idx) => (
+                    <div
+                        className={clsx(styles.item, styles.shelfCard)}
+                        key={entry.id}
+                        onClick={() => onOpen(entry)}
+                        onContextMenu={(e) => onContextMenu(e, entry)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                e.preventDefault();
+                                onOpen(entry);
+                            }
+                        }}
+                        onMouseEnter={() => onHoverEntry(entry)}
+                        role="button"
+                        tabIndex={0}
+                    >
+                        <div className={styles.cardArtWrap}>
+                            <HomeArtwork
+                                alt={entry.title}
+                                className={styles.itemArt}
+                                fallbackIcon={entry.kind === 'playlist' ? 'playlist' : 'album'}
+                                seed={idx + 2}
+                                src={entry.thumbnail}
+                            />
+                        </div>
+                        <b className={styles.itemTitle}>{entry.title}</b>
+                        <small className={styles.muted}>{entry.subtitle}</small>
+                    </div>
+                ))}
+            </HomeShelfSection>
+        );
+    },
+);
+
+HomeCollectionGridSection.displayName = 'HomeCollectionGridSection';
+
 interface ArtistCardProps {
     artist: EchoArtistItem;
     index: number;
@@ -569,7 +1231,7 @@ const EchoHomeArtistCard = memo(({ artist, index, onContextMenu, onOpen }: Artis
 
     return (
         <div
-            className={clsx(styles.item, styles.round)}
+            className={clsx(styles.item, styles.round, styles.shelfArtistCard)}
             onClick={() => onOpen(artist)}
             onContextMenu={(event) => onContextMenu(event, artist)}
             onKeyDown={handleKeyDown}
@@ -597,12 +1259,6 @@ export const EchoHomeView = memo(() => {
     const navigate = useNavigate();
     const player = usePlayer();
     const currentServer = useCurrentServer();
-    const currentSong = usePlayerSong();
-    const playerStatus = usePlayerStatus();
-    const { mode: themeMode } = useAppTheme();
-    const isFullScreenActive = useFullScreenPlayerStore(
-        (state) => state.expanded || state.visualizerExpanded,
-    );
 
     const [osUsername, setOsUsername] = useState<string>(() => {
         try {
@@ -638,92 +1294,267 @@ export const EchoHomeView = memo(() => {
     const [nameModalOpened, nameModalHandlers] = useDisclosure(!initialUsername.hasSavedUsername);
 
     const initialStored = useMemo(() => readStoredLanguages(), []);
+    const timeContext = useMemo(() => getTimeContext(), []);
+
+    const initialSetup = useMemo(() => {
+        const cacheKey = buildHomeLanguageCacheKey(initialStored.languages);
+        const memEntry = echoHomeFeedCache.get(cacheKey);
+        const persisted = readHomeSnapshot(cacheKey);
+        const baselineContext: JumpBackInFilterContext = memEntry?.value.jumpBackInContext ?? {
+            allMode: isAllLanguagesSelection(initialStored.languages),
+            fallbackAlbums: [],
+            favorites: [],
+            languageAlbumIds: new Set(),
+            languageArtistNames: new Set(),
+            languageSongIds: new Set(),
+            playlistSongs: [],
+        };
+        const baseline = computeLocalHomeBaseline({
+            allMode: isAllLanguagesSelection(initialStored.languages),
+            jumpBackInContext: baselineContext,
+            snapshotData: memEntry?.value.data ?? persisted?.data ?? null,
+            timeOfDay: timeContext.timeOfDay,
+        });
+        return {
+            baselineContext,
+            hasImmediateContent: baseline.hasAnyLocalOrCachedContent,
+            state: baseline.state,
+        };
+    }, [initialStored.languages, timeContext.timeOfDay]);
+
     const [selectedLanguages, setSelectedLanguages] = useState<string[]>(initialStored.languages);
     const [draftLanguages, setDraftLanguages] = useState<string[]>(initialStored.languages);
     const [languageModalOpened, languageModalHandlers] = useDisclosure(
         !initialStored.hasSavedPreference,
     );
 
-    const [homeState, setHomeState] = useState<EchoHomeState>(EMPTY_HOME_STATE);
-    const [heroIndex, setHeroIndex] = useState(0);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isRadioBusy, setIsRadioBusy] = useState(false);
-    const [favoriteMap, setFavoriteMap] = useState<Record<string, boolean>>(() => {
-        const map: Record<string, boolean> = {};
-        for (const fav of getEchoFavoriteSongsList()) {
-            const key = resolveSongVideoId(fav) || fav.id;
-            if (key) map[key] = true;
-            if (fav.id) map[fav.id] = true;
-        }
-        return map;
-    });
+    const [homeState, setHomeState] = useState<EchoHomeState>(() => initialSetup.state);
+    const [isLoading, setIsLoading] = useState(() => !initialSetup.hasImmediateContent);
+    const [songColumns, setSongColumns] = useState<1 | 2 | 3>(3);
+    const mainRef = useRef<HTMLElement | null>(null);
+    const isActivelyScrollingRef = useRef(false);
+    const hydratedDurationIdsRef = useRef(new Set<string>());
+    const selectedLanguagesRef = useRef<string[]>(selectedLanguages);
+    selectedLanguagesRef.current = selectedLanguages;
 
     const loadGenerationRef = useRef(0);
-    const jumpBackInContextRef = useRef<JumpBackInFilterContext>({
-        allMode: true,
-        fallbackAlbums: [],
-        favorites: [],
-        languageAlbumIds: new Set(),
-        languageArtistNames: new Set(),
-        languageSongIds: new Set(),
-        playlistSongs: [],
-    });
-    const timeContext = useMemo(() => getTimeContext(), []);
-    const isPlaying = playerStatus === PlayerStatus.PLAYING;
-
-    const isSongFavorited = useCallback(
-        (song: Song): boolean => {
-            const key = resolveSongVideoId(song) || song.id;
-            return Boolean(favoriteMap[song.id] || (key && favoriteMap[key]) || song.userFavorite);
-        },
-        [favoriteMap],
-    );
-
-    const isSongActiveTrack = useCallback(
-        (song: Song): boolean => {
-            if (!currentSong) return false;
-            const targetKey = resolveSongVideoId(song) || song.id;
-            const currentKey = resolveSongVideoId(currentSong) || currentSong.id;
-            return currentSong.id === song.id || Boolean(targetKey && targetKey === currentKey);
-        },
-        [currentSong],
-    );
-
-    const isSongCurrentlyPlaying = useCallback(
-        (song: Song): boolean => {
-            return isPlaying && isSongActiveTrack(song);
-        },
-        [isPlaying, isSongActiveTrack],
-    );
+    const jumpBackInContextRef = useRef<JumpBackInFilterContext>(initialSetup.baselineContext);
 
     const loadHomeFeed = useCallback(
         async (languagesToLoad: string[]) => {
             const generation = ++loadGenerationRef.current;
-            setIsLoading(true);
+            const cacheKey = buildHomeLanguageCacheKey(languagesToLoad);
+            const allMode = isAllLanguagesSelection(languagesToLoad);
+            const memEntry = echoHomeFeedCache.get(cacheKey);
+            const persisted = !memEntry ? readHomeSnapshot(cacheKey) : null;
+
+            const activeContext: JumpBackInFilterContext = memEntry?.value.jumpBackInContext ?? {
+                allMode,
+                fallbackAlbums: [],
+                favorites: [],
+                languageAlbumIds: new Set(),
+                languageArtistNames: new Set(),
+                languageSongIds: new Set(),
+                playlistSongs: [],
+            };
+            jumpBackInContextRef.current = activeContext;
+
+            // Stage 0 (0ms synchronous): Render persisted/memory snapshot overlaid with fresh local history
+            const stage0 = computeLocalHomeBaseline({
+                allMode,
+                jumpBackInContext: activeContext,
+                snapshotData: memEntry?.value.data ?? persisted?.data ?? null,
+                timeOfDay: timeContext.timeOfDay,
+            });
+            setHomeState(stage0.state);
+            setIsLoading(!stage0.hasAnyLocalOrCachedContent);
+
+            if (memEntry && echoHomeFeedCache.isFresh(memEntry)) {
+                return;
+            }
 
             try {
-                const allMode = isAllLanguagesSelection(languagesToLoad);
                 const favorites = getEchoFavoriteSongsList();
+                const favoriteAlbums = getEchoFavoriteAlbumsList();
                 const history = getEchoPlayHistory();
                 const albumHistory = getEchoAlbumHistory();
                 const playlistSongs = getEchoAllPlaylistSongs();
-                const hiddenIds = new Set(getEchoHiddenQuickPickIds());
+                const hiddenIds = EMPTY_EXCLUDED_IDS;
+                const playbackSnapshot = getPlaybackHistorySnapshot({ externalHistory: history });
+                const tasteProfile = stage0.tasteProfile;
 
-                const [exploreRes, chartsRes, homeRes] = await Promise.all([
-                    fetchEchoExplorePage().catch(() => null),
-                    fetchEchoChartsPage().catch(() => null),
-                    allMode ? fetchEchoHomePage().catch(() => null) : Promise.resolve(null),
-                ]);
-
-                if (generation !== loadGenerationRef.current) return;
-
-                const chartsData = extractChartsData(
-                    chartsRes?.sections || [],
-                    languagesToLoad,
-                    allMode,
-                );
+                // Kick off Stage 2 (editorial discovery) immediately in parallel alongside Stage 1
+                const explorePromise = fetchEchoExplorePage().catch(() => null);
+                const chartsPromise = fetchEchoChartsPage().catch(() => null);
+                const homePromise = allMode
+                    ? fetchEchoHomePage().catch(() => null)
+                    : Promise.resolve(null);
 
                 if (allMode) {
+                    // Stage 1: Listener-seeded Automix (/next), related pools & artist top songs
+                    const seedIds = tasteProfile.diverseSeeds
+                        .map((s) => resolveSongVideoId(s) || s.id)
+                        .filter(Boolean);
+                    const artistIds = tasteProfile.topArtistIds.slice(0, 3);
+
+                    const nextPromise = Promise.allSettled(
+                        seedIds.slice(0, 2).map((id) => fetchEchoNextRadio({ videoId: id })),
+                    );
+                    const relatedPromise = Promise.allSettled(
+                        seedIds.map((id) => fetchEchoRelatedPage(id)),
+                    );
+                    const artistPagesPromise = Promise.allSettled(
+                        artistIds.map((id) => fetchEchoArtistPage(id)),
+                    );
+
+                    const [nextSettled, relatedSettled, artistSettled] = await Promise.all([
+                        nextPromise,
+                        relatedPromise,
+                        artistPagesPromise,
+                    ]);
+                    if (generation !== loadGenerationRef.current) return;
+
+                    const stage1NextSongs: Song[] = [];
+                    for (const res of nextSettled) {
+                        if (res.status === 'fulfilled' && res.value?.items?.length) {
+                            stage1NextSongs.push(...res.value.items);
+                        }
+                    }
+
+                    const stage1RelatedSongs: Song[] = [];
+                    const stage1RelatedArtistNames: string[] = [];
+                    for (const res of relatedSettled) {
+                        if (res.status === 'fulfilled' && res.value?.sections?.length) {
+                            const extractedRel = extractSectionsFromHomeResponse(
+                                res.value.sections,
+                            );
+                            stage1RelatedSongs.push(...extractedRel.songs);
+                            for (const artist of extractedRel.artists) {
+                                if (artist.title) stage1RelatedArtistNames.push(artist.title);
+                            }
+                        }
+                    }
+
+                    const resolvedArtistPages = artistSettled
+                        .filter(
+                            (
+                                r,
+                            ): r is PromiseFulfilledResult<
+                                Awaited<ReturnType<typeof fetchEchoArtistPage>>
+                            > => r.status === 'fulfilled',
+                        )
+                        .map((r) => r.value);
+                    const {
+                        albums: artistAlbums,
+                        similarArtists,
+                        songs: artistTopSongs,
+                    } = extractAlbumsAndSimilarArtistsFromArtistPages(resolvedArtistPages);
+
+                    for (const artist of similarArtists) {
+                        if (artist.title) stage1RelatedArtistNames.push(artist.title);
+                    }
+
+                    const stage1JumpBackIn = selectJumpBackInAlbums({
+                        albumHistory,
+                        fallbackAlbums: stage0.state.jumpBackIn.map(toFeishinAlbumFromJumpBackIn),
+                        favoriteSongs: favorites,
+                        history,
+                        limit: 8,
+                        playlistSongs,
+                    });
+
+                    const stage1Frequent = selectFrequentListeningSongs({
+                        excludedIds: hiddenIds,
+                        favorites,
+                        history,
+                        limit: 6,
+                        playbackSnapshot,
+                        skippedIds: tasteProfile.skippedIds,
+                    });
+
+                    const stage1Albums = selectPersonalizedAlbums({
+                        artistDiscographyAlbums: artistAlbums,
+                        excludeAlbumIds: buildExcludedAlbumSet(stage1JumpBackIn),
+                        favoriteAlbums,
+                        favorites,
+                        homeAlbums: stage0.state.albumsForYou.map((a) => a.data),
+                        limit: 8,
+                        relatedSongs: [...stage1NextSongs, ...stage1RelatedSongs],
+                        tasteProfile,
+                    });
+
+                    const stage1QuickPicks = rankQuickPicksPersonalized({
+                        artistSongs: artistTopSongs,
+                        avoidIds: buildSongExcludeSet(stage1Frequent),
+                        editorialSongs: stage0.state.quickPicks,
+                        excludedIds: hiddenIds,
+                        favorites,
+                        history,
+                        limit: 12,
+                        nextSongs: stage1NextSongs,
+                        playbackSnapshot,
+                        playlistSongs,
+                        relatedArtistNames: stage1RelatedArtistNames,
+                        relatedSongs: stage1RelatedSongs,
+                        tasteProfile,
+                    });
+
+                    const stage1Forgotten = selectForgottenFavorites({
+                        excludeIds: buildSongExcludeSet([...stage1Frequent, ...stage1QuickPicks]),
+                        favorites,
+                        history,
+                        limit: 6,
+                    });
+
+                    if (
+                        stage1NextSongs.length > 0 ||
+                        stage1RelatedSongs.length > 0 ||
+                        artistTopSongs.length > 0 ||
+                        artistAlbums.length > 0 ||
+                        stage0.hasAnyLocalOrCachedContent
+                    ) {
+                        setHomeState((prev) => ({
+                            ...prev,
+                            albumsForYou:
+                                stage1Albums.length > 0 &&
+                                !areSameIds(prev.albumsForYou, stage1Albums)
+                                    ? stage1Albums
+                                    : prev.albumsForYou,
+                            artists:
+                                tasteProfile.topArtists.length > 0
+                                    ? dedupeArtists(
+                                          [...tasteProfile.topArtists, ...similarArtists],
+                                          12,
+                                      )
+                                    : prev.artists,
+                            forgottenFavorites: areSameIds(prev.forgottenFavorites, stage1Forgotten)
+                                ? prev.forgottenFavorites
+                                : stage1Forgotten,
+                            frequentSongs: areSameIds(prev.frequentSongs, stage1Frequent)
+                                ? prev.frequentSongs
+                                : stage1Frequent,
+                            jumpBackIn: areSameIds(prev.jumpBackIn, stage1JumpBackIn)
+                                ? prev.jumpBackIn
+                                : stage1JumpBackIn,
+                            quickPicks:
+                                stage1QuickPicks.length > 0 &&
+                                !areSameIds(prev.quickPicks, stage1QuickPicks)
+                                    ? stage1QuickPicks
+                                    : prev.quickPicks,
+                        }));
+                        if (stage1Albums.length > 0 || stage1QuickPicks.length > 0) {
+                            setIsLoading(false);
+                        }
+                    }
+
+                    // Stage 2: Background discovery (Home, Explore, Charts) + final re-rank
+                    const [exploreRes, chartsRes, homeRes] = await Promise.all([
+                        explorePromise,
+                        chartsPromise,
+                        homePromise,
+                    ]);
+                    if (generation !== loadGenerationRef.current) return;
+
                     let allHomeSections = homeRes?.sections || [];
                     if (allHomeSections.length < 4 && homeRes?.continuation) {
                         const cont = await fetchEchoHomePage({
@@ -735,38 +1566,18 @@ export const EchoHomeView = memo(() => {
                         }
                     }
 
+                    const chartsData = extractChartsData(
+                        chartsRes?.sections || [],
+                        languagesToLoad,
+                        true,
+                    );
                     const extracted = extractSectionsFromHomeResponse(allHomeSections);
                     const editorialSongs = dedupeSongs(extracted.songs, hiddenIds);
-
-                    const seeds = selectTasteSeeds({
-                        favorites,
-                        history,
-                        limit: 2,
-                        playlistSongs,
-                        timeOfDay: timeContext.timeOfDay,
-                    });
-
-                    let relatedSongs: Song[] = [];
-                    if (seeds.length > 0) {
-                        const firstSeedId = resolveSongVideoId(seeds[0]) || seeds[0].id;
-                        if (firstSeedId) {
-                            const relatedRes = await fetchEchoRelatedPage(firstSeedId).catch(
-                                () => null,
-                            );
-                            if (generation !== loadGenerationRef.current) return;
-                            if (relatedRes?.sections?.length) {
-                                relatedSongs = extractSectionsFromHomeResponse(
-                                    relatedRes.sections,
-                                ).songs;
-                            }
-                        }
-                    }
+                    const newReleaseAlbums = exploreRes?.newReleaseAlbums || [];
 
                     const fallbackAlbums = [
                         ...extracted.albums.map((alb) => mapEchoAlbumToFeishinAlbum(alb)),
-                        ...(exploreRes?.newReleaseAlbums || []).map((alb) =>
-                            mapEchoAlbumToFeishinAlbum(alb),
-                        ),
+                        ...newReleaseAlbums.map((alb) => mapEchoAlbumToFeishinAlbum(alb)),
                     ];
                     jumpBackInContextRef.current = {
                         allMode: true,
@@ -787,64 +1598,132 @@ export const EchoHomeView = memo(() => {
                         playlistSongs,
                     });
 
-                    const heroSlides = selectHeroSpotlightSongs({
-                        discoveredSongs: editorialSongs,
+                    const frequentSongs = selectFrequentListeningSongs({
                         excludedIds: hiddenIds,
-                        librarySongs: [...favorites, ...playlistSongs],
-                        limit: 5,
-                        recentSongs: history.map((entry) => entry.song),
+                        favorites,
+                        history,
+                        limit: 6,
+                        playbackSnapshot,
+                        skippedIds: tasteProfile.skippedIds,
                     });
 
-                    const quickPicks = buildQuickPicksList({
+                    const albumsForYou = selectPersonalizedAlbums({
+                        artistDiscographyAlbums: artistAlbums,
+                        excludeAlbumIds: buildExcludedAlbumSet(jumpBackIn),
+                        favoriteAlbums,
+                        favorites,
+                        homeAlbums: extracted.albums,
+                        limit: 8,
+                        newReleaseAlbums,
+                        relatedSongs: [...stage1NextSongs, ...stage1RelatedSongs],
+                        tasteProfile,
+                    });
+
+                    const quickPicks = rankQuickPicksPersonalized({
+                        artistSongs: artistTopSongs,
+                        avoidIds: buildSongExcludeSet(frequentSongs),
                         editorialSongs,
                         excludedIds: hiddenIds,
                         favorites,
                         history,
                         limit: 12,
+                        nextSongs: stage1NextSongs,
+                        playbackSnapshot,
                         playlistSongs,
-                        relatedSongs,
+                        relatedArtistNames: stage1RelatedArtistNames,
+                        relatedSongs: stage1RelatedSongs,
+                        tasteProfile,
                     });
 
-                    const madeForYou = dedupeCollections(
-                        [
-                            ...extracted.playlists.map((pl) => toPlaylistEntry(pl)),
-                            ...chartsData.playlists.map((pl) =>
-                                toPlaylistEntry(pl, 'Chart playlist'),
-                            ),
-                            ...extracted.albums.map((alb) => toAlbumEntry(alb)),
-                            ...(exploreRes?.newReleaseAlbums || []).map((alb) => toAlbumEntry(alb)),
-                        ],
+                    const forgottenFavorites = selectForgottenFavorites({
+                        excludeIds: buildSongExcludeSet([...frequentSongs, ...quickPicks]),
+                        favorites,
+                        history,
+                        limit: 6,
+                    });
+
+                    const madeForYou = rankMadeForYouCollections({
+                        chartPlaylists: chartsData.playlists,
+                        excludeAlbumIds: buildExcludedAlbumSet(jumpBackIn, albumsForYou),
+                        homeAlbums: extracted.albums,
+                        homePlaylists: extracted.playlists,
+                        limit: 12,
+                        tasteProfile,
+                    });
+
+                    const discoveryArtists = extractArtistsFromSongs(
+                        [...stage1NextSongs, ...stage1RelatedSongs, ...quickPicks],
                         12,
                     );
+                    const artists =
+                        tasteProfile.stage === 'established' && tasteProfile.topArtists.length >= 6
+                            ? dedupeArtists([...tasteProfile.topArtists, ...similarArtists], 12)
+                            : dedupeArtists(
+                                  [
+                                      ...tasteProfile.topArtists,
+                                      ...similarArtists,
+                                      ...discoveryArtists,
+                                      ...extracted.artists,
+                                      ...chartsData.artists,
+                                  ],
+                                  12,
+                              );
 
-                    const artists = dedupeArtists(
-                        [
-                            ...extracted.artists,
-                            ...chartsData.artists,
-                            ...extractArtistsFromSongs(
-                                [
-                                    ...history.slice(0, 8).map((entry) => entry.song),
-                                    ...quickPicks,
-                                    ...editorialSongs,
-                                ],
-                                12,
-                            ),
-                        ],
-                        12,
-                    );
-
-                    setHeroIndex(0);
-                    setHomeState({
+                    const nextHomeState: EchoHomeState = {
+                        albumsForYou,
                         artists,
-                        heroSlides,
+                        forgottenFavorites,
+                        frequentSongs,
                         jumpBackIn,
                         madeForYou,
                         quickPicks,
+                        stage: tasteProfile.stage,
+                    };
+
+                    echoHomeFeedCache.set(cacheKey, {
+                        data: nextHomeState,
+                        jumpBackInContext: jumpBackInContextRef.current,
                     });
+                    writeHomeSnapshot(cacheKey, nextHomeState);
+                    setHomeState((prev) => ({
+                        albumsForYou: areSameIds(prev.albumsForYou, nextHomeState.albumsForYou)
+                            ? prev.albumsForYou
+                            : nextHomeState.albumsForYou,
+                        artists: areSameIds(prev.artists, nextHomeState.artists)
+                            ? prev.artists
+                            : nextHomeState.artists,
+                        forgottenFavorites: areSameIds(
+                            prev.forgottenFavorites,
+                            nextHomeState.forgottenFavorites,
+                        )
+                            ? prev.forgottenFavorites
+                            : nextHomeState.forgottenFavorites,
+                        frequentSongs: areSameIds(prev.frequentSongs, nextHomeState.frequentSongs)
+                            ? prev.frequentSongs
+                            : nextHomeState.frequentSongs,
+                        jumpBackIn: areSameIds(prev.jumpBackIn, nextHomeState.jumpBackIn)
+                            ? prev.jumpBackIn
+                            : nextHomeState.jumpBackIn,
+                        madeForYou: areSameIds(prev.madeForYou, nextHomeState.madeForYou)
+                            ? prev.madeForYou
+                            : nextHomeState.madeForYou,
+                        quickPicks: areSameIds(prev.quickPicks, nextHomeState.quickPicks)
+                            ? prev.quickPicks
+                            : nextHomeState.quickPicks,
+                        stage: nextHomeState.stage,
+                    }));
                     return;
                 }
 
-                // Specific language(s) branch: fetch dedicated mood & genre language browse feeds
+                // Specific language(s) branch: fetch language mood & genre feeds + charts concurrently
+                const [exploreRes, chartsRes] = await Promise.all([explorePromise, chartsPromise]);
+                if (generation !== loadGenerationRef.current) return;
+
+                const chartsData = extractChartsData(
+                    chartsRes?.sections || [],
+                    languagesToLoad,
+                    false,
+                );
                 const moodItems: EchoMoodGenreItem[] = (exploreRes?.moodAndGenres || []).flatMap(
                     (category) => category.items || [],
                 );
@@ -861,46 +1740,37 @@ export const EchoHomeView = memo(() => {
                 if (generation !== loadGenerationRef.current) return;
 
                 const perLanguageSongs: Song[][] = [];
-                const perLanguageCollections: MadeForYouEntry[][] = [];
-                const perLanguageAlbums: Album[] = [];
+                const perLanguageAlbums: EchoAlbumItem[] = [];
+                const perLanguagePlaylists: EchoPlaylistItem[] = [];
 
                 for (const response of browseResponses) {
                     if (!response?.sections?.length) continue;
                     const parsed = extractSectionsFromHomeResponse(response.sections);
-                    if (parsed.songs.length > 0) {
-                        perLanguageSongs.push(parsed.songs);
-                    }
-                    if (parsed.albums.length > 0) {
-                        perLanguageAlbums.push(
-                            ...parsed.albums.map((alb) => mapEchoAlbumToFeishinAlbum(alb)),
-                        );
-                    }
-                    const collections: MadeForYouEntry[] = [
-                        ...parsed.playlists.map((pl) => toPlaylistEntry(pl)),
-                        ...parsed.albums.map((alb) => toAlbumEntry(alb)),
-                    ];
-                    if (collections.length > 0) {
-                        perLanguageCollections.push(collections);
-                    }
+                    if (parsed.songs.length > 0) perLanguageSongs.push(parsed.songs);
+                    if (parsed.albums.length > 0) perLanguageAlbums.push(...parsed.albums);
+                    if (parsed.playlists.length > 0) perLanguagePlaylists.push(...parsed.playlists);
                 }
 
                 const languageSongs = dedupeSongs(interleaveLists(perLanguageSongs), hiddenIds);
+                const topLangSeeds = languageSongs
+                    .slice(0, 2)
+                    .map((s) => resolveSongVideoId(s) || s.id)
+                    .filter(Boolean);
 
-                let relatedLangSongs: Song[] = [];
-                const topLangSong = languageSongs[0];
-                const topLangVideoId = topLangSong
-                    ? resolveSongVideoId(topLangSong) || topLangSong.id
-                    : '';
-                if (topLangVideoId) {
-                    const relatedRes = await fetchEchoRelatedPage(topLangVideoId).catch(() => null);
-                    if (generation !== loadGenerationRef.current) return;
-                    if (relatedRes?.sections?.length) {
-                        relatedLangSongs = dedupeSongs(
-                            extractSectionsFromHomeResponse(relatedRes.sections).songs,
-                            hiddenIds,
+                const relatedResults = await Promise.allSettled(
+                    topLangSeeds.map((id) => fetchEchoRelatedPage(id)),
+                );
+                if (generation !== loadGenerationRef.current) return;
+
+                const relatedLangSongsRaw: Song[] = [];
+                for (const res of relatedResults) {
+                    if (res.status === 'fulfilled' && res.value?.sections?.length) {
+                        relatedLangSongsRaw.push(
+                            ...extractSectionsFromHomeResponse(res.value.sections).songs,
                         );
                     }
                 }
+                const relatedLangSongs = dedupeSongs(relatedLangSongsRaw, hiddenIds);
 
                 const languagePool = [...languageSongs, ...relatedLangSongs];
                 const languageSongIds = new Set(
@@ -919,7 +1789,7 @@ export const EchoHomeView = memo(() => {
                         .filter(Boolean),
                 );
                 const languageAlbumIds = new Set(
-                    perLanguageAlbums.map((alb) => alb.id).filter(Boolean),
+                    perLanguageAlbums.map((alb) => alb.browseId || alb.id).filter(Boolean),
                 );
                 const matchingHistoryEntries = history.filter((entry) => {
                     const key = resolveSongVideoId(entry.song) || entry.song.id;
@@ -928,60 +1798,106 @@ export const EchoHomeView = memo(() => {
                         (artist) => artist.id && languageArtistIds.has(artist.id),
                     );
                 });
-                const matchingHistorySongs = selectKeepListening({
-                    history: matchingHistoryEntries,
-                    limit: 8,
+                const matchingFavorites = favorites.filter((song) => {
+                    const key = resolveSongVideoId(song) || song.id;
+                    if (languageSongIds.has(key)) return true;
+                    return song.artists.some(
+                        (artist) => artist.id && languageArtistIds.has(artist.id),
+                    );
                 });
 
                 jumpBackInContextRef.current = {
                     allMode: false,
-                    fallbackAlbums: perLanguageAlbums,
-                    favorites,
+                    fallbackAlbums: perLanguageAlbums.map((alb) => mapEchoAlbumToFeishinAlbum(alb)),
+                    favorites: matchingFavorites,
                     languageAlbumIds,
                     languageArtistNames,
                     languageSongIds,
                     playlistSongs,
                 };
+
                 const jumpBackIn = resolveJumpBackInAlbumsForContext(jumpBackInContextRef.current);
 
-                const heroSlides = selectHeroSpotlightSongs({
-                    discoveredSongs: languageSongs,
+                const frequentSongs = selectFrequentListeningSongs({
                     excludedIds: hiddenIds,
-                    librarySongs: matchingHistorySongs,
-                    limit: 5,
-                    recentSongs: matchingHistorySongs,
+                    favorites: matchingFavorites,
+                    history: matchingHistoryEntries,
+                    limit: 6,
+                    playbackSnapshot,
+                    skippedIds: tasteProfile.skippedIds,
                 });
 
-                const quickPicks = dedupeSongs(
-                    [...relatedLangSongs.slice(0, 4), ...languageSongs],
-                    hiddenIds,
-                ).slice(0, 12);
+                const albumsForYou = selectPersonalizedAlbums({
+                    excludeAlbumIds: buildExcludedAlbumSet(jumpBackIn),
+                    favoriteAlbums,
+                    favorites: matchingFavorites,
+                    homeAlbums: perLanguageAlbums,
+                    limit: 8,
+                    relatedSongs: relatedLangSongs,
+                    tasteProfile,
+                });
 
-                const interleavedCollections = interleaveLists(perLanguageCollections);
-                const madeForYou = dedupeCollections(
+                const quickPicks = rankQuickPicksPersonalized({
+                    avoidIds: buildSongExcludeSet(frequentSongs),
+                    editorialSongs: languageSongs,
+                    excludedIds: hiddenIds,
+                    favorites: matchingFavorites,
+                    history: matchingHistoryEntries,
+                    limit: 12,
+                    playbackSnapshot,
+                    playlistSongs: [],
+                    relatedSongs: relatedLangSongs,
+                    tasteProfile,
+                });
+
+                const forgottenFavorites = selectForgottenFavorites({
+                    excludeIds: buildSongExcludeSet([...frequentSongs, ...quickPicks]),
+                    favorites: matchingFavorites,
+                    history: matchingHistoryEntries,
+                    limit: 6,
+                });
+
+                const madeForYou = rankMadeForYouCollections({
+                    chartPlaylists: chartsData.playlists,
+                    excludeAlbumIds: buildExcludedAlbumSet(jumpBackIn, albumsForYou),
+                    homeAlbums: perLanguageAlbums,
+                    homePlaylists: perLanguagePlaylists,
+                    limit: 12,
+                    tasteProfile,
+                });
+
+                const matchingPersonalArtists = tasteProfile.topArtists.filter(
+                    (a) =>
+                        languageArtistIds.has(a.id) ||
+                        languageArtistNames.has(a.title.trim().toLowerCase()),
+                );
+                const artists = dedupeArtists(
                     [
-                        ...interleavedCollections,
-                        ...chartsData.playlists.map((pl) => toPlaylistEntry(pl, 'Language chart')),
+                        ...matchingPersonalArtists,
+                        ...extractArtistsFromSongs(
+                            [...languageSongs, ...quickPicks, ...relatedLangSongs],
+                            12,
+                        ),
                     ],
                     12,
                 );
 
-                const artists = dedupeArtists(
-                    extractArtistsFromSongs(
-                        [...languageSongs, ...quickPicks, ...relatedLangSongs],
-                        12,
-                    ),
-                    12,
-                );
-
-                setHeroIndex(0);
-                setHomeState({
+                const nextHomeState: EchoHomeState = {
+                    albumsForYou,
                     artists,
-                    heroSlides,
+                    forgottenFavorites,
+                    frequentSongs,
                     jumpBackIn,
                     madeForYou,
                     quickPicks,
+                    stage: tasteProfile.stage,
+                };
+                echoHomeFeedCache.set(cacheKey, {
+                    data: nextHomeState,
+                    jumpBackInContext: jumpBackInContextRef.current,
                 });
+                writeHomeSnapshot(cacheKey, nextHomeState);
+                setHomeState(nextHomeState);
             } finally {
                 if (generation === loadGenerationRef.current) {
                     setIsLoading(false);
@@ -996,24 +1912,182 @@ export const EchoHomeView = memo(() => {
     }, [loadHomeFeed, selectedLanguages]);
 
     useEffect(() => {
-        const handleHistoryUpdated = () => {
-            setHomeState((prev) => ({
-                ...prev,
-                jumpBackIn: resolveJumpBackInAlbumsForContext(jumpBackInContextRef.current),
-            }));
+        const refreshLocalShelves = () => {
+            const activeKey = buildHomeLanguageCacheKey(selectedLanguagesRef.current);
+            setHomeState((prev) => {
+                const baseline = computeLocalHomeBaseline({
+                    allMode: jumpBackInContextRef.current.allMode,
+                    jumpBackInContext: jumpBackInContextRef.current,
+                    snapshotData: prev,
+                    timeOfDay: timeContext.timeOfDay,
+                });
+                const nextState: EchoHomeState = {
+                    ...prev,
+                    forgottenFavorites: baseline.state.forgottenFavorites,
+                    frequentSongs: baseline.state.frequentSongs,
+                    jumpBackIn: resolveJumpBackInAlbumsForContext(jumpBackInContextRef.current),
+                    stage: baseline.state.stage,
+                };
+                echoHomeFeedCache.patch(activeKey, (existing) => ({
+                    ...existing,
+                    data: nextState,
+                }));
+                writeHomeSnapshot(activeKey, nextState);
+                return nextState;
+            });
         };
-        window.addEventListener('echo:history-updated', handleHistoryUpdated);
-        return () => window.removeEventListener('echo:history-updated', handleHistoryUpdated);
+
+        window.addEventListener('echo:history-updated', refreshLocalShelves);
+        window.addEventListener('echo:favorites-updated', refreshLocalShelves);
+        return () => {
+            window.removeEventListener('echo:history-updated', refreshLocalShelves);
+            window.removeEventListener('echo:favorites-updated', refreshLocalShelves);
+        };
+    }, [timeContext.timeOfDay]);
+
+    // Keep multi-column song rows balanced & track active vertical scroll without interrupting native wheel scrolling
+    useEffect(() => {
+        const el = mainRef.current;
+        if (!el) return undefined;
+
+        const syncColumns = () => {
+            const nextCols = resolveSongListColumns(el.clientWidth);
+            setSongColumns((prev) => (prev === nextCols ? prev : nextCols));
+        };
+        syncColumns();
+
+        const observer =
+            typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncColumns) : null;
+        observer?.observe(el);
+
+        const viewport =
+            (el.closest('[data-overlayscrollbars-viewport]') as HTMLElement | null) ||
+            el.parentElement;
+        let scrollIdleTimer: null | ReturnType<typeof setTimeout> = null;
+        const onViewportScroll = () => {
+            isActivelyScrollingRef.current = true;
+            if (scrollIdleTimer) {
+                clearTimeout(scrollIdleTimer);
+            }
+            scrollIdleTimer = setTimeout(() => {
+                isActivelyScrollingRef.current = false;
+                scrollIdleTimer = null;
+            }, 150);
+        };
+        viewport?.addEventListener('scroll', onViewportScroll, { passive: true });
+
+        return () => {
+            observer?.disconnect();
+            viewport?.removeEventListener('scroll', onViewportScroll);
+            if (scrollIdleTimer) {
+                clearTimeout(scrollIdleTimer);
+            }
+            isActivelyScrollingRef.current = false;
+        };
     }, []);
 
-    const handlePlaySingleSong = useCallback(
-        (song: Song) => {
-            if (isSongActiveTrack(song)) {
-                if (isPlaying) {
-                    player.mediaPause();
-                } else {
-                    player.mediaPlay();
+    // Hydrate missing song durations silently in the background without blocking Home render
+    useEffect(() => {
+        const allDisplayedSongs = [
+            ...homeState.frequentSongs,
+            ...homeState.quickPicks,
+            ...homeState.forgottenFavorites,
+        ];
+        if (allDisplayedSongs.length === 0) return undefined;
+
+        const cachePatchMap = new Map<string, number>();
+        const toFetchIds: string[] = [];
+
+        for (const song of allDisplayedSongs) {
+            if (!song?.id || (song.duration && song.duration > 0)) continue;
+            const cached = getCachedEchoSong(song.id);
+            if (cached?.duration && cached.duration > 0) {
+                cachePatchMap.set(song.id, cached.duration);
+                continue;
+            }
+            const videoId = resolveSongVideoId(song) || song.id;
+            if (
+                videoId &&
+                !videoId.startsWith('local_') &&
+                !hydratedDurationIdsRef.current.has(videoId) &&
+                !toFetchIds.includes(videoId)
+            ) {
+                hydratedDurationIdsRef.current.add(videoId);
+                toFetchIds.push(videoId);
+            }
+        }
+
+        const applyDurationPatches = (durationById: Map<string, number>) => {
+            if (durationById.size === 0) return;
+            const patchList = (list: Song[]): Song[] => {
+                let changed = false;
+                const next = list.map((song) => {
+                    if (song.duration && song.duration > 0) return song;
+                    const key = resolveSongVideoId(song) || song.id;
+                    const resolved = durationById.get(song.id) ?? durationById.get(key);
+                    if (!resolved || resolved <= 0) return song;
+                    changed = true;
+                    return { ...song, duration: resolved };
+                });
+                return changed ? next : list;
+            };
+            setHomeState((prev) => {
+                const frequentSongs = patchList(prev.frequentSongs);
+                const quickPicks = patchList(prev.quickPicks);
+                const forgottenFavorites = patchList(prev.forgottenFavorites);
+                if (
+                    frequentSongs === prev.frequentSongs &&
+                    quickPicks === prev.quickPicks &&
+                    forgottenFavorites === prev.forgottenFavorites
+                ) {
+                    return prev;
                 }
+                const next = { ...prev, forgottenFavorites, frequentSongs, quickPicks };
+                const activeKey = buildHomeLanguageCacheKey(selectedLanguagesRef.current);
+                echoHomeFeedCache.patch(activeKey, (existing) => ({
+                    ...existing,
+                    data: next,
+                }));
+                return next;
+            });
+        };
+
+        if (cachePatchMap.size > 0) {
+            applyDurationPatches(cachePatchMap);
+        }
+
+        if (toFetchIds.length === 0) return undefined;
+
+        let cancelled = false;
+        void Promise.allSettled(
+            toFetchIds.slice(0, 6).map((videoId) => fetchEchoNextRadio({ videoId })),
+        ).then((results) => {
+            if (cancelled) return;
+            const fetchedMap = new Map<string, number>();
+            results.forEach((res, idx) => {
+                if (res.status !== 'fulfilled' || !res.value?.items?.length) return;
+                const targetVideoId = toFetchIds[idx];
+                const match =
+                    res.value.items.find(
+                        (item) =>
+                            item.id === targetVideoId || resolveSongVideoId(item) === targetVideoId,
+                    ) || res.value.items[0];
+                if (match?.duration && match.duration > 0) {
+                    fetchedMap.set(targetVideoId, match.duration);
+                }
+            });
+            applyDurationPatches(fetchedMap);
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [homeState.forgottenFavorites, homeState.frequentSongs, homeState.quickPicks]);
+
+    const handlePlaySingleSong = useCallback(
+        (song: Song, isActiveTrack: boolean) => {
+            if (isActiveTrack) {
+                player.mediaTogglePlayPause();
                 return;
             }
 
@@ -1024,75 +2098,8 @@ export const EchoHomeView = memo(() => {
                 type: 'song',
             });
         },
-        [isPlaying, isSongActiveTrack, player],
+        [player],
     );
-
-    const handlePlaySongs = useCallback(
-        (songs: Song[], startSongId?: string) => {
-            if (songs.length === 0) return;
-            const target = startSongId ? songs.find((s) => s.id === startSongId) : songs[0];
-
-            if (target && isSongActiveTrack(target)) {
-                if (isPlaying) {
-                    player.mediaPause();
-                } else {
-                    player.mediaPlay();
-                }
-                return;
-            }
-
-            player.addToQueueByData(
-                songs,
-                Play.NOW,
-                target?.id || songs[0].id,
-                undefined,
-                undefined,
-                {
-                    contextName: 'Quick picks',
-                    type: 'collection',
-                },
-            );
-        },
-        [isPlaying, isSongActiveTrack, player],
-    );
-
-    const handleStartRadio = useCallback(
-        async (seedSong: Song) => {
-            if (isRadioBusy) return;
-            setIsRadioBusy(true);
-            try {
-                player.addToQueueByData([seedSong], Play.NOW, seedSong.id, undefined, undefined, {
-                    contextId: seedSong.id,
-                    contextName: seedSong.name,
-                    seedSongId: seedSong.id,
-                    type: 'song',
-                });
-            } finally {
-                setIsRadioBusy(false);
-            }
-        },
-        [isRadioBusy, player],
-    );
-
-    const handleToggleFavorite = useCallback((event: MouseEvent, song: Song) => {
-        event.stopPropagation();
-        const isNowFavorite = toggleEchoFavoriteSong(song);
-        const key = resolveSongVideoId(song) || song.id;
-        setFavoriteMap((prev) => ({
-            ...prev,
-            ...(key ? { [key]: isNowFavorite } : {}),
-            [song.id]: isNowFavorite,
-        }));
-    }, []);
-
-    const handleHideQuickPick = useCallback((event: MouseEvent, song: Song) => {
-        event.stopPropagation();
-        hideEchoQuickPickSong(song.id);
-        setHomeState((prev) => ({
-            ...prev,
-            quickPicks: prev.quickPicks.filter((s) => s.id !== song.id),
-        }));
-    }, []);
 
     const handleSongContextMenu = useCallback((event: MouseEvent<HTMLElement>, song: Song) => {
         event.preventDefault();
@@ -1104,25 +2111,6 @@ export const EchoHomeView = memo(() => {
             event,
         });
     }, []);
-
-    const isJumpBackInAlbumActive = useCallback(
-        (item: JumpBackInAlbum): boolean => {
-            if (!currentSong) return false;
-            if (currentSong.albumId && currentSong.albumId === item.id) {
-                return true;
-            }
-            if (!currentSong.album) return false;
-            return (
-                currentSong.album.trim().toLowerCase() === item.name.trim().toLowerCase() &&
-                (!item.albumArtistName ||
-                    item.albumArtistName === 'Album' ||
-                    (currentSong.albumArtistName || currentSong.artistName || '')
-                        .toLowerCase()
-                        .includes(item.albumArtistName.trim().toLowerCase()))
-            );
-        },
-        [currentSong],
-    );
 
     const handleOpenJumpBackInAlbum = useCallback(
         (item: JumpBackInAlbum) => {
@@ -1136,14 +2124,10 @@ export const EchoHomeView = memo(() => {
     );
 
     const handlePlayJumpBackInAlbum = useCallback(
-        (event: MouseEvent, item: JumpBackInAlbum) => {
+        (event: MouseEvent, item: JumpBackInAlbum, isCurrentlyActive: boolean) => {
             event.stopPropagation();
-            if (isJumpBackInAlbumActive(item)) {
-                if (isPlaying) {
-                    player.mediaPause();
-                } else {
-                    player.mediaPlay();
-                }
+            if (isCurrentlyActive) {
+                player.mediaTogglePlayPause();
                 return;
             }
             const albumObj = toFeishinAlbumFromJumpBackIn(item);
@@ -1170,7 +2154,7 @@ export const EchoHomeView = memo(() => {
             recordEchoAlbumPlay(albumObj, { sourceContext: 'album' });
             player.addToQueueByFetch(SERVER_ID_ECHO, [item.id], LibraryItem.ALBUM, Play.NOW);
         },
-        [isJumpBackInAlbumActive, isPlaying, player],
+        [player],
     );
 
     const handleJumpBackInAlbumContextMenu = useCallback(
@@ -1187,8 +2171,8 @@ export const EchoHomeView = memo(() => {
         [],
     );
 
-    const handleOpenMadeForYou = useCallback(
-        (entry: MadeForYouEntry) => {
+    const handleOpenCollection = useCallback(
+        (entry: EchoHomeCollectionEntry) => {
             if (entry.kind === 'album') {
                 const album = mapEchoAlbumToFeishinAlbum(entry.data);
                 prefetchEchoAlbumPage(album.id, entry.thumbnail);
@@ -1206,27 +2190,22 @@ export const EchoHomeView = memo(() => {
         [navigate],
     );
 
-    const handlePlayMadeForYou = useCallback(
-        (event: MouseEvent, entry: MadeForYouEntry) => {
-            event.stopPropagation();
-            if (entry.kind === 'album') {
-                const album = mapEchoAlbumToFeishinAlbum(entry.data);
-                recordEchoAlbumPlay(album, { sourceContext: 'album' });
-                player.addToQueueByFetch(SERVER_ID_ECHO, [album.id], LibraryItem.ALBUM, Play.NOW);
-                return;
-            }
-            player.addToQueueByFetch(
-                SERVER_ID_ECHO,
-                [entry.data.id],
-                LibraryItem.PLAYLIST,
-                Play.NOW,
-            );
-        },
-        [player],
-    );
+    const handleHoverJumpBackInAlbum = useCallback((album: JumpBackInAlbum) => {
+        if (isActivelyScrollingRef.current) return;
+        prefetchEchoAlbumPage(album.id, album.imageUrl);
+    }, []);
 
-    const handleMadeForYouContextMenu = useCallback(
-        (event: MouseEvent<HTMLElement>, entry: MadeForYouEntry) => {
+    const handleHoverCollection = useCallback((entry: EchoHomeCollectionEntry) => {
+        if (isActivelyScrollingRef.current) return;
+        if (entry.kind === 'album') {
+            prefetchEchoAlbumPage(entry.data.browseId || entry.data.id, entry.thumbnail);
+            return;
+        }
+        prefetchEchoPlaylistPage(entry.data.id, entry.thumbnail);
+    }, []);
+
+    const handleCollectionContextMenu = useCallback(
+        (event: MouseEvent<HTMLElement>, entry: EchoHomeCollectionEntry) => {
             event.preventDefault();
             if (entry.kind === 'album') {
                 ContextMenuController.call({
@@ -1339,463 +2318,106 @@ export const EchoHomeView = memo(() => {
         nameModalHandlers.close();
     }, [nameModalHandlers]);
 
-    const activeHero =
-        homeState.heroSlides.length > 0
-            ? homeState.heroSlides[heroIndex % homeState.heroSlides.length]
-            : null;
-    const isHeroPlaying = activeHero ? isSongCurrentlyPlaying(activeHero.song) : false;
-
     const serverUsername =
         currentServer?.username && currentServer.username.toLowerCase() !== 'echo'
             ? formatDisplayName(currentServer.username)
             : '';
     const displayName = savedUsername || serverUsername || osUsername || 'Listener';
 
-    const playingSongCoverUrl = useItemImageUrl({
-        id: currentSong?.imageId || undefined,
-        imageUrl: currentSong?.imageUrl,
-        itemType: LibraryItem.SONG,
-        serverId: currentSong?._serverId,
-        type: 'itemCard',
-    });
+    const fallbackCoverUrl =
+        homeState.jumpBackIn[0]?.imageUrl ||
+        homeState.albumsForYou[0]?.thumbnail ||
+        homeState.quickPicks[0]?.imageUrl ||
+        null;
 
-    const ambientCoverUrl = useMemo(() => {
-        const rawUrl =
-            playingSongCoverUrl ||
-            activeHero?.song.imageUrl ||
-            homeState.jumpBackIn[0]?.imageUrl ||
-            homeState.quickPicks[0]?.imageUrl ||
-            null;
-        if (!rawUrl) return null;
-        return upgradeThumbnailUrl(rawUrl, 'square') || rawUrl;
-    }, [
-        activeHero?.song.imageUrl,
-        homeState.jumpBackIn,
-        homeState.quickPicks,
-        playingSongCoverUrl,
-    ]);
-
-    const [coverVisuals, setCoverVisuals] = useState<CoverVisuals | null>(null);
-
-    useEffect(() => {
-        if (!ambientCoverUrl) {
-            setCoverVisuals(null);
-            return;
-        }
-
-        const cached = getCachedCoverVisuals(ambientCoverUrl);
-        if (cached) {
-            setCoverVisuals(cached);
-            return;
-        }
-
-        let cancelled = false;
-        void resolveCoverVisuals(ambientCoverUrl).then((visuals) => {
-            if (!cancelled && visuals && (visuals.palette || visuals.auraStops)) {
-                setCoverVisuals(visuals);
-            }
-        });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [ambientCoverUrl]);
-
-    const resolvedVisuals = getCachedCoverVisuals(ambientCoverUrl) ?? coverVisuals;
-    const auroraStops = resolvedVisuals?.auraStops ?? DEFAULT_AURORA_STOPS;
+    const albumsSectionTitle = homeState.stage === 'new' ? 'Albums to explore' : 'Albums for you';
+    const artistsSectionTitle = homeState.stage === 'new' ? 'Popular artists' : 'Your artists';
+    const hasNoSections =
+        homeState.jumpBackIn.length === 0 &&
+        homeState.albumsForYou.length === 0 &&
+        homeState.frequentSongs.length === 0 &&
+        homeState.quickPicks.length === 0 &&
+        homeState.forgottenFavorites.length === 0 &&
+        homeState.madeForYou.length === 0 &&
+        homeState.artists.length === 0;
 
     return (
-        <main className={styles.main}>
-            <div aria-hidden="true" className={styles.heroBackdrop}>
-                <AuroraBackground
-                    amplitude={0.85}
-                    blend={0.55}
-                    brightness={themeMode === 'light' ? 0.92 : 0.86}
-                    className={styles.heroAurora}
-                    colorStops={auroraStops}
-                    direction="top"
-                    dpr={0.85}
-                    glow={0.52}
-                    height={0.38}
-                    intro={false}
-                    layers={2}
-                    lightMode={themeMode === 'light'}
-                    mouseInteraction={false}
-                    opacity={themeMode === 'light' ? 0.62 : 0.92}
-                    paused={isFullScreenActive}
-                    scale={1}
-                    speed={0.85}
-                />
-            </div>
-            <header className={styles.header}>
-                <div className={styles.welcomeBlock}>
-                    <p className={styles.welcomeLabel}>{timeContext.greeting}</p>
-                    <h1 className={styles.userName}>{displayName}</h1>
-                    <WavyMusicalStaff
-                        className={styles.welcomeStaff}
-                        palette={resolvedVisuals?.palette ?? null}
-                    />
-                </div>
-                <div className={styles.headerVisual}>
-                    <EchoAudioReactiveBlobs palette={resolvedVisuals?.palette ?? null} />
-                </div>
-            </header>
+        <main className={styles.main} ref={mainRef}>
+            <EchoHomeHeader
+                displayName={displayName}
+                fallbackCoverUrl={fallbackCoverUrl}
+                greeting={timeContext.greeting}
+            />
 
-            {isLoading &&
-            homeState.jumpBackIn.length === 0 &&
-            homeState.quickPicks.length === 0 &&
-            !activeHero ? (
+            {isLoading && hasNoSections ? (
                 <div className={styles.loadingState}>
                     <Spinner container />
                 </div>
             ) : (
                 <>
-                    {homeState.jumpBackIn.length > 0 && (
-                        <section className={styles.section}>
-                            <h2 className={styles.sectionTitle}>Jump back in</h2>
-                            <div className={styles.jumpList}>
-                                {homeState.jumpBackIn.map((album, idx) => {
-                                    const active = isJumpBackInAlbumActive(album);
-                                    const playing = active && isPlaying;
-                                    return (
-                                        <div
-                                            className={styles.tile}
-                                            key={album.id}
-                                            onClick={() => handleOpenJumpBackInAlbum(album)}
-                                            onContextMenu={(e) =>
-                                                handleJumpBackInAlbumContextMenu(e, album)
-                                            }
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter') {
-                                                    e.preventDefault();
-                                                    handleOpenJumpBackInAlbum(album);
-                                                }
-                                            }}
-                                            onMouseEnter={() =>
-                                                prefetchEchoAlbumPage(album.id, album.imageUrl)
-                                            }
-                                            role="button"
-                                            tabIndex={0}
-                                        >
-                                            <span className={styles.tileArtWrap}>
-                                                <HomeArtwork
-                                                    alt={album.name}
-                                                    className={styles.tileArt}
-                                                    fallbackIcon="album"
-                                                    seed={idx}
-                                                    src={album.imageUrl}
-                                                />
-                                            </span>
-                                            <span className={styles.tileMeta}>
-                                                <span
-                                                    className={clsx(
-                                                        styles.tileText,
-                                                        active && styles.activeTileText,
-                                                    )}
-                                                >
-                                                    {album.name}
-                                                </span>
-                                                <span className={styles.tileSubtext}>
-                                                    {album.albumArtistName || 'Album'}
-                                                </span>
-                                            </span>
-                                            {active && (
-                                                <span
-                                                    aria-hidden="true"
-                                                    className={clsx(
-                                                        styles.playingEq,
-                                                        !playing && styles.playingEqPaused,
-                                                    )}
-                                                >
-                                                    <span className={styles.playingEqBar} />
-                                                    <span className={styles.playingEqBar} />
-                                                    <span className={styles.playingEqBar} />
-                                                    <span className={styles.playingEqBar} />
-                                                </span>
-                                            )}
-                                            <button
-                                                aria-label={
-                                                    playing
-                                                        ? `Pause ${album.name}`
-                                                        : `Play ${album.name}`
-                                                }
-                                                className={styles.tilePlayButton}
-                                                onClick={(e) => handlePlayJumpBackInAlbum(e, album)}
-                                                type="button"
-                                            >
-                                                <TilePlayCutoutIcon playing={playing} />
-                                            </button>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </section>
-                    )}
+                    <JumpBackInSection
+                        albums={homeState.jumpBackIn}
+                        onContextMenu={handleJumpBackInAlbumContextMenu}
+                        onHoverAlbum={handleHoverJumpBackInAlbum}
+                        onOpenAlbum={handleOpenJumpBackInAlbum}
+                        onPlayOrPauseAlbum={handlePlayJumpBackInAlbum}
+                    />
 
-                    {activeHero && (
-                        <section className={styles.hero}>
-                            {activeHero.song.imageUrl && (
-                                <img
-                                    alt=""
-                                    aria-hidden="true"
-                                    className={styles.heroBackdropImg}
-                                    src={
-                                        upgradeThumbnailUrl(activeHero.song.imageUrl, 'square') ||
-                                        ''
-                                    }
-                                />
-                            )}
-                            <div aria-hidden="true" className={styles.heroScrim} />
-                            <div className={styles.heroArtWrap}>
-                                <HomeArtwork
-                                    alt={activeHero.song.name}
-                                    className={styles.heroArt}
-                                    seed={heroIndex + 6}
-                                    src={activeHero.song.imageUrl}
-                                />
-                            </div>
-                            <div className={styles.heroContent}>
-                                <span className={styles.heroBadge}>{activeHero.badge}</span>
-                                <h2 className={styles.heroTitle}>{activeHero.song.name}</h2>
-                                <p className={styles.heroSubtitle}>
-                                    {activeHero.song.artistName || 'Echo Music'}
-                                    {isAllLanguagesSelection(selectedLanguages)
-                                        ? ' - Picked for your listening mood.'
-                                        : ` - Top pick in ${
-                                              selectedLanguages
-                                                  .map(
-                                                      (id) =>
-                                                          HOME_LANGUAGE_OPTIONS.find(
-                                                              (opt) => opt.id === id,
-                                                          )?.label,
-                                                  )
-                                                  .filter(Boolean)
-                                                  .slice(0, 2)
-                                                  .join(', ') || 'your languages'
-                                          }.`}
-                                </p>
-                                <div className={styles.heroActions}>
-                                    <button
-                                        className={clsx(styles.heroPlayButton, styles.pri)}
-                                        onClick={() => handlePlaySingleSong(activeHero.song)}
-                                        type="button"
-                                    >
-                                        <Icon
-                                            icon={isHeroPlaying ? 'mediaPause' : 'mediaPlay'}
-                                            size="sm"
-                                        />
-                                        <span>{isHeroPlaying ? 'Pause' : 'Play now'}</span>
-                                    </button>
-                                    <button
-                                        className={styles.heroSecondaryButton}
-                                        disabled={isRadioBusy}
-                                        onClick={() => void handleStartRadio(activeHero.song)}
-                                        type="button"
-                                    >
-                                        <Icon icon="radio" size="sm" />
-                                        <span>Start radio</span>
-                                    </button>
-                                    <button
-                                        aria-label="Favorite spotlight song"
-                                        className={clsx(
-                                            styles.heroIconButton,
-                                            isSongFavorited(activeHero.song) &&
-                                                styles.favoritedIcon,
-                                        )}
-                                        onClick={(e) => handleToggleFavorite(e, activeHero.song)}
-                                        type="button"
-                                    >
-                                        <Icon
-                                            fill={
-                                                isSongFavorited(activeHero.song)
-                                                    ? 'primary'
-                                                    : undefined
-                                            }
-                                            icon="favorite"
-                                            size="sm"
-                                        />
-                                    </button>
-                                    {homeState.heroSlides.length > 1 && (
-                                        <div className={styles.heroPager}>
-                                            <button
-                                                aria-label="Previous spotlight"
-                                                className={styles.heroIconButton}
-                                                onClick={() =>
-                                                    setHeroIndex(
-                                                        (prev) =>
-                                                            (prev -
-                                                                1 +
-                                                                homeState.heroSlides.length) %
-                                                            homeState.heroSlides.length,
-                                                    )
-                                                }
-                                                type="button"
-                                            >
-                                                <Icon icon="arrowLeftS" size="sm" />
-                                            </button>
-                                            <button
-                                                aria-label="Next spotlight"
-                                                className={styles.heroIconButton}
-                                                onClick={() =>
-                                                    setHeroIndex(
-                                                        (prev) =>
-                                                            (prev + 1) %
-                                                            homeState.heroSlides.length,
-                                                    )
-                                                }
-                                                type="button"
-                                            >
-                                                <Icon icon="arrowRightS" size="sm" />
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        </section>
-                    )}
+                    <HomeCollectionGridSection
+                        entries={homeState.albumsForYou}
+                        onContextMenu={handleCollectionContextMenu}
+                        onHoverEntry={handleHoverCollection}
+                        onOpen={handleOpenCollection}
+                        title={albumsSectionTitle}
+                    />
 
-                    {homeState.quickPicks.length > 0 && (
-                        <section className={styles.section}>
-                            <div className={styles.sectionHeader}>
-                                <h2 className={styles.sectionTitle}>Quick picks</h2>
-                                <button
-                                    className={styles.sectionAction}
-                                    onClick={() => handlePlaySongs(homeState.quickPicks)}
-                                    type="button"
-                                >
-                                    <Icon icon="mediaPlay" size="xs" />
-                                    <span>Play all</span>
-                                </button>
-                            </div>
-                            <div className={styles.list}>
-                                {homeState.quickPicks.map((song, idx) => {
-                                    const playing = isSongCurrentlyPlaying(song);
-                                    const favorited = isSongFavorited(song);
-                                    return (
-                                        <div
-                                            className={clsx(
-                                                styles.row,
-                                                playing && styles.activeRow,
-                                            )}
-                                            key={song.id}
-                                            onClick={() => handlePlaySingleSong(song)}
-                                            onContextMenu={(e) => handleSongContextMenu(e, song)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter') {
-                                                    e.preventDefault();
-                                                    handlePlaySingleSong(song);
-                                                }
-                                            }}
-                                            role="button"
-                                            tabIndex={0}
-                                        >
-                                            <HomeArtwork
-                                                alt={song.name}
-                                                className={styles.rowArt}
-                                                seed={idx + 3}
-                                                src={song.imageUrl}
-                                            />
-                                            <span className={styles.rowMeta}>
-                                                <b className={styles.rowTitle}>{song.name}</b>
-                                                <small className={styles.muted}>
-                                                    {song.artistName || 'Unknown artist'}
-                                                </small>
-                                            </span>
-                                            <div className={styles.rowActions}>
-                                                <button
-                                                    aria-label={
-                                                        favorited ? 'Unfavorite' : 'Favorite'
-                                                    }
-                                                    className={clsx(
-                                                        styles.rowIconButton,
-                                                        favorited && styles.favoritedIcon,
-                                                    )}
-                                                    onClick={(e) => handleToggleFavorite(e, song)}
-                                                    type="button"
-                                                >
-                                                    <Icon
-                                                        fill={favorited ? 'primary' : undefined}
-                                                        icon="favorite"
-                                                        size="xs"
-                                                    />
-                                                </button>
-                                                <button
-                                                    aria-label="Hide from quick picks"
-                                                    className={styles.rowIconButton}
-                                                    onClick={(e) => handleHideQuickPick(e, song)}
-                                                    type="button"
-                                                >
-                                                    <Icon icon="x" size="xs" />
-                                                </button>
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </section>
-                    )}
+                    <HomeSongListSection
+                        columns={songColumns}
+                        onContextMenu={handleSongContextMenu}
+                        onPlaySong={handlePlaySingleSong}
+                        songs={homeState.frequentSongs}
+                        title="Frequent listening"
+                    />
 
-                    {homeState.madeForYou.length > 0 && (
-                        <section className={styles.section}>
-                            <h2 className={styles.sectionTitle}>Made for you</h2>
-                            <div className={styles.grid}>
-                                {homeState.madeForYou.map((entry, idx) => (
-                                    <div
-                                        className={styles.item}
-                                        key={entry.id}
-                                        onClick={() => handleOpenMadeForYou(entry)}
-                                        onContextMenu={(e) => handleMadeForYouContextMenu(e, entry)}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                                e.preventDefault();
-                                                handleOpenMadeForYou(entry);
-                                            }
-                                        }}
-                                        role="button"
-                                        tabIndex={0}
-                                    >
-                                        <div className={styles.cardArtWrap}>
-                                            <HomeArtwork
-                                                alt={entry.title}
-                                                className={styles.itemArt}
-                                                fallbackIcon={
-                                                    entry.kind === 'playlist' ? 'playlist' : 'album'
-                                                }
-                                                seed={idx + 2}
-                                                src={entry.thumbnail}
-                                            />
-                                            <button
-                                                aria-label={`Play ${entry.title}`}
-                                                className={styles.cardPlayOverlay}
-                                                onClick={(e) => handlePlayMadeForYou(e, entry)}
-                                                type="button"
-                                            >
-                                                <Icon icon="mediaPlay" size="sm" />
-                                            </button>
-                                        </div>
-                                        <b className={styles.itemTitle}>{entry.title}</b>
-                                        <small className={styles.muted}>{entry.subtitle}</small>
-                                    </div>
-                                ))}
-                            </div>
-                        </section>
-                    )}
+                    <HomeSongListSection
+                        columns={songColumns}
+                        onContextMenu={handleSongContextMenu}
+                        onPlaySong={handlePlaySingleSong}
+                        songs={homeState.quickPicks}
+                        title="Quick picks"
+                    />
+
+                    <HomeSongListSection
+                        columns={songColumns}
+                        onContextMenu={handleSongContextMenu}
+                        onPlaySong={handlePlaySingleSong}
+                        songs={homeState.forgottenFavorites}
+                        title="Forgotten favorites"
+                    />
+
+                    <HomeCollectionGridSection
+                        entries={homeState.madeForYou}
+                        onContextMenu={handleCollectionContextMenu}
+                        onHoverEntry={handleHoverCollection}
+                        onOpen={handleOpenCollection}
+                        title="Made for you"
+                    />
 
                     {homeState.artists.length > 0 && (
-                        <section className={styles.section}>
-                            <h2 className={styles.sectionTitle}>Your artists</h2>
-                            <div className={styles.grid}>
-                                {homeState.artists.map((artist, idx) => (
-                                    <EchoHomeArtistCard
-                                        artist={artist}
-                                        index={idx}
-                                        key={artist.id || artist.title}
-                                        onContextMenu={handleArtistContextMenu}
-                                        onOpen={handleOpenArtist}
-                                    />
-                                ))}
-                            </div>
-                        </section>
+                        <HomeShelfSection
+                            itemCount={homeState.artists.length}
+                            title={artistsSectionTitle}
+                        >
+                            {homeState.artists.map((artist, idx) => (
+                                <EchoHomeArtistCard
+                                    artist={artist}
+                                    index={idx}
+                                    key={artist.id || artist.title}
+                                    onContextMenu={handleArtistContextMenu}
+                                    onOpen={handleOpenArtist}
+                                />
+                            ))}
+                        </HomeShelfSection>
                     )}
                 </>
             )}
@@ -1868,8 +2490,8 @@ export const EchoHomeView = memo(() => {
             >
                 <div className={styles.languageModalBody}>
                     <p className={styles.languageModalDesc}>
-                        Pick the languages you want featured across Jump back in, Hero, Quick picks,
-                        Made for you, and Your artists.
+                        Pick the languages you want featured across Jump back in, Albums for you,
+                        Frequent listening, Quick picks, Made for you, and Your artists.
                     </p>
                     <div className={styles.languageOptionGrid}>
                         <button

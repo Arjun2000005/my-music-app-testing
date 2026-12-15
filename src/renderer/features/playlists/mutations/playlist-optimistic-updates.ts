@@ -1,6 +1,10 @@
 import { QueryClient } from '@tanstack/react-query';
 
-import { cacheEchoSongs, getCachedEchoSong } from '/@/renderer/api/echo/echo-controller';
+import {
+    cacheEchoSongs,
+    getCachedEchoSong,
+    resolvePlaylistAutoCoverMeta,
+} from '/@/renderer/api/echo/echo-controller';
 import { queryKeys } from '/@/renderer/api/query-keys';
 import { infiniteLoaderDataQueryKey } from '/@/renderer/components/item-list/helpers/item-list-infinite-loader';
 import { usePlayerStoreBase } from '/@/renderer/store/player.store';
@@ -115,14 +119,32 @@ const applyMetaAdditionToPlaylist = (
     playlist: Playlist,
     addedCount: number,
     addedDurationMs: number,
-    fallbackCoverSong: Song | undefined,
+    nextSongsForCover: Song[],
 ): Playlist => {
-    const hasCover = Boolean(playlist.uploadedImage || playlist.imageUrl);
+    if (playlist.uploadedImage) {
+        return {
+            ...playlist,
+            coverCollageUrls: undefined,
+            duration: (playlist.duration ?? 0) + addedDurationMs,
+            songCount: (playlist.songCount ?? 0) + addedCount,
+        };
+    }
+
+    if (nextSongsForCover.length === 0) {
+        return {
+            ...playlist,
+            duration: (playlist.duration ?? 0) + addedDurationMs,
+            songCount: (playlist.songCount ?? 0) + addedCount,
+        };
+    }
+
+    const coverMeta = resolvePlaylistAutoCoverMeta(playlist, nextSongsForCover);
     return {
         ...playlist,
+        coverCollageUrls: coverMeta.coverCollageUrls,
         duration: (playlist.duration ?? 0) + addedDurationMs,
-        imageId: hasCover ? playlist.imageId : fallbackCoverSong?.imageId || playlist.imageId,
-        imageUrl: hasCover ? playlist.imageUrl : fallbackCoverSong?.imageUrl || playlist.imageUrl,
+        imageId: coverMeta.imageId ?? playlist.imageId,
+        imageUrl: coverMeta.imageUrl ?? playlist.imageUrl,
         songCount: (playlist.songCount ?? 0) + addedCount,
     };
 };
@@ -156,28 +178,29 @@ export const applyAddToPlaylistOptimisticUpdates = (
         (sum, song) => sum + Math.max(0, Number(song?.duration) || 0),
         0,
     );
-    const fallbackCoverSong = resolvedSongs.find((song) => Boolean(song?.imageUrl));
     const baseTs = Date.now();
+    let combinedSongsForCover: Song[] = resolvedSongs;
 
-    if (resolvedSongs.length > 0) {
-        const songListQueries = queryClient.getQueriesData<PlaylistSongListResponse>({
-            exact: false,
-            queryKey: queryKeys.playlists.songList(serverId, playlistId),
-        });
-        for (const [queryKey, data] of songListQueries) {
-            if (!data?.items) continue;
-            previousQueries.push({ data, queryKey });
-            const optimisticItems = resolvedSongs.map((song, idx) => ({
-                ...song,
-                playlistItemId: `${playlistId}_${song.id}_opt_${baseTs}_${idx}`,
-            }));
-            queryClient.setQueryData(queryKey, {
-                ...data,
-                items: [...data.items, ...optimisticItems],
-                totalRecordCount:
-                    (data.totalRecordCount ?? data.items.length) + optimisticItems.length,
-            });
+    const songListQueries = queryClient.getQueriesData<PlaylistSongListResponse>({
+        exact: false,
+        queryKey: queryKeys.playlists.songList(serverId, playlistId),
+    });
+    for (const [queryKey, data] of songListQueries) {
+        if (!data?.items) continue;
+        if (combinedSongsForCover === resolvedSongs) {
+            combinedSongsForCover = [...data.items, ...resolvedSongs];
         }
+        if (resolvedSongs.length === 0) continue;
+        previousQueries.push({ data, queryKey });
+        const optimisticItems = resolvedSongs.map((song, idx) => ({
+            ...song,
+            playlistItemId: `${playlistId}_${song.id}_opt_${baseTs}_${idx}`,
+        }));
+        queryClient.setQueryData(queryKey, {
+            ...data,
+            items: [...data.items, ...optimisticItems],
+            totalRecordCount: (data.totalRecordCount ?? data.items.length) + optimisticItems.length,
+        });
     }
 
     const songListIdsQueries = queryClient.getQueriesData<{
@@ -208,7 +231,12 @@ export const applyAddToPlaylistOptimisticUpdates = (
         previousQueries.push({ data, queryKey });
         queryClient.setQueryData(
             queryKey,
-            applyMetaAdditionToPlaylist(data, songIds.length, addedDurationMs, fallbackCoverSong),
+            applyMetaAdditionToPlaylist(
+                data,
+                songIds.length,
+                addedDurationMs,
+                combinedSongsForCover,
+            ),
         );
     }
 
@@ -227,7 +255,7 @@ export const applyAddToPlaylistOptimisticUpdates = (
                           item,
                           songIds.length,
                           addedDurationMs,
-                          fallbackCoverSong,
+                          combinedSongsForCover,
                       )
                     : item,
             ),
@@ -257,7 +285,7 @@ export const applyAddToPlaylistOptimisticUpdates = (
                 existingItem,
                 songIds.length,
                 addedDurationMs,
-                fallbackCoverSong,
+                combinedSongsForCover,
             ),
         );
         queryClient.setQueryData(queryKey, {

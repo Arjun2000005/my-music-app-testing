@@ -1,7 +1,7 @@
 import { autoScrollForElements } from '@atlaskit/pragmatic-drag-and-drop-auto-scroll/element';
 import clsx from 'clsx';
 import { useOverlayScrollbars } from 'overlayscrollbars-react';
-import { forwardRef, Ref, useEffect, useRef, useState } from 'react';
+import { forwardRef, Ref, useEffect, useRef } from 'react';
 
 import styles from './scroll-area.module.css';
 import './scroll-area.css';
@@ -28,8 +28,7 @@ export const ScrollArea = forwardRef((props: ScrollAreaProps, ref: Ref<HTMLDivEl
         ...htmlProps
     } = props;
 
-    const containerRef = useRef(null);
-    const [scroller, setScroller] = useState<HTMLElement | null | Window>(null);
+    const containerRef = useRef<HTMLDivElement | null>(null);
 
     const [initialize, osInstance] = useOverlayScrollbars({
         defer: false,
@@ -50,9 +49,9 @@ export const ScrollArea = forwardRef((props: ScrollAreaProps, ref: Ref<HTMLDivEl
 
         let autoScrollCleanup: (() => void) | null = null;
 
-        if (scroller && root) {
+        if (root) {
             initialize({
-                elements: { viewport: scroller as HTMLElement },
+                elements: { viewport: root },
                 target: root,
             });
 
@@ -63,7 +62,7 @@ export const ScrollArea = forwardRef((props: ScrollAreaProps, ref: Ref<HTMLDivEl
                         if (data.type === DragTarget.TABLE_COLUMN) return false;
                         return true;
                     },
-                    element: scroller as HTMLElement,
+                    element: root,
                     getAllowedAxis: () => 'vertical',
                     getConfiguration: () => ({ maxScrollSpeed: 'standard' }),
                 });
@@ -77,19 +76,12 @@ export const ScrollArea = forwardRef((props: ScrollAreaProps, ref: Ref<HTMLDivEl
 
             osInstance()?.destroy();
         };
-    }, [allowDragScroll, initialize, osInstance, scroller]);
+    }, [allowDragScroll, initialize, osInstance]);
 
     const mergedRef = useMergedRef(ref, containerRef);
 
     return (
-        <div
-            className={clsx(styles.scrollArea, className)}
-            ref={(el) => {
-                setScroller(el);
-                mergedRef(el);
-            }}
-            {...htmlProps}
-        >
+        <div className={clsx(styles.scrollArea, className)} ref={mergedRef} {...htmlProps}>
             {children}
         </div>
     );

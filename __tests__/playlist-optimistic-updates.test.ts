@@ -13,6 +13,34 @@ const { cacheEchoSongsMock, getCachedEchoSongMock, playerStateMock } = vi.hoiste
 vi.mock('/@/renderer/api/echo/echo-controller', () => ({
     cacheEchoSongs: cacheEchoSongsMock,
     getCachedEchoSong: getCachedEchoSongMock,
+    resolvePlaylistAutoCoverMeta: (
+        playlist: { id: string; uploadedImage?: string },
+        songs: Array<{ id?: string; imageId?: null | string; imageUrl?: null | string }>,
+    ) => {
+        if (playlist.uploadedImage) {
+            return {
+                coverCollageUrls: undefined,
+                imageId: playlist.id,
+                imageUrl: playlist.uploadedImage,
+            };
+        }
+        const firstSong = songs.find((s) => Boolean(s?.imageUrl));
+        const seenSongIds = new Set<string>();
+        const uniqueUrls: string[] = [];
+        for (const s of songs) {
+            const url = s?.imageUrl?.trim();
+            if (!url) continue;
+            if (s.id && seenSongIds.has(s.id)) continue;
+            if (s.id) seenSongIds.add(s.id);
+            uniqueUrls.push(url);
+            if (uniqueUrls.length >= 4) break;
+        }
+        return {
+            coverCollageUrls: uniqueUrls.length >= 4 ? uniqueUrls.slice(0, 4) : undefined,
+            imageId: firstSong?.imageId || null,
+            imageUrl: firstSong?.imageUrl || null,
+        };
+    },
 }));
 
 vi.mock('/@/renderer/store/player.store', () => ({

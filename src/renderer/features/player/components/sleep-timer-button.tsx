@@ -257,7 +257,7 @@ export const SleepTimerButton = () => {
                     icon={active ? 'sleepTimer' : 'sleepTimerOff'}
                     iconProps={{
                         color: active ? 'primary' : undefined,
-                        size: 'lg',
+                        size: 'xl',
                     }}
                     onClick={(e) => {
                         e.stopPropagation();

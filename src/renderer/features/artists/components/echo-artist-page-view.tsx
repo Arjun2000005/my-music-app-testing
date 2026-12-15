@@ -37,6 +37,7 @@ import { KawarpBackground } from '/@/renderer/features/player/components/apple-m
 import { FramedCoverArt } from '/@/renderer/features/player/components/full-screen-player-image';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
+    DetailLoadFallback,
     DetailPageSkeleton,
     MediaGridSkeleton,
     MediaRowsSkeleton,
@@ -110,7 +111,11 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         : artistId;
 
     // Query the structured Echo Artist Page Data
-    const { data: pageData, isLoading } = useQuery<EchoArtistPageData | null>({
+    const {
+        data: pageData,
+        isLoading,
+        refetch,
+    } = useQuery<EchoArtistPageData | null>({
         initialData: () =>
             artistPageDataCache.get(artistId) || artistPageDataCache.get(cleanArtistId),
         queryFn: () => fetchEchoArtistPage(artistId),
@@ -477,8 +482,17 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
 
     const hasSeedHero = Boolean(seedArtist?.name && seedArtist.name !== 'Artist');
 
-    if (isLoading && !pageData && !hasSeedHero) {
-        return <DetailPageSkeleton avatarShape="circle" />;
+    if (!pageData && !hasSeedHero) {
+        if (isLoading) {
+            return <DetailPageSkeleton avatarShape="circle" />;
+        }
+        return (
+            <DetailLoadFallback
+                message="Unable to load artist details."
+                onBack={() => navigate(-1)}
+                onRetry={() => void refetch()}
+            />
+        );
     }
 
     const displayedSongs = showAllTopSongs

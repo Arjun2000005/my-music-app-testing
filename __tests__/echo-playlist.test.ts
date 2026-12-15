@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { axiosGetMock } = vi.hoisted(() => ({
@@ -49,6 +51,8 @@ import {
     EchoController,
     getCachedEchoPlaylistDetail,
     getCachedEchoSong,
+    resolveAutoPlaylistCovers,
+    resolvePlaylistAutoCoverMeta,
 } from '../src/renderer/api/echo/echo-controller';
 import {
     mapEchoSongToFeishinSong,
@@ -325,5 +329,146 @@ describe('Echo Playlist Lifecycle & Cover Persistence', () => {
             query: { id: playlistId },
         });
         expect(updatedSongsRes.items.map((s) => s.id)).toEqual(['pre-1', 'net-1', 'net-2']);
+    });
+
+    it('keeps AddToPlaylistContextModal checkbox onChange free of preventDefault so DOM checked stays in sync with form state', () => {
+        const modalSource = readFileSync(
+            join(
+                process.cwd(),
+                'src/renderer/features/playlists/components/add-to-playlist-context-modal.tsx',
+            ),
+            'utf8',
+        );
+        const checkboxMatch = modalSource.match(/<Checkbox[\s\S]*?\/>/);
+        expect(checkboxMatch).not.toBeNull();
+        expect(checkboxMatch![0]).not.toContain('preventDefault');
+        expect(checkboxMatch![0]).toContain('handleCheckboxChange');
+    });
+
+    it('uses single cover for 1-3 unique songs, 4-tile collage at 4+ unique songs, excludes duplicate songs, and honors user custom image', async () => {
+        const makeTrack = (id: string, img: string) =>
+            mapEchoSongToFeishinSong({
+                artists: [{ id: `art-${id}`, name: `Artist ${id}` }],
+                duration: 180,
+                explicit: false,
+                id,
+                thumbnail: img,
+                title: `Track ${id}`,
+            });
+
+        const s1 = makeTrack('t1', 'https://img.example/1.jpg');
+        const s2 = makeTrack('t2', 'https://img.example/2.jpg');
+        const s3 = makeTrack('t3', 'https://img.example/3.jpg');
+        const s4 = makeTrack('t4', 'https://img.example/4.jpg');
+        const s5 = makeTrack('t5', 'https://img.example/5.jpg');
+        const s1Duplicate = makeTrack('t1', 'https://img.example/1.jpg');
+        const s2SameCoverDifferentId = makeTrack('t2b', 'https://img.example/2.jpg');
+
+        cacheEchoSongs([s1, s2, s3, s4, s5]);
+
+        // Duplicate instances of the same song do not fill collage slots,
+        // while distinct songs that happen to share album artwork still count.
+        expect(resolveAutoPlaylistCovers([s1, s1Duplicate, s2, s3])).toEqual([
+            'https://img.example/1.jpg',
+            'https://img.example/2.jpg',
+            'https://img.example/3.jpg',
+        ]);
+        expect(
+            resolveAutoPlaylistCovers([s1, s1Duplicate, s2, s2SameCoverDifferentId, s3]),
+        ).toEqual([
+            'https://img.example/1.jpg',
+            'https://img.example/2.jpg',
+            'https://img.example/2.jpg',
+            'https://img.example/3.jpg',
+        ]);
+
+        // 1 to 3 unique covers -> single first cover (no collage)
+        const meta3 = resolvePlaylistAutoCoverMeta({ id: 'pl_test', uploadedImage: undefined }, [
+            s1,
+            s1Duplicate,
+            s2,
+            s3,
+        ]);
+        expect(meta3.imageUrl).toBe('https://img.example/1.jpg');
+        expect(meta3.coverCollageUrls).toBeUndefined();
+
+        // 4+ unique covers -> 2x2 collage of the first 4 distinct songs
+        const created = await EchoController.createPlaylist({
+            apiClientProps,
+            body: { name: 'Collage Mix' },
+        });
+        const plId = created!.id;
+
+        await EchoController.addToPlaylist({
+            apiClientProps,
+            body: { songId: [s1.id, s2.id, s3.id] },
+            query: { id: plId },
+        });
+        let detail = await EchoController.getPlaylistDetail({
+            apiClientProps,
+            query: { id: plId },
+        });
+        expect(detail.imageUrl).toBe('https://img.example/1.jpg');
+        expect(detail.coverCollageUrls).toBeUndefined();
+
+        await EchoController.addToPlaylist({
+            apiClientProps,
+            body: { songId: [s4.id, s5.id] },
+            query: { id: plId },
+        });
+        detail = await EchoController.getPlaylistDetail({
+            apiClientProps,
+            query: { id: plId },
+        });
+        expect(detail.imageUrl).toBe('https://img.example/1.jpg');
+        expect(detail.coverCollageUrls).toEqual([
+            'https://img.example/1.jpg',
+            'https://img.example/2.jpg',
+            'https://img.example/3.jpg',
+            'https://img.example/4.jpg',
+        ]);
+
+        // Custom user image always overrides auto collage; removing it restores the 4-tile collage
+        await EchoController.uploadPlaylistImage({
+            apiClientProps,
+            body: { image: PNG_BYTES },
+            query: { id: plId },
+        });
+        detail = await EchoController.getPlaylistDetail({
+            apiClientProps,
+            query: { id: plId },
+        });
+        expect(detail.imageUrl).toMatch(/^data:image\/png;base64,/);
+        expect(detail.coverCollageUrls).toBeUndefined();
+
+        await EchoController.deletePlaylistImage({
+            apiClientProps,
+            query: { id: plId },
+        });
+        detail = await EchoController.getPlaylistDetail({
+            apiClientProps,
+            query: { id: plId },
+        });
+        expect(detail.imageUrl).toBe('https://img.example/1.jpg');
+        expect(detail.coverCollageUrls).toEqual([
+            'https://img.example/1.jpg',
+            'https://img.example/2.jpg',
+            'https://img.example/3.jpg',
+            'https://img.example/4.jpg',
+        ]);
+    });
+
+    it('parses durationText into milliseconds when Echo song duration is missing', () => {
+        const mapped = mapEchoSongToFeishinSong({
+            artists: [{ id: 'UC_1', name: 'Justice' }],
+            duration: null,
+            durationText: '3:45',
+            explicit: false,
+            id: 'vid_dur_1',
+            thumbnail: null,
+            title: 'Neverender',
+            type: 'song',
+        });
+        expect(mapped.duration).toBe(225_000);
     });
 });

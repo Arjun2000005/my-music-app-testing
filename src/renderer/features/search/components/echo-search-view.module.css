@@ -281,6 +281,7 @@
 }
 
 .top-result-artwork-wrap {
+    position: relative;
     flex-shrink: 0;
     width: 108px;
     height: 108px;
@@ -755,9 +756,28 @@
     overflow: hidden;
     background: var(--theme-colors-surface, #15151b);
     border-radius: 10px;
+    box-shadow: 0 6px 18px rgb(0 0 0 / 32%);
 
     @mixin light {
         background: #ededf2;
+        box-shadow: 0 4px 12px rgb(0 0 0 / 10%);
+    }
+}
+
+.top-result-artist-wrap::after,
+.top-result-artwork-wrap::after,
+.song-thumb-container::after,
+.media-card-artwork-wrapper::after {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+    content: '';
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%);
+
+    @mixin light {
+        box-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%);
     }
 }
 
@@ -794,7 +814,7 @@
     position: absolute;
     right: 8px;
     bottom: 8px;
-    z-index: 2;
+    z-index: 4;
     display: inline-flex;
     align-items: center;
     justify-content: center;

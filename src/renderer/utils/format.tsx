@@ -1,4 +1,4 @@
-import type { Album, AlbumArtist, Song } from '/@/shared/types/domain-types';
+import type { Album, AlbumArtist, Artist, Song } from '/@/shared/types/domain-types';
 
 import dayjs from 'dayjs';
 import 'dayjs/locale/ar';
@@ -187,7 +187,7 @@ export const formatDurationStringShort = (duration: number) => {
     return rawDuration;
 };
 
-export const formatRating = (item: Album | AlbumArtist | Song) =>
+export const formatRating = (item: Album | AlbumArtist | Artist | Song) =>
     item.userRating !== null ? <Rating readOnly value={item.userRating} /> : null;
 
 const SIZES = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];

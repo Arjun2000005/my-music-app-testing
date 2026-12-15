@@ -120,15 +120,25 @@
     overflow: hidden;
     background: rgb(255 255 255 / 6%);
     border-radius: 12px;
-    box-shadow:
-        0 14px 36px rgb(0 0 0 / 50%),
-        inset 0 0 0 1px rgb(255 255 255 / 12%);
+    box-shadow: 0 14px 36px rgb(0 0 0 / 50%);
 
     @mixin light {
         background: rgb(0 0 0 / 5%);
-        box-shadow:
-            0 12px 28px rgb(0 0 0 / 14%),
-            inset 0 0 0 1px rgb(0 0 0 / 8%);
+        box-shadow: 0 12px 28px rgb(0 0 0 / 14%);
+    }
+
+    &::after {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+        pointer-events: none;
+        content: '';
+        border-radius: inherit;
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 11%);
+
+        @mixin light {
+            box-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%);
+        }
     }
 }
 
@@ -153,7 +163,7 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    border-radius: 12px;
+    border-radius: 0;
 }
 
 .hero-cover-upload-btn {
@@ -691,6 +701,7 @@
 }
 
 .track-thumb-wrap {
+    position: relative;
     flex-shrink: 0;
     width: 44px;
     height: 44px;
@@ -701,6 +712,20 @@
     @mixin light {
         background: rgb(0 0 0 / 6%);
     }
+
+    &::after {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        pointer-events: none;
+        content: '';
+        border-radius: inherit;
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%);
+
+        @mixin light {
+            box-shadow: inset 0 0 0 1px rgb(0 0 0 / 8%);
+        }
+    }
 }
 
 .track-thumb-img {
@@ -708,7 +733,7 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    border-radius: 6px;
+    border-radius: 0;
 }
 
 .track-info {
@@ -1111,6 +1136,14 @@
     padding: 24px;
     background: rgb(0 0 0 / 74%);
     backdrop-filter: blur(18px);
+}
+
+.cover-lightbox-collage {
+    width: min(360px, 80vw);
+    height: min(360px, 80vw);
+    overflow: hidden;
+    border-radius: 14px;
+    box-shadow: 0 24px 64px rgb(0 0 0 / 62%);
 }
 
 @container (width <= 680px) {
