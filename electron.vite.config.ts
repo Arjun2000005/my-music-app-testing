@@ -9,6 +9,7 @@ import { createReactPlugin } from './vite.react-plugin';
 
 const currentOSEnv = process.platform;
 const electronRendererTarget = 'chrome130';
+const isLiveRenderer = process.env.ELECTRON_LIVE_RENDERER === 'true';
 
 const createConfig = (isDevelopment: boolean): UserConfig => ({
     main: {
@@ -119,7 +120,18 @@ const createConfig = (isDevelopment: boolean): UserConfig => ({
             },
         },
         server: {
+            ...(isLiveRenderer
+                ? {
+                      cors: true,
+                      hmr: {
+                          clientPort: 5174,
+                          protocol: 'ws',
+                      },
+                      host: '0.0.0.0',
+                  }
+                : {}),
             port: 5174,
+            strictPort: isLiveRenderer,
         },
     },
 });

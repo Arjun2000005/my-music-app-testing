@@ -29,6 +29,7 @@
         "build:remote": "vite build --config remote.vite.config.ts",
         "build:web": "cross-env NODE_OPTIONS=--max-old-space-size=4096 vite build --config web.vite.config.ts",
         "dev": "electron-vite dev",
+        "dev:live": "cross-env ELECTRON_LIVE_RENDERER=true electron-vite dev --rendererOnly",
         "dev:web": "vite dev --config web.vite.config.ts --host 0.0.0.0 --port 5174",
         "dev:remote": "vite dev --config remote.vite.config.ts",
         "dev:validate-api": "cross-env VITE_VALIDATE_API_RESPONSES=true electron-vite dev",

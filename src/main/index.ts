@@ -44,6 +44,7 @@ import './features';
 import { hotkeyToElectronAccelerator } from './utils';
 
 import { isLinux, isMacOS, isWindows } from '/@/main/env';
+import { resolveRendererTarget } from '/@/main/utils/live-url';
 import {
     clampWindowBoundsToDisplay,
     DEFAULT_WINDOW_BOUNDS,
@@ -965,10 +966,23 @@ async function createWindow(first = true): Promise<void> {
     const theme = store.get('theme') as TitleTheme | undefined;
     nativeTheme.themeSource = theme || 'dark';
 
-    // HMR for renderer base on electron-vite cli.
-    // Load the remote URL for development or the local html file for production.
-    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-        mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);
+    // HMR for renderer base on electron-vite cli, or opt-in --live-url for trusted LAN testing.
+    // Normal launches always load the bundled renderer HTML file.
+    const rendererTarget = resolveRendererTarget({
+        argv: process.argv,
+        envRendererUrl: process.env['ELECTRON_RENDERER_URL'],
+        isDev: is.dev,
+    });
+    if (rendererTarget.invalidLiveUrl !== undefined) {
+        log.warn('Ignoring invalid --live-url argument; falling back to bundled renderer', {
+            liveUrl: rendererTarget.invalidLiveUrl,
+        });
+    }
+    if (rendererTarget.kind === 'url') {
+        if (rendererTarget.source === 'live-arg') {
+            log.info('Loading live renderer URL', { url: rendererTarget.url });
+        }
+        mainWindow.loadURL(rendererTarget.url);
     } else {
         mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
     }
