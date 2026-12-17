@@ -417,6 +417,15 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
                     filteredSongs = filteredSongs.filter(options.filter);
                 }
 
+                if (filteredSongs.length === 0) {
+                    toast.info({
+                        message: t('common.noResultsFromQuery', {
+                            defaultValue: 'No playable songs found',
+                        }),
+                    });
+                    return;
+                }
+
                 // Songs from multiple playlists are merged together, so there is no single
                 // playlist to attribute them to: skip tagging (and URL inference) entirely.
                 const isMultiPlaylist = itemType === LibraryItem.PLAYLIST && id.length > 1;

@@ -67,7 +67,13 @@ export const UnsynchronizedLyrics = ({
     return (
         <div className={clsx(styles.container, preview && styles.preview)}>
             <LyricsScrollContent
-                bottomScrollPadding={compact ? '20px' : '6vh'}
+                bottomScrollPadding={
+                    compact
+                        ? '20px'
+                        : settingsKey === 'sidebar'
+                          ? 'var(--floating-player-clearance, 120px)'
+                          : '6vh'
+                }
                 gap={settings.gapUnsync}
                 paddingLeft={preview || compact ? 0 : (displaySettings.paddingLeft ?? 0)}
                 paddingRight={preview || compact ? 0 : (displaySettings.paddingRight ?? 0)}

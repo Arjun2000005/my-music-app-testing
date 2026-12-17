@@ -1,6 +1,7 @@
 import { openContextModal } from '@mantine/modals';
 
 import i18n from '/@/i18n/i18n';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { useAuthStore } from '/@/renderer/store';
 import { hasFeature } from '/@/shared/api/utils';
 import { Playlist } from '/@/shared/types/domain-types';
@@ -10,7 +11,8 @@ export const openUpdatePlaylistModal = async (args: { playlist: Playlist }) => {
     const { playlist } = args;
 
     const server = useAuthStore.getState().currentServer;
-    const hasImageUpload = hasFeature(server, ServerFeature.PLAYLIST_IMAGE_UPLOAD);
+    const hasImageUpload =
+        hasFeature(server, ServerFeature.PLAYLIST_IMAGE_UPLOAD) || server?.id === SERVER_ID_ECHO;
 
     openContextModal({
         innerProps: {

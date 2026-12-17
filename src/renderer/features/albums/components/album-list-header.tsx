@@ -14,7 +14,7 @@ import { LibraryHeaderBar } from '/@/renderer/features/shared/components/library
 import { ListSearchInput } from '/@/renderer/features/shared/components/list-search-input';
 import { useCurrentServerId } from '/@/renderer/store';
 import { Group } from '/@/shared/components/group/group';
-import { Skeleton } from '/@/shared/components/skeleton/skeleton';
+import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Stack } from '/@/shared/components/stack/stack';
 import { LibraryItem } from '/@/shared/types/domain-types';
 import { ItemListKey } from '/@/shared/types/types';
@@ -61,13 +61,13 @@ const PageTitle = ({ title }: { title?: string }) => {
     switch (pageKey) {
         case ItemListKey.ALBUM_ARTIST_ALBUM:
             return (
-                <Suspense fallback={<Skeleton height="1.5rem" width="180px" />}>
+                <Suspense fallback={<Spinner size={18} />}>
                     <AlbumArtistTitle />
                 </Suspense>
             );
         case ItemListKey.GENRE_ALBUM:
             return (
-                <Suspense fallback={<Skeleton height="1.5rem" width="180px" />}>
+                <Suspense fallback={<Spinner size={18} />}>
                     <GenreTitle />
                 </Suspense>
             );

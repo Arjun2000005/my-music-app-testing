@@ -14,13 +14,18 @@
 .liner-column {
     display: flex;
     flex-direction: column;
-    width: clamp(220px, min(32vw, calc(100vh - 340px)), 544px);
-    min-width: 220px;
+    width: clamp(190px, min(32vw, calc(100dvh - 340px)), 544px);
+    min-width: 190px;
     transition: width 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 
+    @media screen and (height <= 780px) {
+        width: clamp(180px, min(30vw, calc(100dvh - 300px)), 460px);
+        min-width: 180px;
+    }
+
     @media screen and (height < 640px) {
-        width: clamp(170px, min(30vw, calc(100vh - 260px)), 440px);
-        min-width: 170px;
+        width: clamp(160px, min(28vw, calc(100dvh - 250px)), 400px);
+        min-width: 160px;
     }
 
     @media screen and (orientation: portrait) {
@@ -40,26 +45,26 @@
 .liner-column.liner-column-cover-focused {
     flex-direction: column;
     gap: 0;
-    width: clamp(260px, min(72vw, calc(100vh - 96px)), 660px);
+    width: clamp(260px, min(72vw, calc(100dvh - 96px)), 660px);
 
     @media screen and (height < 640px) {
-        width: clamp(220px, min(68vw, calc(100vh - 80px)), 560px);
+        width: clamp(220px, min(68vw, calc(100dvh - 80px)), 560px);
     }
 
     @media screen and (orientation: portrait) {
         flex-direction: column;
         gap: 0;
-        width: clamp(240px, min(80vw, calc(100vh - 120px)), 620px);
+        width: clamp(240px, min(80vw, calc(100dvh - 120px)), 620px);
     }
 
     @media screen and (orientation: portrait) and (width < 520px) {
-        width: clamp(240px, min(86vw, calc(100vh - 120px)), 520px);
+        width: clamp(240px, min(86vw, calc(100dvh - 120px)), 520px);
     }
 }
 
 .liner-column-horizontal {
     flex-direction: row;
-    gap: clamp(28px, 4vw, 56px);
+    gap: clamp(24px, 4vw, 56px);
     align-items: stretch;
     width: auto;
     min-width: 0;
@@ -68,7 +73,7 @@
         flex-direction: column;
         gap: 0;
         align-items: stretch;
-        width: clamp(220px, min(68vw, calc(100vh - 300px)), 360px);
+        width: clamp(220px, min(68vw, calc(100dvh - 300px)), 360px);
     }
 }
 
@@ -107,8 +112,8 @@
 }
 
 .liner-column-horizontal .cover-slot-horizontal {
-    width: clamp(220px, min(34vw, calc(100vh - 200px)), 480px);
-    height: clamp(220px, min(34vw, calc(100vh - 200px)), 480px);
+    width: clamp(200px, min(34vw, calc(100dvh - 180px)), 480px);
+    height: clamp(200px, min(34vw, calc(100dvh - 180px)), 480px);
 
     @media screen and (width < 760px), screen and (orientation: portrait) and (width < 520px) {
         width: 100%;
@@ -154,7 +159,11 @@
     position: absolute;
     inset: 0;
     z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     pointer-events: none;
+    background: rgb(255 255 255 / 3%);
     opacity: 1;
     transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -224,7 +233,7 @@
 
 .liner-column-horizontal .controls-slot-horizontal {
     justify-content: center;
-    width: clamp(240px, min(32vw, calc(100vh - 200px)), 420px);
+    width: clamp(240px, min(32vw, calc(100dvh - 180px)), 420px);
 
     @media screen and (width < 760px), screen and (orientation: portrait) and (width < 520px) {
         width: 100%;
@@ -238,8 +247,12 @@
     width: 100%;
     margin-top: 24px;
 
+    @media screen and (height <= 780px) {
+        margin-top: 16px;
+    }
+
     @media screen and (height < 640px) {
-        margin-top: 14px;
+        margin-top: 12px;
     }
 
     @media screen and (orientation: portrait) {
@@ -371,8 +384,12 @@
     width: 100%;
     margin-top: 22px;
 
+    @media screen and (height <= 780px) {
+        margin-top: 14px;
+    }
+
     @media screen and (height < 640px) {
-        margin-top: 12px;
+        margin-top: 10px;
     }
 }
 
@@ -405,27 +422,36 @@
 .transport-section {
     position: relative;
     display: flex;
-    gap: 22px;
+    gap: clamp(12px, 2vw, 22px);
     align-items: center;
     justify-content: center;
     width: 100%;
     margin-top: 20px;
 
+    @media screen and (height <= 780px) {
+        gap: clamp(10px, 1.5vw, 18px);
+        margin-top: 14px;
+    }
+
     @media screen and (height < 640px) {
-        gap: 14px;
-        margin-top: 12px;
+        gap: 12px;
+        margin-top: 10px;
     }
 }
 
 .motion-toggle-slot {
     position: absolute;
     top: 50%;
-    left: calc(50% + 183px);
+    left: min(calc(50% + 183px), calc(100% - 34px));
     z-index: 2;
     transform: translateY(-50%);
 
+    @media screen and (height <= 780px) {
+        left: min(calc(50% + 170px), calc(100% - 34px));
+    }
+
     @media screen and (height < 640px) {
-        left: calc(50% + 167px);
+        left: min(calc(50% + 158px), calc(100% - 34px));
     }
 }
 

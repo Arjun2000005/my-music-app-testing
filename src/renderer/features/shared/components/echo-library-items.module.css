@@ -19,7 +19,10 @@
     gap: 22px;
     width: 100%;
     min-height: 100%;
-    padding: 26px clamp(20px, 3.2vw, 44px) 84px;
+    padding: 26px clamp(16px, max(3.2cqi, calc((100% - 1960px) / 2)), 24vw)
+        var(--floating-player-clearance, 120px);
+    container-name: echo-lib;
+    container-type: inline-size;
     color: var(--theme-colors-foreground, #f5f5f7);
 }
 
@@ -40,7 +43,7 @@
 
 .page-title {
     margin: 0;
-    font-size: clamp(1.75rem, 2.8vw, 2.3rem);
+    font-size: clamp(1.65rem, 2.8cqi, 2.3rem);
     font-weight: 800;
     line-height: 1.12;
     color: var(--theme-colors-foreground, #f5f5f7);
@@ -236,7 +239,7 @@
     display: inline-flex;
     gap: 8px;
     align-items: center;
-    width: clamp(180px, 24vw, 270px);
+    width: clamp(180px, 24cqi, 270px);
     height: 34px;
     padding: 0 12px;
     color: var(--theme-colors-foreground-muted, #9b9ba8);
@@ -251,6 +254,18 @@
 
     &:focus-within {
         border-color: var(--theme-colors-primary, #ff2957);
+    }
+}
+
+@container echo-lib (width <= 600px) {
+    .toolbar-tools {
+        width: 100%;
+        margin-left: 0;
+    }
+
+    .search-box {
+        flex: 1 1 160px;
+        width: auto;
     }
 }
 
@@ -663,6 +678,19 @@
     }
 }
 
+@container (width <= 460px) {
+    .song-row {
+        grid-template-columns: 40px minmax(0, 1fr) auto;
+        gap: 10px;
+        padding: 6px 8px;
+    }
+
+    .song-thumb-container {
+        width: 40px;
+        height: 40px;
+    }
+}
+
 @media (hover: none) {
     .song-row-fav-btn,
     .song-row-more-btn {
@@ -673,7 +701,7 @@
 /* Matte Borderless Grids for Albums, Playlists & Artists */
 .media-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(clamp(146px, 15.5cqi, 210px), 1fr));
     gap: 24px 18px;
     width: 100%;
 }
@@ -989,7 +1017,9 @@
     gap: 24px;
     width: 100%;
     min-height: 100%;
-    padding: 0 0 80px;
+    padding: 0 0 var(--floating-player-clearance, 120px);
+    container-name: echo-collection;
+    container-type: inline-size;
     color: var(--theme-colors-foreground, #f5f5f7);
     animation: collection-reveal 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1000,7 +1030,7 @@
     right: 0;
     left: 0;
     z-index: 0;
-    height: 520px;
+    height: clamp(340px, 48dvh, 520px);
     overflow: hidden;
     pointer-events: none;
     background: radial-gradient(
@@ -1050,13 +1080,15 @@
     z-index: 1;
     box-sizing: border-box;
     width: 100%;
-    padding: 40px clamp(24px, 4vw, 48px) 8px;
+    padding: clamp(22px, 4dvh, 40px)
+        clamp(16px, max(3.2cqi, calc((100% - 1960px) / 2)), 24vw)
+        8px;
     container-type: inline-size;
 }
 
 .collection-hero-foreground {
     display: flex;
-    gap: clamp(22px, 3vw, 38px);
+    gap: clamp(20px, 3cqi, 38px);
     align-items: flex-end;
     width: 100%;
 }
@@ -1067,8 +1099,8 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: clamp(184px, 19vw, 238px);
-    height: clamp(184px, 19vw, 238px);
+    width: clamp(156px, min(21cqi, 28dvh), 238px);
+    height: clamp(156px, min(21cqi, 28dvh), 238px);
     aspect-ratio: 1 / 1;
     overflow: hidden;
     user-select: none;
@@ -1104,8 +1136,8 @@
 }
 
 .collection-hero-cover-icon {
-    width: clamp(74px, 7.6vw, 96px);
-    height: clamp(74px, 7.6vw, 96px);
+    width: clamp(64px, min(7.6cqi, 10dvh), 96px);
+    height: clamp(64px, min(7.6cqi, 10dvh), 96px);
     color: #fff;
     filter: drop-shadow(0 8px 20px rgb(0 0 0 / 26%));
 }
@@ -1134,7 +1166,7 @@
 .collection-hero-title {
     margin: 0;
     font-family: Inter, var(--theme-content-font-family), system-ui, sans-serif;
-    font-size: clamp(1.7rem, 2.8vw, 2.4rem);
+    font-size: clamp(1.55rem, 2.8cqi, 2.4rem);
     font-weight: 700;
     line-height: 1.14;
     color: #fff;
@@ -1277,7 +1309,7 @@
     flex-direction: column;
     gap: 10px;
     width: 100%;
-    padding: 0 clamp(24px, 4vw, 48px);
+    padding: 0 clamp(16px, max(3.2cqi, calc((100% - 1960px) / 2)), 24vw);
     container-type: inline-size;
 }
 

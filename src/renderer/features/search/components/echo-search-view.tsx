@@ -49,8 +49,8 @@ import {
     SearchSummaryShelf,
 } from '/@/renderer/features/search/utils/echo-search-utils';
 import {
-    MediaGridSkeleton,
-    MediaRowsSkeleton,
+    CenteredLoader,
+    PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
 import { deriveSearchFilteredState } from '/@/renderer/features/shared/utils/navigation-state';
 import { AppRoute } from '/@/renderer/router/routes';
@@ -561,59 +561,58 @@ export const EchoSearchView = () => {
                 ))}
             </div>
 
-            {isLoading && (
-                <div className={styles.loadingWrap}>
-                    <MediaRowsSkeleton count={5} />
-                    <MediaGridSkeleton count={6} />
-                </div>
-            )}
+            <PageLoadTransition
+                isLoading={isLoading}
+                loader={<CenteredLoader className={styles.loadingWrap} variant="page" />}
+                variant="page"
+            >
+                {activeFilter === 'all' && (
+                    <AllResultsView
+                        companionSongs={sanitizedAll.companionSongs}
+                        currentSongId={currentSong?.id}
+                        favIds={favIds}
+                        isPlaybackPaused={isPlaybackPaused}
+                        onMoreClick={handleFilterChange}
+                        onOpenAlbum={openAlbum}
+                        onOpenAlbumMenu={openAlbumContextMenu}
+                        onOpenArtist={openArtist}
+                        onOpenArtistMenu={openArtistContextMenu}
+                        onOpenPlaylist={openPlaylist}
+                        onOpenPlaylistMenu={openPlaylistContextMenu}
+                        onOpenSongAlbum={openSongAlbum}
+                        onOpenSongMenu={openSongContextMenu}
+                        onPlayCollection={handlePlayCollection}
+                        onPlaySong={handlePlaySong}
+                        onToggleFav={handleToggleFavorite}
+                        summaries={sanitizedAll.summaries}
+                        topResult={sanitizedAll.topResult}
+                    />
+                )}
 
-            {!isLoading && activeFilter === 'all' && (
-                <AllResultsView
-                    companionSongs={sanitizedAll.companionSongs}
-                    currentSongId={currentSong?.id}
-                    favIds={favIds}
-                    isPlaybackPaused={isPlaybackPaused}
-                    onMoreClick={handleFilterChange}
-                    onOpenAlbum={openAlbum}
-                    onOpenAlbumMenu={openAlbumContextMenu}
-                    onOpenArtist={openArtist}
-                    onOpenArtistMenu={openArtistContextMenu}
-                    onOpenPlaylist={openPlaylist}
-                    onOpenPlaylistMenu={openPlaylistContextMenu}
-                    onOpenSongAlbum={openSongAlbum}
-                    onOpenSongMenu={openSongContextMenu}
-                    onPlayCollection={handlePlayCollection}
-                    onPlaySong={handlePlaySong}
-                    onToggleFav={handleToggleFavorite}
-                    summaries={sanitizedAll.summaries}
-                    topResult={sanitizedAll.topResult}
-                />
-            )}
-
-            {!isLoading && activeFilter !== 'all' && (
-                <FilteredResultsView
-                    activeFilter={activeFilter}
-                    continuation={filteredContinuation}
-                    currentSongId={currentSong?.id}
-                    favIds={favIds}
-                    isLoadingMore={isLoadingMore}
-                    isPlaybackPaused={isPlaybackPaused}
-                    items={filteredItems}
-                    onLoadMore={handleLoadMore}
-                    onOpenAlbum={openAlbum}
-                    onOpenAlbumMenu={openAlbumContextMenu}
-                    onOpenArtist={openArtist}
-                    onOpenArtistMenu={openArtistContextMenu}
-                    onOpenPlaylist={openPlaylist}
-                    onOpenPlaylistMenu={openPlaylistContextMenu}
-                    onOpenSongAlbum={openSongAlbum}
-                    onOpenSongMenu={openSongContextMenu}
-                    onPlayCollection={handlePlayCollection}
-                    onPlaySong={handlePlaySong}
-                    onToggleFav={handleToggleFavorite}
-                />
-            )}
+                {activeFilter !== 'all' && (
+                    <FilteredResultsView
+                        activeFilter={activeFilter}
+                        continuation={filteredContinuation}
+                        currentSongId={currentSong?.id}
+                        favIds={favIds}
+                        isLoadingMore={isLoadingMore}
+                        isPlaybackPaused={isPlaybackPaused}
+                        items={filteredItems}
+                        onLoadMore={handleLoadMore}
+                        onOpenAlbum={openAlbum}
+                        onOpenAlbumMenu={openAlbumContextMenu}
+                        onOpenArtist={openArtist}
+                        onOpenArtistMenu={openArtistContextMenu}
+                        onOpenPlaylist={openPlaylist}
+                        onOpenPlaylistMenu={openPlaylistContextMenu}
+                        onOpenSongAlbum={openSongAlbum}
+                        onOpenSongMenu={openSongContextMenu}
+                        onPlayCollection={handlePlayCollection}
+                        onPlaySong={handlePlaySong}
+                        onToggleFav={handleToggleFavorite}
+                    />
+                )}
+            </PageLoadTransition>
         </div>
     );
 };
@@ -985,7 +984,7 @@ const AllResultsView = ({
                                     </button>
                                 )}
                             </div>
-                            <div className={styles.cardGrid}>
+                            <div className={styles.shelfCardGrid}>
                                 {shelf.items.slice(0, 6).map((artist) => (
                                     <SearchArtistCard
                                         artist={artist}
@@ -1019,7 +1018,7 @@ const AllResultsView = ({
                                     </button>
                                 )}
                             </div>
-                            <div className={styles.cardGrid}>
+                            <div className={styles.shelfCardGrid}>
                                 {shelf.items.slice(0, 6).map((album) => (
                                     <SearchAlbumCard
                                         album={album}
@@ -1056,7 +1055,7 @@ const AllResultsView = ({
                                     </button>
                                 )}
                             </div>
-                            <div className={styles.cardGrid}>
+                            <div className={styles.shelfCardGrid}>
                                 {shelf.items.slice(0, 6).map((pl) => (
                                     <SearchPlaylistCard
                                         key={pl.id}

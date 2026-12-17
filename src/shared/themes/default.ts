@@ -12,7 +12,7 @@ export const defaultTheme: AppThemeConfiguration = {
         'scrollbar-handle-background': 'rgba(160, 160, 160, 20%)',
         'scrollbar-handle-border-radius': '0',
         'scrollbar-handle-hover-background': 'rgba(160, 160, 160, 60%)',
-        'scrollbar-size': '9px',
+        'scrollbar-size': '6px',
         'scrollbar-track-active-background': 'transparent',
         'scrollbar-track-background': 'transparent',
         'scrollbar-track-border-radius': '0',

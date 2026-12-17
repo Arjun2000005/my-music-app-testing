@@ -10,6 +10,27 @@
     justify-content: center;
     height: 36px;
 
+    @container playerbar (width < 920px) {
+        .buttons-container {
+            gap: 0.3rem;
+        }
+
+        .control-button {
+            width: 30px;
+            height: 30px;
+        }
+
+        .control-button-secondary {
+            width: 28px;
+            height: 28px;
+        }
+
+        .control-button-play {
+            width: 34px;
+            height: 34px;
+        }
+    }
+
     @media (width < 768px) {
         .buttons-container {
             gap: 0.25rem;

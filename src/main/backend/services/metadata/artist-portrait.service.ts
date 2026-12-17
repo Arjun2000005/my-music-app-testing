@@ -116,6 +116,16 @@ export function getCachedArtistPortrait(
     return null;
 }
 
+export function isWeekndArtistRef(
+    artistName?: null | string,
+    youtubeChannelId?: null | string,
+): boolean {
+    const cleanQuery = stripChannelNoise(artistName || '');
+    const normalizedTarget = normalizeArtistName(cleanQuery);
+    const validChannelId = parseValidChannelId(youtubeChannelId);
+    return isWeekndArtist(normalizedTarget, validChannelId);
+}
+
 async function fetchJsonIpv4<T>(url: string, timeoutMs: number): Promise<HttpJsonResponse<T>> {
     // Allow Vitest vi.stubGlobal('fetch', ...) mocks to intercept seamlessly
     const globalFetch = (globalThis as { fetch?: typeof fetch & { mock?: unknown } }).fetch;

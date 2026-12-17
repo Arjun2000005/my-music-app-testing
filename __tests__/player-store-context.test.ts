@@ -20,6 +20,14 @@ vi.mock(
     '/@/shared/utils/youtube-video-id',
     async () => import('../src/shared/utils/youtube-video-id'),
 );
+vi.mock(
+    '/@/renderer/features/lyrics/api/lyrics-utils',
+    async () => import('../src/renderer/features/lyrics/api/lyrics-utils'),
+);
+vi.mock(
+    '/@/renderer/api/echo/echo-data-adapter',
+    async () => import('../src/renderer/api/echo/echo-data-adapter'),
+);
 vi.mock('/@/renderer/events/events', async () => import('../src/renderer/events/events'));
 vi.mock(
     '/@/renderer/events/event-emitter',
@@ -85,12 +93,16 @@ vi.mock('/@/renderer/store/utils', () => ({
     },
 }));
 
+import { SERVER_ID_ECHO } from '../src/renderer/api/echo/echo-data-adapter';
 import {
     getPlaybackHistorySnapshot,
     resetPlaybackHistoryForTesting,
 } from '../src/renderer/features/player/engine/playback-history';
 import {
+    isPlayerSongEqual,
     registerPlaybackResolutionHandlers,
+    updateQueueFavorites,
+    updateQueueSong,
     usePlayerStoreBase,
 } from '../src/renderer/store/player.store';
 import { LibraryItem, Song } from '../src/shared/types/domain-types';
@@ -201,12 +213,23 @@ describe('Real Zustand usePlayerStoreBase PlaybackContext & Transitions', () => 
         state = usePlayerStoreBase.getState();
         expect(state.player.index).toBe(4);
 
-        // Final track ends -> stops cleanly without triggering single-song radio handler
+        // Final track ends -> triggers end-of-queue autoplay handler instead of stopping playback
         state.mediaAutoNext();
         state = usePlayerStoreBase.getState();
-        expect(mockEndOfQueueHandler).not.toHaveBeenCalled();
-        expect(state.player.status).toBe(PlayerStatus.STOPPED);
-        expect(state.player.index).toBe(0);
+        expect(mockEndOfQueueHandler).toHaveBeenCalledTimes(1);
+        expect(mockEndOfQueueHandler).toHaveBeenCalledWith({
+            generation: genBefore + 1,
+            song: expect.objectContaining({ id: 'alb-5' }),
+        });
+        expect(state.player.status).toBe(PlayerStatus.PAUSED);
+
+        // Manual Next at final track of album also invokes manualNextAtEndHandler
+        state.mediaNext();
+        expect(mockManualNextAtEndHandler).toHaveBeenCalledTimes(1);
+        expect(mockManualNextAtEndHandler).toHaveBeenCalledWith({
+            generation: genBefore + 1,
+            song: expect.objectContaining({ id: 'alb-5' }),
+        });
     });
 
     it('triggers recommendation fallback handler at end of single-song queue without prematurely resetting to PAUSED index 0, and preserves context on Play.NEXT', () => {
@@ -292,5 +315,91 @@ describe('Real Zustand usePlayerStoreBase PlaybackContext & Transitions', () => 
         expect(state.playbackContext.type).toBe('album');
         expect(state.playbackContext.generation).toBe(songGen + 2);
         expect(state.getQueueOrder().items.map((s) => s.id)).toEqual(['a1', 'a2']);
+    });
+
+    it('reconciles Echo queue song userFavorite against echo_user_favorites and supports repeated like/unlike updates', () => {
+        const storage = new Map<string, string>();
+        storage.set('echo_user_favorites', '[]');
+        vi.stubGlobal('localStorage', {
+            getItem: (key: string) => storage.get(key) ?? null,
+            removeItem: (key: string) => storage.delete(key),
+            setItem: (key: string, value: string) => storage.set(key, value),
+        });
+
+        try {
+            const store = usePlayerStoreBase.getState();
+            const staleLikedEchoSong = makeSong('echo_stale_1', {
+                _serverId: SERVER_ID_ECHO,
+                userFavorite: true,
+            });
+
+            store.addToQueueByType([staleLikedEchoSong], Play.NOW, 'echo_stale_1', {
+                contextId: 'echo_stale_1',
+                type: 'song',
+            });
+
+            // Reconciles stale userFavorite: true down to false when Echo favorites list is empty
+            expect(usePlayerStoreBase.getState().getCurrentSong()?.userFavorite).toBe(false);
+
+            // Repeated queue updates toggle cleanly true -> false -> true
+            updateQueueFavorites(['echo_stale_1'], true);
+            expect(usePlayerStoreBase.getState().getCurrentSong()?.userFavorite).toBe(true);
+
+            updateQueueFavorites(['echo_stale_1'], false);
+            expect(usePlayerStoreBase.getState().getCurrentSong()?.userFavorite).toBe(false);
+
+            updateQueueFavorites(['echo_stale_1'], true);
+            expect(usePlayerStoreBase.getState().getCurrentSong()?.userFavorite).toBe(true);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('notifies usePlayerSong subscribers when updateQueueSong enriches album or artist metadata without changing duration', () => {
+        const store = usePlayerStoreBase.getState();
+        const initialSearchSong = makeSong('x0bRHmTQEsE', {
+            _serverId: SERVER_ID_ECHO,
+            album: null,
+            albumId: 'MPREb_phyP9K8SlD7',
+            artistName: 'The Weeknd',
+            artists: [{ id: 'UC_weeknd', imageUrl: null, name: 'The Weeknd' }],
+            duration: 275000,
+            name: 'Prisoner (feat. Lana Del Rey)',
+        });
+
+        store.addToQueueByType([initialSearchSong], Play.NOW, 'x0bRHmTQEsE', {
+            contextId: 'x0bRHmTQEsE',
+            type: 'song',
+        });
+
+        const observedAlbums: Array<null | string | undefined> = [];
+        const unsubscribe = usePlayerStoreBase.subscribe(
+            (state) => state.getCurrentSong(),
+            (song) => {
+                observedAlbums.push(song?.album);
+            },
+            { equalityFn: isPlayerSongEqual },
+        );
+
+        try {
+            const enrichedSong = makeSong('x0bRHmTQEsE', {
+                _serverId: SERVER_ID_ECHO,
+                album: 'Beauty Behind The Madness',
+                albumId: 'MPREb_phyP9K8SlD7',
+                artistName: 'The Weeknd',
+                artists: [{ id: 'UC_weeknd', imageUrl: null, name: 'The Weeknd' }],
+                duration: 275000,
+                name: 'Prisoner (feat. Lana Del Rey)',
+            });
+
+            updateQueueSong('x0bRHmTQEsE', enrichedSong);
+
+            expect(observedAlbums).toEqual(['Beauty Behind The Madness']);
+            expect(usePlayerStoreBase.getState().getCurrentSong()?.albumId).toBe(
+                'MPREb_phyP9K8SlD7',
+            );
+        } finally {
+            unsubscribe();
+        }
     });
 });

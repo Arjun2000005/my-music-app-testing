@@ -166,12 +166,15 @@ export const shouldAutoExtendQueue = (args: {
         return remainingInOrder <= SONG_RADIO_PREFETCH_THRESHOLD;
     }
 
-    // Albums must preserve exact track order from start to finish and never inject tracks mid-album.
+    // Albums preserve exact track order from start to finish and never inject tracks mid-album.
+    // Once on the final track (remainingInOrder === 0) with Repeat off, extend with next tracks
+    // (mirroring Echo Music's AutoLoadMore + YouTubeAlbumRadio / LocalAlbumRadio), and keep
+    // prefetching subsequent continuation batches once radio continuation is active.
     if (context.type === 'album') {
-        if (remainingInOrder > 0) {
-            return false;
+        if (remainingInOrder === 0) {
+            return true;
         }
-        return autoDjEnabled;
+        return Boolean(context.continuation) && remainingInOrder <= SONG_RADIO_PREFETCH_THRESHOLD;
     }
 
     if (!autoDjEnabled) {
@@ -192,5 +195,5 @@ export const canFallbackResolveOnEnd = (args: {
         return false;
     }
 
-    return context.type === 'song';
+    return context.type === 'song' || context.type === 'album';
 };

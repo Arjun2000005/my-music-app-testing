@@ -17,7 +17,6 @@ import {
     LibraryBackgroundOverlay,
 } from '/@/renderer/features/shared/components/library-background-overlay';
 import { LibraryContainer } from '/@/renderer/features/shared/components/library-container';
-import { LibraryHeaderBar } from '/@/renderer/features/shared/components/library-header-bar';
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
 import { DetailPageSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { useFastAverageColor } from '/@/renderer/hooks';
@@ -91,26 +90,7 @@ const AlbumArtistDetailRouteContent = () => {
 
     return (
         <AnimatedPage key={`album-artist-detail-${routeId}`}>
-            <NativeScrollArea
-                pageHeaderProps={{
-                    backgroundColor: backgroundColor || undefined,
-                    children: (
-                        <LibraryHeaderBar>
-                            <LibraryHeaderBar.PlayButton
-                                ids={[routeId]}
-                                itemType={LibraryItem.ALBUM_ARTIST}
-                                variant="default"
-                            />
-                            <LibraryHeaderBar.Title>
-                                {detailQuery.data?.name}
-                            </LibraryHeaderBar.Title>
-                        </LibraryHeaderBar>
-                    ),
-                    offset: 200,
-                    target: headerRef,
-                }}
-                ref={scrollAreaRef}
-            >
+            <NativeScrollArea noHeader ref={scrollAreaRef}>
                 {isEchoArtist ? (
                     <EchoArtistPageView
                         artistId={routeId}
@@ -150,7 +130,6 @@ const AlbumArtistDetailRouteContent = () => {
 
 const EchoArtistDetailRouteContent = ({ routeId }: { routeId: string }) => {
     const scrollAreaRef = useRef<HTMLDivElement>(null);
-    const headerRef = useRef<HTMLDivElement>(null);
     const server = useCurrentServer();
     const location = useLocation();
     const locationArtist = (location.state as null | { item?: Partial<AlbumArtist> })?.item;
@@ -168,30 +147,8 @@ const EchoArtistDetailRouteContent = ({ routeId }: { routeId: string }) => {
 
     return (
         <AnimatedPage key={`album-artist-detail-${routeId}`}>
-            <NativeScrollArea
-                pageHeaderProps={{
-                    children: (
-                        <LibraryHeaderBar>
-                            <LibraryHeaderBar.PlayButton
-                                ids={[routeId]}
-                                itemType={LibraryItem.ALBUM_ARTIST}
-                                variant="default"
-                            />
-                            <LibraryHeaderBar.Title>
-                                {detailQuery.data?.name}
-                            </LibraryHeaderBar.Title>
-                        </LibraryHeaderBar>
-                    ),
-                    offset: 200,
-                    target: headerRef,
-                }}
-                ref={scrollAreaRef}
-            >
-                <EchoArtistPageView
-                    artistId={routeId}
-                    headerRef={headerRef as React.Ref<HTMLDivElement>}
-                    initialArtist={detailQuery.data}
-                />
+            <NativeScrollArea noHeader ref={scrollAreaRef}>
+                <EchoArtistPageView artistId={routeId} initialArtist={detailQuery.data} />
             </NativeScrollArea>
         </AnimatedPage>
     );

@@ -232,6 +232,7 @@ export interface SongDetailsResult {
     artists: Artist[];
     bestFormat?: AudioStreamFormat | null;
     duration?: null | number;
+    explicit?: boolean;
     formats: AudioStreamFormat[];
     id: string;
     playabilityReason?: string;

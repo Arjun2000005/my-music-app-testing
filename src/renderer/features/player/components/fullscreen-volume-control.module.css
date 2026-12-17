@@ -43,6 +43,15 @@
     .slider-hitbox {
         flex: 0 0 var(--volume-slider-width, 124px);
         width: var(--volume-slider-width, 124px);
+
+        @container playerbar (width < 940px) {
+            flex-basis: 76px;
+            width: 76px;
+        }
+
+        @container playerbar (width < 800px) {
+            display: none;
+        }
     }
 }
 

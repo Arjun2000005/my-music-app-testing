@@ -1,6 +1,12 @@
 import type { Request, Response } from 'express';
 
-import type { SongDetailsResult } from '../types/music.types';
+import type {
+    AlbumItem,
+    SearchSummaryResult,
+    SongDetailsResult,
+    SongItem,
+    YTItem,
+} from '../types/music.types';
 
 import { cache } from '../services/cache/cache.service';
 import { CLIENTS } from '../services/innertube/clients';
@@ -25,6 +31,7 @@ import {
 import {
     fetchArtistPortrait,
     getCachedArtistPortrait,
+    isWeekndArtistRef,
 } from '../services/metadata/artist-portrait.service';
 import { fetchSongCredits } from '../services/metadata/credits.service';
 import { resolveStreamDetails } from './stream.controller';
@@ -49,6 +56,14 @@ const SEARCH_FILTERS: Record<string, string> = {
     video: 'EgWKAQIQAWoKEAkQChAFEAMQBA==',
     videos: 'EgWKAQIQAWoKEAkQChAFEAMQBA==',
 };
+
+const SUMMARY_ALBUM_LOOKUP_LIMIT = 6;
+const SUMMARY_ALBUM_LOOKUP_TIMEOUT_MS = 1500;
+
+interface ResolvedAlbumSummaryMeta {
+    songsById: Map<string, SongItem>;
+    title: null | string;
+}
 
 export class MusicController {
     // GET /api/album/:id
@@ -432,7 +447,18 @@ export class MusicController {
                 return parseHomePage(raw);
             });
 
-            res.status(200).json(result);
+            const sections = Array.isArray(result.sections) ? result.sections : [];
+            const homeItems = sections.flatMap((section: any) =>
+                Array.isArray(section.items) ? section.items : [],
+            );
+            await MusicController.ensureWeekndPortraitsForItems(homeItems);
+
+            const enrichedSections = sections.map((section: any) => ({
+                ...section,
+                items: MusicController.attachCachedPortraitsToList(section.items),
+            }));
+
+            res.status(200).json({ ...result, sections: enrichedSections });
         } catch (err: any) {
             res.status(500).json({ error: 'Home feed failed', message: err.message });
         }
@@ -463,11 +489,17 @@ export class MusicController {
                 const parsed = parseNextResult(raw);
 
                 // Follow automix playlist endpoint (or RDAMVM radio mix fallback) when a single-video
-                // watch-next response returns no radio continuation list yet.
-                if (!continuation && !playlistId && videoId) {
+                // watch-next response or YouTube album release playlist (OLAK5uy_) needs radio expansion.
+                const isAlbumPlaylist = Boolean(playlistId && playlistId.startsWith('OLAK5uy_'));
+                if (
+                    !continuation &&
+                    ((!playlistId && videoId) || (isAlbumPlaylist && parsed.automixPlaylistId))
+                ) {
                     const radioPlaylistId =
                         parsed.automixPlaylistId ||
-                        (parsed.items.length <= 1 ? `RDAMVM${videoId}` : null);
+                        (!playlistId && parsed.items.length <= 1 && videoId
+                            ? `RDAMVM${videoId}`
+                            : null);
                     if (radioPlaylistId) {
                         try {
                             const mixRaw = await innertubeService.next(
@@ -603,16 +635,33 @@ export class MusicController {
                 };
 
                 // Attach album and enriched artist details from watch next if available
-                if (!parsed.album) {
+                if (!parsed.album?.name || !parsed.artists?.length) {
                     try {
                         const nextRaw = await innertubeService.next(id);
                         const nextParsed = parseNextResult(nextRaw);
-                        const track = nextParsed.items?.[0];
+                        const track =
+                            nextParsed.items?.find((item) => item.id === id) ||
+                            nextParsed.items?.[0];
                         if (track?.album) {
                             parsed.album = track.album;
                         }
                         if (track?.artists && track.artists.length > 0) {
                             parsed.artists = track.artists;
+                        }
+                        if (
+                            track?.title &&
+                            (!parsed.title || track.title.length > parsed.title.length)
+                        ) {
+                            parsed.title = track.title;
+                        }
+                        if (track?.thumbnail) {
+                            parsed.thumbnail = track.thumbnail;
+                        }
+                        if (track?.explicit) {
+                            parsed.explicit = true;
+                        }
+                        if ((!parsed.duration || parsed.duration <= 0) && track?.duration) {
+                            parsed.duration = track.duration;
                         }
                     } catch {
                         // Keep parsed details
@@ -674,6 +723,7 @@ export class MusicController {
                 return parseSearchResult(raw);
             });
 
+            await MusicController.ensureWeekndPortraitsForItems(result.items);
             const enrichedItems = MusicController.attachCachedPortraitsToList(result.items);
 
             res.status(200).json({ ...result, items: enrichedItems });
@@ -697,7 +747,15 @@ export class MusicController {
                 return parseSearchSuggestions(raw);
             });
 
-            res.status(200).json(result);
+            await MusicController.ensureWeekndPortraitsForItems(result.recommendedItems);
+            const enrichedRecommended = MusicController.attachCachedPortraitsToList(
+                result.recommendedItems,
+            );
+
+            res.status(200).json({
+                ...result,
+                recommendedItems: enrichedRecommended || [],
+            });
         } catch (err: any) {
             res.status(500).json({ error: 'Suggestions failed', message: err.message });
         }
@@ -712,11 +770,32 @@ export class MusicController {
                 return;
             }
 
-            const cacheKey = `summary:v2:${q.trim().toLowerCase()}`;
+            const cacheKey = `summary:v3:${q.trim().toLowerCase()}`;
             const result = await cache.getOrFetch(cacheKey, 300, async () => {
-                const raw = await innertubeService.search(q);
-                return parseSearchSummary(raw);
+                const [rawResult, songsRawResult] = await Promise.allSettled([
+                    innertubeService.search(q),
+                    innertubeService.search(q, SEARCH_FILTERS.songs),
+                ]);
+                if (rawResult.status !== 'fulfilled') {
+                    throw rawResult.reason;
+                }
+                const summary = parseSearchSummary(rawResult.value);
+                const songMatches =
+                    songsRawResult.status === 'fulfilled'
+                        ? parseSearchResult(songsRawResult.value).items.filter(
+                              (item): item is SongItem => item.type === 'song',
+                          )
+                        : [];
+                return enrichSearchSummaryMetadata(summary, songMatches);
             });
+
+            const summaryItems: any[] = [
+                ...(result.topResult ? [result.topResult] : []),
+                ...(Array.isArray(result.summaries)
+                    ? result.summaries.flatMap((summary) => summary.items || [])
+                    : []),
+            ];
+            await MusicController.ensureWeekndPortraitsForItems(summaryItems);
 
             const enrichedTopResult = result.topResult
                 ? MusicController.attachCachedArtistPortrait(result.topResult)
@@ -758,6 +837,25 @@ export class MusicController {
     ): T[] | undefined {
         if (!Array.isArray(items)) return items;
         return items.map((item) => MusicController.attachCachedArtistPortrait(item));
+    }
+
+    private static async ensureWeekndPortraitsForItems(
+        items?: Array<Record<string, any>>,
+    ): Promise<void> {
+        if (!Array.isArray(items) || items.length === 0) return;
+        const weekndItem = items.find(
+            (item) =>
+                item &&
+                (item.type === 'artist' || item.id?.startsWith('UC')) &&
+                isWeekndArtistRef(item.title, item.id) &&
+                !getCachedArtistPortrait(item.title || 'The Weeknd', item.id)?.portraitUrl,
+        );
+        if (!weekndItem) return;
+
+        await Promise.race([
+            fetchArtistPortrait(weekndItem.title || 'The Weeknd', weekndItem.id).catch(() => null),
+            new Promise<void>((resolve) => setTimeout(resolve, 650)),
+        ]);
     }
 
     // Resolve an album ID for a song or video (Echo Music AlbumPage / YouTube.kt pattern)
@@ -821,5 +919,227 @@ export class MusicController {
         }
 
         return `MPREb_${videoId}`;
+    }
+}
+
+export async function enrichSearchSummaryMetadata(
+    summary: SearchSummaryResult,
+    songMatches: SongItem[],
+    resolveAlbumTitle: (
+        albumId: string,
+    ) => Promise<null | ResolvedAlbumSummaryMeta | string> = resolveAlbumMetaByBrowseId,
+): Promise<SearchSummaryResult> {
+    const songById = new Map<string, SongItem>();
+    const albumNameById = new Map<string, string>();
+
+    const recordAlbumTitle = (id?: null | string, name?: null | string) => {
+        const cleanId = id?.trim();
+        const cleanName = name?.trim();
+        if (cleanId && cleanName && cleanName !== 'Album' && !albumNameById.has(cleanId)) {
+            albumNameById.set(cleanId, cleanName);
+        }
+    };
+
+    for (const song of songMatches) {
+        if (song?.id && !songById.has(song.id)) {
+            songById.set(song.id, song);
+        }
+        recordAlbumTitle(song?.album?.id, song?.album?.name);
+    }
+
+    const inspectAlbumSource = (item?: null | YTItem) => {
+        if (!item) return;
+        if (item.type === 'album') {
+            const albumItem = item as AlbumItem;
+            recordAlbumTitle(albumItem.id || albumItem.browseId, albumItem.title);
+        } else if (item.type === 'song') {
+            const songItem = item as SongItem;
+            recordAlbumTitle(songItem.album?.id, songItem.album?.name);
+        }
+    };
+
+    inspectAlbumSource(summary.topResult);
+    for (const shelf of summary.summaries || []) {
+        for (const item of shelf.items || []) {
+            inspectAlbumSource(item);
+        }
+    }
+
+    const missingAlbumIds: string[] = [];
+    const collectMissingAlbumId = (item?: null | YTItem) => {
+        if (!item || item.type !== 'song') return;
+        const songItem = item as SongItem;
+        if (songItem.isVideoSong) return;
+        const matched = songById.get(songItem.id);
+        const targetId = songItem.album?.id || matched?.album?.id;
+        if (!targetId || !targetId.startsWith('MPREb_')) return;
+        const hasAlbumName = Boolean(
+            songItem.album?.name?.trim() ||
+            matched?.album?.name?.trim() ||
+            albumNameById.has(targetId),
+        );
+        const hasDuration = Boolean(
+            songItem.duration ||
+            songItem.durationText ||
+            matched?.duration ||
+            matched?.durationText,
+        );
+        if ((!hasAlbumName || !hasDuration) && !missingAlbumIds.includes(targetId)) {
+            missingAlbumIds.push(targetId);
+        }
+    };
+
+    collectMissingAlbumId(summary.topResult);
+    for (const shelf of summary.summaries || []) {
+        if ((shelf.title || '').toLowerCase().includes('video')) continue;
+        for (const item of shelf.items || []) {
+            collectMissingAlbumId(item);
+        }
+    }
+
+    const lookupIds = missingAlbumIds.slice(0, SUMMARY_ALBUM_LOOKUP_LIMIT);
+    if (lookupIds.length > 0) {
+        const lookupWork = Promise.allSettled(
+            lookupIds.map(async (albumId) => {
+                const resolved = await resolveAlbumTitle(albumId);
+                if (!resolved) return;
+                if (typeof resolved === 'string') {
+                    recordAlbumTitle(albumId, resolved);
+                    return;
+                }
+                if (resolved.title) {
+                    recordAlbumTitle(albumId, resolved.title);
+                }
+                for (const [trackId, track] of resolved.songsById.entries()) {
+                    const existing = songById.get(trackId);
+                    if (!existing) {
+                        songById.set(trackId, track);
+                    } else {
+                        songById.set(trackId, {
+                            ...existing,
+                            album: existing.album?.name ? existing.album : track.album,
+                            duration: existing.duration ?? track.duration,
+                            durationText: existing.durationText || track.durationText,
+                            explicit: existing.explicit || track.explicit,
+                        });
+                    }
+                }
+            }),
+        );
+        await Promise.race([
+            lookupWork,
+            new Promise<void>((resolve) => setTimeout(resolve, SUMMARY_ALBUM_LOOKUP_TIMEOUT_MS)),
+        ]);
+    }
+
+    const mapItem = (item: YTItem): YTItem => {
+        if (item.type !== 'song') return item;
+        return mergeSongWithSummaryMetadata(item as SongItem, songById, albumNameById);
+    };
+
+    return {
+        summaries: (summary.summaries || []).map((shelf) => ({
+            ...shelf,
+            items: (shelf.items || []).map(mapItem),
+        })),
+        topResult: summary.topResult ? mapItem(summary.topResult) : summary.topResult,
+    };
+}
+
+function formatDurationLabel(seconds?: null | number): null | string {
+    if (!seconds || !Number.isFinite(seconds) || seconds <= 0) {
+        return null;
+    }
+    const wholeSeconds = Math.floor(seconds);
+    const min = Math.floor(wholeSeconds / 60);
+    const sec = wholeSeconds % 60;
+    return `${min}:${sec < 10 ? '0' : ''}${sec}`;
+}
+
+function mergeSongWithSummaryMetadata(
+    item: SongItem,
+    songById: Map<string, SongItem>,
+    albumNameById: Map<string, string>,
+): SongItem {
+    const matched = songById.get(item.id);
+    const resolvedAlbumId = item.album?.id || matched?.album?.id || null;
+    const resolvedAlbumName =
+        item.album?.name?.trim() ||
+        matched?.album?.name?.trim() ||
+        (resolvedAlbumId ? albumNameById.get(resolvedAlbumId) : '') ||
+        '';
+
+    const album = resolvedAlbumId
+        ? { id: resolvedAlbumId, name: resolvedAlbumName }
+        : item.album || matched?.album || null;
+
+    const artists =
+        matched?.artists && matched.artists.length > (item.artists?.length || 0)
+            ? matched.artists
+            : item.artists?.length
+              ? item.artists
+              : matched?.artists || [];
+
+    const duration = item.duration ?? matched?.duration ?? null;
+    const durationText =
+        item.durationText || matched?.durationText || formatDurationLabel(duration);
+
+    return {
+        ...item,
+        album,
+        artists,
+        duration,
+        durationText,
+        explicit: Boolean(item.explicit || matched?.explicit),
+    };
+}
+
+async function resolveAlbumMetaByBrowseId(albumId: string): Promise<ResolvedAlbumSummaryMeta> {
+    const indexAlbumSongs = (albumTitle: string | undefined, songs: SongItem[] | undefined) => {
+        const songsById = new Map<string, SongItem>();
+        for (const s of songs || []) {
+            if (!s?.id) continue;
+            songsById.set(s.id, {
+                ...s,
+                album: s.album?.name
+                    ? s.album
+                    : albumTitle
+                      ? { id: albumId, name: albumTitle }
+                      : s.album,
+            });
+        }
+        return songsById;
+    };
+
+    const cachedAlbum = cache.get<any>(`album:${albumId}`);
+    const cachedTitle = cachedAlbum?.album?.title?.trim();
+    if (cachedTitle && cachedTitle !== 'Album') {
+        return {
+            songsById: indexAlbumSongs(cachedTitle, cachedAlbum?.songs),
+            title: cachedTitle,
+        };
+    }
+
+    const metaCacheKey = `album-summary-meta:${albumId}`;
+    const cachedMeta = cache.get<{ songs: SongItem[]; title: null | string }>(metaCacheKey);
+    if (cachedMeta) {
+        return {
+            songsById: indexAlbumSongs(cachedMeta.title || undefined, cachedMeta.songs),
+            title: cachedMeta.title,
+        };
+    }
+
+    try {
+        const raw = await innertubeService.browse(albumId);
+        const parsed = parseAlbumPage(raw, albumId);
+        const rawTitle = parsed.album?.title?.trim();
+        const title = rawTitle && rawTitle !== 'Album' ? rawTitle : null;
+        cache.set(metaCacheKey, { songs: parsed.songs || [], title }, 3600);
+        return {
+            songsById: indexAlbumSongs(title || undefined, parsed.songs),
+            title,
+        };
+    } catch {
+        return { songsById: new Map(), title: null };
     }
 }

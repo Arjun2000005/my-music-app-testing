@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { useSetRating } from '/@/renderer/features/shared/hooks/use-set-rating';
 import { useCurrentServer, useCurrentServerId, useShowRatings } from '/@/renderer/store';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
@@ -22,8 +23,11 @@ export const SetRatingAction = ({ ids, itemType }: SetRatingActionProps) => {
     const setRating = useSetRating();
 
     const isRatingSupported = useMemo(() => {
-        return server?.type === ServerType.NAVIDROME || server?.type === ServerType.SUBSONIC;
-    }, [server?.type]);
+        return (
+            server?.id !== SERVER_ID_ECHO &&
+            (server?.type === ServerType.NAVIDROME || server?.type === ServerType.SUBSONIC)
+        );
+    }, [server?.id, server?.type]);
 
     const onRating = (rating: number) => {
         setRating(serverId, ids, itemType, rating);

@@ -16,9 +16,11 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 36px;
+    gap: clamp(24px, 3cqi, 36px);
     width: 100%;
-    padding: 0 0 80px;
+    padding: 0 0 var(--floating-player-clearance, 120px);
+    container-name: echo-artist;
+    container-type: inline-size;
     animation: artist-content-reveal 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -28,7 +30,7 @@
     right: 0;
     left: 0;
     z-index: 0;
-    height: 600px;
+    height: clamp(320px, min(46cqi, 58dvh), 600px);
     overflow: hidden;
     pointer-events: none;
 }
@@ -43,7 +45,7 @@
     z-index: 1;
     box-sizing: border-box;
     width: 100%;
-    height: 480px;
+    height: clamp(250px, min(38cqi, 48dvh), 470px);
     contain: layout paint;
     container-type: inline-size;
     overflow: hidden;
@@ -51,13 +53,13 @@
     border-radius: 0;
 }
 
-@media (width <= 768px) {
+@container echo-artist (width <= 680px) {
     .heroBackdrop {
-        height: 480px;
+        height: clamp(290px, 50dvh, 480px);
     }
 
     .hero {
-        height: 380px;
+        height: clamp(240px, 44dvh, 380px);
     }
 }
 
@@ -101,18 +103,21 @@
     z-index: 2;
     box-sizing: border-box;
     display: flex;
-    gap: clamp(24px, 5cqi, 84px);
+    gap: clamp(20px, 5cqi, 84px);
     align-items: center;
     width: 100%;
     height: 100%;
-    padding: 24px clamp(24px, 5cqi, 72px) 48px clamp(24px, 6.5cqi, 96px);
+    padding: clamp(16px, 2.6cqi, 24px)
+        clamp(20px, max(5cqi, calc((100% - 1960px) / 2)), 24vw)
+        clamp(26px, 4.5dvh, 48px)
+        clamp(20px, max(6.2cqi, calc((100% - 1960px) / 2)), 24vw);
     pointer-events: none;
 }
 
 .heroAvatarSlot {
     flex-shrink: 0;
-    width: clamp(160px, 26cqi, 360px);
-    height: clamp(160px, 26cqi, 360px);
+    width: clamp(144px, min(25cqi, 34dvh), 350px);
+    height: clamp(144px, min(25cqi, 34dvh), 350px);
     aspect-ratio: 1 / 1;
     user-select: none;
     transform: translateZ(0);
@@ -152,29 +157,29 @@
 @container (width <= 600px) {
     .heroForeground {
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
         justify-content: center;
-        padding: 20px 24px 36px;
+        padding: 18px 20px 28px;
     }
 
     .heroAvatarSlot {
-        width: clamp(150px, 34cqi, 210px);
-        height: clamp(150px, 34cqi, 210px);
+        width: clamp(128px, min(32cqi, 24dvh), 196px);
+        height: clamp(128px, min(32cqi, 24dvh), 196px);
     }
 
     .heroArtistName {
         flex: none;
         width: 100%;
         -webkit-line-clamp: 2;
-        font-size: clamp(1.65rem, 6.8cqi, 2.75rem);
+        font-size: clamp(1.55rem, 6.8cqi, 2.75rem);
     }
 
     .heroArtistNameMedium {
-        font-size: clamp(1.4rem, 5.6cqi, 2.2rem);
+        font-size: clamp(1.35rem, 5.6cqi, 2.2rem);
     }
 
     .heroArtistNameLong {
-        font-size: clamp(1.2rem, 4.8cqi, 1.8rem);
+        font-size: clamp(1.15rem, 4.8cqi, 1.8rem);
     }
 }
 
@@ -186,21 +191,17 @@
     display: flex;
     flex-direction: column;
     width: 100%;
-    padding: 0 24px;
+    padding: 0 clamp(16px, max(2.4cqi, calc((100% - 1960px) / 2)), 24vw);
 }
 
 .hero + .sectionBlock {
     z-index: 2;
-    margin-top: -40px;
+    margin-top: calc(-1 * clamp(16px, min(3cqi, 4dvh), 40px));
 }
 
-@media (width <= 768px) {
-    .sectionBlock {
-        padding: 0 16px;
-    }
-
+@container echo-artist (width <= 680px) {
     .hero + .sectionBlock {
-        margin-top: -24px;
+        margin-top: -16px;
     }
 }
 
@@ -284,7 +285,7 @@
     min-width: 0;
 }
 
-@media (width <= 960px) {
+@container echo-artist (width <= 900px) {
     .topSongsList {
         grid-template-columns: minmax(0, 1fr);
         gap: 0;
@@ -312,13 +313,13 @@
     border-top: 1px solid rgb(255 255 255 / 8%);
 }
 
-@media (width <= 960px) {
+@container echo-artist (width <= 900px) {
     .topSongsCol:not(:first-child) .topSongRow:first-child {
         border-top: none;
     }
 }
 
-@media (width <= 860px) {
+@container echo-artist (width <= 680px) {
     .topSongRow {
         grid-template-columns: 24px 40px minmax(0, 1fr) auto;
         gap: 10px;
@@ -353,7 +354,7 @@
     text-align: center;
 }
 
-@media (width <= 860px) {
+@container echo-artist (width <= 680px) {
     .topSongIndex {
         width: 24px;
         height: 24px;
@@ -410,7 +411,7 @@
     }
 }
 
-@media (width <= 860px) {
+@container echo-artist (width <= 680px) {
     .topSongThumbWrap {
         width: 40px;
         height: 40px;
@@ -630,10 +631,16 @@
     color: var(--theme-colors-primary, #fa2d48);
 }
 
+@media (hover: none) {
+    .topSongActionBtnFavorite {
+        opacity: 1;
+    }
+}
+
 /* Horizontal Carousels */
 .carouselContainer {
     display: flex;
-    gap: 18px;
+    gap: clamp(14px, 1.5cqi, 18px);
     padding: 8px 4px 14px;
     overflow-x: auto;
     scroll-behavior: smooth;
@@ -652,9 +659,9 @@
     display: flex;
     flex-shrink: 0;
     flex-direction: column;
-    width: 236px;
-    min-width: 236px;
-    max-width: 236px;
+    width: clamp(156px, 16.5cqi, 236px);
+    min-width: clamp(156px, 16.5cqi, 236px);
+    max-width: clamp(156px, 16.5cqi, 236px);
     height: auto;
     padding: 0;
     cursor: pointer;
@@ -735,9 +742,9 @@
     display: flex;
     flex-shrink: 0;
     flex-direction: column;
-    width: 312px;
-    min-width: 312px;
-    max-width: 312px;
+    width: clamp(228px, 24cqi, 318px);
+    min-width: clamp(228px, 24cqi, 318px);
+    max-width: clamp(228px, 24cqi, 318px);
     height: auto;
     padding: 0;
     cursor: pointer;
@@ -791,9 +798,9 @@
     flex-shrink: 0;
     flex-direction: column;
     align-items: center;
-    width: 172px;
-    min-width: 172px;
-    max-width: 172px;
+    width: clamp(128px, 13.5cqi, 174px);
+    min-width: clamp(128px, 13.5cqi, 174px);
+    max-width: clamp(128px, 13.5cqi, 174px);
     height: auto;
     padding: 0;
     text-align: center;
@@ -897,14 +904,16 @@
     gap: 28px;
     width: 100%;
     min-height: 100%;
-    padding: 0 0 80px;
+    padding: 0 0 var(--floating-player-clearance, 120px);
+    container-name: echo-artist-more;
+    container-type: inline-size;
 }
 
 .sectionPageHeader {
     display: flex;
     flex-direction: column;
     gap: 14px;
-    padding: 28px 28px 0;
+    padding: 28px clamp(16px, max(2.6cqi, calc((100% - 1960px) / 2)), 24vw) 0;
 }
 
 .sectionPageTitleRow {
@@ -949,16 +958,12 @@
     display: flex;
     flex-direction: column;
     gap: 28px;
-    padding: 0 28px;
+    padding: 0 clamp(16px, max(2.6cqi, calc((100% - 1960px) / 2)), 24vw);
 }
 
-@media (width <= 768px) {
+@container echo-artist-more (width <= 680px) {
     .sectionPageHeader {
-        padding: 20px 16px 0;
-    }
-
-    .sectionPageContent {
-        padding: 0 16px;
+        padding-top: 20px;
     }
 }
 
@@ -984,15 +989,15 @@
 
 .sectionPageGrid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(192px, 1fr));
-    gap: 28px 20px;
+    grid-template-columns: repeat(auto-fill, minmax(clamp(146px, 15.5cqi, 206px), 1fr));
+    gap: 26px 18px;
     width: 100%;
 }
 
 .sectionPageVideoGrid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
-    gap: 28px 20px;
+    grid-template-columns: repeat(auto-fill, minmax(clamp(224px, 24cqi, 300px), 1fr));
+    gap: 26px 18px;
     width: 100%;
 }
 

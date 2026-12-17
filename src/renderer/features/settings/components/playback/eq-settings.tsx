@@ -614,7 +614,12 @@ export const EqSettings = memo(() => {
                           // EqBandSlider uses useMove for correct vertical drag direction
                           // (up = higher value, down = lower value). The NumberInput above
                           // each band allows precise manual entry.
-                          <Group align="flex-end" gap={2} wrap="nowrap">
+                          <Group
+                              align="flex-end"
+                              gap={2}
+                              style={{ maxWidth: '100%', overflowX: 'auto', paddingBottom: '4px' }}
+                              wrap="nowrap"
+                          >
                               {settings.equalizer.bands.map((band, i) => (
                                   <EqBandSlider
                                       freq={band.freq}

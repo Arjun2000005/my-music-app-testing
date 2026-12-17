@@ -6,7 +6,7 @@
     z-index: 195;
     display: flex;
     flex-direction: column;
-    width: 420px;
+    width: var(--right-sidebar-width, clamp(310px, 26vw, 420px));
     max-width: 100%;
     height: 100%;
     min-height: 0;
@@ -15,6 +15,12 @@
     border-left: 1px solid alpha(var(--theme-colors-border), 0.6);
     box-shadow: -12px 0 32px rgb(0 0 0 / 35%);
     will-change: transform, opacity;
+}
+
+@container main-stage (width <= 1040px) {
+    .right-sidebar-container {
+        width: min(380px, 92cqi);
+    }
 }
 
 .panel-body {
@@ -105,7 +111,11 @@
     position: absolute;
     inset: 0;
     z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     pointer-events: none;
+    background: rgb(255 255 255 / 3%);
     opacity: 1;
     transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -168,7 +178,7 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
-    padding: 0 16px 112px;
+    padding: 0 16px var(--floating-player-clearance, 120px);
     margin-top: -20px;
 }
 
@@ -262,8 +272,8 @@
 
 .details-lyrics-card {
     position: relative;
-    height: clamp(260px, 42vh, 400px);
-    min-height: 240px;
+    height: clamp(200px, 38dvh, 400px);
+    min-height: 180px;
     overflow: hidden;
     background: rgb(0 0 0 / 24%);
     border: 1px solid rgb(255 255 255 / 10%);
@@ -421,7 +431,7 @@
 .about-artist-hero {
     position: relative;
     width: 100%;
-    height: 184px;
+    height: clamp(140px, 22dvh, 184px);
     overflow: hidden;
     background: rgb(255 255 255 / 5%);
 }
@@ -728,7 +738,7 @@
 
 .lyrics-section :global(.synchronized-lyrics),
 .lyrics-section :global(.synchronized-karaoke-lyrics) {
-    padding: 2rem 0 4rem !important;
+    padding: 2rem 0 var(--floating-player-clearance, 120px) !important;
     transform: translateY(0) !important;
 }
 

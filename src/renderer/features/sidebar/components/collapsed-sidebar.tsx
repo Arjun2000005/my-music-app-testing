@@ -19,18 +19,25 @@ import { generatePath, NavLink, useLocation } from 'react-router';
 
 import styles from './collapsed-sidebar.module.css';
 
+import {
+    getEchoFavoriteArtistsList,
+    useEchoArtistCover,
+} from '/@/renderer/api/echo/echo-controller';
 import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import echoLogoUrl from '/@/renderer/assets/echo-logo.png';
+import { eventEmitter } from '/@/renderer/events/event-emitter';
+import { artistsQueries } from '/@/renderer/features/artists/api/artists-api';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { openCreatePlaylistModal } from '/@/renderer/features/playlists/components/create-playlist-form';
 import { EchoPlaylistCollage } from '/@/renderer/features/shared/components/echo-library-items';
 import {
-    appendMissingPlaylistIds,
     computeSiblingOffsetY,
     computeTargetDragIndex,
     movePlaylistByIndex,
     orderPlaylistsByIds,
+    syncRailOrder,
+    toArtistRailId,
 } from '/@/renderer/features/sidebar/utils/playlist-rail-order';
 import { openSystemMonitorModal } from '/@/renderer/features/system-monitor/components/system-monitor-modal';
 import { AppMenu } from '/@/renderer/features/titlebar/components/app-menu';
@@ -40,7 +47,14 @@ import { DropdownMenu } from '/@/shared/components/dropdown-menu/dropdown-menu';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
-import { LibraryItem, Playlist, PlaylistListSort, SortOrder } from '/@/shared/types/domain-types';
+import {
+    AlbumArtist,
+    AlbumArtistListSort,
+    LibraryItem,
+    Playlist,
+    PlaylistListSort,
+    SortOrder,
+} from '/@/shared/types/domain-types';
 import { Platform } from '/@/shared/types/types';
 
 const DEFAULT_SLOT_PITCH = 60;
@@ -118,6 +132,30 @@ const NavRailButton = ({ icon, isActive, label, to }: NavRailButtonProps) => (
     </Tooltip>
 );
 
+type RailEntry =
+    | { artist: AlbumArtist; id: string; kind: 'artist' }
+    | { id: string; kind: 'playlist'; playlist: Playlist };
+
+const ArtistRailTileCover = ({ artist }: { artist: AlbumArtist }) => {
+    const resolvedCover = useEchoArtistCover(artist);
+    const imageUrl = resolvedCover || artist.imageUrl || null;
+    const [failedSrc, setFailedSrc] = useState<null | string>(null);
+
+    if (imageUrl && failedSrc !== imageUrl) {
+        return (
+            <img
+                alt=""
+                className={styles.playlistTileCover}
+                draggable={false}
+                onError={() => setFailedSrc(imageUrl)}
+                src={imageUrl}
+            />
+        );
+    }
+
+    return <Icon icon="emptyArtistImage" size={23} />;
+};
+
 const PlaylistRailTileCover = ({
     collageUrls,
     imageUrl,
@@ -152,16 +190,30 @@ export const CollapsedSidebar = () => {
     const server = useCurrentServer();
     const { windowBarStyle } = useWindowSettings();
 
+    const playlistScrollRef = useRef<HTMLDivElement>(null);
     const playlistGroupRef = useRef<HTMLDivElement>(null);
     const cleanupDragRef = useRef<(() => void) | null>(null);
     const suppressClickRef = useRef(false);
     const [dragState, setDragState] = useState<DragState | null>(null);
+    const [scrollEdges, setScrollEdges] = useState({ bottom: false, top: false });
+
+    const updateScrollEdges = useCallback(() => {
+        const el = playlistScrollRef.current;
+        if (!el) return;
+        const top = el.scrollTop > 2;
+        const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+        setScrollEdges((prev) =>
+            prev.top === top && prev.bottom === bottom ? prev : { bottom, top },
+        );
+    }, []);
 
     useEffect(() => {
         return () => {
             cleanupDragRef.current?.();
         };
     }, []);
+
+    const isEcho = !server?.id || server.id === SERVER_ID_ECHO;
 
     const playlistsQuery = useQuery({
         ...playlistsQueries.list({
@@ -175,19 +227,64 @@ export const CollapsedSidebar = () => {
         enabled: Boolean(server?.id),
     });
 
+    const [echoFavoriteArtists, setEchoFavoriteArtists] = useState<AlbumArtist[]>(() =>
+        isEcho ? getEchoFavoriteArtistsList() : [],
+    );
+
+    useEffect(() => {
+        if (!isEcho) {
+            setEchoFavoriteArtists([]);
+            return;
+        }
+        const sync = () => setEchoFavoriteArtists(getEchoFavoriteArtistsList());
+        sync();
+        window.addEventListener('echo:favorites-updated', sync);
+        return () => window.removeEventListener('echo:favorites-updated', sync);
+    }, [isEcho]);
+
+    const favoriteArtistsQuery = useQuery({
+        ...artistsQueries.albumArtistList({
+            query: {
+                favorite: true,
+                sortBy: AlbumArtistListSort.NAME,
+                sortOrder: SortOrder.ASC,
+                startIndex: 0,
+            },
+            serverId: server?.id,
+        }),
+        enabled: Boolean(server?.id && !isEcho),
+    });
+
+    const refetchFavoriteArtists = favoriteArtistsQuery.refetch;
+    useEffect(() => {
+        if (isEcho || !server?.id) return;
+        const onUserFavorite = (payload: { itemType?: LibraryItem; serverId?: string }) => {
+            if (
+                payload.serverId === server.id &&
+                (payload.itemType === LibraryItem.ALBUM_ARTIST ||
+                    payload.itemType === LibraryItem.ARTIST)
+            ) {
+                void refetchFavoriteArtists();
+            }
+        };
+        eventEmitter.on('USER_FAVORITE', onUserFavorite);
+        return () => {
+            eventEmitter.off('USER_FAVORITE', onUserFavorite);
+        };
+    }, [isEcho, refetchFavoriteArtists, server?.id]);
+
     const refetchPlaylists = playlistsQuery.refetch;
     useEffect(() => {
-        if (server?.id && server.id !== SERVER_ID_ECHO) return;
+        if (!isEcho) return;
         const sync = () => void refetchPlaylists();
         window.addEventListener('echo:playlists-updated', sync);
         return () => window.removeEventListener('echo:playlists-updated', sync);
-    }, [refetchPlaylists, server?.id]);
+    }, [isEcho, refetchPlaylists]);
 
     const ownedPlaylists = useMemo(() => {
         const items = playlistsQuery.data?.items;
         if (!items) return [];
 
-        const isEcho = !server?.id || server.id === SERVER_ID_ECHO;
         return items.filter(
             (playlist) =>
                 isEcho ||
@@ -198,7 +295,13 @@ export const CollapsedSidebar = () => {
                 playlist.owner === 'echo' ||
                 playlist.owner === 'Echo Music',
         );
-    }, [playlistsQuery.data?.items, server]);
+    }, [isEcho, playlistsQuery.data?.items, server]);
+
+    const favoriteArtists = useMemo(
+        () => (isEcho ? echoFavoriteArtists : favoriteArtistsQuery.data?.items || []),
+        [echoFavoriteArtists, favoriteArtistsQuery.data?.items, isEcho],
+    );
+    const favoriteArtistsReady = isEcho || favoriteArtistsQuery.isSuccess;
 
     const [playlistOrder, setPlaylistOrder] = useLocalStorage<string[]>({
         defaultValue: [],
@@ -206,23 +309,59 @@ export const CollapsedSidebar = () => {
         key: getPlaylistOrderKey(server?.id),
     });
 
+    const effectiveOrder = useMemo(
+        () =>
+            syncRailOrder({
+                artistIds: favoriteArtists.map((artist) => toArtistRailId(artist.id)),
+                currentOrder: playlistOrder,
+                playlistIds: ownedPlaylists.map((playlist) => playlist.id),
+                pruneMissingArtists: favoriteArtistsReady,
+            }),
+        [favoriteArtists, favoriteArtistsReady, ownedPlaylists, playlistOrder],
+    );
+
     useEffect(() => {
-        if (!ownedPlaylists.length) return;
-
-        const nextOrder = appendMissingPlaylistIds(
-            playlistOrder,
-            ownedPlaylists.map((playlist) => playlist.id),
-        );
-
-        if (nextOrder !== playlistOrder) {
-            setPlaylistOrder(nextOrder);
+        if (effectiveOrder !== playlistOrder) {
+            setPlaylistOrder(effectiveOrder);
         }
-    }, [ownedPlaylists, playlistOrder, setPlaylistOrder]);
+    }, [effectiveOrder, playlistOrder, setPlaylistOrder]);
+
+    const railEntries = useMemo<RailEntry[]>(
+        () => [
+            ...favoriteArtists.map((artist) => ({
+                artist,
+                id: toArtistRailId(artist.id),
+                kind: 'artist' as const,
+            })),
+            ...ownedPlaylists.map((playlist) => ({
+                id: playlist.id,
+                kind: 'playlist' as const,
+                playlist,
+            })),
+        ],
+        [favoriteArtists, ownedPlaylists],
+    );
 
     const orderedPlaylists = useMemo(
-        () => orderPlaylistsByIds(ownedPlaylists, playlistOrder),
-        [ownedPlaylists, playlistOrder],
+        () => orderPlaylistsByIds(railEntries, effectiveOrder),
+        [effectiveOrder, railEntries],
     );
+
+    useEffect(() => {
+        const rafId = window.requestAnimationFrame(updateScrollEdges);
+        const scrollEl = playlistScrollRef.current;
+        const groupEl = playlistGroupRef.current;
+        if (typeof ResizeObserver === 'undefined') {
+            return () => window.cancelAnimationFrame(rafId);
+        }
+        const observer = new ResizeObserver(updateScrollEdges);
+        if (scrollEl) observer.observe(scrollEl);
+        if (groupEl) observer.observe(groupEl);
+        return () => {
+            window.cancelAnimationFrame(rafId);
+            observer.disconnect();
+        };
+    }, [orderedPlaylists.length, updateScrollEdges]);
 
     const handlePlaylistPointerDown = useCallback(
         (e: ReactPointerEvent<HTMLDivElement>, startIndex: number) => {
@@ -243,6 +382,7 @@ export const CollapsedSidebar = () => {
                     : DEFAULT_SLOT_PITCH;
 
             const startY = e.clientY;
+            const startScrollTop = playlistScrollRef.current?.scrollTop ?? 0;
             const itemCount = orderedPlaylists.length;
             const currentIds = orderedPlaylists.map((item) => item.id);
             const minOffset = -(startIndex * pitch) - 6;
@@ -252,7 +392,8 @@ export const CollapsedSidebar = () => {
             let latestTargetIndex = startIndex;
 
             const handlePointerMove = (moveEvent: PointerEvent) => {
-                const rawDeltaY = moveEvent.clientY - startY;
+                const scrollDelta = (playlistScrollRef.current?.scrollTop ?? 0) - startScrollTop;
+                const rawDeltaY = moveEvent.clientY - startY + scrollDelta;
                 if (!hasDragged && Math.abs(rawDeltaY) < DRAG_THRESHOLD_PX) {
                     return;
                 }
@@ -318,12 +459,19 @@ export const CollapsedSidebar = () => {
         e.stopPropagation();
     }, []);
 
-    const handlePlaylistContextMenu = useCallback(
-        (e: MouseEvent<HTMLAnchorElement>, playlist: Playlist) => {
+    const handleRailContextMenu = useCallback(
+        (e: MouseEvent<HTMLAnchorElement>, entry: RailEntry) => {
             e.preventDefault();
             e.stopPropagation();
+            if (entry.kind === 'artist') {
+                ContextMenuController.call({
+                    cmd: { items: [entry.artist], type: LibraryItem.ALBUM_ARTIST },
+                    event: e,
+                });
+                return;
+            }
             ContextMenuController.call({
-                cmd: { items: [playlist], type: LibraryItem.PLAYLIST },
+                cmd: { items: [entry.playlist], type: LibraryItem.PLAYLIST },
                 event: e,
             });
         },
@@ -391,109 +539,177 @@ export const CollapsedSidebar = () => {
 
                 <div aria-hidden="true" className={styles.divider} />
 
-                <div className={styles.playlistGroup} ref={playlistGroupRef}>
-                    {orderedPlaylists.map((playlist, index) => {
-                        const playlistPath = generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
-                            playlistId: playlist.id,
-                        });
-                        const isItemDragging = dragState?.startIndex === index;
-                        const siblingOffsetY =
-                            dragState && !isItemDragging
-                                ? computeSiblingOffsetY(
-                                      index,
-                                      dragState.startIndex,
-                                      dragState.targetIndex,
-                                      dragState.pitch,
-                                  )
-                                : 0;
-
-                        const itemTransform = isItemDragging
-                            ? `translateY(${dragState.offsetY}px) scale(1.06)`
-                            : siblingOffsetY !== 0
-                              ? `translateY(${siblingOffsetY}px)`
-                              : undefined;
-
-                        const description = playlist.description?.trim();
-                        const tooltipLabel = description ? (
-                            <div className={styles.playlistTooltip}>
-                                <span className={styles.playlistTooltipName}>{playlist.name}</span>
-                                <span className={styles.playlistTooltipDescription}>
-                                    {description}
-                                </span>
-                            </div>
-                        ) : (
-                            playlist.name
-                        );
-
-                        const normalizedPathname = pathname.replace(/\/+$/, '');
-                        const normalizedPlaylistPath = playlistPath.replace(/\/+$/, '');
-                        const isPlaylistActive =
-                            normalizedPathname === normalizedPlaylistPath ||
-                            normalizedPathname.startsWith(`${normalizedPlaylistPath}/`);
-
-                        return (
-                            <div
-                                className={clsx(styles.playlistItem, {
-                                    [styles.playlistItemActive]: isPlaylistActive,
-                                    [styles.playlistItemAnimating]:
-                                        isDraggingAny && !isItemDragging,
-                                    [styles.playlistItemDragging]: isItemDragging,
-                                })}
-                                data-playlist-slot="true"
-                                key={playlist.id}
-                                onPointerDown={(e) => handlePlaylistPointerDown(e, index)}
-                                style={itemTransform ? { transform: itemTransform } : undefined}
-                            >
-                                <Tooltip
-                                    disabled={isDraggingAny}
-                                    label={tooltipLabel}
-                                    openDelay={0}
-                                    position="right"
-                                    withinPortal
-                                >
-                                    <NavLink
-                                        aria-label={playlist.name}
-                                        className={clsx(styles.tile, styles.playlistTile, {
-                                            [styles.playlistTileActive]: isPlaylistActive,
-                                            [styles.playlistTileDragging]: isItemDragging,
-                                        })}
-                                        draggable={false}
-                                        onClickCapture={handlePlaylistClickCapture}
-                                        onContextMenu={(e) =>
-                                            handlePlaylistContextMenu(e, playlist)
-                                        }
-                                        state={{ item: playlist }}
-                                        to={playlistPath}
-                                    >
-                                        <PlaylistRailTileCover
-                                            collageUrls={
-                                                playlist.uploadedImage
-                                                    ? undefined
-                                                    : playlist.coverCollageUrls
-                                            }
-                                            imageUrl={playlist.imageUrl}
-                                        />
-                                    </NavLink>
-                                </Tooltip>
-                            </div>
-                        );
-                    })}
-
-                    <Tooltip
-                        label={t('action.createPlaylist')}
-                        openDelay={0}
-                        position="right"
-                        withinPortal
+                <div className={styles.playlistScrollWrapper}>
+                    <div
+                        aria-hidden="true"
+                        className={clsx(styles.playlistScrollEdgeTop, {
+                            [styles.playlistScrollEdgeVisible]: scrollEdges.top,
+                        })}
+                    />
+                    <div
+                        className={clsx(styles.playlistScrollSection, {
+                            [styles.playlistScrollFadeBottom]: scrollEdges.bottom,
+                            [styles.playlistScrollFadeTop]: scrollEdges.top,
+                        })}
+                        onScroll={updateScrollEdges}
+                        ref={playlistScrollRef}
                     >
-                        <button
-                            aria-label={t('action.createPlaylist')}
-                            className={styles.addPlaylistButton}
-                            onClick={(e) => openCreatePlaylistModal(server ?? undefined, e)}
-                            type="button"
-                        >
-                            <LuPlus size={24} strokeWidth={2} />
-                        </button>
-                    </Tooltip>
+                        <div className={styles.playlistGroup} ref={playlistGroupRef}>
+                            {orderedPlaylists.map((entry, index) => {
+                                const isItemDragging = dragState?.startIndex === index;
+                                const siblingOffsetY =
+                                    dragState && !isItemDragging
+                                        ? computeSiblingOffsetY(
+                                              index,
+                                              dragState.startIndex,
+                                              dragState.targetIndex,
+                                              dragState.pitch,
+                                          )
+                                        : 0;
+
+                                const itemTransform = isItemDragging
+                                    ? `translateY(${dragState.offsetY}px) scale(1.06)`
+                                    : siblingOffsetY !== 0
+                                      ? `translateY(${siblingOffsetY}px)`
+                                      : undefined;
+
+                                const normalizedPathname = pathname.replace(/\/+$/, '');
+                                let itemPath: string;
+                                let itemName: string;
+                                let isItemActive: boolean;
+                                let tooltipLabel: ReactNode;
+                                let linkState: { item: AlbumArtist | Playlist };
+
+                                if (entry.kind === 'artist') {
+                                    const { artist } = entry;
+                                    itemPath = generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
+                                        albumArtistId: artist.id,
+                                    });
+                                    const altPath = generatePath(AppRoute.LIBRARY_ARTISTS_DETAIL, {
+                                        artistId: artist.id,
+                                    }).replace(/\/+$/, '');
+                                    const normalizedArtistPath = itemPath.replace(/\/+$/, '');
+                                    isItemActive =
+                                        normalizedPathname === normalizedArtistPath ||
+                                        normalizedPathname.startsWith(`${normalizedArtistPath}/`) ||
+                                        normalizedPathname === altPath ||
+                                        normalizedPathname.startsWith(`${altPath}/`);
+                                    itemName = artist.name;
+                                    tooltipLabel = (
+                                        <div className={styles.playlistTooltip}>
+                                            <span className={styles.playlistTooltipName}>
+                                                {artist.name}
+                                            </span>
+                                            <span className={styles.playlistTooltipDescription}>
+                                                {t('entity.artist_one', 'Artist')}
+                                            </span>
+                                        </div>
+                                    );
+                                    linkState = { item: artist };
+                                } else {
+                                    const { playlist } = entry;
+                                    itemPath = generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
+                                        playlistId: playlist.id,
+                                    });
+                                    const normalizedPlaylistPath = itemPath.replace(/\/+$/, '');
+                                    isItemActive =
+                                        normalizedPathname === normalizedPlaylistPath ||
+                                        normalizedPathname.startsWith(`${normalizedPlaylistPath}/`);
+                                    itemName = playlist.name;
+                                    const description = playlist.description?.trim();
+                                    tooltipLabel = description ? (
+                                        <div className={styles.playlistTooltip}>
+                                            <span className={styles.playlistTooltipName}>
+                                                {playlist.name}
+                                            </span>
+                                            <span className={styles.playlistTooltipDescription}>
+                                                {description}
+                                            </span>
+                                        </div>
+                                    ) : (
+                                        playlist.name
+                                    );
+                                    linkState = { item: playlist };
+                                }
+
+                                return (
+                                    <div
+                                        className={clsx(styles.playlistItem, {
+                                            [styles.playlistItemActive]: isItemActive,
+                                            [styles.playlistItemAnimating]:
+                                                isDraggingAny && !isItemDragging,
+                                            [styles.playlistItemDragging]: isItemDragging,
+                                        })}
+                                        data-playlist-slot="true"
+                                        key={entry.id}
+                                        onPointerDown={(e) => handlePlaylistPointerDown(e, index)}
+                                        style={
+                                            itemTransform ? { transform: itemTransform } : undefined
+                                        }
+                                    >
+                                        <Tooltip
+                                            disabled={isDraggingAny}
+                                            label={tooltipLabel}
+                                            openDelay={0}
+                                            position="right"
+                                            withinPortal
+                                        >
+                                            <NavLink
+                                                aria-label={itemName}
+                                                className={clsx(styles.tile, styles.playlistTile, {
+                                                    [styles.artistTile]: entry.kind === 'artist',
+                                                    [styles.playlistTileActive]: isItemActive,
+                                                    [styles.playlistTileDragging]: isItemDragging,
+                                                })}
+                                                draggable={false}
+                                                onClickCapture={handlePlaylistClickCapture}
+                                                onContextMenu={(e) =>
+                                                    handleRailContextMenu(e, entry)
+                                                }
+                                                state={linkState}
+                                                to={itemPath}
+                                            >
+                                                {entry.kind === 'artist' ? (
+                                                    <ArtistRailTileCover artist={entry.artist} />
+                                                ) : (
+                                                    <PlaylistRailTileCover
+                                                        collageUrls={
+                                                            entry.playlist.uploadedImage
+                                                                ? undefined
+                                                                : entry.playlist.coverCollageUrls
+                                                        }
+                                                        imageUrl={entry.playlist.imageUrl}
+                                                    />
+                                                )}
+                                            </NavLink>
+                                        </Tooltip>
+                                    </div>
+                                );
+                            })}
+
+                            <Tooltip
+                                label={t('action.createPlaylist')}
+                                openDelay={0}
+                                position="right"
+                                withinPortal
+                            >
+                                <button
+                                    aria-label={t('action.createPlaylist')}
+                                    className={styles.addPlaylistButton}
+                                    onClick={(e) => openCreatePlaylistModal(server ?? undefined, e)}
+                                    type="button"
+                                >
+                                    <LuPlus size={24} strokeWidth={2} />
+                                </button>
+                            </Tooltip>
+                        </div>
+                    </div>
+                    <div
+                        aria-hidden="true"
+                        className={clsx(styles.playlistScrollEdgeBottom, {
+                            [styles.playlistScrollEdgeVisible]: scrollEdges.bottom,
+                        })}
+                    />
                 </div>
             </div>
 

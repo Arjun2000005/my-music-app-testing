@@ -13,7 +13,7 @@ import { useFullScreenPlayerStore, usePlayerSong } from '/@/renderer/store';
 import { LibraryItem } from '/@/shared/types/domain-types';
 
 const KAWARP_FADE_IN_MS = 600;
-const KAWARP_MAX_DIMENSION = 640;
+const KAWARP_MAX_DIMENSION = 480;
 const KAWARP_RENDER_SCALE = 0.5;
 const KAWARP_RESIZE_SETTLE_MS = 300;
 

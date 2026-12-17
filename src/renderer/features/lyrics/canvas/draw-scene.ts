@@ -57,6 +57,9 @@ const WAVE_POINTS: [number, number, number][] = [
     [18, 22, -1],
     [26, 30, 1],
 ];
+const GLOW_RADIUS_REM = 0.8;
+const TOKEN_GLOW_CACHE_MAX = 64;
+const BLUR_STOP_CACHE_MAX = 6;
 const NOTE_GLOW_SIGMA = 5;
 const NOTE_GLOW_ALPHA = 0.6;
 const NOTE_GLOW_PAD = 3;
@@ -87,12 +90,12 @@ interface BlurTween {
 }
 
 interface CachedBitmap {
-    canvas: HTMLCanvasElement;
-    ctx: CanvasRenderingContext2D;
-    key: string;
+    blurred: Map<string, HTMLCanvasElement>;
+    height: number;
     sharpCanvas: HTMLCanvasElement | null;
     sharpCtx: CanvasRenderingContext2D | null;
     sharpKey: string;
+    width: number;
 }
 
 type FrameDemand = 'animate' | 'idle' | 'poll';
@@ -103,10 +106,20 @@ interface LineFocusEntry {
 }
 
 interface LivePiece {
-    bitmap: HTMLCanvasElement;
+    alpha: number;
+    baseAlpha: number;
+    blurFrom: number;
+    blurMix: number;
+    blurTo: number;
+    boxLeft: number;
     height: number;
-    left: number;
+    index: number;
+    key: string;
+    layout: LineLayout;
+    sharpKey: string;
+    subtitleAlpha: number;
     top: number;
+    width: number;
 }
 
 interface SceneFrame {
@@ -123,6 +136,13 @@ interface SceneFrame {
     timeMs: number;
 }
 
+interface TokenGlowSprite {
+    canvas: HTMLCanvasElement;
+    cssHeight: number;
+    cssWidth: number;
+    pad: number;
+}
+
 interface TokenPaint {
     base: number;
     ctx: CanvasRenderingContext2D;
@@ -134,7 +154,10 @@ interface TokenPaint {
 
 interface VisibleLine {
     baseAlpha: number;
-    blurPx: number;
+    blurFrom: number;
+    blurMix: number;
+    blurTo: number;
+    drawAlpha: number;
     fading: boolean;
     index: number;
     key: string;
@@ -214,8 +237,12 @@ class FrameLoop {
     };
 }
 
+const tokenGlowCache = new Map<string, TokenGlowSprite>();
+
 class LineBitmaps {
     private readonly bitmaps = new Map<number, CachedBitmap>();
+    private blendCanvas: HTMLCanvasElement | null = null;
+    private blendCtx: CanvasRenderingContext2D | null = null;
     private seen = new Set<number>();
 
     begin() {
@@ -224,6 +251,8 @@ class LineBitmaps {
 
     clear() {
         this.bitmaps.clear();
+        this.blendCanvas = null;
+        this.blendCtx = null;
     }
 
     end() {
@@ -236,7 +265,6 @@ class LineBitmaps {
 
     get(
         index: number,
-        key: string,
         sharpKey: string,
         boxLeft: number,
         width: number,
@@ -252,80 +280,127 @@ class LineBitmaps {
 
         let entry = this.bitmaps.get(index);
         if (!entry) {
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
-            if (!ctx) return null;
             entry = {
-                canvas,
-                ctx,
-                key: '',
+                blurred: new Map(),
+                height: 0,
                 sharpCanvas: null,
                 sharpCtx: null,
                 sharpKey: '',
+                width: 0,
             };
             this.bitmaps.set(index, entry);
         }
 
-        const sized = entry.canvas.width === pixelWidth && entry.canvas.height === pixelHeight;
-        if (sized && entry.key === key) {
-            return entry.canvas;
-        }
-        if (!sized) {
-            entry.canvas.width = pixelWidth;
-            entry.canvas.height = pixelHeight;
-        }
-
-        const { ctx } = entry;
-        const canFilter = blurPx > 0.05 && 'filter' in ctx;
-        if (canFilter) {
+        const sizeChanged = entry.width !== pixelWidth || entry.height !== pixelHeight;
+        if (sizeChanged || entry.sharpKey !== sharpKey) {
+            entry.width = pixelWidth;
+            entry.height = pixelHeight;
+            entry.blurred.clear();
             const sharp = this.ensureSharpBuffer(entry, pixelWidth, pixelHeight);
-            if (sharp && entry.sharpCanvas) {
-                if (entry.sharpKey !== sharpKey) {
-                    sharp.setTransform(1, 0, 0, 1, 0, 0);
-                    sharp.clearRect(0, 0, pixelWidth, pixelHeight);
-                    sharp.setTransform(dpr, 0, 0, dpr, -boxLeft * dpr, 0);
-                    sharp.textAlign = 'left';
-                    sharp.textBaseline = 'alphabetic';
-                    paint(sharp, BITMAP_PAD);
-                    entry.sharpKey = sharpKey;
-                }
-
-                ctx.save();
-                ctx.setTransform(1, 0, 0, 1, 0, 0);
-                ctx.clearRect(0, 0, pixelWidth, pixelHeight);
-                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-                ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
-                ctx.drawImage(
-                    entry.sharpCanvas,
-                    0,
-                    0,
-                    pixelWidth,
-                    pixelHeight,
-                    0,
-                    0,
-                    pixelWidth / dpr,
-                    pixelHeight / dpr,
-                );
-                ctx.restore();
-                entry.key = key;
-                return entry.canvas;
-            }
+            if (!sharp || !entry.sharpCanvas) return null;
+            sharp.setTransform(1, 0, 0, 1, 0, 0);
+            sharp.clearRect(0, 0, pixelWidth, pixelHeight);
+            sharp.setTransform(dpr, 0, 0, dpr, -boxLeft * dpr, 0);
+            sharp.textAlign = 'left';
+            sharp.textBaseline = 'alphabetic';
+            paint(sharp, BITMAP_PAD);
+            entry.sharpKey = sharpKey;
         }
 
-        entry.sharpCanvas = null;
-        entry.sharpCtx = null;
-        entry.sharpKey = '';
+        if (!entry.sharpCanvas) return null;
+        if (blurPx <= 0.05 || !('filter' in entry.sharpCtx!)) {
+            return entry.sharpCanvas;
+        }
+
+        const blurKey = blurPx.toFixed(2);
+        const cached = entry.blurred.get(blurKey);
+        if (cached) {
+            return cached;
+        }
+
+        let target: HTMLCanvasElement;
+        if (entry.blurred.size >= BLUR_STOP_CACHE_MAX) {
+            const oldestKey = entry.blurred.keys().next().value;
+            const oldest = oldestKey !== undefined ? entry.blurred.get(oldestKey) : undefined;
+            if (oldestKey !== undefined) entry.blurred.delete(oldestKey);
+            target = oldest ?? document.createElement('canvas');
+        } else {
+            target = document.createElement('canvas');
+        }
+
+        if (target.width !== pixelWidth) target.width = pixelWidth;
+        if (target.height !== pixelHeight) target.height = pixelHeight;
+        const ctx = target.getContext('2d');
+        if (!ctx) return entry.sharpCanvas;
+
+        ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        if ('filter' in ctx) {
-            ctx.filter = 'none';
-        }
         ctx.clearRect(0, 0, pixelWidth, pixelHeight);
-        ctx.setTransform(dpr, 0, 0, dpr, -boxLeft * dpr, 0);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
-        paint(ctx, BITMAP_PAD);
-        entry.key = key;
-        return entry.canvas;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
+        ctx.drawImage(
+            entry.sharpCanvas,
+            0,
+            0,
+            pixelWidth,
+            pixelHeight,
+            0,
+            0,
+            pixelWidth / dpr,
+            pixelHeight / dpr,
+        );
+        ctx.restore();
+        entry.blurred.set(blurKey, target);
+        return target;
+    }
+
+    getBlended(
+        index: number,
+        sharpKey: string,
+        boxLeft: number,
+        width: number,
+        height: number,
+        dpr: number,
+        blurFrom: number,
+        blurTo: number,
+        blurMix: number,
+        paint: (ctx: CanvasRenderingContext2D, top: number) => void,
+    ): HTMLCanvasElement | null {
+        if (Math.abs(blurFrom - blurTo) < 0.05 || blurMix >= 0.999) {
+            return this.get(index, sharpKey, boxLeft, width, height, dpr, blurTo, paint);
+        }
+        if (blurMix <= 0.001) {
+            return this.get(index, sharpKey, boxLeft, width, height, dpr, blurFrom, paint);
+        }
+
+        const fromBitmap = this.get(index, sharpKey, boxLeft, width, height, dpr, blurFrom, paint);
+        const toBitmap = this.get(index, sharpKey, boxLeft, width, height, dpr, blurTo, paint);
+        if (!fromBitmap) return toBitmap;
+        if (!toBitmap || fromBitmap === toBitmap) return fromBitmap;
+
+        const pixelWidth = toBitmap.width;
+        const pixelHeight = toBitmap.height;
+        if (!this.blendCanvas) {
+            this.blendCanvas = document.createElement('canvas');
+            this.blendCtx = this.blendCanvas.getContext('2d');
+        }
+        const ctx = this.blendCtx;
+        if (!ctx || !this.blendCanvas) return toBitmap;
+
+        if (this.blendCanvas.width < pixelWidth) this.blendCanvas.width = pixelWidth;
+        if (this.blendCanvas.height < pixelHeight) this.blendCanvas.height = pixelHeight;
+
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, pixelWidth, pixelHeight);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1 - blurMix;
+        ctx.drawImage(fromBitmap, 0, 0);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = blurMix;
+        ctx.drawImage(toBitmap, 0, 0);
+        ctx.restore();
+        return this.blendCanvas;
     }
 
     keep(index: number) {
@@ -373,7 +448,7 @@ class LineFocusTracker {
         targetAlpha: number,
         now: number,
         instant: boolean,
-    ): { alpha: number; blurPx: number } {
+    ): { alpha: number; blurFrom: number; blurMix: number; blurTo: number } {
         let entry = this.entries.get(index);
         if (!entry || instant) {
             entry = {
@@ -381,14 +456,15 @@ class LineFocusTracker {
                 blur: { durationMs: 0, from: targetBlur, startedAt: now, to: targetBlur },
             };
             this.entries.set(index, entry);
-            return { alpha: targetAlpha, blurPx: targetBlur };
+            return { alpha: targetAlpha, blurFrom: targetBlur, blurMix: 1, blurTo: targetBlur };
         }
 
         if (entry.blur.to !== targetBlur) {
             const current = sampleTween(entry.blur, now);
+            const snappedFrom = Math.round(current * 2) / 2;
             entry.blur = {
                 durationMs: targetBlur < current ? BLUR_IN_MS : BLUR_OUT_MS,
-                from: current,
+                from: snappedFrom,
                 startedAt: now,
                 to: targetBlur,
             };
@@ -404,22 +480,29 @@ class LineFocusTracker {
             };
         }
 
-        if (
-            now - entry.blur.startedAt < entry.blur.durationMs ||
-            now - entry.alpha.startedAt < entry.alpha.durationMs
-        ) {
+        const blurProgress = clamp01(
+            (now - entry.blur.startedAt) / Math.max(1, entry.blur.durationMs),
+        );
+        const alphaMoving = now - entry.alpha.startedAt < entry.alpha.durationMs;
+        if (blurProgress < 1 || alphaMoving) {
             this.moving = true;
         }
 
+        const settled = blurProgress >= 1 || Math.abs(entry.blur.from - entry.blur.to) < 0.05;
         return {
             alpha: sampleTween(entry.alpha, now),
-            blurPx: sampleTween(entry.blur, now),
+            blurFrom: settled ? entry.blur.to : entry.blur.from,
+            blurMix: settled ? 1 : fogEasing(blurProgress),
+            blurTo: entry.blur.to,
         };
     }
 }
 
 class LiveLayer {
+    private capHeight = 0;
     private readonly ctx: CanvasRenderingContext2D | null;
+    private lastDpr = 1;
+    private lastUsedHeight = 0;
     private shown = false;
 
     constructor(private readonly canvas: HTMLCanvasElement) {
@@ -427,7 +510,7 @@ class LiveLayer {
         canvas.style.visibility = 'hidden';
     }
 
-    draw(pieces: LivePiece[], width: number, dpr: number) {
+    draw(frame: SceneFrame, pieces: LivePiece[], width: number, dpr: number) {
         const ctx = this.ctx;
         if (!ctx || pieces.length === 0) {
             this.hide();
@@ -440,29 +523,34 @@ class LiveLayer {
             Math.max(...pieces.map((p) => p.top + p.height + BITMAP_PAD)),
             Math.ceil,
         );
+        const usedHeight = Math.max(1, bottom - top);
         const pixelWidth = Math.max(1, Math.round(width * dpr));
-        const pixelHeight = Math.max(1, Math.round((bottom - top) * dpr));
+        const neededPixelHeight = Math.max(1, Math.round(usedHeight * dpr));
 
-        if (this.canvas.width !== pixelWidth) this.canvas.width = pixelWidth;
-        if (this.canvas.height !== pixelHeight) this.canvas.height = pixelHeight;
+        if (this.canvas.width !== pixelWidth || this.lastDpr !== dpr) {
+            this.canvas.width = pixelWidth;
+            this.capHeight = 0;
+            this.lastDpr = dpr;
+            this.lastUsedHeight = 0;
+        }
+        if (neededPixelHeight > this.capHeight) {
+            this.capHeight = Math.ceil(neededPixelHeight * 1.25);
+            this.canvas.height = this.capHeight;
+            this.lastUsedHeight = 0;
+        }
 
         const { style } = this.canvas;
-        const cssHeight = `${bottom - top}px`;
+        const cssHeight = `${this.capHeight / dpr}px`;
         const transform = `translateY(${top}px)`;
         if (style.height !== cssHeight) style.height = cssHeight;
         if (style.transform !== transform) style.transform = transform;
 
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, width, bottom - top);
+        ctx.clearRect(0, 0, width, Math.max(usedHeight, this.lastUsedHeight));
+        this.lastUsedHeight = usedHeight;
 
         for (const piece of pieces) {
-            ctx.drawImage(
-                piece.bitmap,
-                piece.left,
-                piece.top - top - BITMAP_PAD,
-                piece.bitmap.width / dpr,
-                piece.bitmap.height / dpr,
-            );
+            drawLineBitmap(ctx, frame, piece, piece.top - top - BITMAP_PAD);
         }
 
         if (!this.shown) {
@@ -799,7 +887,7 @@ function collectVisibleLines(frame: SceneFrame): VisibleLine[] {
         const dist =
             scene.timed && frame.following ? lineFocusDistance(index, activeIndices) : null;
         const target = lineFocusStyle(dist, scene.typography.size);
-        const { alpha, blurPx } = focus.resolve(
+        const { alpha, blurFrom, blurMix, blurTo } = focus.resolve(
             index,
             target.blurPx,
             target.alpha,
@@ -807,20 +895,32 @@ function collectVisibleLines(frame: SceneFrame): VisibleLine[] {
             instantFocus || !scene.timed,
         );
 
-        const settledBlur = Math.abs(blurPx - target.blurPx) < 0.02;
         const settledAlpha = Math.abs(alpha - target.alpha) < 0.005;
-        const quantizedBlur = settledBlur ? target.blurPx : Math.round(blurPx * 2.5) / 2.5;
         const quantizedAlpha = settledAlpha ? target.alpha : Math.round(alpha * 20) / 20;
-        const blurKey = quantizedBlur > 0.05 ? `|b${quantizedBlur.toFixed(2)}` : '';
+        const lit = litState(layout, timeMs, scene.timed);
+        const factorAlpha =
+            scene.timed && !live && layout.subtitle.length === 0 && (lit === '0' || lit === 'done');
+        const quantizedMix = Math.round(blurMix * 20) / 20;
+        const blurKey =
+            Math.abs(blurFrom - blurTo) < 0.05 || quantizedMix >= 1
+                ? blurTo > 0.05
+                    ? `|b${blurTo.toFixed(2)}`
+                    : ''
+                : `|bf${blurFrom.toFixed(2)}bt${blurTo.toFixed(2)}m${quantizedMix.toFixed(2)}`;
         const sharpKey = live
             ? `live:${now}`
-            : `still:${scene.version}:${litState(layout, timeMs, scene.timed)}:a${quantizedAlpha.toFixed(3)}`;
+            : factorAlpha
+              ? `still:${scene.version}:${lit}`
+              : `still:${scene.version}:${lit}:a${quantizedAlpha.toFixed(3)}`;
         lines.push({
-            baseAlpha: quantizedAlpha,
-            blurPx: quantizedBlur,
+            baseAlpha: factorAlpha ? 1 : quantizedAlpha,
+            blurFrom,
+            blurMix,
+            blurTo,
+            drawAlpha: factorAlpha ? quantizedAlpha : 1,
             fading: live && timeMs >= lineExitMs(layout.line),
             index,
-            key: `${sharpKey}${blurKey}`,
+            key: `${sharpKey}${blurKey}${factorAlpha ? `:da${quantizedAlpha.toFixed(3)}` : ''}`,
             layout,
             live,
             moving,
@@ -939,6 +1039,62 @@ function drawLine(
 
 // --- Compositing pipeline ---
 
+function drawLineBitmap(
+    ctx: CanvasRenderingContext2D,
+    frame: SceneFrame,
+    line: LivePiece,
+    targetTop: number,
+) {
+    const bitmap = frame.bitmaps.getBlended(
+        line.index,
+        line.sharpKey,
+        line.boxLeft,
+        line.width,
+        line.height,
+        frame.dpr,
+        line.blurFrom,
+        line.blurTo,
+        line.blurMix,
+        paintLine(frame, line.layout, line.baseAlpha, line.subtitleAlpha),
+    );
+    if (!bitmap) return;
+
+    const pixelWidth = Math.max(1, Math.ceil(line.width * frame.dpr));
+    const pixelHeight = Math.max(1, Math.ceil((line.height + BITMAP_PAD * 2) * frame.dpr));
+    const drawW = Math.min(bitmap.width, pixelWidth);
+    const drawH = Math.min(bitmap.height, pixelHeight);
+
+    if (line.alpha < 0.999) {
+        ctx.save();
+        ctx.globalAlpha = line.alpha;
+        ctx.drawImage(
+            bitmap,
+            0,
+            0,
+            drawW,
+            drawH,
+            line.boxLeft,
+            targetTop,
+            drawW / frame.dpr,
+            drawH / frame.dpr,
+        );
+        ctx.restore();
+        return;
+    }
+
+    ctx.drawImage(
+        bitmap,
+        0,
+        0,
+        drawW,
+        drawH,
+        line.boxLeft,
+        targetTop,
+        drawW / frame.dpr,
+        drawH / frame.dpr,
+    );
+}
+
 function drawScene(
     frame: SceneFrame,
     previousSignature: string,
@@ -967,14 +1123,26 @@ function drawScene(
 
         for (const line of baseLines) {
             const box = lineContentBox(line.layout, scene.width);
-            const bitmap = lineBitmap(frame, line, box);
-            if (!bitmap) continue;
-            ctx.drawImage(
-                bitmap,
-                box.left,
+            drawLineBitmap(
+                ctx,
+                frame,
+                {
+                    alpha: line.drawAlpha,
+                    baseAlpha: line.baseAlpha,
+                    blurFrom: line.blurFrom,
+                    blurMix: line.blurMix,
+                    blurTo: line.blurTo,
+                    boxLeft: box.left,
+                    height: line.layout.height,
+                    index: line.index,
+                    key: line.key,
+                    layout: line.layout,
+                    sharpKey: line.sharpKey,
+                    subtitleAlpha: line.subtitleAlpha,
+                    top: line.top,
+                    width: box.width,
+                },
                 line.top - BITMAP_PAD,
-                bitmap.width / dpr,
-                bitmap.height / dpr,
             );
         }
 
@@ -985,17 +1153,24 @@ function drawScene(
         const pieces: LivePiece[] = [];
         for (const line of lines.filter((entry) => entry.live)) {
             const box = lineContentBox(line.layout, frame.scene.width);
-            const bitmap = lineBitmap(frame, line, box);
-            if (bitmap) {
-                pieces.push({
-                    bitmap,
-                    height: line.layout.height,
-                    left: box.left,
-                    top: line.top,
-                });
-            }
+            pieces.push({
+                alpha: line.drawAlpha,
+                baseAlpha: line.baseAlpha,
+                blurFrom: line.blurFrom,
+                blurMix: line.blurMix,
+                blurTo: line.blurTo,
+                boxLeft: box.left,
+                height: line.layout.height,
+                index: line.index,
+                key: line.key,
+                layout: line.layout,
+                sharpKey: line.sharpKey,
+                subtitleAlpha: line.subtitleAlpha,
+                top: line.top,
+                width: box.width,
+            });
         }
-        liveLayer.draw(pieces, frame.scene.width, frame.dpr);
+        liveLayer.draw(frame, pieces, frame.scene.width, frame.dpr);
     } else {
         liveLayer.hide();
     }
@@ -1045,6 +1220,59 @@ function getScratchCanvas(size: number): CanvasRenderingContext2D | null {
     return ctx;
 }
 
+function getTokenGlowSprite(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    remPx: number,
+    dpr: number,
+    rtl: boolean,
+): null | TokenGlowSprite {
+    const key = `${ctx.font}|${rtl ? 'r' : 'l'}|${dpr}|${text}`;
+    const cached = tokenGlowCache.get(key);
+    if (cached) {
+        return cached;
+    }
+
+    const metrics = ctx.measureText(text);
+    const width = Math.max(
+        metrics.width,
+        (metrics.actualBoundingBoxRight ?? metrics.width) +
+            Math.max(0, metrics.actualBoundingBoxLeft ?? 0),
+    );
+    if (width <= 0 || width > 600) {
+        return null;
+    }
+    const ascent = metrics.fontBoundingBoxAscent || metrics.actualBoundingBoxAscent || 24;
+    const descent = metrics.fontBoundingBoxDescent || metrics.actualBoundingBoxDescent || 8;
+    const pad = Math.ceil(GLOW_RADIUS_REM * remPx * 2);
+    const cssWidth = Math.ceil(width) + pad * 2;
+    const cssHeight = Math.ceil(ascent + descent) + pad * 2;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.ceil(cssWidth * dpr));
+    canvas.height = Math.max(1, Math.ceil(cssHeight * dpr));
+    const gctx = canvas.getContext('2d');
+    if (!gctx) return null;
+
+    gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    gctx.font = ctx.font;
+    gctx.direction = rtl ? 'rtl' : 'ltr';
+    gctx.textAlign = 'left';
+    gctx.textBaseline = 'alphabetic';
+    gctx.fillStyle = white(1);
+    gctx.shadowColor = white(1);
+    gctx.shadowBlur = GLOW_RADIUS_REM * remPx * dpr;
+    gctx.fillText(text, pad, pad + ascent);
+
+    const sprite: TokenGlowSprite = { canvas, cssHeight, cssWidth, pad };
+    if (tokenGlowCache.size >= TOKEN_GLOW_CACHE_MAX) {
+        const oldest = tokenGlowCache.keys().next().value;
+        if (oldest !== undefined) tokenGlowCache.delete(oldest);
+    }
+    tokenGlowCache.set(key, sprite);
+    return sprite;
+}
+
 function highlightStyle(
     paint: TokenPaint,
     placed: PlacedToken,
@@ -1071,20 +1299,6 @@ function highlightStyle(
     }
     gradient.addColorStop(1, white(alphaAt(1)));
     return gradient;
-}
-
-function lineBitmap(frame: SceneFrame, line: VisibleLine, box: { left: number; width: number }) {
-    return frame.bitmaps.get(
-        line.index,
-        line.key,
-        line.sharpKey,
-        box.left,
-        box.width,
-        line.layout.height,
-        frame.dpr,
-        line.blurPx,
-        paintLine(frame, line.layout, line.baseAlpha, line.subtitleAlpha),
-    );
 }
 
 function lineContentBox(layout: LineLayout, sceneWidth: number): { left: number; width: number } {
@@ -1133,6 +1347,8 @@ function noteLeft(
     return frame.left - size / 3 + inset;
 }
 
+// --- Frame scheduler & public renderer ---
+
 function paintLine(
     frame: SceneFrame,
     layout: LineLayout,
@@ -1170,8 +1386,6 @@ function paintLine(
     };
 }
 
-// --- Frame scheduler & public renderer ---
-
 function paintTokenGlyphs(
     paint: TokenPaint,
     placed: PlacedToken,
@@ -1186,8 +1400,30 @@ function paintTokenGlyphs(
 
     if (!highlight || highlight.opacity <= 0 || highlight.clear <= 0) return;
 
-    ctx.fillStyle = highlightStyle(paint, placed, highlight);
     if (highlight.glowRem > 0) {
+        if (highlight.solid >= 1) {
+            const sprite = getTokenGlowSprite(ctx, text, paint.remPx, paint.dpr, paint.rtl);
+            if (sprite) {
+                const metrics = ctx.measureText(text);
+                const ascent =
+                    metrics.fontBoundingBoxAscent || metrics.actualBoundingBoxAscent || 24;
+                ctx.save();
+                ctx.globalAlpha =
+                    Math.min(1, highlight.glowRem / GLOW_RADIUS_REM) * highlight.opacity;
+                ctx.drawImage(
+                    sprite.canvas,
+                    placed.x - sprite.pad,
+                    y - ascent - sprite.pad,
+                    sprite.cssWidth,
+                    sprite.cssHeight,
+                );
+                ctx.restore();
+                ctx.fillStyle = white(highlight.opacity);
+                ctx.fillText(text, placed.x, y);
+                return;
+            }
+        }
+        ctx.fillStyle = highlightStyle(paint, placed, highlight);
         ctx.save();
         ctx.shadowColor = white(1);
         ctx.shadowBlur = highlight.glowRem * paint.remPx * paint.dpr;
@@ -1195,6 +1431,7 @@ function paintTokenGlyphs(
         ctx.restore();
         return;
     }
+    ctx.fillStyle = highlightStyle(paint, placed, highlight);
     ctx.fillText(text, placed.x, y);
 }
 

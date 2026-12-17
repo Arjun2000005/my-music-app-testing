@@ -33,7 +33,7 @@ interface ResponsiveLayoutProps {
 const ResponsiveLayoutBase = ({ shell }: ResponsiveLayoutProps) => {
     const isMobile = useIsMobile();
 
-    if (isMobile) {
+    if (!isElectron() && isMobile) {
         return <MobileLayout shell={shell} />;
     }
 
@@ -180,7 +180,22 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
     }, [isOverlayFullScreen, setStore]);
 
     useEffect(() => {
-        if (hasWindowFullScreenApi) return undefined;
+        if (hasWindowFullScreenApi) {
+            const onExternalExit = browser?.onExternalExitFullScreen;
+            if (typeof onExternalExit !== 'function') {
+                return undefined;
+            }
+            return onExternalExit(() => {
+                if (!enteredOsFullScreenRef.current) return;
+                enteredOsFullScreenRef.current = false;
+                const { activeTab, expanded, videoExpanded } = useFullScreenPlayerStore.getState();
+                if (videoExpanded) {
+                    setStore({ videoExpanded: false });
+                } else if (expanded && activeTab === 'lyrics') {
+                    setStore({ expanded: false });
+                }
+            });
+        }
 
         const handleWebFullScreenChange = () => {
             if (enteredWebFullScreenRef.current && !document.fullscreenElement) {

@@ -33,13 +33,7 @@ export const SettingsOptions = memo(
                     justify="space-between"
                     wrap="nowrap"
                 >
-                    <Stack
-                        gap="xs"
-                        style={{
-                            display: 'flex',
-                            maxWidth: '50%',
-                        }}
-                    >
+                    <Stack className={styles.labelStack} gap="xs">
                         <Group>
                             <Text isNoSelect size="md">
                                 {title}
@@ -59,7 +53,9 @@ export const SettingsOptions = memo(
                                 </Text>
                             ))}
                     </Stack>
-                    <Group justify="flex-end">{control}</Group>
+                    <Group className={styles.controlGroup} justify="flex-end">
+                        {control}
+                    </Group>
                 </Group>
             </>
         );

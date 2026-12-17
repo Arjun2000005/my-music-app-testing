@@ -28,7 +28,7 @@
     font-size: var(--theme-font-size-sm);
     overflow-wrap: break-word;
     white-space: normal;
-    cursor: default;
+    cursor: pointer;
     user-select: none;
 
     &.has-left-icon {

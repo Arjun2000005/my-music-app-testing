@@ -146,6 +146,33 @@ const MIN_REWARD_PLAY_MS = 30_000;
 const SNAPSHOT_STORAGE_PREFIX = 'echo_home_snapshot_v3:';
 const SNAPSHOT_MAX_ITEMS = 12;
 
+const EXCLUDED_HOME_ARTIST_NAMES = new Set([
+    'album',
+    'downloads',
+    'favorites',
+    'liked songs',
+    'local',
+    'local artist',
+    'local files',
+    'local library',
+    'playlist',
+    'playlists',
+    'unknown artist',
+    'various artists',
+]);
+
+const EXCLUDED_HOME_ALBUM_NAMES = new Set([
+    'album',
+    'downloads',
+    'favorites',
+    'liked songs',
+    'local',
+    'local files',
+    'local library',
+    'playlist',
+    'playlists',
+]);
+
 export function buildQuickPicksList(args: {
     editorialSongs: Song[];
     excludedIds?: Set<string>;
@@ -177,7 +204,7 @@ export function buildQuickPicksList(args: {
     const seen = new Set<string>();
     const picks: Song[] = [];
     for (const song of merged) {
-        if (!song.id || excludedIds.has(song.id) || seen.has(song.id)) continue;
+        if (isExcludedHomeSong(song) || excludedIds.has(song.id) || seen.has(song.id)) continue;
         seen.add(song.id);
         picks.push(song);
         if (picks.length >= limit) break;
@@ -247,11 +274,12 @@ export function buildUserTasteProfile(args: {
         const cleanName = rawArtist.name?.trim();
         if (!cleanName) return;
         const nameKey = cleanName.toLowerCase();
-        if (nameKey === 'unknown artist' || nameKey === 'various artists' || nameKey === 'album') {
+        if (EXCLUDED_HOME_ARTIST_NAMES.has(nameKey)) {
             return;
         }
 
         const rawId = rawArtist.id?.trim() || '';
+        if (rawId.startsWith('local_') || rawId.startsWith('pl_')) return;
         const cleanId = rawId.startsWith('artist_') ? rawId.replace(/^artist_/, '') : rawId;
         const isChannelId = cleanId.startsWith('UC');
         const mapKey = isChannelId ? cleanId : `name:${nameKey}`;
@@ -337,11 +365,13 @@ export function buildUserTasteProfile(args: {
     }
 
     for (const fav of favorites) {
+        if (isExcludedHomeSong(fav)) continue;
         bumpSongArtists(fav, 7);
         bumpAlbumScore(fav.albumId, fav.album, fav.albumArtistName || fav.artistName, 5);
     }
 
     for (const plSong of playlistSongs) {
+        if (isExcludedHomeSong(plSong)) continue;
         bumpSongArtists(plSong, 3.5);
         bumpAlbumScore(
             plSong.albumId,
@@ -352,6 +382,7 @@ export function buildUserTasteProfile(args: {
     }
 
     for (const alb of albumHistory) {
+        if (!isRealAlbumMeta(alb.albumId, alb.name, alb.albumArtistName)) continue;
         const ageHours = Math.max(0, now - alb.lastPlayedAt) / 3_600_000;
         const decay = Math.exp(-ageHours / 120);
         const weight =
@@ -367,7 +398,7 @@ export function buildUserTasteProfile(args: {
 
     for (const entry of history) {
         const song = entry.song;
-        if (!song?.id) continue;
+        if (isExcludedHomeSong(song)) continue;
         const key = getSongKey(song);
         const sig = getNormalizedTrackSignature(song);
         const stats = lookupPlaybackStats(song, playbackSnapshot);
@@ -450,6 +481,7 @@ export function buildUserTasteProfile(args: {
     }
 
     for (const fav of favorites) {
+        if (isExcludedHomeSong(fav)) continue;
         const key = getSongKey(fav);
         if (!key || excludedIds.has(fav.id) || excludedIds.has(key)) continue;
         if (!scoredSeedMap.has(key)) {
@@ -458,6 +490,7 @@ export function buildUserTasteProfile(args: {
     }
 
     for (const plSong of playlistSongs) {
+        if (isExcludedHomeSong(plSong)) continue;
         const key = getSongKey(plSong);
         if (!key || excludedIds.has(plSong.id) || excludedIds.has(key)) continue;
         if (skippedIds.has(plSong.id) || skippedIds.has(key)) continue;
@@ -532,10 +565,18 @@ export function extractArtistsFromSongs(songs: Song[], limit = 12): EchoArtistIt
     const artists: EchoArtistItem[] = [];
 
     for (const song of songs) {
+        if (isExcludedHomeSong(song)) continue;
         for (const artist of song.artists || []) {
             const cleanName = artist.name?.trim();
             const artistId = artist.id?.trim();
-            if (!cleanName || !artistId || !artistId.startsWith('UC')) continue;
+            if (
+                !cleanName ||
+                !artistId ||
+                !artistId.startsWith('UC') ||
+                isExcludedHomeArtist({ id: artistId, name: cleanName })
+            ) {
+                continue;
+            }
 
             const nameKey = cleanName.toLowerCase();
             if (seenIds.has(artistId) || seenNames.has(nameKey)) continue;
@@ -591,6 +632,46 @@ export function interleaveLists<T>(sources: T[][]): T[] {
 
 export function isAllLanguagesSelection(selectedIds: string[]): boolean {
     return selectedIds.length === 0 || selectedIds.includes('all');
+}
+
+export function isExcludedHomeArtist(
+    artist?: null | { id?: null | string; name?: null | string; title?: null | string },
+): boolean {
+    if (!artist) return true;
+    const rawId = artist.id?.trim() || '';
+    if (rawId.startsWith('local_') || rawId.startsWith('pl_')) {
+        return true;
+    }
+    const label = (artist.title ?? artist.name ?? '').trim().toLowerCase();
+    return !label || EXCLUDED_HOME_ARTIST_NAMES.has(label);
+}
+
+export function isExcludedHomeSong(song?: null | Partial<Song>): boolean {
+    if (!song?.id) return true;
+    const id = song.id.trim();
+    const albumId = song.albumId?.trim() || '';
+    if (
+        !id ||
+        id.startsWith('local_') ||
+        albumId.startsWith('local_') ||
+        albumId.startsWith('pl_')
+    ) {
+        return true;
+    }
+    const artistLabel = song.artistName?.trim().toLowerCase() || '';
+    if (artistLabel === 'local artist') {
+        return true;
+    }
+    if (
+        song.artists?.some(
+            (artist) =>
+                artist?.id?.startsWith('local_') ||
+                artist?.name?.trim().toLowerCase() === 'local artist',
+        )
+    ) {
+        return true;
+    }
+    return false;
 }
 
 export function pickSurpriseItem(args: {
@@ -649,14 +730,16 @@ export function rankMadeForYouCollections(args: {
 
     const addAlbum = (alb: EchoAlbumItem, baseScore: number, idx: number) => {
         const cleanId = (alb.browseId || alb.id || '').trim();
-        if (!cleanId || excludeAlbumIds.has(cleanId) || !alb.title) return;
-        const entryId = `album:${cleanId}`;
-        if (entries.has(entryId)) return;
-
         const artistText = alb.artists
             ?.map((a) => a.name)
             .filter(Boolean)
             .join(', ');
+        if (!isRealAlbumMeta(cleanId, alb.title, artistText) || excludeAlbumIds.has(cleanId)) {
+            return;
+        }
+        const entryId = `album:${cleanId}`;
+        if (entries.has(entryId)) return;
+
         const affBoost = scoreArtistMatch(`${alb.title} ${artistText || ''}`);
         const score = baseScore - idx * 0.35 + Math.min(25, affBoost * 1.1);
         const parts = [artistText || 'Album', alb.year ? String(alb.year) : null].filter(Boolean);
@@ -679,7 +762,7 @@ export function rankMadeForYouCollections(args: {
         idx: number,
         subtitleFallback: string,
     ) => {
-        if (!pl.id || !pl.title) return;
+        if (isExcludedHomePlaylist(pl)) return;
         const entryId = `playlist:${pl.id}`;
         if (entries.has(entryId)) return;
 
@@ -769,23 +852,33 @@ export function rankQuickPicksPersonalized(args: {
 
     const personalizedCandidates: TaggedCandidate[] = [];
     nextSongs.forEach((song, rankIndex) => {
-        personalizedCandidates.push({ rankIndex, song, source: 'next' });
+        if (!isExcludedHomeSong(song)) {
+            personalizedCandidates.push({ rankIndex, song, source: 'next' });
+        }
     });
     relatedSongs.forEach((song, rankIndex) => {
-        personalizedCandidates.push({ rankIndex, song, source: 'related' });
+        if (!isExcludedHomeSong(song)) {
+            personalizedCandidates.push({ rankIndex, song, source: 'related' });
+        }
     });
     artistSongs.forEach((song, rankIndex) => {
-        personalizedCandidates.push({ rankIndex, song, source: 'artist' });
+        if (!isExcludedHomeSong(song)) {
+            personalizedCandidates.push({ rankIndex, song, source: 'artist' });
+        }
     });
     favorites.forEach((song, rankIndex) => {
-        personalizedCandidates.push({ rankIndex, song, source: 'history' });
+        if (!isExcludedHomeSong(song)) {
+            personalizedCandidates.push({ rankIndex, song, source: 'history' });
+        }
     });
     playlistSongs.forEach((song, rankIndex) => {
-        personalizedCandidates.push({ rankIndex, song, source: 'history' });
+        if (!isExcludedHomeSong(song)) {
+            personalizedCandidates.push({ rankIndex, song, source: 'history' });
+        }
     });
     history.forEach((entry, rankIndex) => {
         const ageHours = Math.max(0, now - entry.lastPlayedAt) / 3_600_000;
-        if (ageHours > 2) {
+        if (ageHours > 2 && !isExcludedHomeSong(entry.song)) {
             personalizedCandidates.push({ rankIndex, song: entry.song, source: 'history' });
         }
     });
@@ -859,7 +952,7 @@ export function rankQuickPicksPersonalized(args: {
     const artistCount = new Map<string, number>();
 
     const tryAddSong = (song: Song, enforceArtistCap: boolean): boolean => {
-        if (!song?.id) return false;
+        if (isExcludedHomeSong(song)) return false;
         const ids = getSongCanonicalIds(song);
         const key = getSongKey(song) || song.id;
         const sig = getSongTrackKey(song);
@@ -967,21 +1060,40 @@ export function readHomeSnapshot(cacheKey: string): null | {
         };
         if (!parsed || typeof parsed !== 'object' || !parsed.data) return null;
 
+        const filterAlbumEntry = (entry: EchoHomeAlbumEntry) =>
+            isRealAlbumMeta(
+                entry?.data?.browseId || entry?.data?.id,
+                entry?.data?.title || entry?.title,
+                entry?.subtitle,
+            );
+        const filterCollectionEntry = (entry: EchoHomeCollectionEntry) =>
+            entry?.kind === 'playlist'
+                ? !isExcludedHomePlaylist(entry.data)
+                : filterAlbumEntry(entry);
+
         return {
             data: {
                 albumsForYou: Array.isArray(parsed.data.albumsForYou)
-                    ? parsed.data.albumsForYou
+                    ? parsed.data.albumsForYou.filter(filterAlbumEntry)
                     : [],
-                artists: Array.isArray(parsed.data.artists) ? parsed.data.artists : [],
-                forgottenFavorites: Array.isArray(parsed.data.forgottenFavorites)
-                    ? parsed.data.forgottenFavorites
+                artists: Array.isArray(parsed.data.artists)
+                    ? parsed.data.artists.filter((artist) => !isExcludedHomeArtist(artist))
                     : [],
+                forgottenFavorites: [],
                 frequentSongs: Array.isArray(parsed.data.frequentSongs)
-                    ? parsed.data.frequentSongs
+                    ? parsed.data.frequentSongs.filter((song) => !isExcludedHomeSong(song))
                     : [],
-                jumpBackIn: Array.isArray(parsed.data.jumpBackIn) ? parsed.data.jumpBackIn : [],
-                madeForYou: Array.isArray(parsed.data.madeForYou) ? parsed.data.madeForYou : [],
-                quickPicks: Array.isArray(parsed.data.quickPicks) ? parsed.data.quickPicks : [],
+                jumpBackIn: Array.isArray(parsed.data.jumpBackIn)
+                    ? parsed.data.jumpBackIn.filter((entry) =>
+                          isRealAlbumMeta(entry?.id, entry?.name, entry?.albumArtistName),
+                      )
+                    : [],
+                madeForYou: Array.isArray(parsed.data.madeForYou)
+                    ? parsed.data.madeForYou.filter(filterCollectionEntry)
+                    : [],
+                quickPicks: Array.isArray(parsed.data.quickPicks)
+                    ? parsed.data.quickPicks.filter((song) => !isExcludedHomeSong(song))
+                    : [],
                 stage:
                     parsed.data.stage === 'established' ||
                     parsed.data.stage === 'warming' ||
@@ -1123,7 +1235,7 @@ export function selectForgottenFavorites(args: {
 
     const forgotten = favorites
         .filter((song) => {
-            if (isExcluded(song)) return false;
+            if (isExcludedHomeSong(song) || isExcluded(song)) return false;
             const lastPlayed = getLastPlayed(song);
             if (lastPlayed === undefined) {
                 return !recentTopIds.has(song.id);
@@ -1183,7 +1295,7 @@ export function selectFrequentListeningSongs(args: {
 
     for (const entry of history) {
         const song = entry.song;
-        if (!song?.id) continue;
+        if (isExcludedHomeSong(song)) continue;
         const key = getSongKey(song) || song.id;
         if (
             seenKeys.has(key) ||
@@ -1280,7 +1392,7 @@ export function selectJumpBackInAlbums(args: {
     const sigToKey = new Map<string, string>();
 
     const upsert = (candidate: ScoredContainer, accumulateOnMatch: boolean) => {
-        if (!isRealAlbumMeta(candidate.id, candidate.name)) return;
+        if (!isRealAlbumMeta(candidate.id, candidate.name, candidate.albumArtistName)) return;
         const cleanId = candidate.id.trim();
         const sig = buildAlbumMergeSignature(candidate.name, candidate.albumArtistName);
         const existingKey = containers.has(cleanId) ? cleanId : sig ? sigToKey.get(sig) : undefined;
@@ -1331,7 +1443,7 @@ export function selectJumpBackInAlbums(args: {
     };
 
     for (const entry of albumHistory) {
-        if (!isRealAlbumMeta(entry.albumId, entry.name)) continue;
+        if (!isRealAlbumMeta(entry.albumId, entry.name, entry.albumArtistName)) continue;
         upsert(
             {
                 albumArtistName: entry.albumArtistName || 'Album',
@@ -1354,7 +1466,12 @@ export function selectJumpBackInAlbums(args: {
     const songDerivedSigToKey = new Map<string, string>();
     for (const entry of history) {
         const song = entry.song;
-        if (!isRealAlbumMeta(song.albumId, song.album)) continue;
+        if (
+            isExcludedHomeSong(song) ||
+            !isRealAlbumMeta(song.albumId, song.album, song.albumArtistName || song.artistName)
+        ) {
+            continue;
+        }
         const albId = song.albumId!.trim();
         const artist = song.albumArtistName || song.artistName || 'Album';
         const sig = buildAlbumMergeSignature(song.album!, artist);
@@ -1437,7 +1554,7 @@ export function selectJumpBackInAlbums(args: {
 
     const pushSuggestion = (candidate: JumpBackInAlbum) => {
         if (result.length >= limit) return;
-        if (!isRealAlbumMeta(candidate.id, candidate.name)) return;
+        if (!isRealAlbumMeta(candidate.id, candidate.name, candidate.albumArtistName)) return;
         const cleanId = candidate.id.trim();
         const sig = buildAlbumMergeSignature(candidate.name, candidate.albumArtistName);
         if (seenIds.has(cleanId) || (sig && seenSigs.has(sig))) return;
@@ -1498,14 +1615,14 @@ export function selectKeepListening(args: {
     );
 
     for (const entry of sortedHistory) {
-        if (!entry.song.id || seen.has(entry.song.id)) continue;
+        if (isExcludedHomeSong(entry.song) || seen.has(entry.song.id)) continue;
         seen.add(entry.song.id);
         result.push(entry.song);
         if (result.length >= limit) return result;
     }
 
     for (const fav of favorites) {
-        if (!fav.id || seen.has(fav.id)) continue;
+        if (isExcludedHomeSong(fav) || seen.has(fav.id)) continue;
         seen.add(fav.id);
         result.push(fav);
         if (result.length >= limit) return result;
@@ -1555,14 +1672,13 @@ export function selectPersonalizedAlbums(args: {
     const upsertAlbum = (album: EchoAlbumItem, baseScore: number) => {
         const cleanId = (album.browseId || album.id || '').trim();
         const title = album.title?.trim();
-        if (!isRealAlbumMeta(cleanId, title)) return;
-        if (excludeAlbumIds.has(cleanId) || !album.thumbnail) return;
-
         const artistName =
             album.artists
                 ?.map((a) => a.name)
                 .filter(Boolean)
                 .join(', ') || '';
+        if (!isRealAlbumMeta(cleanId, title, artistName)) return;
+        if (excludeAlbumIds.has(cleanId) || !album.thumbnail) return;
         const primaryArtistKey = normalizeTextToken(album.artists?.[0]?.name || artistName);
         const sig = buildAlbumMergeSignature(title, artistName);
         if (sig && excludedSigs.has(sig)) return;
@@ -1764,7 +1880,7 @@ export function selectTasteSeeds(args: {
     const scored = new Map<string, { score: number; song: Song }>();
 
     for (const entry of history) {
-        if (!entry.song.id || excludeIds.has(entry.song.id)) continue;
+        if (isExcludedHomeSong(entry.song) || excludeIds.has(entry.song.id)) continue;
         scored.set(entry.song.id, {
             score: scoreTasteEntry(entry, likedIds, timeOfDay, now),
             song: entry.song,
@@ -1854,6 +1970,16 @@ function getSongKey(song?: null | Partial<Song>): string {
     return song.id?.trim() || '';
 }
 
+function isExcludedHomePlaylist(pl?: null | Partial<EchoPlaylistItem>): boolean {
+    if (!pl?.id || !pl?.title) return true;
+    const id = pl.id.trim();
+    const title = pl.title.trim().toLowerCase();
+    if (!id || !title || id.startsWith('pl_') || id.startsWith('local_') || id === 'favorites') {
+        return true;
+    }
+    return EXCLUDED_HOME_ALBUM_NAMES.has(title);
+}
+
 function isHeavilySkipped(
     playCount: number,
     playedMs: number,
@@ -1872,12 +1998,27 @@ function isPreferredAlbumId(albumId: string): boolean {
     return albumId.startsWith('MPREb_') || albumId.startsWith('OLAK5uy_');
 }
 
-function isRealAlbumMeta(albumId?: null | string, albumName?: null | string): boolean {
+function isRealAlbumMeta(
+    albumId?: null | string,
+    albumName?: null | string,
+    artistName?: null | string,
+): boolean {
     const id = albumId?.trim();
     const name = albumName?.trim();
     if (!id || !name) return false;
-    if (id.startsWith('album_')) return false;
-    return name.toLowerCase() !== 'album';
+    if (
+        id.startsWith('album_') ||
+        id.startsWith('local_') ||
+        id.startsWith('pl_') ||
+        id === 'favorites' ||
+        id === 'local-library'
+    ) {
+        return false;
+    }
+    if (artistName && artistName.trim().toLowerCase() === 'local artist') {
+        return false;
+    }
+    return !EXCLUDED_HOME_ALBUM_NAMES.has(name.toLowerCase());
 }
 
 function lookupPlaybackStats(

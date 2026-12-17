@@ -47,6 +47,17 @@ files:
     - '!node_modules/immer{,/**}'
     - '!node_modules/dompurify{,/**}'
     - '!node_modules/string-to-color{,/**}'
+    - '!node_modules/dayjs{,/**}'
+    - '!node_modules/@floating-ui{,/**}'
+    - '!node_modules/@sentry/react{,/**}'
+    - '!node_modules/@ts-rest{,/**}'
+    - '!node_modules/icecast-metadata-stats{,/**}'
+    - '!node_modules/fast-average-color{,/**}'
+    - '!node_modules/nanoid{,/**}'
+    - '!node_modules/md5{,/**}'
+    - '!node_modules/clsx{,/**}'
+    - '!node_modules/format-duration{,/**}'
+    - '!node_modules/is-electron{,/**}'
 compression: maximum
 extraResources:
     - assets/**

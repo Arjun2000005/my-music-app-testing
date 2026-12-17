@@ -8,6 +8,7 @@ import { PlaybackTab } from '/@/renderer/features/settings/components/playback/p
 import { WindowTab } from '/@/renderer/features/settings/components/window/window-tab';
 import { LibraryContainer } from '/@/renderer/features/shared/components/library-container';
 import { useSettingsStore, useSettingsStoreActions } from '/@/renderer/store/settings.store';
+import { Box } from '/@/shared/components/box/box';
 import { ScrollArea } from '/@/shared/components/scroll-area/scroll-area';
 import { Tabs } from '/@/shared/components/tabs/tabs';
 
@@ -19,40 +20,42 @@ export const SettingsContent = () => {
     return (
         <LibraryContainer>
             <ScrollArea>
-                <Tabs
-                    keepMounted={false}
-                    onChange={(e) => e && setSettings({ tab: e })}
-                    orientation="horizontal"
-                    value={currentTab}
-                    variant="default"
-                >
-                    <Tabs.List>
-                        <Tabs.Tab value="general">{t('page.setting.generalTab')}</Tabs.Tab>
-                        <Tabs.Tab value="playback">{t('page.setting.playbackTab')}</Tabs.Tab>
-                        <Tabs.Tab value="hotkeys">{t('page.setting.hotkeysTab')}</Tabs.Tab>
-                        {isElectron() && (
-                            <Tabs.Tab value="window">{t('page.setting.windowTab')}</Tabs.Tab>
-                        )}
-                        <Tabs.Tab value="advanced">{t('page.setting.advanced')}</Tabs.Tab>
-                    </Tabs.List>
-                    <Tabs.Panel value="general">
-                        <GeneralTab />
-                    </Tabs.Panel>
-                    <Tabs.Panel value="playback">
-                        <PlaybackTab />
-                    </Tabs.Panel>
-                    <Tabs.Panel value="hotkeys">
-                        <HotkeysTab />
-                    </Tabs.Panel>
-                    {isElectron() && (
-                        <Tabs.Panel value="window">
-                            <WindowTab />
+                <Box pb="var(--floating-player-clearance, 120px)">
+                    <Tabs
+                        keepMounted={false}
+                        onChange={(e) => e && setSettings({ tab: e })}
+                        orientation="horizontal"
+                        value={currentTab}
+                        variant="default"
+                    >
+                        <Tabs.List>
+                            <Tabs.Tab value="general">{t('page.setting.generalTab')}</Tabs.Tab>
+                            <Tabs.Tab value="playback">{t('page.setting.playbackTab')}</Tabs.Tab>
+                            <Tabs.Tab value="hotkeys">{t('page.setting.hotkeysTab')}</Tabs.Tab>
+                            {isElectron() && (
+                                <Tabs.Tab value="window">{t('page.setting.windowTab')}</Tabs.Tab>
+                            )}
+                            <Tabs.Tab value="advanced">{t('page.setting.advanced')}</Tabs.Tab>
+                        </Tabs.List>
+                        <Tabs.Panel value="general">
+                            <GeneralTab />
                         </Tabs.Panel>
-                    )}
-                    <Tabs.Panel value="advanced">
-                        <AdvancedTab />
-                    </Tabs.Panel>
-                </Tabs>
+                        <Tabs.Panel value="playback">
+                            <PlaybackTab />
+                        </Tabs.Panel>
+                        <Tabs.Panel value="hotkeys">
+                            <HotkeysTab />
+                        </Tabs.Panel>
+                        {isElectron() && (
+                            <Tabs.Panel value="window">
+                                <WindowTab />
+                            </Tabs.Panel>
+                        )}
+                        <Tabs.Panel value="advanced">
+                            <AdvancedTab />
+                        </Tabs.Panel>
+                    </Tabs>
+                </Box>
             </ScrollArea>
         </LibraryContainer>
     );

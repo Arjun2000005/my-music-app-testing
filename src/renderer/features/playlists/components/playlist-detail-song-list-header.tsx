@@ -68,7 +68,7 @@ function ImageUploadOverlay({
             >
                 {(props) => (
                     <ActionIcon
-                        icon="uploadImage"
+                        icon="edit"
                         iconProps={{ size: 'lg' }}
                         radius="xl"
                         size="xs"
@@ -77,24 +77,25 @@ function ImageUploadOverlay({
                     />
                 )}
             </FileButton>
-            <ActionIcon
-                disabled={!data?.uploadedImage}
-                icon="delete"
-                iconProps={{ size: 'lg' }}
-                onClick={(e) => {
-                    e.stopPropagation();
-                    if (!data?._serverId) return;
-                    deletePlaylistImageMutation.mutate({
-                        apiClientProps: {
-                            serverId: data._serverId,
-                        },
-                        query: { id: data.id },
-                    });
-                }}
-                radius="xl"
-                size="xs"
-                variant="default"
-            />
+            {data?.uploadedImage && (
+                <ActionIcon
+                    icon="delete"
+                    iconProps={{ size: 'lg' }}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        if (!data?._serverId) return;
+                        deletePlaylistImageMutation.mutate({
+                            apiClientProps: {
+                                serverId: data._serverId,
+                            },
+                            query: { id: data.id },
+                        });
+                    }}
+                    radius="xl"
+                    size="xs"
+                    variant="default"
+                />
+            )}
         </Group>
     );
 }

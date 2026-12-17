@@ -27,7 +27,6 @@ import {
 } from '/@/renderer/utils/format';
 import { replaceURLWithHTMLLinks } from '/@/renderer/utils/linkify';
 import { normalizeReleaseTypes } from '/@/renderer/utils/normalize-release-types';
-import { sanitize } from '/@/renderer/utils/sanitize';
 import { SEPARATOR_STRING } from '/@/shared/api/utils';
 import { Group } from '/@/shared/components/group/group';
 import { Icon } from '/@/shared/components/icon/icon';
@@ -135,6 +134,78 @@ const formatAudioCodec = (codec?: null | string, container?: null | string): nul
         return `${cleanCodec.toUpperCase()} (${cleanContainer.toUpperCase()})`;
     }
     return (cleanCodec || cleanContainer)!.toUpperCase();
+};
+
+export const formatCleanBiography = (raw?: null | string): null | string => {
+    if (!raw || typeof raw !== 'string') return null;
+
+    let text = raw
+        .replace(/<a\b[^>]*>\s*Read more on Last\.fm\s*<\/a>[\s\S]*$/i, '')
+        .replace(/Read more on Last\.fm[\s\S]*$/i, '')
+        .replace(/User-contributed text is available under the Creative Commons[\s\S]*$/i, '')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/p>/gi, '\n\n')
+        .replace(/<\/(?:div|li)>/gi, '\n')
+        .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, (_match, label: string) => {
+            const trimmed = label.replace(/<[^>]+>/g, '').trim();
+            if (!trimmed || /^(?:https?:\/\/|www\.)/i.test(trimmed)) {
+                return '';
+            }
+            return trimmed;
+        })
+        .replace(/<[^>]+>/g, '');
+
+    text = text
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'")
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(Number(dec)))
+        .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) =>
+            String.fromCodePoint(Number.parseInt(hex, 16)),
+        );
+
+    text = text
+        .replace(/\[([^\]]+)\]\((?:https?:\/\/|www\.)[^)]+\)/gi, (_match, label: string) => {
+            const trimmed = label.trim();
+            return /^(?:https?:\/\/|www\.)/i.test(trimmed) ? '' : trimmed;
+        })
+        .replace(/https?:\/\/[^\s<>)\]]+/gi, '')
+        .replace(/\bwww\.[^\s<>)\]]+/gi, '')
+        .replace(
+            /\b(?:youtu\.be|linktr\.ee|bit\.ly|open\.spotify\.com|music\.youtube\.com|music\.apple\.com|soundcloud\.com|instagram\.com|twitter\.com|x\.com|facebook\.com|tiktok\.com|en\.wikipedia\.org)\/\S*/gi,
+            '',
+        )
+        .replace(/\[(?:\d+|citation needed|note \d+|edit)\]/gi, '')
+        .replace(/ +([.,;:!?])/g, '$1')
+        .replace(/\bFrom Wikipedia, the free encyclopedia\.?/gi, '')
+        .replace(/Description\s+(?:above\s+)?from\s+(?:the\s+)?Wikipedia[^\n]*/gi, '')
+        .replace(/\(?\s*Description provided by [^)\n]+\)?/gi, '');
+
+    const cleanedLines = text
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map((line) =>
+            line
+                .replace(/\(\s*\)|\[\s*\]/g, '')
+                .replace(/[ \t]{2,}/g, ' ')
+                .trim(),
+        )
+        .filter(
+            (line) =>
+                !/^(?:Website|Official\s*(?:site|website)|Links?|Socials?|Follow(?:\s+(?:me|us))?|Instagram|Twitter|X|Facebook|TikTok|YouTube|Spotify|Apple Music|SoundCloud|Bookings?|Management|Contact|More info|Source)\s*[:\-|]*$/i.test(
+                    line,
+                ),
+        );
+
+    const normalized = cleanedLines
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+
+    return normalized || null;
 };
 
 const formatSampleRate = (sampleRate?: null | number): null | string => {
@@ -353,59 +424,42 @@ const AlbumPropertyMapping: ItemDetailRow<DetailedAlbum>[] = [
 
 const AlbumArtistPropertyMapping: ItemDetailRow<AlbumArtist | Artist>[] = [
     { key: 'name', label: 'common.name' },
-    { count: 2, label: 'entity.genre', render: FormatGenre },
-    {
-        label: 'common.duration',
-        render: (artist) =>
-            artist.duration && artist.duration > 0 ? formatDurationString(artist.duration) : null,
-    },
-    {
-        label: 'filter.songCount',
-        render: (artist) => (artist.songCount && artist.songCount > 0 ? artist.songCount : null),
-    },
     {
         label: 'common.favorite',
         render: (artist) => BoolField(artist.userFavorite),
     },
-    { label: 'common.rating', render: formatRating },
-    {
-        label: 'filter.playCount',
-        render: (artist) => (artist.playCount && artist.playCount > 0 ? artist.playCount : null),
-    },
-    {
-        label: 'filter.lastPlayed',
-        render: (artist) => formatDateRelative(artist.lastPlayedAt),
-    },
-    {
-        label: 'common.mbid',
-        postprocess: [],
-        render: (artist) =>
-            artist.mbz ? (
-                <Link
-                    rel="noopener noreferrer"
-                    target="_blank"
-                    to={`https://musicbrainz.org/artist/${artist.mbz}`}
-                >
-                    {artist.mbz}
-                </Link>
-            ) : null,
-    },
     {
         label: 'common.biography',
-        render: (artist) =>
-            artist.biography ? (
-                <Spoiler>
-                    <Text dangerouslySetInnerHTML={{ __html: sanitize(artist.biography) }} />
-                </Spoiler>
-            ) : null,
+        render: (artist) => {
+            const bio = formatCleanBiography(artist.biography);
+            if (!bio) return null;
+
+            return (
+                <div
+                    style={{
+                        color: 'var(--theme-colors-foreground)',
+                        lineHeight: 1.6,
+                        maxHeight: '240px',
+                        overflowY: 'auto',
+                        paddingRight: 'var(--theme-spacing-xs)',
+                        whiteSpace: 'pre-line',
+                    }}
+                >
+                    <Text overflow="visible" size="sm">
+                        {bio}
+                    </Text>
+                </div>
+            );
+        },
     },
-    { key: 'id', label: 'filter.id' },
 ];
 
 const PlaylistPropertyMapping: ItemDetailRow<Playlist>[] = [
     { key: 'name', label: 'common.title' },
-    { key: 'description', label: 'common.description' },
-    { count: 2, label: 'entity.genre', render: FormatGenre },
+    {
+        label: 'common.description',
+        render: (playlist) => playlist.description?.trim() || null,
+    },
     {
         label: 'common.duration',
         render: (playlist) =>
@@ -416,25 +470,10 @@ const PlaylistPropertyMapping: ItemDetailRow<Playlist>[] = [
     {
         label: 'filter.songCount',
         render: (playlist) =>
-            playlist.songCount && playlist.songCount > 0 ? playlist.songCount : null,
+            playlist.songCount !== null && playlist.songCount !== undefined
+                ? String(playlist.songCount)
+                : null,
     },
-    {
-        key: 'size',
-        label: 'common.size',
-        render: (playlist) =>
-            playlist.size && playlist.size > 0 ? formatSizeString(playlist.size) : null,
-    },
-    { key: 'owner', label: 'common.owner' },
-    {
-        label: 'form.createPlaylist.input_public',
-        render: (playlist) =>
-            typeof playlist.public === 'boolean' ? BoolField(playlist.public) : null,
-    },
-    {
-        label: 'entity.smartPlaylist',
-        render: (playlist) => (playlist.rules ? BoolField(true) : null),
-    },
-    { key: 'id', label: 'filter.id' },
 ];
 
 const SongPropertyMapping: ItemDetailRow<DetailedSong>[] = [
@@ -712,6 +751,36 @@ export const ItemDetailsModal = ({ item, items }: ItemDetailsModalProps) => {
         staleTime: 1000 * 60 * 30,
     });
 
+    const echoArtistId =
+        isEchoServer && effectiveType === LibraryItem.ALBUM_ARTIST ? selectedItem?.id : undefined;
+    const artistDetailQuery = useQuery({
+        enabled: Boolean(echoArtistId),
+        gcTime: 1000 * 60 * 30,
+        queryFn: () =>
+            EchoController.getAlbumArtistDetail({
+                apiClientProps: { server: null, serverId: SERVER_ID_ECHO },
+                query: { id: echoArtistId! },
+            }),
+        queryKey: ['item-details', 'artist-detail', echoArtistId],
+        retry: false,
+        staleTime: 1000 * 60 * 30,
+    });
+
+    const echoPlaylistId =
+        isEchoServer && effectiveType === LibraryItem.PLAYLIST ? selectedItem?.id : undefined;
+    const playlistDetailQuery = useQuery({
+        enabled: Boolean(echoPlaylistId),
+        gcTime: 1000 * 60 * 5,
+        queryFn: () =>
+            EchoController.getPlaylistDetail({
+                apiClientProps: { server: null, serverId: SERVER_ID_ECHO },
+                query: { id: echoPlaylistId! },
+            }),
+        queryKey: ['item-details', 'playlist-detail', echoPlaylistId],
+        retry: false,
+        staleTime: 1000 * 60 * 5,
+    });
+
     const resolvedSongArtistName =
         songDetailQuery.data?.artistName && songDetailQuery.data.artistName !== 'Unknown Artist'
             ? songDetailQuery.data.artistName
@@ -913,7 +982,7 @@ export const ItemDetailsModal = ({ item, items }: ItemDetailsModalProps) => {
             releaseYear,
             sampleRate: !isLocalSong && detail?.sampleRate ? detail.sampleRate : song.sampleRate,
             size: !isLocalSong && detail?.size ? detail.size : song.size,
-            userFavorite: isEchoSongFavorite(song.id) || song.userFavorite,
+            userFavorite: isEchoSongFavorite(song.id),
         };
     }, [
         albumMetaQuery.data,
@@ -962,7 +1031,7 @@ export const ItemDetailsModal = ({ item, items }: ItemDetailsModalProps) => {
                 : album.lastPlayedAt,
             playCount: historyEntry ? historyEntry.playCount : null,
             releaseDate,
-            userFavorite: isEchoAlbumFavorite(album.id) || album.userFavorite,
+            userFavorite: isEchoAlbumFavorite(album.id),
         };
     }, [albumMetaQuery.data, effectiveType, isEchoServer, selectedItem]);
 
@@ -981,7 +1050,11 @@ export const ItemDetailsModal = ({ item, items }: ItemDetailsModalProps) => {
     const isLoadingExtra =
         (isEchoStreamingSong &&
             (songDetailQuery.isFetching || creditsQuery.isFetching || albumMetaQuery.isFetching)) ||
-        (effectiveType === LibraryItem.ALBUM && isEchoServer && albumMetaQuery.isFetching);
+        (effectiveType === LibraryItem.ALBUM && isEchoServer && albumMetaQuery.isFetching) ||
+        (effectiveType === LibraryItem.ALBUM_ARTIST &&
+            isEchoServer &&
+            artistDetailQuery.isFetching) ||
+        (effectiveType === LibraryItem.PLAYLIST && isEchoServer && playlistDetailQuery.isFetching);
 
     switch (effectiveType) {
         case LibraryItem.ALBUM: {
@@ -993,20 +1066,30 @@ export const ItemDetailsModal = ({ item, items }: ItemDetailsModalProps) => {
         }
         case LibraryItem.ALBUM_ARTIST: {
             const artist = selectedItem as AlbumArtist | Artist;
+            const enrichedArtist =
+                isEchoServer && artistDetailQuery.data
+                    ? { ...artist, ...artistDetailQuery.data }
+                    : artist;
             const target = isEchoServer
                 ? {
-                      ...artist,
-                      userFavorite: isEchoArtistFavorite(artist.id) || artist.userFavorite,
+                      ...enrichedArtist,
+                      userFavorite:
+                          isEchoArtistFavorite(enrichedArtist.id) ||
+                          isEchoArtistFavorite(artist.id),
                   }
-                : artist;
+                : enrichedArtist;
             body = AlbumArtistPropertyMapping.map((rule) => handleRow(t, target, rule));
             break;
         }
-        case LibraryItem.PLAYLIST:
-            body = PlaylistPropertyMapping.map((rule) =>
-                handleRow(t, selectedItem as Playlist, rule),
-            );
+        case LibraryItem.PLAYLIST: {
+            const playlist = selectedItem as Playlist;
+            const target =
+                isEchoServer && playlistDetailQuery.data
+                    ? { ...playlist, ...playlistDetailQuery.data }
+                    : playlist;
+            body = PlaylistPropertyMapping.map((rule) => handleRow(t, target, rule));
             break;
+        }
         case LibraryItem.SONG: {
             const target = displaySong || (selectedItem as DetailedSong);
             body = SongPropertyMapping.map((rule) => handleRow(t, target, rule));

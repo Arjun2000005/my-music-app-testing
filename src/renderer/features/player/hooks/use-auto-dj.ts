@@ -70,13 +70,21 @@ export const useAutoDJ = () => {
                         trySimilarSongs,
                     });
                 },
-                collectSongs: async ({ continuation, count, queueSongs, seedSong, signal }) =>
+                collectSongs: async ({
+                    continuation,
+                    count,
+                    playbackContext,
+                    queueSongs,
+                    seedSong,
+                    signal,
+                }) =>
                     collectAndRankSongRecommendations({
                         allowDuplicates: settings.allowDuplicates,
                         continuation,
                         count,
                         musicFolderId,
                         onlySimilar: settings.onlySimilar,
+                        playbackContext,
                         queryClient,
                         queueSongs,
                         seedSong,

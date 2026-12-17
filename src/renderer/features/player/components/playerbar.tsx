@@ -7,7 +7,7 @@ import { CenterControls } from '/@/renderer/features/player/components/center-co
 import { LeftControls } from '/@/renderer/features/player/components/left-controls';
 import { RightControls } from '/@/renderer/features/player/components/right-controls';
 import { useIsMobile } from '/@/renderer/hooks/use-is-mobile';
-import { Skeleton } from '/@/shared/components/skeleton/skeleton';
+import { Spinner } from '/@/shared/components/spinner/spinner';
 
 const MobilePlayerbar = lazy(() =>
     import('./mobile-playerbar').then((module) => ({
@@ -34,7 +34,7 @@ export const Playerbar = () => {
 
     if (isMobile) {
         return (
-            <Suspense fallback={<Skeleton height="56px" width="100%" />}>
+            <Suspense fallback={<Spinner container size={20} />}>
                 <MobilePlayerbar />
             </Suspense>
         );

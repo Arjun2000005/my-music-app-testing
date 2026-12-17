@@ -38,9 +38,7 @@ import { FramedCoverArt } from '/@/renderer/features/player/components/full-scre
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
     DetailLoadFallback,
-    DetailPageSkeleton,
-    MediaGridSkeleton,
-    MediaRowsSkeleton,
+    PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
 import { AppRoute } from '/@/renderer/router/routes';
 import { useFullScreenPlayerStore, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
@@ -155,47 +153,49 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                 : null),
     );
     const artistPortraitSrc =
-        pageData?.artist?.portraitThumbnail || resolvedPortrait?.portraitThumbnail || liveCover;
+        liveCover ||
+        pageData?.artist?.portraitThumbnail ||
+        resolvedPortrait?.portraitThumbnail ||
+        '';
     const artistKawarpSrc =
         pageData?.artist?.kawarpThumbnail || resolvedPortrait?.kawarpThumbnail || artistPortraitSrc;
     const artistFallbackSrcs = useMemo(() => {
+        const allowYouTubeFallback = !isWeekndArtist(artistName, portraitChannelId);
         const candidates = [
             pageData?.artist?.kawarpThumbnail || '',
             resolvedPortrait?.kawarpThumbnail || '',
             liveCover,
-            upgradeThumbnailUrl(pageData?.artist?.thumbnail, 'square') || '',
-            pageData?.artist?.thumbnail || '',
-            seedArtist?.imageUrl || '',
+            ...(allowYouTubeFallback
+                ? [
+                      upgradeThumbnailUrl(pageData?.artist?.thumbnail, 'artist') || '',
+                      pageData?.artist?.thumbnail || '',
+                      seedArtist?.imageUrl || '',
+                  ]
+                : []),
         ];
         return candidates.filter(
             (url, idx, arr) =>
                 Boolean(url) && url !== artistPortraitSrc && arr.indexOf(url) === idx,
         );
     }, [
+        artistName,
         artistPortraitSrc,
         seedArtist?.imageUrl,
         liveCover,
         pageData?.artist?.kawarpThumbnail,
         pageData?.artist?.thumbnail,
+        portraitChannelId,
         resolvedPortrait?.kawarpThumbnail,
     ]);
 
     const [showAllTopSongs, setShowAllTopSongs] = useState(false);
-    const [isArtistFavorite, setIsArtistFavorite] = useState(() =>
-        Boolean(seedArtist?.userFavorite || isEchoArtistFavorite(artistId)),
-    );
+    const [isArtistFavorite, setIsArtistFavorite] = useState(() => isEchoArtistFavorite(artistId));
     const [favSongIds, setFavSongIds] = useState<Set<string>>(() => getEchoFavoriteSongIds());
 
     useEffect(() => {
         const targetId = pageData?.artist?.id || artistId;
-        setIsArtistFavorite(
-            Boolean(
-                seedArtist?.userFavorite ||
-                isEchoArtistFavorite(artistId) ||
-                isEchoArtistFavorite(targetId),
-            ),
-        );
-    }, [artistId, pageData?.artist?.id, seedArtist?.userFavorite]);
+        setIsArtistFavorite(isEchoArtistFavorite(artistId) || isEchoArtistFavorite(targetId));
+    }, [artistId, pageData?.artist?.id]);
 
     useEffect(() => {
         const syncFavorites = () => {
@@ -480,12 +480,9 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         [albumIds, artistId, location.pathname, navigate, singleIds],
     );
 
-    const hasSeedHero = Boolean(seedArtist?.name && seedArtist.name !== 'Artist');
+    const isPageLoading = !pageData && isLoading;
 
-    if (!pageData && !hasSeedHero) {
-        if (isLoading) {
-            return <DetailPageSkeleton avatarShape="circle" />;
-        }
+    if (!isPageLoading && !pageData) {
         return (
             <DetailLoadFallback
                 message="Unable to load artist details."
@@ -512,351 +509,356 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
               : '';
 
     return (
-        <div className={styles.container}>
-            {artistKawarpSrc && (
-                <div aria-hidden="true" className={styles.heroBackdrop}>
-                    <KawarpBackground
-                        animationSpeed={0.55}
-                        bottomFade
-                        className={styles.heroKawarp}
-                        dynamicBackground
-                        imageUrl={artistKawarpSrc}
-                        maxDimension={960}
-                        maxFps={20}
-                        paused={isFullScreenActive}
-                        pauseWhenOffscreen
-                        renderScale={0.75}
-                        showFallback={false}
-                    />
-                </div>
-            )}
+        <PageLoadTransition isLoading={isPageLoading} variant="page">
+            {isPageLoading ? null : (
+                <div className={styles.container}>
+                    {artistKawarpSrc && (
+                        <div aria-hidden="true" className={styles.heroBackdrop}>
+                            <KawarpBackground
+                                animationSpeed={0.55}
+                                bottomFade
+                                className={styles.heroKawarp}
+                                dynamicBackground
+                                imageUrl={artistKawarpSrc}
+                                maxDimension={960}
+                                maxFps={20}
+                                paused={isFullScreenActive}
+                                pauseWhenOffscreen
+                                renderScale={0.75}
+                                showFallback={false}
+                            />
+                        </div>
+                    )}
 
-            {/* 1. ARTIST HERO SECTION */}
-            <div className={styles.hero} ref={headerRef}>
-                <button
-                    aria-label={isArtistFavorite ? 'Remove artist from favorites' : 'Like artist'}
-                    className={`${styles.heroFavoriteBtn} ${
-                        isArtistFavorite ? styles.heroFavoriteBtnActive : ''
-                    }`}
-                    onClick={handleToggleArtistFavorite}
-                    type="button"
-                >
-                    <Icon
-                        fill={isArtistFavorite ? 'primary' : undefined}
-                        icon="favorite"
-                        size={15}
-                    />
-                    <span>{isArtistFavorite ? 'Liked' : 'Like'}</span>
-                </button>
-                <div className={styles.heroForeground}>
-                    <div className={styles.heroAvatarSlot}>
-                        <FramedCoverArt
-                            alt={artistName}
-                            coverKey={`${artistId}:${artistPortraitSrc}`}
-                            enableBlurTransition={false}
-                            fallbackSrcs={artistFallbackSrcs}
-                            keepPreviousWhileLoading
-                            placeholderIcon="emptyArtistImage"
-                            shape="circle"
-                            src={artistPortraitSrc}
-                        />
-                    </div>
-                    <h1 className={`${styles.heroArtistName} ${heroNameLengthClass}`}>
-                        {artistName}
-                    </h1>
-                </div>
-            </div>
-
-            {/* 2. TOP SONGS SECTION */}
-            {isLoading && !pageData && (
-                <section className={styles.sectionBlock}>
-                    <MediaRowsSkeleton compact count={6} />
-                </section>
-            )}
-
-            {topFeishinSongs.length > 0 && (
-                <section className={styles.sectionBlock}>
-                    <div className={styles.sectionHeader}>
-                        <div
-                            className={styles.sectionTitleGroup}
-                            onClick={() => {
-                                if (topSongsSection?.moreBrowseId) {
-                                    openMorePage({
-                                        browseId: topSongsSection.moreBrowseId,
-                                        initialItems: topSongsSection.items,
-                                        params: topSongsSection.moreParams,
-                                        title: 'Top Songs',
-                                    });
-                                } else if (topFeishinSongs.length > 8) {
-                                    setShowAllTopSongs(!showAllTopSongs);
-                                }
-                            }}
+                    {/* 1. ARTIST HERO SECTION */}
+                    <div className={styles.hero} ref={headerRef}>
+                        <button
+                            aria-label={
+                                isArtistFavorite ? 'Remove artist from favorites' : 'Like artist'
+                            }
+                            className={`${styles.heroFavoriteBtn} ${
+                                isArtistFavorite ? styles.heroFavoriteBtnActive : ''
+                            }`}
+                            onClick={handleToggleArtistFavorite}
+                            type="button"
                         >
-                            <h2 className={`${styles.sectionTitle} ${styles.topSongsTitle}`}>
-                                Top Songs
-                            </h2>
-                        </div>
-                        <div className={styles.sectionHeaderActions}>
-                            {topFeishinSongs.length > 8 && (
-                                <button
-                                    className={styles.showMoreBtn}
-                                    onClick={() => setShowAllTopSongs(!showAllTopSongs)}
-                                    type="button"
-                                >
-                                    {showAllTopSongs ? 'Show less' : 'Show more'}
-                                </button>
-                            )}
-                            {topSongsSection?.moreBrowseId && (
-                                <button
-                                    className={styles.showMoreBtn}
-                                    onClick={() =>
-                                        openMorePage({
-                                            browseId: topSongsSection.moreBrowseId,
-                                            initialItems: topSongsSection.items,
-                                            params: topSongsSection.moreParams,
-                                            title: 'Top Songs',
-                                        })
-                                    }
-                                    type="button"
-                                >
-                                    View all
-                                </button>
-                            )}
+                            <Icon
+                                fill={isArtistFavorite ? 'primary' : undefined}
+                                icon="favorite"
+                                size={15}
+                            />
+                            <span>{isArtistFavorite ? 'Liked' : 'Like'}</span>
+                        </button>
+                        <div className={styles.heroForeground}>
+                            <div className={styles.heroAvatarSlot}>
+                                <FramedCoverArt
+                                    alt={artistName}
+                                    coverKey={`${artistId}:${artistPortraitSrc}`}
+                                    enableBlurTransition={false}
+                                    fallbackSrcs={artistFallbackSrcs}
+                                    keepPreviousWhileLoading
+                                    placeholderIcon="emptyArtistImage"
+                                    shape="circle"
+                                    src={artistPortraitSrc}
+                                />
+                            </div>
+                            <h1 className={`${styles.heroArtistName} ${heroNameLengthClass}`}>
+                                {artistName}
+                            </h1>
                         </div>
                     </div>
 
-                    <div
-                        className={`${styles.topSongsList} ${
-                            useSingleColumnTopSongs ? styles.topSongsListSingle : ''
-                        }`}
-                    >
-                        <div className={styles.topSongsCol}>
-                            {topSongsLeftCol.map((song, idx) => (
-                                <TopSongRow
-                                    albumIds={albumIds}
-                                    index={idx}
-                                    isFavorite={
-                                        favSongIds.has(song.id) || Boolean(song.userFavorite)
-                                    }
-                                    isPlaybackPaused={isPlaybackPaused}
-                                    isPlaying={currentSong?.id === song.id}
-                                    key={song.id}
-                                    onContextMenu={(e) => handleSongContextMenu(e, song)}
-                                    onOpenAlbum={handleOpenAlbum}
-                                    onPlay={() => handlePlaySongAtIndex(idx)}
-                                    onToggleFavorite={() => handleToggleSongFavorite(song)}
-                                    singleIds={singleIds}
-                                    song={song}
-                                />
-                            ))}
-                        </div>
-                        {topSongsRightCol.length > 0 && (
-                            <div className={styles.topSongsCol}>
-                                {topSongsRightCol.map((song, idx) => {
-                                    const songIndex = topSongsSplitIndex + idx;
-                                    return (
+                    {/* 2. TOP SONGS SECTION */}
+                    {topFeishinSongs.length > 0 && (
+                        <section className={styles.sectionBlock}>
+                            <div className={styles.sectionHeader}>
+                                <div
+                                    className={styles.sectionTitleGroup}
+                                    onClick={() => {
+                                        if (topSongsSection?.moreBrowseId) {
+                                            openMorePage({
+                                                browseId: topSongsSection.moreBrowseId,
+                                                initialItems: topSongsSection.items,
+                                                params: topSongsSection.moreParams,
+                                                title: 'Top Songs',
+                                            });
+                                        } else if (topFeishinSongs.length > 8) {
+                                            setShowAllTopSongs(!showAllTopSongs);
+                                        }
+                                    }}
+                                >
+                                    <h2
+                                        className={`${styles.sectionTitle} ${styles.topSongsTitle}`}
+                                    >
+                                        Top Songs
+                                    </h2>
+                                </div>
+                                <div className={styles.sectionHeaderActions}>
+                                    {topFeishinSongs.length > 8 && (
+                                        <button
+                                            className={styles.showMoreBtn}
+                                            onClick={() => setShowAllTopSongs(!showAllTopSongs)}
+                                            type="button"
+                                        >
+                                            {showAllTopSongs ? 'Show less' : 'Show more'}
+                                        </button>
+                                    )}
+                                    {topSongsSection?.moreBrowseId && (
+                                        <button
+                                            className={styles.showMoreBtn}
+                                            onClick={() =>
+                                                openMorePage({
+                                                    browseId: topSongsSection.moreBrowseId,
+                                                    initialItems: topSongsSection.items,
+                                                    params: topSongsSection.moreParams,
+                                                    title: 'Top Songs',
+                                                })
+                                            }
+                                            type="button"
+                                        >
+                                            View all
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div
+                                className={`${styles.topSongsList} ${
+                                    useSingleColumnTopSongs ? styles.topSongsListSingle : ''
+                                }`}
+                            >
+                                <div className={styles.topSongsCol}>
+                                    {topSongsLeftCol.map((song, idx) => (
                                         <TopSongRow
                                             albumIds={albumIds}
-                                            index={songIndex}
-                                            isFavorite={
-                                                favSongIds.has(song.id) ||
-                                                Boolean(song.userFavorite)
-                                            }
+                                            index={idx}
+                                            isFavorite={favSongIds.has(song.id)}
                                             isPlaybackPaused={isPlaybackPaused}
                                             isPlaying={currentSong?.id === song.id}
                                             key={song.id}
                                             onContextMenu={(e) => handleSongContextMenu(e, song)}
                                             onOpenAlbum={handleOpenAlbum}
-                                            onPlay={() => handlePlaySongAtIndex(songIndex)}
+                                            onPlay={() => handlePlaySongAtIndex(idx)}
                                             onToggleFavorite={() => handleToggleSongFavorite(song)}
                                             singleIds={singleIds}
                                             song={song}
                                         />
-                                    );
-                                })}
+                                    ))}
+                                </div>
+                                {topSongsRightCol.length > 0 && (
+                                    <div className={styles.topSongsCol}>
+                                        {topSongsRightCol.map((song, idx) => {
+                                            const songIndex = topSongsSplitIndex + idx;
+                                            return (
+                                                <TopSongRow
+                                                    albumIds={albumIds}
+                                                    index={songIndex}
+                                                    isFavorite={favSongIds.has(song.id)}
+                                                    isPlaybackPaused={isPlaybackPaused}
+                                                    isPlaying={currentSong?.id === song.id}
+                                                    key={song.id}
+                                                    onContextMenu={(e) =>
+                                                        handleSongContextMenu(e, song)
+                                                    }
+                                                    onOpenAlbum={handleOpenAlbum}
+                                                    onPlay={() => handlePlaySongAtIndex(songIndex)}
+                                                    onToggleFavorite={() =>
+                                                        handleToggleSongFavorite(song)
+                                                    }
+                                                    singleIds={singleIds}
+                                                    song={song}
+                                                />
+                                            );
+                                        })}
+                                    </div>
+                                )}
                             </div>
-                        )}
-                    </div>
-                </section>
-            )}
+                        </section>
+                    )}
 
-            {/* 3. ALBUMS SECTION */}
-            {albumsSection && albumsSection.items.length > 0 && (
-                <SectionCarousel
-                    items={albumsSection.items}
-                    onOpenMore={() =>
-                        openMorePage({
-                            browseId: albumsSection.moreBrowseId,
-                            initialItems: albumsSection.items,
-                            params: albumsSection.moreParams,
-                            title: 'Albums',
-                        })
-                    }
-                    onSelectAlbum={handleOpenCollection}
-                    title="Albums"
-                />
-            )}
+                    {/* 3. ALBUMS SECTION */}
+                    {albumsSection && albumsSection.items.length > 0 && (
+                        <SectionCarousel
+                            items={albumsSection.items}
+                            onOpenMore={() =>
+                                openMorePage({
+                                    browseId: albumsSection.moreBrowseId,
+                                    initialItems: albumsSection.items,
+                                    params: albumsSection.moreParams,
+                                    title: 'Albums',
+                                })
+                            }
+                            onSelectAlbum={handleOpenCollection}
+                            title="Albums"
+                        />
+                    )}
 
-            {/* 4. SINGLES & EPS SECTION */}
-            {singlesSection && singlesSection.items.length > 0 && (
-                <SectionCarousel
-                    items={singlesSection.items}
-                    onOpenMore={() =>
-                        openMorePage({
-                            browseId: singlesSection.moreBrowseId,
-                            initialItems: singlesSection.items,
-                            params: singlesSection.moreParams,
-                            title: 'Singles & EPs',
-                        })
-                    }
-                    onSelectAlbum={handleOpenCollection}
-                    title="Singles & EPs"
-                />
-            )}
+                    {/* 4. SINGLES & EPS SECTION */}
+                    {singlesSection && singlesSection.items.length > 0 && (
+                        <SectionCarousel
+                            items={singlesSection.items}
+                            onOpenMore={() =>
+                                openMorePage({
+                                    browseId: singlesSection.moreBrowseId,
+                                    initialItems: singlesSection.items,
+                                    params: singlesSection.moreParams,
+                                    title: 'Singles & EPs',
+                                })
+                            }
+                            onSelectAlbum={handleOpenCollection}
+                            title="Singles & EPs"
+                        />
+                    )}
 
-            {/* 5. VIDEOS SECTION */}
-            {videosSection && videosSection.items.length > 0 && (
-                <VideoCarousel
-                    items={videosSection.items}
-                    onOpenMore={() =>
-                        openMorePage({
-                            browseId: videosSection.moreBrowseId,
-                            initialItems: videosSection.items,
-                            params: videosSection.moreParams,
-                            title: 'Videos',
-                        })
-                    }
-                    onSelectVideo={(videoItem) => {
-                        prefetchEchoVideoInfo(videoItem.id);
-                        const videoQueue = videosSection.items
-                            .filter((it): it is EchoSongItem => it.type === 'song')
-                            .map((it, idx) => ({
-                                ...mapEchoSongToFeishinSong(it, idx),
-                                _isVideo: true,
-                                _videoCategory: 'video' as const,
-                            }));
-                        const queueToPlay =
-                            videoQueue.length > 0
-                                ? videoQueue
-                                : [
-                                      {
-                                          ...mapEchoSongToFeishinSong(videoItem as EchoSongItem),
-                                          _isVideo: true,
-                                          _videoCategory: 'video' as const,
-                                      },
-                                  ];
-                        player.addToQueueByData(queueToPlay, Play.NOW, videoItem.id);
-                    }}
-                    title="Videos"
-                />
-            )}
+                    {/* 5. VIDEOS SECTION */}
+                    {videosSection && videosSection.items.length > 0 && (
+                        <VideoCarousel
+                            items={videosSection.items}
+                            onOpenMore={() =>
+                                openMorePage({
+                                    browseId: videosSection.moreBrowseId,
+                                    initialItems: videosSection.items,
+                                    params: videosSection.moreParams,
+                                    title: 'Videos',
+                                })
+                            }
+                            onSelectVideo={(videoItem) => {
+                                prefetchEchoVideoInfo(videoItem.id);
+                                const videoQueue = videosSection.items
+                                    .filter((it): it is EchoSongItem => it.type === 'song')
+                                    .map((it, idx) => ({
+                                        ...mapEchoSongToFeishinSong(it, idx),
+                                        _isVideo: true,
+                                        _videoCategory: 'video' as const,
+                                    }));
+                                const queueToPlay =
+                                    videoQueue.length > 0
+                                        ? videoQueue
+                                        : [
+                                              {
+                                                  ...mapEchoSongToFeishinSong(
+                                                      videoItem as EchoSongItem,
+                                                  ),
+                                                  _isVideo: true,
+                                                  _videoCategory: 'video' as const,
+                                              },
+                                          ];
+                                player.addToQueueByData(queueToPlay, Play.NOW, videoItem.id);
+                            }}
+                            title="Videos"
+                        />
+                    )}
 
-            {/* 6. LIVE PERFORMANCES SECTION */}
-            {liveSection && liveSection.items.length > 0 && (
-                <VideoCarousel
-                    items={liveSection.items}
-                    onOpenMore={() =>
-                        openMorePage({
-                            browseId: liveSection.moreBrowseId,
-                            initialItems: liveSection.items,
-                            params: liveSection.moreParams,
-                            title: 'Live Performances',
-                        })
-                    }
-                    onSelectVideo={(liveItem) => {
-                        prefetchEchoVideoInfo(liveItem.id);
-                        const liveQueue = liveSection.items
-                            .filter((it): it is EchoSongItem => it.type === 'song')
-                            .map((it, idx) => ({
-                                ...mapEchoSongToFeishinSong(it, idx),
-                                _isVideo: true,
-                                _videoCategory: 'live' as const,
-                            }));
-                        const queueToPlay =
-                            liveQueue.length > 0
-                                ? liveQueue
-                                : [
-                                      {
-                                          ...mapEchoSongToFeishinSong(liveItem as EchoSongItem),
-                                          _isVideo: true,
-                                          _videoCategory: 'live' as const,
-                                      },
-                                  ];
-                        player.addToQueueByData(queueToPlay, Play.NOW, liveItem.id);
-                    }}
-                    title="Live Performances"
-                />
-            )}
+                    {/* 6. LIVE PERFORMANCES SECTION */}
+                    {liveSection && liveSection.items.length > 0 && (
+                        <VideoCarousel
+                            items={liveSection.items}
+                            onOpenMore={() =>
+                                openMorePage({
+                                    browseId: liveSection.moreBrowseId,
+                                    initialItems: liveSection.items,
+                                    params: liveSection.moreParams,
+                                    title: 'Live Performances',
+                                })
+                            }
+                            onSelectVideo={(liveItem) => {
+                                prefetchEchoVideoInfo(liveItem.id);
+                                const liveQueue = liveSection.items
+                                    .filter((it): it is EchoSongItem => it.type === 'song')
+                                    .map((it, idx) => ({
+                                        ...mapEchoSongToFeishinSong(it, idx),
+                                        _isVideo: true,
+                                        _videoCategory: 'live' as const,
+                                    }));
+                                const queueToPlay =
+                                    liveQueue.length > 0
+                                        ? liveQueue
+                                        : [
+                                              {
+                                                  ...mapEchoSongToFeishinSong(
+                                                      liveItem as EchoSongItem,
+                                                  ),
+                                                  _isVideo: true,
+                                                  _videoCategory: 'live' as const,
+                                              },
+                                          ];
+                                player.addToQueueByData(queueToPlay, Play.NOW, liveItem.id);
+                            }}
+                            title="Live Performances"
+                        />
+                    )}
 
-            {/* 7. FEATURED ON SECTION */}
-            {featuredSection && featuredSection.items.length > 0 && (
-                <SectionCarousel
-                    items={featuredSection.items}
-                    onOpenMore={() =>
-                        openMorePage({
-                            browseId: featuredSection.moreBrowseId,
-                            initialItems: featuredSection.items,
-                            params: featuredSection.moreParams,
-                            title: 'Featured On',
-                        })
-                    }
-                    onSelectAlbum={handleOpenCollection}
-                    title="Featured On"
-                />
-            )}
+                    {/* 7. FEATURED ON SECTION */}
+                    {featuredSection && featuredSection.items.length > 0 && (
+                        <SectionCarousel
+                            items={featuredSection.items}
+                            onOpenMore={() =>
+                                openMorePage({
+                                    browseId: featuredSection.moreBrowseId,
+                                    initialItems: featuredSection.items,
+                                    params: featuredSection.moreParams,
+                                    title: 'Featured On',
+                                })
+                            }
+                            onSelectAlbum={handleOpenCollection}
+                            title="Featured On"
+                        />
+                    )}
 
-            {/* 8. PLAYLIST BY [ARTIST NAME] SECTION */}
-            {playlistsSection && playlistsSection.items.length > 0 && (
-                <SectionCarousel
-                    items={playlistsSection.items}
-                    onOpenMore={() =>
-                        openMorePage({
-                            browseId: playlistsSection.moreBrowseId,
-                            initialItems: playlistsSection.items,
-                            params: playlistsSection.moreParams,
-                            title: `Playlists by ${artistName}`,
-                        })
-                    }
-                    onSelectAlbum={handleOpenCollection}
-                    title={`Playlists by ${artistName}`}
-                />
-            )}
+                    {/* 8. PLAYLIST BY [ARTIST NAME] SECTION */}
+                    {playlistsSection && playlistsSection.items.length > 0 && (
+                        <SectionCarousel
+                            items={playlistsSection.items}
+                            onOpenMore={() =>
+                                openMorePage({
+                                    browseId: playlistsSection.moreBrowseId,
+                                    initialItems: playlistsSection.items,
+                                    params: playlistsSection.moreParams,
+                                    title: `Playlists by ${artistName}`,
+                                })
+                            }
+                            onSelectAlbum={handleOpenCollection}
+                            title={`Playlists by ${artistName}`}
+                        />
+                    )}
 
-            {/* 9. FANS MIGHT ALSO LIKE SECTION */}
-            {similarSection && similarSection.items.length > 0 && (
-                <SimilarArtistsCarousel
-                    items={similarSection.items as EchoArtistItem[]}
-                    onOpenMore={
-                        similarSection.moreBrowseId
-                            ? () =>
-                                  openMorePage({
-                                      browseId: similarSection.moreBrowseId,
-                                      initialItems: similarSection.items,
-                                      params: similarSection.moreParams,
-                                      title: 'Fans Might Also Like',
-                                  })
-                            : undefined
-                    }
-                    onSelectArtist={(targetArtist) =>
-                        navigate(
-                            generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
-                                albumArtistId: targetArtist.id,
-                            }),
-                            {
-                                state: {
-                                    item: {
-                                        id: targetArtist.id,
-                                        imageUrl: targetArtist.thumbnail || null,
-                                        name: targetArtist.title,
+                    {/* 9. FANS MIGHT ALSO LIKE SECTION */}
+                    {similarSection && similarSection.items.length > 0 && (
+                        <SimilarArtistsCarousel
+                            items={similarSection.items as EchoArtistItem[]}
+                            onOpenMore={
+                                similarSection.moreBrowseId
+                                    ? () =>
+                                          openMorePage({
+                                              browseId: similarSection.moreBrowseId,
+                                              initialItems: similarSection.items,
+                                              params: similarSection.moreParams,
+                                              title: 'Fans Might Also Like',
+                                          })
+                                    : undefined
+                            }
+                            onSelectArtist={(targetArtist) =>
+                                navigate(
+                                    generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
+                                        albumArtistId: targetArtist.id,
+                                    }),
+                                    {
+                                        state: {
+                                            item: {
+                                                id: targetArtist.id,
+                                                imageUrl: targetArtist.thumbnail || null,
+                                                name: targetArtist.title,
+                                            },
+                                        },
                                     },
-                                },
-                            },
-                        )
-                    }
-                    title="Fans Might Also Like"
-                />
+                                )
+                            }
+                            title="Fans Might Also Like"
+                        />
+                    )}
+                </div>
             )}
-        </div>
+        </PageLoadTransition>
     );
 };
 
@@ -1483,226 +1485,232 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
             </header>
 
             <div className={styles.sectionPageContent}>
-                {isLoading && items.length === 0 ? (
-                    useSongListLayout ? (
-                        <MediaRowsSkeleton count={10} />
-                    ) : (
-                        <MediaGridSkeleton count={10} />
-                    )
-                ) : items.length === 0 ? (
-                    <div className={styles.sectionPageState}>No items found.</div>
-                ) : useSongListLayout ? (
-                    <div className={styles.sectionPageSongList}>
-                        {sectionSongs.map((song, idx) => (
-                            <TopSongRow
-                                albumIds={albumIds}
-                                index={idx}
-                                isFavorite={favSongIds.has(song.id) || Boolean(song.userFavorite)}
-                                isPlaybackPaused={isPlaybackPaused}
-                                isPlaying={currentSong?.id === song.id}
-                                key={`${song.id}_${idx}`}
-                                onContextMenu={(e) => {
-                                    e.preventDefault();
-                                    ContextMenuController.call({
-                                        cmd: { items: [song], type: LibraryItem.SONG },
-                                        event: e,
-                                    });
-                                }}
-                                onOpenAlbum={handleOpenAlbum}
-                                onPlay={() =>
-                                    player.addToQueueByData(
-                                        sectionSongs,
-                                        Play.NOW,
-                                        song.id,
-                                        undefined,
-                                        undefined,
-                                        { type: 'artist' },
-                                    )
-                                }
-                                onToggleFavorite={() => {
-                                    toggleEchoFavoriteSong(song);
-                                    setFavSongIds(getEchoFavoriteSongIds());
-                                }}
-                                singleIds={singleIds}
-                                song={song}
-                            />
-                        ))}
-                    </div>
-                ) : (
-                    <div
-                        className={
-                            isVideoSection ? styles.sectionPageVideoGrid : styles.sectionPageGrid
-                        }
-                    >
-                        {items.map((item, idx) => {
-                            if (item.type === 'artist') {
-                                const artistItem = item as EchoArtistItem;
-                                return (
-                                    <SimilarArtistCard
-                                        artist={artistItem}
-                                        key={`${artistItem.id}_${idx}`}
-                                        onSelect={handleOpenArtist}
-                                    />
-                                );
-                            }
-
-                            const id =
-                                ('browseId' in item && item.browseId) || item.id || `item_${idx}`;
-                            const thumb =
-                                upgradeThumbnailUrl((item as any).thumbnail) ||
-                                (item.id && !id.startsWith('UC')
-                                    ? `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`
-                                    : '');
-                            const videoDuration = (item as EchoSongItem).durationText;
-                            const editorialDesc = (item as EchoAlbumItem).description;
-
-                            const handleClick = () => {
-                                if (item.type === 'playlist') {
-                                    navigate(
-                                        generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
-                                            playlistId: item.id,
-                                        }),
-                                    );
-                                } else if (item.type === 'song') {
-                                    const feishinSong = mapEchoSongToFeishinSong(
-                                        item as EchoSongItem,
-                                    );
-                                    if (isExplicitVideoSection) {
-                                        const videoCategory: 'live' | 'video' =
-                                            title === 'Live Performances' ? 'live' : 'video';
-                                        prefetchEchoVideoInfo(feishinSong.id);
-                                        const videoQueue = items
-                                            .filter((it): it is EchoSongItem => it.type === 'song')
-                                            .map((it, songIdx) => ({
-                                                ...mapEchoSongToFeishinSong(it, songIdx),
-                                                _isVideo: true,
-                                                _videoCategory: videoCategory,
-                                            }));
-                                        player.addToQueueByData(
-                                            videoQueue.length > 0
-                                                ? videoQueue
-                                                : [
-                                                      {
-                                                          ...feishinSong,
-                                                          _isVideo: true,
-                                                          _videoCategory: videoCategory,
-                                                      },
-                                                  ],
-                                            Play.NOW,
-                                            feishinSong.id,
-                                        );
-                                    } else {
-                                        player.addToQueueByData(
-                                            [feishinSong],
-                                            Play.NOW,
-                                            feishinSong.id,
-                                            undefined,
-                                            undefined,
-                                            {
-                                                contextId: feishinSong.id,
-                                                contextName: feishinSong.name,
-                                                seedSongId: feishinSong.id,
-                                                type: 'song',
-                                            },
-                                        );
-                                    }
-                                } else {
-                                    handleOpenAlbum(id, (item as EchoAlbumItem).title, thumb);
-                                }
-                            };
-
-                            return (
-                                <div
-                                    className={isVideoSection ? styles.videoCard : styles.mediaCard}
-                                    key={`${id}_${idx}`}
-                                    onClick={handleClick}
-                                    onMouseEnter={() => {
-                                        if (
-                                            isExplicitVideoSection &&
-                                            item.type === 'song' &&
-                                            item.id
-                                        ) {
-                                            prefetchEchoVideoInfo(item.id);
-                                        } else if (item.type === 'playlist') {
-                                            prefetchEchoPlaylistPage(item.id, thumb);
-                                        } else if (item.type !== 'song') {
-                                            prefetchEchoAlbumPage(id, thumb);
-                                        }
+                <PageLoadTransition isLoading={isLoading && items.length === 0} variant="page">
+                    {items.length === 0 ? (
+                        <div className={styles.sectionPageState}>No items found.</div>
+                    ) : useSongListLayout ? (
+                        <div className={styles.sectionPageSongList}>
+                            {sectionSongs.map((song, idx) => (
+                                <TopSongRow
+                                    albumIds={albumIds}
+                                    index={idx}
+                                    isFavorite={favSongIds.has(song.id)}
+                                    isPlaybackPaused={isPlaybackPaused}
+                                    isPlaying={currentSong?.id === song.id}
+                                    key={`${song.id}_${idx}`}
+                                    onContextMenu={(e) => {
+                                        e.preventDefault();
+                                        ContextMenuController.call({
+                                            cmd: { items: [song], type: LibraryItem.SONG },
+                                            event: e,
+                                        });
                                     }}
-                                >
+                                    onOpenAlbum={handleOpenAlbum}
+                                    onPlay={() =>
+                                        player.addToQueueByData(
+                                            sectionSongs,
+                                            Play.NOW,
+                                            song.id,
+                                            undefined,
+                                            undefined,
+                                            { type: 'artist' },
+                                        )
+                                    }
+                                    onToggleFavorite={() => {
+                                        toggleEchoFavoriteSong(song);
+                                        setFavSongIds(getEchoFavoriteSongIds());
+                                    }}
+                                    singleIds={singleIds}
+                                    song={song}
+                                />
+                            ))}
+                        </div>
+                    ) : (
+                        <div
+                            className={
+                                isVideoSection
+                                    ? styles.sectionPageVideoGrid
+                                    : styles.sectionPageGrid
+                            }
+                        >
+                            {items.map((item, idx) => {
+                                if (item.type === 'artist') {
+                                    const artistItem = item as EchoArtistItem;
+                                    return (
+                                        <SimilarArtistCard
+                                            artist={artistItem}
+                                            key={`${artistItem.id}_${idx}`}
+                                            onSelect={handleOpenArtist}
+                                        />
+                                    );
+                                }
+
+                                const id =
+                                    ('browseId' in item && item.browseId) ||
+                                    item.id ||
+                                    `item_${idx}`;
+                                const thumb =
+                                    upgradeThumbnailUrl((item as any).thumbnail) ||
+                                    (item.id && !id.startsWith('UC')
+                                        ? `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`
+                                        : '');
+                                const videoDuration = (item as EchoSongItem).durationText;
+                                const editorialDesc = (item as EchoAlbumItem).description;
+
+                                const handleClick = () => {
+                                    if (item.type === 'playlist') {
+                                        navigate(
+                                            generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
+                                                playlistId: item.id,
+                                            }),
+                                        );
+                                    } else if (item.type === 'song') {
+                                        const feishinSong = mapEchoSongToFeishinSong(
+                                            item as EchoSongItem,
+                                        );
+                                        if (isExplicitVideoSection) {
+                                            const videoCategory: 'live' | 'video' =
+                                                title === 'Live Performances' ? 'live' : 'video';
+                                            prefetchEchoVideoInfo(feishinSong.id);
+                                            const videoQueue = items
+                                                .filter(
+                                                    (it): it is EchoSongItem => it.type === 'song',
+                                                )
+                                                .map((it, songIdx) => ({
+                                                    ...mapEchoSongToFeishinSong(it, songIdx),
+                                                    _isVideo: true,
+                                                    _videoCategory: videoCategory,
+                                                }));
+                                            player.addToQueueByData(
+                                                videoQueue.length > 0
+                                                    ? videoQueue
+                                                    : [
+                                                          {
+                                                              ...feishinSong,
+                                                              _isVideo: true,
+                                                              _videoCategory: videoCategory,
+                                                          },
+                                                      ],
+                                                Play.NOW,
+                                                feishinSong.id,
+                                            );
+                                        } else {
+                                            player.addToQueueByData(
+                                                [feishinSong],
+                                                Play.NOW,
+                                                feishinSong.id,
+                                                undefined,
+                                                undefined,
+                                                {
+                                                    contextId: feishinSong.id,
+                                                    contextName: feishinSong.name,
+                                                    seedSongId: feishinSong.id,
+                                                    type: 'song',
+                                                },
+                                            );
+                                        }
+                                    } else {
+                                        handleOpenAlbum(id, (item as EchoAlbumItem).title, thumb);
+                                    }
+                                };
+
+                                return (
                                     <div
                                         className={
-                                            isVideoSection
-                                                ? styles.videoCardThumbWrap
-                                                : styles.mediaCardImageWrap
+                                            isVideoSection ? styles.videoCard : styles.mediaCard
                                         }
+                                        key={`${id}_${idx}`}
+                                        onClick={handleClick}
+                                        onMouseEnter={() => {
+                                            if (
+                                                isExplicitVideoSection &&
+                                                item.type === 'song' &&
+                                                item.id
+                                            ) {
+                                                prefetchEchoVideoInfo(item.id);
+                                            } else if (item.type === 'playlist') {
+                                                prefetchEchoPlaylistPage(item.id, thumb);
+                                            } else if (item.type !== 'song') {
+                                                prefetchEchoAlbumPage(id, thumb);
+                                            }
+                                        }}
                                     >
-                                        <Image
-                                            alt={(item as any).title}
+                                        <div
                                             className={
                                                 isVideoSection
-                                                    ? styles.videoCardThumb
-                                                    : styles.mediaCardImage
+                                                    ? styles.videoCardThumbWrap
+                                                    : styles.mediaCardImageWrap
                                             }
-                                            containerClassName={
-                                                isVideoSection
-                                                    ? styles.videoCardThumb
-                                                    : styles.mediaCardImage
-                                            }
-                                            src={thumb}
-                                            unloaderIcon={
-                                                isVideoSection ? 'emptyImage' : 'emptyAlbumImage'
-                                            }
-                                        />
-                                        {isVideoSection && videoDuration && (
-                                            <div className={styles.videoDurationBadge}>
-                                                {videoDuration}
-                                            </div>
-                                        )}
-                                    </div>
-                                    <div className={styles.mediaCardInfo}>
-                                        <div
-                                            className={styles.mediaCardTitle}
-                                            title={(item as any).title}
                                         >
-                                            {(item as any).title}
+                                            <Image
+                                                alt={(item as any).title}
+                                                className={
+                                                    isVideoSection
+                                                        ? styles.videoCardThumb
+                                                        : styles.mediaCardImage
+                                                }
+                                                containerClassName={
+                                                    isVideoSection
+                                                        ? styles.videoCardThumb
+                                                        : styles.mediaCardImage
+                                                }
+                                                src={thumb}
+                                                unloaderIcon={
+                                                    isVideoSection
+                                                        ? 'emptyImage'
+                                                        : 'emptyAlbumImage'
+                                                }
+                                            />
+                                            {isVideoSection && videoDuration && (
+                                                <div className={styles.videoDurationBadge}>
+                                                    {videoDuration}
+                                                </div>
+                                            )}
                                         </div>
-                                        <div className={styles.mediaCardSubtitle}>
-                                            {item.type === 'playlist'
-                                                ? (item as any).songCountText || 'Playlist'
-                                                : (item as any).year
-                                                  ? String((item as any).year)
-                                                  : (item as any).artists
-                                                        ?.map((a: any) => a.name)
-                                                        .join(', ') || 'Release'}
-                                        </div>
-                                        {!isVideoSection && editorialDesc && (
+                                        <div className={styles.mediaCardInfo}>
                                             <div
-                                                className={styles.editorialQuote}
-                                                title={editorialDesc}
+                                                className={styles.mediaCardTitle}
+                                                title={(item as any).title}
                                             >
-                                                {editorialDesc}
+                                                {(item as any).title}
                                             </div>
-                                        )}
+                                            <div className={styles.mediaCardSubtitle}>
+                                                {item.type === 'playlist'
+                                                    ? (item as any).songCountText || 'Playlist'
+                                                    : (item as any).year
+                                                      ? String((item as any).year)
+                                                      : (item as any).artists
+                                                            ?.map((a: any) => a.name)
+                                                            .join(', ') || 'Release'}
+                                            </div>
+                                            {!isVideoSection && editorialDesc && (
+                                                <div
+                                                    className={styles.editorialQuote}
+                                                    title={editorialDesc}
+                                                >
+                                                    {editorialDesc}
+                                                </div>
+                                            )}
+                                        </div>
                                     </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                )}
+                                );
+                            })}
+                        </div>
+                    )}
 
-                {continuation && (
-                    <div className={styles.sectionPageLoadMoreWrap}>
-                        <button
-                            className={styles.sectionPageLoadMoreBtn}
-                            disabled={isLoadingMore}
-                            onClick={handleLoadMore}
-                            type="button"
-                        >
-                            {isLoadingMore ? 'Loading more...' : 'Load more'}
-                        </button>
-                    </div>
-                )}
+                    {continuation && (
+                        <div className={styles.sectionPageLoadMoreWrap}>
+                            <button
+                                className={styles.sectionPageLoadMoreBtn}
+                                disabled={isLoadingMore}
+                                onClick={handleLoadMore}
+                                type="button"
+                            >
+                                {isLoadingMore ? 'Loading more...' : 'Load more'}
+                            </button>
+                        </div>
+                    )}
+                </PageLoadTransition>
             </div>
         </div>
     );

@@ -249,22 +249,28 @@ export const LeftControls = () => {
                                 )}
                                 onClick={stopPropagation}
                             >
-                                <Text
-                                    component={Link}
-                                    fw={500}
-                                    isLink
-                                    overflow="hidden"
-                                    size="md"
-                                    to={
-                                        currentSong?.albumId
-                                            ? generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, {
-                                                  albumId: currentSong.albumId,
-                                              })
-                                            : ''
-                                    }
-                                >
-                                    {currentSong?.album || '—'}
-                                </Text>
+                                {currentSong?.album ? (
+                                    <Text
+                                        component={Link}
+                                        fw={500}
+                                        isLink
+                                        overflow="hidden"
+                                        size="md"
+                                        to={
+                                            currentSong.albumId
+                                                ? generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, {
+                                                      albumId: currentSong.albumId,
+                                                  })
+                                                : ''
+                                        }
+                                    >
+                                        {currentSong.album}
+                                    </Text>
+                                ) : (
+                                    <Text isMuted overflow="hidden" size="md">
+                                        {isSongDefined ? '' : '—'}
+                                    </Text>
+                                )}
                             </div>
                         </>
                     )}

@@ -16,7 +16,9 @@
     flex-direction: column;
     gap: 24px;
     width: 100%;
-    padding: 0 0 80px;
+    padding: 0 0 var(--floating-player-clearance, 120px);
+    container-name: echo-playlist;
+    container-type: inline-size;
     animation: content-reveal 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -26,7 +28,7 @@
     right: 0;
     left: 0;
     z-index: 0;
-    height: 580px;
+    height: clamp(360px, 50dvh, 580px);
     overflow: hidden;
     pointer-events: none;
 }
@@ -62,51 +64,15 @@
     z-index: 1;
     box-sizing: border-box;
     width: 100%;
-    padding: 40px clamp(24px, 4vw, 48px) 8px;
+    padding: clamp(22px, 4dvh, 40px)
+        clamp(16px, max(3.2cqi, calc((100% - 1960px) / 2)), 24vw)
+        8px;
     container-type: inline-size;
-}
-
-.hero-more-btn {
-    position: absolute;
-    top: 18px;
-    right: clamp(24px, 4vw, 48px);
-    z-index: 3;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    color: rgb(255 255 255 / 88%);
-    cursor: pointer;
-    background: rgb(255 255 255 / 12%);
-    border: 1px solid rgb(255 255 255 / 10%);
-    border-radius: 50%;
-    backdrop-filter: blur(12px);
-    transition:
-        background-color 0.16s ease,
-        color 0.16s ease;
-
-    @mixin light {
-        color: rgb(0 0 0 / 82%);
-        background: rgb(0 0 0 / 8%);
-        border-color: rgb(0 0 0 / 10%);
-    }
-}
-
-.hero-more-btn:hover {
-    color: #fff;
-    background: rgb(255 255 255 / 22%);
-
-    @mixin light {
-        color: #000;
-        background: rgb(0 0 0 / 15%);
-    }
 }
 
 .hero-foreground {
     display: flex;
-    gap: clamp(22px, 3vw, 38px);
+    gap: clamp(20px, 3cqi, 38px);
     align-items: flex-end;
     width: 100%;
 }
@@ -114,8 +80,8 @@
 .hero-cover-wrap {
     position: relative;
     flex-shrink: 0;
-    width: clamp(184px, 19vw, 238px);
-    height: clamp(184px, 19vw, 238px);
+    width: clamp(156px, min(21cqi, 28dvh), 238px);
+    height: clamp(156px, min(21cqi, 28dvh), 238px);
     aspect-ratio: 1 / 1;
     overflow: hidden;
     background: rgb(255 255 255 / 6%);
@@ -166,11 +132,24 @@
     border-radius: 0;
 }
 
-.hero-cover-upload-btn {
+.hero-cover-action-group {
     position: absolute;
     right: 10px;
     bottom: 10px;
     z-index: 3;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    opacity: 0;
+    transition: opacity 0.16s ease;
+}
+
+.hero-cover-wrap:hover .hero-cover-action-group,
+.hero-cover-action-group-visible {
+    opacity: 1;
+}
+
+.hero-cover-upload-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -182,17 +161,10 @@
     background: rgb(0 0 0 / 64%);
     border: 1px solid rgb(255 255 255 / 22%);
     border-radius: 50%;
-    opacity: 0;
     backdrop-filter: blur(10px);
     transition:
-        opacity 0.16s ease,
         background-color 0.16s ease,
         transform 0.14s ease;
-}
-
-.hero-cover-wrap:hover .hero-cover-upload-btn,
-.hero-cover-upload-btn-visible {
-    opacity: 1;
 }
 
 .hero-cover-upload-btn:hover {
@@ -224,7 +196,7 @@
 .hero-title {
     margin: 0;
     font-family: Inter, var(--theme-content-font-family), system-ui, sans-serif;
-    font-size: clamp(1.7rem, 2.8vw, 2.4rem);
+    font-size: clamp(1.55rem, 2.8cqi, 2.4rem);
     font-weight: 700;
     line-height: 1.14;
     color: #fff;
@@ -419,7 +391,7 @@
     flex-direction: column;
     gap: 10px;
     width: 100%;
-    padding: 0 clamp(24px, 4vw, 48px);
+    padding: 0 clamp(16px, max(3.2cqi, calc((100% - 1960px) / 2)), 24vw);
     container-type: inline-size;
 }
 
@@ -1151,11 +1123,6 @@
         padding: 32px 20px 8px;
     }
 
-    .hero-more-btn {
-        top: 14px;
-        right: 20px;
-    }
-
     .hero-foreground {
         flex-direction: column;
         align-items: center;
@@ -1195,5 +1162,34 @@
 
     .track-album-cell {
         display: none;
+    }
+}
+
+@container (width <= 480px) {
+    .track-row {
+        grid-template-columns: 24px 38px minmax(0, 1fr) auto;
+        gap: 8px;
+        padding: 8px 6px;
+    }
+
+    .track-row-draggable {
+        grid-template-columns: 18px 24px 38px minmax(0, 1fr) auto;
+    }
+
+    .track-index {
+        width: 24px;
+    }
+
+    .track-thumb-wrap {
+        width: 38px;
+        height: 38px;
+    }
+}
+
+@media (hover: none) {
+    .track-action-btn,
+    .track-drag-handle,
+    .hero-cover-action-group {
+        opacity: 1;
     }
 }

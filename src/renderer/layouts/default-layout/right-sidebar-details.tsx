@@ -42,12 +42,17 @@ import {
     artworkCandidates,
 } from '/@/renderer/layouts/default-layout/artwork-backdrop';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useCurrentServer, usePlayerSong, useShowFavorites } from '/@/renderer/store';
+import {
+    useCurrentServer,
+    useCurrentServerId,
+    usePlayerSong,
+    useShowFavorites,
+} from '/@/renderer/store';
 import { sanitize } from '/@/renderer/utils/sanitize';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
-import { Skeleton } from '/@/shared/components/skeleton/skeleton';
+import { Spinner } from '/@/shared/components/spinner/spinner';
 import {
     ExplicitStatus,
     LibraryItem,
@@ -353,10 +358,9 @@ const CreditsCard = memo(
                         </div>
                     ))}
                     {creditsQuery.isLoading && !remoteCredits && (
-                        <>
-                            <Skeleton height="0.85rem" width="70%" />
-                            <Skeleton height="0.85rem" width="55%" />
-                        </>
+                        <div className={styles.detailsCreditRow}>
+                            <Spinner size={16} />
+                        </div>
                     )}
                 </div>
 
@@ -530,7 +534,7 @@ const AboutArtistCard = memo(
                     {statsParts.length > 0 ? (
                         <div className={styles.aboutArtistStats}>{statsParts.join(' · ')}</div>
                     ) : (
-                        detailQuery.isLoading && <Skeleton height="0.75rem" width="48%" />
+                        detailQuery.isLoading && <Spinner size={14} />
                     )}
 
                     {cleanBio ? (
@@ -557,7 +561,7 @@ const AboutArtistCard = memo(
                         </>
                     ) : (
                         (detailQuery.isLoading || infoQuery.isLoading) && (
-                            <Skeleton count={2} height="0.75rem" width="92%" />
+                            <Spinner container size={18} />
                         )
                     )}
                 </div>
@@ -689,7 +693,7 @@ const SidebarStillArtwork = memo(({ alt, coverUrl }: { alt: string; coverUrl: st
                     [styles.detailsHeroSkeletonHidden]: isCoverReady,
                 })}
             >
-                <Skeleton borderRadius="0px" />
+                <Spinner size={28} />
             </div>
             <img
                 alt={alt}
@@ -723,6 +727,7 @@ export const RightSidebarDetails = memo(
         const { t } = useTranslation();
         const navigate = useNavigate();
         const currentSong = usePlayerSong();
+        const currentServerId = useCurrentServerId();
         const isRadioActive = useIsRadioActive();
         const { metadata: radioMetadata, stationName } = useRadioPlayer();
         const showFavorites = useShowFavorites();
@@ -810,11 +815,16 @@ export const RightSidebarDetails = memo(
         const handleToggleFavorite = useCallback(() => {
             if (!currentSong?.id || isRadioActive || !showFavorites) return;
             const nextFavorite = !currentSong.userFavorite;
-            setFavorite(currentSong._serverId, [currentSong.id], LibraryItem.SONG, nextFavorite);
+            setFavorite(
+                currentSong._serverId || currentServerId || '',
+                [currentSong.id],
+                LibraryItem.SONG,
+                nextFavorite,
+            );
             setBurst({ id: Date.now(), kind: nextFavorite ? 'like' : 'unlike' });
             if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
             burstTimerRef.current = setTimeout(() => setBurst(null), 900);
-        }, [currentSong, isRadioActive, setFavorite, showFavorites]);
+        }, [currentServerId, currentSong, isRadioActive, setFavorite, showFavorites]);
 
         const handleDoubleClickHero = useCallback(
             (event: MouseEvent<HTMLDivElement>) => {

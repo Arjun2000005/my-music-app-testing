@@ -45,8 +45,8 @@
     position: relative;
     z-index: 1;
     width: 100%;
-    max-width: 2560px;
-    margin: 2rem 0;
+    max-width: min(2100px, 100%);
+    margin: clamp(0.5rem, 2dvh, 2rem) 0;
 
     @media screen and (orientation: portrait) {
         margin-top: 0;

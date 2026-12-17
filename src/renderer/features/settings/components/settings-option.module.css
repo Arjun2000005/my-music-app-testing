@@ -1,9 +1,43 @@
 .row {
+    gap: var(--theme-spacing-md);
     align-items: center;
 }
 
 .row-indented {
+    gap: var(--theme-spacing-md);
+    align-items: center;
     padding-left: var(--theme-spacing-lg);
     margin-left: var(--theme-spacing-md);
     border-left: 2px solid var(--theme-colors-surface);
+}
+
+.label-stack {
+    display: flex;
+    flex: 1 1 260px;
+    min-width: 0;
+    max-width: 55%;
+}
+
+.control-group {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+}
+
+@media (width <= 860px) {
+    .row,
+    .row-indented {
+        flex-wrap: wrap !important;
+        align-items: flex-start;
+    }
+
+    .label-stack {
+        flex: 1 1 100%;
+        max-width: 100%;
+    }
+
+    .control-group {
+        flex: 1 1 100%;
+        justify-content: flex-start !important;
+    }
 }

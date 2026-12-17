@@ -51,7 +51,6 @@ import { openLyricsSettingsModal } from '/@/renderer/features/lyrics/utils/open-
 import { usePlayerEvents } from '/@/renderer/features/player/audio-player/hooks/use-player-events';
 import { useIsRadioActive } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { ComponentErrorBoundary } from '/@/renderer/features/shared/components/component-error-boundary';
-import { LyricsLinesSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { queryClient } from '/@/renderer/lib/react-query';
 import { useLyricsSettings, usePlayerSong, usePlayerStore } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
@@ -839,38 +838,31 @@ export const Lyrics = ({
                         variant="subtle"
                     />
                 )}
-                <AnimatePresence mode="sync">
+                <AnimatePresence mode="wait">
                     {isLoadingLyrics ? (
-                        compact ? (
-                            <motion.div
-                                animate={{ opacity: 1 }}
-                                className={styles.loadingOverlay}
-                                exit={{ opacity: 0 }}
-                                initial={{ opacity: 1 }}
-                                key="lyrics-loading-compact"
-                                transition={{ duration: 0.25 }}
-                            >
-                                <LyricsLinesSkeleton compact />
-                            </motion.div>
-                        ) : (
-                            <motion.div
-                                animate={{ opacity: 1 }}
-                                className={styles.searchingOverlay}
-                                exit={{ opacity: 0 }}
-                                initial={{ opacity: 0 }}
-                                key="lyrics-searching"
-                                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                            >
-                                <LyricsSearchingIndicator paused={paused} />
-                            </motion.div>
-                        )
+                        <motion.div
+                            animate={{ opacity: 1 }}
+                            className={styles.searchingOverlay}
+                            exit={{
+                                opacity: 0,
+                                transition: { duration: 0.24, ease: [0.4, 0, 1, 1] },
+                            }}
+                            initial={{ opacity: 0 }}
+                            key="lyrics-searching"
+                            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                        >
+                            <LyricsSearchingIndicator compact={compact} paused={paused} />
+                        </motion.div>
                     ) : hasNoLyrics ? (
                         <motion.div
                             animate={{ opacity: shouldFadeOut ? 0 : 1 }}
                             className={styles.emptyCenter}
-                            exit={{ opacity: 0 }}
+                            exit={{
+                                opacity: 0,
+                                transition: { duration: 0.24, ease: [0.4, 0, 1, 1] },
+                            }}
                             initial={{ opacity: 0 }}
-                            key="lyrics-empty"
+                            key={`lyrics-empty-${currentSong?.id || 'none'}`}
                             transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                         >
                             <Center flex={1} h="100%" w="100%">
@@ -902,10 +894,13 @@ export const Lyrics = ({
                         <motion.div
                             animate={{ opacity: 1 }}
                             className={clsx(styles.scrollContainer, styles.scrollContainerCanvas)}
-                            exit={{ opacity: 0, transition: { duration: 0.14 } }}
+                            exit={{
+                                opacity: 0,
+                                transition: { duration: 0.24, ease: [0.4, 0, 1, 1] },
+                            }}
                             initial={{ opacity: 0 }}
-                            key="lyrics-canvas"
-                            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                            key={`lyrics-canvas-${currentSong?.id || 'none'}`}
+                            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                         >
                             <CanvasLyricsView
                                 {...syncedLyricsProps}

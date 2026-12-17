@@ -2,7 +2,8 @@
     position: relative;
     box-sizing: border-box;
     width: 100%;
-    padding: 0 clamp(16px, 2.6cqi, 36px) 60px;
+    padding: 0 clamp(16px, max(2.6cqi, calc((100% - 1960px) / 2)), 24vw)
+        var(--floating-player-clearance, 120px);
     container-name: echo-home;
     container-type: inline-size;
     overflow-x: clip;
@@ -17,7 +18,7 @@
     right: 0;
     left: 0;
     z-index: 0;
-    height: clamp(300px, 42vh, 480px);
+    height: clamp(260px, 42dvh, 480px);
     contain: strict;
     overflow: hidden;
     pointer-events: none;
@@ -47,11 +48,11 @@
     position: relative;
     z-index: 1;
     display: flex;
-    gap: clamp(16px, 2.2cqi, 36px) clamp(18px, 3cqi, 44px);
+    gap: clamp(14px, 2cqi, 34px) clamp(18px, 3cqi, 44px);
     align-items: flex-start;
     justify-content: space-between;
-    min-height: clamp(210px, 24cqi, 330px);
-    padding: clamp(16px, 2.2cqi, 32px) 0 clamp(12px, 1.8cqi, 22px);
+    min-height: clamp(168px, min(22cqi, 34dvh), 320px);
+    padding: clamp(12px, min(2.2cqi, 2.8dvh), 32px) 0 clamp(10px, 1.6cqi, 22px);
 }
 
 .welcome-block {
@@ -103,9 +104,11 @@
     position: relative;
     z-index: 1;
     display: flex;
+    flex: 1;
     align-items: center;
     justify-content: center;
-    min-height: 280px;
+    min-height: min(54vh, 380px);
+    padding-bottom: 4rem;
 }
 
 .section {
@@ -395,6 +398,10 @@
     &:focus-visible {
         outline: none;
     }
+
+    @media (hover: none) {
+        opacity: 0.75;
+    }
 }
 
 .tile-play-svg {
@@ -634,12 +641,12 @@
 
 .shelf-card {
     flex: 0 0 auto;
-    width: clamp(174px, 17cqi, 228px);
+    width: clamp(158px, 16.5cqi, 228px);
 }
 
 .shelf-artist-card {
     flex: 0 0 auto;
-    width: clamp(136px, 12.8cqi, 174px);
+    width: clamp(132px, 12.6cqi, 176px);
 }
 
 .card-art-wrap {

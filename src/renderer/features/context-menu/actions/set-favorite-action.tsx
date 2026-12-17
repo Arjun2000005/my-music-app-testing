@@ -9,10 +9,11 @@ import { LibraryItem } from '/@/shared/types/domain-types';
 
 interface SetFavoriteActionProps {
     ids: string[];
+    isFavorite?: boolean;
     itemType: LibraryItem;
 }
 
-export const SetFavoriteAction = ({ ids, itemType }: SetFavoriteActionProps) => {
+export const SetFavoriteAction = ({ ids, isFavorite, itemType }: SetFavoriteActionProps) => {
     const { t } = useTranslation();
     const serverId = useCurrentServerId();
     const showFavorites = useShowFavorites();
@@ -46,6 +47,18 @@ export const SetFavoriteAction = ({ ids, itemType }: SetFavoriteActionProps) => 
 
     if (!showFavorites) {
         return null;
+    }
+
+    if (typeof isFavorite === 'boolean') {
+        return isFavorite ? (
+            <ContextMenu.Item leftIcon="unfavorite" onSelect={handleRemoveFromFavorites}>
+                {t('action.removeFromFavorites')}
+            </ContextMenu.Item>
+        ) : (
+            <ContextMenu.Item leftIcon="favorite" onSelect={handleAddToFavorites}>
+                {t('action.addToFavorites')}
+            </ContextMenu.Item>
+        );
     }
 
     return (

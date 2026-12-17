@@ -83,8 +83,7 @@
     scrollbar-width: none;
 }
 
-.searching-overlay,
-.loading-overlay {
+.searching-overlay {
     position: absolute;
     inset: 0;
     z-index: 2;

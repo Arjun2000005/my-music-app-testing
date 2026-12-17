@@ -798,8 +798,12 @@ export const parseArtistPage = (data: any, fallbackId: string = ''): ArtistPageR
             ?.sectionListRenderer?.contents || [];
 
     const sections: ArtistPageResult['sections'] = [];
+    let shelfDescription = '';
 
     for (const c of sectionContents) {
+        if (c.musicDescriptionShelfRenderer?.description?.runs && !shelfDescription) {
+            shelfDescription = runsToText(c.musicDescriptionShelfRenderer.description.runs);
+        }
         if (c.musicShelfRenderer) {
             const shelfTitle = runsToText(c.musicShelfRenderer.title?.runs) || 'Songs';
             const sectionType = classifyArtistSection(shelfTitle);
@@ -865,7 +869,13 @@ export const parseArtistPage = (data: any, fallbackId: string = ''): ArtistPageR
         }
     }
 
-    const description = runsToText(header?.description?.runs);
+    const description =
+        runsToText(header?.description?.runs) ||
+        header?.description?.content ||
+        header?.description?.text ||
+        shelfDescription ||
+        microformat?.description ||
+        '';
 
     return {
         artist: artistItem,

@@ -131,6 +131,7 @@ function startSeamlessLoop(
     let stopped = false;
     let switching = false;
     let fadeTimer: null | ReturnType<typeof setTimeout> = null;
+    let fadeRafId: null | number = null;
 
     const restart = (video: HTMLVideoElement) => {
         video.currentTime = 0;
@@ -185,12 +186,15 @@ function startSeamlessLoop(
                 finish(from, to);
                 return;
             }
-            void to.offsetWidth;
-            to.style.transition = `opacity ${fadeSeconds}s linear`;
-            to.style.opacity = '1';
-            fadeTimer = setTimeout(() => {
-                if (!stopped) finish(from, to);
-            }, fadeSeconds * 1000);
+            fadeRafId = requestAnimationFrame(() => {
+                fadeRafId = null;
+                if (stopped) return;
+                to.style.transition = `opacity ${fadeSeconds}s linear`;
+                to.style.opacity = '1';
+                fadeTimer = setTimeout(() => {
+                    if (!stopped) finish(from, to);
+                }, fadeSeconds * 1000);
+            });
         });
         to.play().catch(() => {
             switching = false;
@@ -208,6 +212,7 @@ function startSeamlessLoop(
 
     return () => {
         stopped = true;
+        if (fadeRafId !== null) cancelAnimationFrame(fadeRafId);
         if (fadeTimer) clearTimeout(fadeTimer);
         first.removeEventListener('ended', onEnded);
         second.removeEventListener('ended', onEnded);

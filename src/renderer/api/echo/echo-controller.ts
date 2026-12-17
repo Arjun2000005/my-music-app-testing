@@ -10,6 +10,8 @@ import {
     EchoSongItem,
     EchoYTItem,
     getEchoArtistCoverOverride,
+    isEchoWeekndArtist,
+    isSpotifyArtistCoverUrl,
     mapEchoAlbumToFeishinAlbum,
     mapEchoArtistToFeishinAlbumArtist,
     mapEchoGenreToFeishinGenre,
@@ -23,6 +25,7 @@ import {
     upgradeThumbnailUrl,
 } from './echo-data-adapter';
 
+import { eventEmitter } from '/@/renderer/events/event-emitter';
 import { logger } from '/@/renderer/utils/logger';
 import {
     Album,
@@ -501,6 +504,11 @@ export function getEchoAlbumHistory(): EchoAlbumHistoryEntry[] {
     }
 }
 
+export function getEchoAlbumPlaylistId(albumId?: null | string): string | undefined {
+    const clean = albumId?.trim();
+    return clean ? albumPlaylistIdCache.get(clean) : undefined;
+}
+
 export function getEchoAllPlaylistSongs(): Song[] {
     const seen = new Set<string>();
     const songs: Song[] = [];
@@ -613,12 +621,32 @@ export function isEchoSongFavorite(songId?: null | string): boolean {
     return getStoredFavorites().some((f) => f.id === songId);
 }
 
+const NON_ALBUM_CONTAINER_NAMES = new Set([
+    'album',
+    'downloads',
+    'favorites',
+    'liked songs',
+    'local',
+    'local files',
+    'local library',
+    'playlist',
+    'playlists',
+]);
+
 export function isRealEchoAlbumMeta(albumId?: null | string, albumName?: null | string): boolean {
     const id = albumId?.trim();
     const name = albumName?.trim();
     if (!id || !name) return false;
-    if (id.startsWith('album_')) return false;
-    return name.toLowerCase() !== 'album';
+    if (
+        id.startsWith('album_') ||
+        id.startsWith('local_') ||
+        id.startsWith('pl_') ||
+        id === 'favorites' ||
+        id === 'local-library'
+    ) {
+        return false;
+    }
+    return !NON_ALBUM_CONTAINER_NAMES.has(name.toLowerCase());
 }
 
 export function recordEchoAlbumPlay(
@@ -802,15 +830,14 @@ export function toggleEchoFavoriteAlbum(album: Album): boolean {
     const favorites = getStoredFavoriteAlbums();
     const isFav = favorites.some((a) => a.id === album.id);
     if (isFav) {
-        if (cachedAlbums.has(album.id)) {
-            cachedAlbums.get(album.id)!.userFavorite = false;
-        }
+        syncCachedAlbumFavorite([album.id], false);
         saveStoredFavoriteAlbums(favorites.filter((a) => a.id !== album.id));
         return false;
     }
 
     const nextAlbum: Album = { ...album, userFavorite: true };
     cachedAlbums.set(nextAlbum.id, nextAlbum);
+    syncCachedAlbumFavorite([nextAlbum.id], true);
     saveStoredFavoriteAlbums([nextAlbum, ...favorites]);
     return true;
 }
@@ -823,12 +850,29 @@ export function toggleEchoFavoriteArtist(artist: AlbumArtist): boolean {
             cachedArtists.get(artist.id)!.userFavorite = false;
         }
         saveStoredFavoriteArtists(favorites.filter((a) => a.id !== artist.id));
+        eventEmitter.emit('USER_FAVORITE', {
+            favorite: false,
+            id: [artist.id],
+            itemType: LibraryItem.ALBUM_ARTIST,
+            serverId: SERVER_ID_ECHO,
+        });
         return false;
     }
 
-    const nextArtist: AlbumArtist = { ...artist, userFavorite: true };
+    const lockedCover = getEchoArtistCoverOverride(artist.id, artist.name);
+    const nextArtist: AlbumArtist = {
+        ...artist,
+        ...(lockedCover ? { imageId: lockedCover, imageUrl: lockedCover } : {}),
+        userFavorite: true,
+    };
     rememberEchoArtist(nextArtist);
     saveStoredFavoriteArtists([nextArtist, ...favorites]);
+    eventEmitter.emit('USER_FAVORITE', {
+        favorite: true,
+        id: [artist.id],
+        itemType: LibraryItem.ALBUM_ARTIST,
+        serverId: SERVER_ID_ECHO,
+    });
     return true;
 }
 
@@ -836,10 +880,14 @@ export function toggleEchoFavoriteSong(input: EchoSongItem | Song): boolean {
     const favorites = getStoredFavorites();
     const isFav = favorites.some((f) => f.id === input.id);
     if (isFav) {
-        if (cachedSongs.has(input.id)) {
-            cachedSongs.get(input.id)!.userFavorite = false;
-        }
+        syncCachedSongFavorite([input.id], false);
         saveStoredFavorites(favorites.filter((f) => f.id !== input.id));
+        eventEmitter.emit('USER_FAVORITE', {
+            favorite: false,
+            id: [input.id],
+            itemType: LibraryItem.SONG,
+            serverId: SERVER_ID_ECHO,
+        });
         return false;
     }
 
@@ -849,7 +897,14 @@ export function toggleEchoFavoriteSong(input: EchoSongItem | Song): boolean {
             : ({ ...mapEchoSongToFeishinSong(input), userFavorite: true } as Song);
 
     cachedSongs.set(mapped.id, mapped);
+    syncCachedSongFavorite([mapped.id], true);
     saveStoredFavorites([mapped, ...favorites]);
+    eventEmitter.emit('USER_FAVORITE', {
+        favorite: true,
+        id: [mapped.id],
+        itemType: LibraryItem.SONG,
+        serverId: SERVER_ID_ECHO,
+    });
     return true;
 }
 
@@ -1155,6 +1210,17 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
 
 const PLAYLIST_COVER_MAX_DIM = 512;
 
+function cacheEchoAlbumPlaylistId(
+    albumId: null | string | undefined,
+    playlistId: null | string | undefined,
+): void {
+    const cleanAlbumId = albumId?.trim();
+    const cleanPlaylistId = playlistId?.trim();
+    if (!cleanAlbumId || !cleanPlaylistId) return;
+    if (!cleanPlaylistId.startsWith('OLAK5uy_') && !cleanPlaylistId.startsWith('RD')) return;
+    albumPlaylistIdCache.set(cleanAlbumId, cleanPlaylistId);
+}
+
 async function encodePlaylistImageFileBytes(bytes: Uint8Array): Promise<string> {
     const mime = detectImageMimeType(bytes);
     const rawDataUrl = `data:${mime};base64,${uint8ArrayToBase64(bytes)}`;
@@ -1213,9 +1279,6 @@ async function encodePlaylistImageFileBytes(bytes: Uint8Array): Promise<string> 
 
 function hydratePlaylistFavoriteStatus(songs: Song[]): Song[] {
     const favoriteIds = new Set(getStoredFavorites().map((f) => f.id));
-    if (favoriteIds.size === 0) {
-        return songs;
-    }
     return songs.map((song) => {
         const isFav = favoriteIds.has(song.id);
         if (song.userFavorite === isFav) {
@@ -1226,6 +1289,70 @@ function hydratePlaylistFavoriteStatus(songs: Song[]): Song[] {
             userFavorite: isFav,
         };
     });
+}
+
+function syncCachedAlbumFavorite(ids: string[], favorite: boolean): void {
+    const idSet = new Set(ids.filter(Boolean));
+    if (idSet.size === 0) return;
+
+    for (const id of idSet) {
+        const cachedAlbum = cachedAlbums.get(id);
+        if (cachedAlbum) {
+            cachedAlbum.userFavorite = favorite;
+        }
+        const detailEntry = albumDetailCache.get(id);
+        if (detailEntry?.data) {
+            detailEntry.data = {
+                ...detailEntry.data,
+                userFavorite: favorite,
+            };
+        }
+    }
+}
+
+function syncCachedSongFavorite(ids: string[], favorite: boolean): void {
+    const idSet = new Set(ids.filter(Boolean));
+    if (idSet.size === 0) return;
+
+    for (const id of idSet) {
+        const cachedSong = cachedSongs.get(id);
+        if (cachedSong) {
+            cachedSong.userFavorite = favorite;
+        }
+    }
+
+    for (const album of cachedAlbums.values()) {
+        if (!album.songs?.length) continue;
+        for (const song of album.songs) {
+            if (idSet.has(song.id)) {
+                song.userFavorite = favorite;
+            }
+        }
+    }
+
+    for (const entry of albumDetailCache.values()) {
+        const songs = entry.data?.songs;
+        if (!songs?.length) continue;
+        let changed = false;
+        const nextSongs = songs.map((song) => {
+            if (!idSet.has(song.id) || song.userFavorite === favorite) {
+                return song;
+            }
+            changed = true;
+            return { ...song, userFavorite: favorite };
+        });
+        if (changed) {
+            entry.data = { ...entry.data, songs: nextSongs };
+        }
+    }
+
+    for (const songs of artistTopSongsCache.values()) {
+        for (const song of songs) {
+            if (idSet.has(song.id)) {
+                song.userFavorite = favorite;
+            }
+        }
+    }
 }
 
 function upsertEchoAlbumHistoryEntry(
@@ -1317,6 +1444,7 @@ function upsertEchoAlbumHistoryEntry(
 // Cached items across views to reduce redundant network calls
 const cachedSongs = new Map<string, Song>();
 const cachedAlbums = new Map<string, Album>();
+const albumPlaylistIdCache = new Map<string, string>();
 const cachedArtists = new Map<string, AlbumArtist>();
 const cachedPlaylists = new Map<string, Playlist>();
 const artistAlbumsCache = new Map<string, Album[]>();
@@ -1428,18 +1556,22 @@ export function applyEchoArtistPortrait(
 
     for (const key of keySet) {
         settledPortraitIds.add(key);
+        const canonicalPortrait = portrait.portraitThumbnail
+            ? registerEchoArtistCover(key, portrait.portraitThumbnail, {
+                  aliasName: 'The Weeknd',
+              }) || portrait.portraitThumbnail
+            : getEchoArtistCoverOverride(key, 'The Weeknd');
         const cachedPage = artistPageDataCache.get(key);
         if (cachedPage?.artist) {
-            cachedPage.artist.portraitThumbnail = portrait.portraitThumbnail;
+            cachedPage.artist.portraitThumbnail = canonicalPortrait || portrait.portraitThumbnail;
             cachedPage.artist.kawarpThumbnail = portrait.kawarpThumbnail;
         }
-        if (portrait.portraitThumbnail) {
-            registerEchoArtistCover(key, portrait.portraitThumbnail);
-            cacheImageUrl(key, portrait.portraitThumbnail);
+        if (canonicalPortrait) {
+            cacheImageUrl(key, canonicalPortrait);
             const cachedArtist = cachedArtists.get(key);
             if (cachedArtist) {
-                cachedArtist.imageId = portrait.portraitThumbnail;
-                cachedArtist.imageUrl = portrait.portraitThumbnail;
+                cachedArtist.imageId = canonicalPortrait;
+                cachedArtist.imageUrl = canonicalPortrait;
             }
         }
     }
@@ -1521,7 +1653,7 @@ export async function fetchEchoArtistPage(artistId: string): Promise<EchoArtistP
                             rememberEchoArtist(
                                 mapEchoArtistToFeishinAlbumArtist(item as EchoArtistItem),
                             );
-                        } else if (item.type === 'song' || (item.id && !('browseId' in item))) {
+                        } else if (section.type !== 'videos' && isEchoSongEntry(item)) {
                             const song = mapEchoSongToFeishinSong(
                                 item as EchoSongItem,
                                 songs.length,
@@ -1529,7 +1661,9 @@ export async function fetchEchoArtistPage(artistId: string): Promise<EchoArtistP
                             songs.push(song);
                             cachedSongs.set(song.id, song);
                         } else if (('browseId' in item && item.browseId) || item.type === 'album') {
-                            const album = mapEchoAlbumToFeishinAlbum(item as EchoAlbumItem);
+                            const albumItem = item as EchoAlbumItem;
+                            const album = mapEchoAlbumToFeishinAlbum(albumItem);
+                            cacheEchoAlbumPlaylistId(album.id, albumItem.playlistId);
                             albums.push(album);
                             cachedAlbums.set(album.id, album);
                         }
@@ -1574,7 +1708,94 @@ export async function fetchEchoArtistPage(artistId: string): Promise<EchoArtistP
     return request;
 }
 
-const WEEKND_CHANNEL_IDS = new Set(['UC0WP5P-ufpRfjbNrmOWwLBQ', 'UClYV6hHlupm_S_ObS1W-DYw']);
+async function fetchEchoArtistTopSongs(artistId: string, limit = 25): Promise<Song[]> {
+    if (!artistId) return [];
+
+    const cached = artistTopSongsCache.get(artistId);
+    if (cached && cached.length >= Math.min(10, limit)) {
+        return cached.slice(0, limit);
+    }
+
+    const songs: Song[] = [];
+    const seenIds = new Set<string>();
+    const addSong = (song: Song) => {
+        if (!song?.id || seenIds.has(song.id)) return;
+        seenIds.add(song.id);
+        songs.push(song);
+        cachedSongs.set(song.id, song);
+    };
+
+    const pageData = await fetchEchoArtistPage(artistId);
+    const songsSection =
+        pageData?.sections?.find(
+            (s) => s.type === 'top_songs' || /^(top )?songs$/i.test(s.title?.trim() || ''),
+        ) ||
+        pageData?.sections?.find(
+            (s) => s.type !== 'videos' && s.items?.some((item) => isEchoSongEntry(item)),
+        );
+
+    if (songsSection) {
+        for (const item of songsSection.items || []) {
+            if (!isEchoSongEntry(item)) continue;
+            addSong(mapEchoSongToFeishinSong(item, songs.length));
+        }
+
+        if (songs.length < limit && songsSection.moreBrowseId) {
+            try {
+                const fullRes = await fetchEchoArtistItems(
+                    songsSection.moreBrowseId,
+                    songsSection.moreParams || undefined,
+                );
+                for (const item of fullRes?.items || []) {
+                    if (!isEchoSongEntry(item)) continue;
+                    addSong(mapEchoSongToFeishinSong(item, songs.length));
+                    if (songs.length >= limit) break;
+                }
+            } catch {
+                // Keep inline top songs if playlist expansion fails
+            }
+        }
+    }
+
+    if (songs.length === 0) {
+        try {
+            const artistName =
+                pageData?.artist?.title ||
+                cachedArtists.get(artistId)?.name ||
+                artistId.replace(/^artist_/, '');
+            const searchRes = await axios.get(`${ECHO_API_BASE}/search`, {
+                params: { filter: 'songs', q: artistName },
+            });
+            const items: EchoSongItem[] = searchRes.data?.items || [];
+            for (const item of items) {
+                addSong(mapEchoSongToFeishinSong(item, songs.length));
+                if (songs.length >= limit) break;
+            }
+        } catch {
+            // Leave empty if fallback search fails
+        }
+    }
+
+    if (songs.length > 0) {
+        artistTopSongsCache.set(artistId, songs);
+    }
+
+    return songs.slice(0, limit);
+}
+
+function isEchoSongEntry(item: any): item is EchoSongItem {
+    return Boolean(
+        item &&
+        (item.type === 'song' ||
+            (item.id &&
+                !('browseId' in item) &&
+                item.type !== 'video' &&
+                item.type !== 'album' &&
+                item.type !== 'playlist')),
+    );
+}
+
+export const isWeekndArtist = isEchoWeekndArtist;
 
 export async function fetchEchoArtistPortrait(
     artistName: string,
@@ -1653,21 +1874,6 @@ export async function fetchEchoSongCredits(
     }
 }
 
-export function isWeekndArtist(artistName?: null | string, channelId?: null | string): boolean {
-    const cleanId = channelId?.startsWith('artist_')
-        ? channelId.replace(/^artist_/, '')
-        : channelId || '';
-    if (cleanId && WEEKND_CHANNEL_IDS.has(cleanId)) {
-        return true;
-    }
-    const cleanName = (artistName || '')
-        .replace(/\s*-\s*topic$/i, '')
-        .replace(/\s+vevo$/i, '')
-        .trim()
-        .toLowerCase();
-    return cleanName === 'the weeknd';
-}
-
 export function prefetchEchoArtistPage(artistId: string, artistName?: string): void {
     if (!artistId) return;
     const cleanId = artistId.startsWith('artist_') ? artistId.replace(/^artist_/, '') : artistId;
@@ -1732,24 +1938,34 @@ export function useEchoArtistCover(
 
     const resolveInitial = useCallback((): string => {
         if (!hasArtist) return '';
+        const existingLocked = getEchoArtistCoverOverride(artistId, artistTitle);
+        if (existingLocked) {
+            return existingLocked;
+        }
+
         if (!artistPortraitThumbnail && cleanId) {
             const persisted = getCachedImageUrl(cleanId);
-            if (
-                persisted &&
-                !persisted.includes('googleusercontent.com') &&
-                !persisted.includes('ggpht.com')
-            ) {
-                registerEchoArtistCover(cleanId, persisted);
-                return persisted;
+            if (isSpotifyArtistCoverUrl(persisted)) {
+                return registerEchoArtistCover(cleanId, persisted, { aliasName: artistTitle });
             }
         }
+
         return resolveEchoArtistCover({
             id: artistId,
             imageUrl: artistImageUrl,
+            name: artistTitle,
             portraitThumbnail: artistPortraitThumbnail,
             thumbnail: artistThumbnail,
         });
-    }, [artistId, artistImageUrl, artistPortraitThumbnail, artistThumbnail, cleanId, hasArtist]);
+    }, [
+        artistId,
+        artistImageUrl,
+        artistPortraitThumbnail,
+        artistThumbnail,
+        artistTitle,
+        cleanId,
+        hasArtist,
+    ]);
 
     const [coverUrl, setCoverUrl] = useState<string>(resolveInitial);
 
@@ -1758,19 +1974,26 @@ export function useEchoArtistCover(
     }, [resolveInitial]);
 
     useEffect(() => {
-        if (!cleanId) return;
-        const unsubscribe = subscribeEchoArtistCover(cleanId, (updated) => {
-            if (updated) {
-                setCoverUrl(updated);
-            }
-        });
+        if (!cleanId && !artistTitle) return;
+        const unsubscribe = subscribeEchoArtistCover(
+            cleanId,
+            (updated) => {
+                if (updated) {
+                    setCoverUrl(updated);
+                }
+            },
+            artistTitle,
+        );
         if (
-            cleanId &&
-            !artist?.portraitThumbnail &&
-            !settledPortraitIds.has(cleanId) &&
-            isWeekndArtist(artistTitle, cleanId)
+            isWeekndArtist(artistTitle, cleanId) &&
+            !getEchoArtistCoverOverride(cleanId, artistTitle) &&
+            !isSpotifyArtistCoverUrl(artist?.portraitThumbnail) &&
+            !settledPortraitIds.has(cleanId || 'the weeknd')
         ) {
-            enqueueEchoArtistPortrait(cleanId, artistTitle || 'The Weeknd');
+            enqueueEchoArtistPortrait(
+                cleanId || 'UClYV6hHlupm_S_ObS1W-DYw',
+                artistTitle || 'The Weeknd',
+            );
         }
         return unsubscribe;
     }, [cleanId, artistTitle, artist?.portraitThumbnail]);
@@ -1816,16 +2039,23 @@ function enqueueEchoArtistPortrait(channelId: string, artistName: string): void 
 
 function rememberEchoArtist(artist: AlbumArtist, aliasId?: string): void {
     if (!artist?.id) return;
-    cachedArtists.set(artist.id, artist);
+    const lockedCover =
+        registerEchoArtistCover(artist.id, artist.imageUrl, { aliasName: artist.name }) ||
+        getEchoArtistCoverOverride(artist.id, artist.name);
+    const stableArtist: AlbumArtist = lockedCover
+        ? { ...artist, imageId: lockedCover, imageUrl: lockedCover }
+        : isWeekndArtist(artist.name, artist.id)
+          ? { ...artist, imageId: null, imageUrl: null }
+          : artist;
+
+    cachedArtists.set(artist.id, stableArtist);
     if (aliasId && aliasId !== artist.id) {
-        cachedArtists.set(aliasId, artist);
+        cachedArtists.set(aliasId, stableArtist);
     }
-    if (artist.imageUrl) {
-        registerEchoArtistCover(artist.id, artist.imageUrl);
-        cacheImageUrl(artist.id, artist.imageUrl);
+    if (lockedCover) {
+        cacheImageUrl(artist.id, lockedCover);
         if (aliasId && aliasId !== artist.id) {
-            registerEchoArtistCover(aliasId, artist.imageUrl);
-            cacheImageUrl(aliasId, artist.imageUrl);
+            cacheImageUrl(aliasId, lockedCover);
         }
     }
 }
@@ -2185,6 +2415,10 @@ async function fetchEchoAlbumDetailData(id: string): Promise<AlbumDetailResponse
             title: 'Album',
         };
         const album = mapEchoAlbumToFeishinAlbum(albumItem);
+        cacheEchoAlbumPlaylistId(album.id, albumItem.playlistId);
+        if (id !== album.id) {
+            cacheEchoAlbumPlaylistId(id, albumItem.playlistId);
+        }
         const songs: Song[] = (data.songs || []).map((s: EchoSongItem, idx: number) => {
             const song = mapEchoSongToFeishinSong(s, idx);
             song.album = album.name;
@@ -2476,6 +2710,7 @@ export const EchoController: InternalControllerEndpoint = {
                     storedAlbums.unshift({ ...entry, userFavorite: true });
                 }
             }
+            syncCachedAlbumFavorite(ids, true);
             saveStoredFavoriteAlbums(storedAlbums);
             return null;
         }
@@ -2549,6 +2784,7 @@ export const EchoController: InternalControllerEndpoint = {
                 storedFavorites.unshift({ ...favSong, userFavorite: true });
             }
         }
+        syncCachedSongFavorite(ids, true);
         saveStoredFavorites(storedFavorites);
         return null;
     },
@@ -2601,6 +2837,7 @@ export const EchoController: InternalControllerEndpoint = {
                 }
                 storedAlbums = storedAlbums.filter((a) => a.id !== id);
             }
+            syncCachedAlbumFavorite(ids, false);
             saveStoredFavoriteAlbums(storedAlbums);
             return null;
         }
@@ -2624,6 +2861,7 @@ export const EchoController: InternalControllerEndpoint = {
             }
             storedFavorites = storedFavorites.filter((f) => f.id !== id);
         }
+        syncCachedSongFavorite(ids, false);
         saveStoredFavorites(storedFavorites);
         return null;
     },
@@ -3106,16 +3344,45 @@ export const EchoController: InternalControllerEndpoint = {
     },
 
     getArtistRadio: async ({ query }) => {
-        try {
-            const res = await axios.get(`${ECHO_API_BASE}/next`, {
-                params: { playlistId: query.artistId },
-            });
-            return (res.data?.items || []).map((s: EchoSongItem, idx: number) =>
-                mapEchoSongToFeishinSong(s, idx),
-            );
-        } catch {
-            return [];
+        const count = query.count || 20;
+        const topSongs = await fetchEchoArtistTopSongs(query.artistId, 10);
+        const seedSong = topSongs[0];
+        const seedVideoId =
+            (seedSong && resolveSongVideoId(seedSong)) ||
+            (seedSong?.id && !seedSong.id.startsWith('local_') ? seedSong.id : undefined);
+
+        const merged: Song[] = [];
+        const seen = new Set<string>();
+        const pushUnique = (song: Song) => {
+            const key = resolveSongVideoId(song) || song.id;
+            if (!key || seen.has(key)) return;
+            seen.add(key);
+            cachedSongs.set(song.id, song);
+            merged.push(song);
+        };
+
+        if (seedSong) {
+            pushUnique(seedSong);
         }
+
+        if (seedVideoId) {
+            try {
+                const radio = await fetchEchoNextRadio({ videoId: seedVideoId });
+                for (const song of radio.items) {
+                    pushUnique(song);
+                    if (merged.length >= count) break;
+                }
+            } catch {
+                // Fall back to top songs below
+            }
+        }
+
+        for (const song of topSongs) {
+            if (merged.length >= count) break;
+            pushUnique(song);
+        }
+
+        return merged.slice(0, count);
     },
 
     getDownloadUrl: ({ query }) => {
@@ -3192,8 +3459,16 @@ export const EchoController: InternalControllerEndpoint = {
         if (url.startsWith('//')) {
             url = `https:${url}`;
         } else if (!url.startsWith('http')) {
-            // Check in-memory and persistent image caches first
-            const fromCache = getCachedImageUrl(raw) || getEchoArtistCoverOverride(raw);
+            // For artist IDs, locked cover takes precedence so images never drift across views
+            const knownArtistName = cachedArtists.get(raw)?.name;
+            const fromLockedArtist = isArtistImage
+                ? getEchoArtistCoverOverride(raw, knownArtistName)
+                : null;
+            const isWeeknd = isArtistImage && isWeekndArtist(knownArtistName, raw);
+            const fromCache =
+                fromLockedArtist ||
+                (!isWeeknd ? getCachedImageUrl(raw) : null) ||
+                getEchoArtistCoverOverride(raw, knownArtistName);
             if (fromCache) {
                 url = fromCache;
             } else {
@@ -3272,8 +3547,17 @@ export const EchoController: InternalControllerEndpoint = {
             return upgradeThumbnailUrl(raw, isArtistUrl(raw) ? 'artist' : 'square');
         }
 
-        // Check in-memory and persistent image caches
-        const fromCache = getCachedImageUrl(raw) || getEchoArtistCoverOverride(raw);
+        // Check locked artist covers first so artist artwork never flips between endpoints
+        const knownArtistName = cachedArtists.get(raw)?.name;
+        const fromLockedArtist =
+            raw.startsWith('UC') || raw.startsWith('artist_') || Boolean(knownArtistName)
+                ? getEchoArtistCoverOverride(raw, knownArtistName)
+                : null;
+        const isWeeknd = isWeekndArtist(knownArtistName, raw);
+        const fromCache =
+            fromLockedArtist ||
+            (!isWeeknd ? getCachedImageUrl(raw) : null) ||
+            getEchoArtistCoverOverride(raw, knownArtistName);
         if (fromCache) {
             return upgradeThumbnailUrl(fromCache, isArtistUrl(fromCache) ? 'artist' : 'square');
         }
@@ -3712,11 +3996,27 @@ export const EchoController: InternalControllerEndpoint = {
                     previousCached.artists?.length &&
                     (!song.artists?.length ||
                         (song.artists.length === 1 && song.artists[0].name === 'Unknown Artist') ||
+                        previousCached.artists.length > song.artists.length ||
                         (previousCached.artists.some((a) => a.id && !a.id.startsWith('artist_')) &&
                             !song.artists.some((a) => a.id && !a.id.startsWith('artist_'))))
                 ) {
                     song.artists = previousCached.artists;
                     song.artistName = previousCached.artistName || song.artistName;
+                }
+                if (
+                    previousCached.name &&
+                    previousCached.name !== 'Unknown Track' &&
+                    previousCached.name.length > song.name.length &&
+                    previousCached.name.toLowerCase().includes(song.name.toLowerCase())
+                ) {
+                    song.name = previousCached.name;
+                    song.sortName = previousCached.sortName || previousCached.name;
+                }
+                if (previousCached.explicitStatus === ExplicitStatus.EXPLICIT) {
+                    song.explicitStatus = ExplicitStatus.EXPLICIT;
+                }
+                if (!song.duration && previousCached.duration) {
+                    song.duration = previousCached.duration;
                 }
                 if (!song.genres?.length && previousCached.genres?.length) {
                     song.genres = previousCached.genres;
@@ -3730,6 +4030,9 @@ export const EchoController: InternalControllerEndpoint = {
                 }
                 if (previousCached.discNumber > 0) {
                     song.discNumber = previousCached.discNumber;
+                }
+                if (previousCached.userFavorite) {
+                    song.userFavorite = true;
                 }
             }
             cachedSongs.set(song.id, song);
@@ -3813,57 +4116,18 @@ export const EchoController: InternalControllerEndpoint = {
             (query.artistIds && query.artistIds.length > 0) ||
             (query.albumArtistIds && query.albumArtistIds.length > 0)
         ) {
-            const artistId =
-                (query.artistIds && query.artistIds[0]) ||
-                (query.albumArtistIds && query.albumArtistIds[0])!;
-
-            if (artistTopSongsCache.has(artistId)) {
-                songs = artistTopSongsCache.get(artistId) || [];
-            } else {
-                try {
-                    const res = await axios.get(`${ECHO_API_BASE}/artist/${artistId}`);
-                    const data = res.data;
-                    const artistSongs: Song[] = [];
-
-                    if (Array.isArray(data.sections)) {
-                        for (const section of data.sections) {
-                            for (const item of section.items || []) {
-                                if (item.type === 'song' || (item.id && !item.browseId)) {
-                                    const song = mapEchoSongToFeishinSong(
-                                        item as EchoSongItem,
-                                        artistSongs.length,
-                                    );
-                                    artistSongs.push(song);
-                                    cachedSongs.set(song.id, song);
-                                }
-                            }
-                        }
-                    }
-
-                    if (artistSongs.length > 0) {
-                        artistTopSongsCache.set(artistId, artistSongs);
-                        songs = artistSongs;
-                    }
-                } catch {
-                    // ignore
-                }
-
-                if (songs.length === 0) {
-                    try {
-                        const artistName =
-                            cachedArtists.get(artistId)?.name || artistId.replace(/^artist_/, '');
-                        const searchRes = await axios.get(`${ECHO_API_BASE}/search`, {
-                            params: { filter: 'songs', q: artistName },
-                        });
-                        const items: EchoSongItem[] = searchRes.data?.items || [];
-                        songs = items.map((s, idx) => {
-                            const song = mapEchoSongToFeishinSong(s, idx);
-                            cachedSongs.set(song.id, song);
-                            return song;
-                        });
-                        artistTopSongsCache.set(artistId, songs);
-                    } catch {
-                        songs = [];
+            const targetArtistIds =
+                query.albumArtistIds && query.albumArtistIds.length > 0
+                    ? query.albumArtistIds
+                    : query.artistIds!;
+            const limit = query.limit || 25;
+            const seenIds = new Set<string>();
+            for (const aid of targetArtistIds) {
+                const artistSongs = await fetchEchoArtistTopSongs(aid, limit);
+                for (const s of artistSongs) {
+                    if (!seenIds.has(s.id)) {
+                        seenIds.add(s.id);
+                        songs.push(s);
                     }
                 }
             }
@@ -3899,7 +4163,11 @@ export const EchoController: InternalControllerEndpoint = {
             }
         }
 
-        if (songs.length === 0 && cachedSongs.size > 0) {
+        const isScopedFilter = Boolean(
+            query.albumIds?.length || query.artistIds?.length || query.albumArtistIds?.length,
+        );
+
+        if (!isScopedFilter && songs.length === 0 && cachedSongs.size > 0) {
             songs = Array.from(cachedSongs.values());
         }
 
@@ -3910,7 +4178,9 @@ export const EchoController: InternalControllerEndpoint = {
         return {
             items: paged,
             startIndex: start,
-            totalRecordCount: Math.max(songs.length, cachedSongs.size, 50),
+            totalRecordCount: isScopedFilter
+                ? songs.length
+                : Math.max(songs.length, cachedSongs.size, 50),
         };
     },
 

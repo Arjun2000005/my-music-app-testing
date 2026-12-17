@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('/@/shared/types/domain-types', async () => import('../src/shared/types/domain-types'));
@@ -14,7 +16,10 @@ vi.mock(
     async () => import('../src/renderer/features/player/engine/recommendation-engine'),
 );
 
-import type { EchoAlbumHistoryEntry } from '../src/renderer/api/echo/echo-controller';
+import type {
+    EchoAlbumHistoryEntry,
+    EchoPlayHistoryEntry,
+} from '../src/renderer/api/echo/echo-controller';
 import type { PlaybackHistorySnapshot } from '../src/renderer/features/player/engine/playback-history';
 import type { Album, Song } from '../src/shared/types/domain-types';
 
@@ -25,6 +30,8 @@ import {
     extractArtistsFromSongs,
     getTimeContext,
     isAllLanguagesSelection,
+    isExcludedHomeArtist,
+    isExcludedHomeSong,
     pickSurpriseItem,
     rankMadeForYouCollections,
     rankQuickPicksPersonalized,
@@ -867,5 +874,299 @@ describe('Echo Home Recommendation Engine', () => {
 
         expect(expanded.slice(0, 4).every((s) => s.id.startsWith('wk_art_'))).toBe(true);
         expect(expanded[4]?.id).toBe('ed_timed');
+    });
+
+    it('excludes Downloads, Local Artist, local files, and user playlists across Home selectors and snapshots', () => {
+        const now = 1_700_000_000_000;
+        const localSong: Song = {
+            ...makeSong('local_track_1', 'Downloaded Song.mp3', 'local_album_downloads'),
+            album: 'Downloads',
+            albumArtistName: 'Local Artist',
+            artistName: 'Local Artist',
+            artists: [{ id: 'local_artist_1', imageUrl: null, name: 'Local Artist' }],
+        };
+        const playlistAlbumSong: Song = {
+            ...makeSong('trk_real_1', 'Real Track', 'pl_user_mix'),
+            album: 'My Custom Playlist',
+            albumArtistName: 'Me',
+            artistName: 'The Weeknd',
+            artists: [{ id: 'UC_WEEKND', imageUrl: null, name: 'The Weeknd' }],
+        };
+        const realSong: Song = {
+            ...makeSong('trk_real_2', 'Dawn FM', 'MPREb_dawn_fm'),
+            album: 'Dawn FM',
+            albumArtistName: 'The Weeknd',
+            artistName: 'The Weeknd',
+            artists: [{ id: 'UC_WEEKND', imageUrl: null, name: 'The Weeknd' }],
+        };
+
+        expect(isExcludedHomeSong(localSong)).toBe(true);
+        expect(isExcludedHomeSong(playlistAlbumSong)).toBe(true);
+        expect(isExcludedHomeSong(realSong)).toBe(false);
+        expect(isExcludedHomeArtist({ id: 'local_artist_1', title: 'Local Artist' })).toBe(true);
+        expect(isExcludedHomeArtist({ id: 'pl_owner', title: 'Local Artist' })).toBe(true);
+        expect(isExcludedHomeArtist({ id: 'UC_WEEKND', title: 'The Weeknd' })).toBe(false);
+
+        const history: EchoPlayHistoryEntry[] = [
+            {
+                firstPlayedAt: now - 5_000,
+                lastPlayedAt: now - 5_000,
+                playCount: 10,
+                song: localSong,
+                totalPlayMs: 900_000,
+            },
+            {
+                firstPlayedAt: now - 10_000,
+                lastPlayedAt: now - 10_000,
+                playCount: 4,
+                song: realSong,
+                totalPlayMs: 360_000,
+            },
+        ];
+
+        const profile = buildUserTasteProfile({
+            favorites: [],
+            history,
+            now,
+            timeOfDay: 'evening',
+        });
+        expect(profile.topArtists.map((a) => a.title)).toEqual(['The Weeknd']);
+        expect(extractArtistsFromSongs([localSong, realSong]).map((a) => a.title)).toEqual([
+            'The Weeknd',
+        ]);
+
+        const frequent = selectFrequentListeningSongs({ history, limit: 8, now });
+        expect(frequent.map((s) => s.id)).toEqual(['trk_real_2']);
+
+        const quickPicks = rankQuickPicksPersonalized({
+            editorialSongs: [],
+            favorites: [],
+            history,
+            limit: 8,
+            now,
+            playlistSongs: [realSong],
+            relatedSongs: [localSong],
+            tasteProfile: profile,
+        });
+        expect(quickPicks.some((s) => s.id === 'local_track_1')).toBe(false);
+
+        const jumpBackIn = selectJumpBackInAlbums({
+            albumHistory: [
+                {
+                    albumArtistName: 'Local Artist',
+                    albumId: 'local_album_downloads',
+                    firstPlayedAt: now - 10_000,
+                    imageUrl: null,
+                    lastPlayedAt: now,
+                    lastTrackId: 'local_track_1',
+                    lastTrackName: 'Downloaded Song.mp3',
+                    name: 'Downloads',
+                    playCount: 8,
+                    releaseYear: null,
+                    sourceContext: 'track',
+                    totalPlayMs: 600_000,
+                },
+                {
+                    albumArtistName: 'The Weeknd',
+                    albumId: 'MPREb_hist_real',
+                    firstPlayedAt: now - 20_000,
+                    imageUrl: 'https://img.test/ah.jpg',
+                    lastPlayedAt: now - 1_000,
+                    lastTrackId: 'trk_ah_1',
+                    lastTrackName: 'After Hours',
+                    name: 'After Hours',
+                    playCount: 3,
+                    releaseYear: 2020,
+                    sourceContext: 'album',
+                    totalPlayMs: 300_000,
+                },
+            ],
+            fallbackAlbums: [
+                {
+                    albumArtistName: 'Local Artist',
+                    id: 'local_album_folder',
+                    imageUrl: null,
+                    name: 'Local Files',
+                } as Album,
+            ],
+            favoriteSongs: [localSong],
+            history,
+            limit: 8,
+            now,
+        });
+        expect(jumpBackIn.map((a) => a.id)).toEqual(['MPREb_hist_real', 'MPREb_dawn_fm']);
+
+        const albumsForYou = selectPersonalizedAlbums({
+            artistDiscographyAlbums: [
+                {
+                    artists: [{ id: 'local_artist_1', name: 'Local Artist' }],
+                    browseId: 'local_album_downloads',
+                    explicit: false,
+                    id: 'local_album_downloads',
+                    playlistId: 'local_album_downloads',
+                    thumbnail: '',
+                    title: 'Downloads',
+                },
+                {
+                    artists: [{ id: 'UC_WEEKND', name: 'The Weeknd' }],
+                    browseId: 'MPREb_after_hours',
+                    explicit: false,
+                    id: 'MPREb_after_hours',
+                    playlistId: 'OLAK_ah',
+                    thumbnail: 'https://img.test/ah.jpg',
+                    title: 'After Hours',
+                    year: 2020,
+                },
+            ],
+            homeAlbums: [
+                {
+                    artists: [{ id: 'UC_USER', name: 'Me' }],
+                    browseId: 'pl_custom_1',
+                    explicit: false,
+                    id: 'pl_custom_1',
+                    playlistId: 'pl_custom_1',
+                    thumbnail: '',
+                    title: 'Favorites',
+                },
+            ],
+            limit: 8,
+            tasteProfile: profile,
+        });
+        expect(albumsForYou.map((a) => a.id)).toEqual(['album:MPREb_after_hours']);
+
+        const madeForYou = rankMadeForYouCollections({
+            homePlaylists: [
+                {
+                    id: 'pl_user_owned',
+                    songCountText: '12 songs',
+                    thumbnail: '',
+                    title: 'My Custom Playlist',
+                },
+                {
+                    id: 'RDCLAK5uy_official',
+                    songCountText: '50 songs',
+                    thumbnail: 'https://img.test/mix.jpg',
+                    title: 'Top Hits Mix',
+                },
+            ],
+            limit: 8,
+            tasteProfile: profile,
+        });
+        expect(madeForYou.map((e) => e.id)).toEqual(['playlist:RDCLAK5uy_official']);
+
+        const store = new Map<string, string>();
+        vi.stubGlobal('localStorage', {
+            getItem: (k: string) => store.get(k) ?? null,
+            removeItem: (k: string) => store.delete(k),
+            setItem: (k: string, v: string) => {
+                store.set(k, v);
+            },
+        });
+        store.set(
+            'echo_home_snapshot_v3:__all__',
+            JSON.stringify({
+                data: {
+                    albumsForYou: [
+                        {
+                            data: {
+                                artists: [{ id: 'local_artist_1', name: 'Local Artist' }],
+                                browseId: 'local_album_downloads',
+                                explicit: false,
+                                id: 'local_album_downloads',
+                                playlistId: '',
+                                thumbnail: '',
+                                title: 'Downloads',
+                            },
+                            id: 'album:local_album_downloads',
+                            kind: 'album',
+                            subtitle: 'Local Artist',
+                            thumbnail: '',
+                            title: 'Downloads',
+                        },
+                        {
+                            data: {
+                                artists: [{ id: 'UC_WEEKND', name: 'The Weeknd' }],
+                                browseId: 'MPREb_dawn_fm',
+                                explicit: false,
+                                id: 'MPREb_dawn_fm',
+                                playlistId: 'OLAK_dawn',
+                                thumbnail: 'https://img.test/dawn.jpg',
+                                title: 'Dawn FM',
+                            },
+                            id: 'album:MPREb_dawn_fm',
+                            kind: 'album',
+                            subtitle: 'The Weeknd',
+                            thumbnail: 'https://img.test/dawn.jpg',
+                            title: 'Dawn FM',
+                        },
+                    ],
+                    artists: [
+                        { id: 'local_artist_1', thumbnail: '', title: 'Local Artist' },
+                        {
+                            id: 'UC_WEEKND',
+                            thumbnail: 'https://img.test/wk.jpg',
+                            title: 'The Weeknd',
+                        },
+                    ],
+                    forgottenFavorites: [realSong],
+                    frequentSongs: [localSong, realSong],
+                    jumpBackIn: [
+                        {
+                            albumArtistName: 'Local Artist',
+                            id: 'local_album_downloads',
+                            imageUrl: null,
+                            lastPlayedAt: now,
+                            name: 'Downloads',
+                            playCount: 5,
+                            score: 100,
+                            totalPlayMs: 1000,
+                        },
+                        {
+                            albumArtistName: 'The Weeknd',
+                            id: 'MPREb_dawn_fm',
+                            imageUrl: 'https://img.test/dawn.jpg',
+                            lastPlayedAt: now,
+                            name: 'Dawn FM',
+                            playCount: 2,
+                            score: 50,
+                            totalPlayMs: 1000,
+                        },
+                    ],
+                    madeForYou: [
+                        {
+                            data: { id: 'pl_user_owned', thumbnail: '', title: 'Favorites' },
+                            id: 'playlist:pl_user_owned',
+                            kind: 'playlist',
+                            subtitle: '10 songs',
+                            thumbnail: '',
+                            title: 'Favorites',
+                        },
+                    ],
+                    quickPicks: [localSong, realSong],
+                    stage: 'established',
+                },
+                updatedAt: now,
+            }),
+        );
+
+        const sanitized = readHomeSnapshot('__all__');
+        expect(sanitized?.data.albumsForYou.map((a) => a.id)).toEqual(['album:MPREb_dawn_fm']);
+        expect(sanitized?.data.artists.map((a) => a.id)).toEqual(['UC_WEEKND']);
+        expect(sanitized?.data.forgottenFavorites).toEqual([]);
+        expect(sanitized?.data.frequentSongs.map((s) => s.id)).toEqual(['trk_real_2']);
+        expect(sanitized?.data.jumpBackIn.map((a) => a.id)).toEqual(['MPREb_dawn_fm']);
+        expect(sanitized?.data.madeForYou).toEqual([]);
+        expect(sanitized?.data.quickPicks.map((s) => s.id)).toEqual(['trk_real_2']);
+
+        const homeViewSource = readFileSync(
+            join(process.cwd(), 'src/renderer/features/home/components/echo-home-view.tsx'),
+            'utf8',
+        );
+        expect(homeViewSource).not.toContain('getEchoFavoriteSongsList');
+        expect(homeViewSource).not.toContain('getEchoFavoriteAlbumsList');
+        expect(homeViewSource).not.toContain('getEchoFavoriteArtistsList');
+        expect(homeViewSource).not.toContain('getEchoAllPlaylistSongs');
+        expect(homeViewSource).not.toContain('selectForgottenFavorites');
+        expect(homeViewSource).not.toContain('echo:favorites-updated');
     });
 });

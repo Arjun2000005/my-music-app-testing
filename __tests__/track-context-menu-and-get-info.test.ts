@@ -259,16 +259,21 @@ vi.mock('/@/shared/components/text/text', () => ({
     Text: ({
         children,
         component,
+        dangerouslySetInnerHTML,
         onClick,
         to,
     }: {
-        children: React.ReactNode;
+        children?: React.ReactNode;
         component?: any;
+        dangerouslySetInnerHTML?: { __html: string };
         onClick?: () => void;
         to?: string;
     }) => {
         if (component && to !== undefined) {
             return React.createElement(component, { onClick, to }, children);
+        }
+        if (dangerouslySetInnerHTML) {
+            return React.createElement('span', { dangerouslySetInnerHTML });
         }
         return React.createElement('span', null, children);
     },
@@ -282,13 +287,15 @@ vi.mock(
 vi.mock('/@/renderer/api/echo/echo-controller', async () => {
     return {
         EchoController: {
+            getAlbumArtistDetail: vi.fn(),
+            getPlaylistDetail: vi.fn(),
             getSongDetail: vi.fn(),
         },
         fetchEchoAlbumMeta: vi.fn(async () => null),
         getEchoAlbumHistory: () => [],
         getEchoPlayHistory: () => echoPlayHistoryRef.current,
         isEchoAlbumFavorite: () => false,
-        isEchoArtistFavorite: () => false,
+        isEchoArtistFavorite: (id?: null | string) => id === 'UC_swae_lee',
         isEchoSongFavorite: (id?: null | string) =>
             Boolean(id && favoriteSongIdsRef.current.has(id)),
         isRealEchoAlbumMeta: (albumId?: null | string, albumName?: null | string) => {
@@ -301,6 +308,7 @@ vi.mock('/@/renderer/api/echo/echo-controller', async () => {
     };
 });
 
+import { parseArtistPage } from '../src/main/backend/services/innertube/parsers/browse.parser';
 import {
     mapEchoSongToFeishinSong,
     SERVER_ID_ECHO,
@@ -308,10 +316,15 @@ import {
 import { PlaylistSongContextMenu } from '../src/renderer/features/context-menu/menus/playlist-song-context-menu';
 import { QueueContextMenu } from '../src/renderer/features/context-menu/menus/queue-context-menu';
 import { SongContextMenu } from '../src/renderer/features/context-menu/menus/song-context-menu';
-import { ItemDetailsModal } from '../src/renderer/features/item-details/components/item-details-modal';
 import {
+    formatCleanBiography,
+    ItemDetailsModal,
+} from '../src/renderer/features/item-details/components/item-details-modal';
+import {
+    AlbumArtist,
     ExplicitStatus,
     LibraryItem,
+    Playlist,
     QueueSong,
     ServerType,
     Song,
@@ -611,5 +624,176 @@ describe('Track context menus & Get Info modal', () => {
         expect(html).not.toContain('0 kbps');
         expect(html).not.toContain('0.00 MiB');
         expect(html).not.toContain('trackNumber');
+    });
+
+    it('hydrates Echo ALBUM_ARTIST and PLAYLIST details in ItemDetailsModal', () => {
+        const stubArtist: AlbumArtist = {
+            _itemType: LibraryItem.ALBUM_ARTIST,
+            _serverId: SERVER_ID_ECHO,
+            _serverType: ServerType.SUBSONIC,
+            albumCount: null,
+            biography: null,
+            duration: null,
+            genres: [],
+            id: 'UC_swae_lee',
+            imageId: null,
+            imageUrl: 'https://img.test/swae.jpg',
+            mbz: null,
+            name: 'Swae Lee',
+            similarArtists: [],
+            songCount: null,
+            userFavorite: true,
+            userRating: null,
+        };
+
+        const artistQc = new QueryClient();
+        artistQc.setQueryData(['item-details', 'artist-detail', 'UC_swae_lee'], {
+            ...stubArtist,
+            albumCount: 4,
+            biography:
+                '<p>American rapper &amp; singer [1]. See <a href="https://example.com">his work</a> at https://swaelee.com</p><p>Instagram: https://instagram.com/swaelee</p><a href="https://www.last.fm/music/Swae+Lee">Read more on Last.fm</a>. User-contributed text.',
+            duration: 900000,
+            genres: [{ _itemType: LibraryItem.GENRE, id: 'g1', name: 'Hip-Hop' }],
+            mbz: 'mbid-1234',
+            playCount: 15,
+            songCount: 18,
+        });
+
+        const artistHtml = renderToStaticMarkup(
+            React.createElement(
+                QueryClientProvider,
+                { client: artistQc },
+                React.createElement(ItemDetailsModal, { items: [stubArtist] }),
+            ),
+        );
+
+        expect(artistHtml).toContain('Swae Lee');
+        expect(artistHtml).toContain('data-icon="check"');
+        expect(artistHtml).toContain('American rapper &amp; singer. See his work at');
+        expect(artistHtml).not.toContain('UC_swae_lee');
+        expect(artistHtml).not.toContain('mbid-1234');
+        expect(artistHtml).not.toContain('<a');
+        expect(artistHtml).not.toContain('https://');
+        expect(artistHtml).not.toContain('Read more on Last.fm');
+        expect(artistHtml).not.toContain('Instagram');
+        expect(artistHtml).not.toContain('Hip-Hop');
+        expect(artistHtml).not.toContain('900s');
+        expect(artistHtml).not.toContain('18');
+        expect(artistHtml).not.toContain('[1]');
+
+        expect(
+            formatCleanBiography(
+                'Canadian singer [2].\n\nWebsite: https://theweeknd.com\n\nFrom Wikipedia, the free encyclopedia',
+            ),
+        ).toBe('Canadian singer.');
+
+        const parsedShelfBio = parseArtistPage(
+            {
+                contents: {
+                    singleColumnBrowseResultsRenderer: {
+                        tabs: [
+                            {
+                                tabRenderer: {
+                                    content: {
+                                        sectionListRenderer: {
+                                            contents: [
+                                                {
+                                                    musicDescriptionShelfRenderer: {
+                                                        description: {
+                                                            runs: [
+                                                                {
+                                                                    text: 'Bio from description shelf.',
+                                                                },
+                                                            ],
+                                                        },
+                                                    },
+                                                },
+                                            ],
+                                        },
+                                    },
+                                },
+                            },
+                        ],
+                    },
+                },
+                header: {
+                    musicVisualHeaderRenderer: {
+                        title: { runs: [{ text: 'Shelf Artist' }] },
+                    },
+                },
+            },
+            'UC_shelf_1',
+        );
+        expect(parsedShelfBio.description).toBe('Bio from description shelf.');
+
+        const stubPlaylist: Playlist = {
+            _itemType: LibraryItem.PLAYLIST,
+            _serverId: SERVER_ID_ECHO,
+            _serverType: ServerType.SUBSONIC,
+            blurHash: null,
+            description: null,
+            dominantColor: null,
+            duration: 0,
+            evaluatedAt: null,
+            genres: [],
+            id: 'pl_weeknd',
+            imageId: null,
+            imageUrl: null,
+            name: 'The Weeknd',
+            owner: 'echo',
+            ownerId: 'echo-user',
+            public: false,
+            rules: null,
+            size: null,
+            songCount: 0,
+            sync: null,
+            thumbHash: null,
+        };
+
+        const playlistQc = new QueryClient();
+        playlistQc.setQueryData(['item-details', 'playlist-detail', 'pl_weeknd'], {
+            ...stubPlaylist,
+            description: 'Late night Weeknd cuts',
+            duration: 600000,
+            genres: [{ _itemType: LibraryItem.GENRE, id: 'g1', name: 'Synthpop' }],
+            public: true,
+            size: 1024 * 1024 * 42,
+            songCount: 12,
+        });
+
+        const playlistHtml = renderToStaticMarkup(
+            React.createElement(
+                QueryClientProvider,
+                { client: playlistQc },
+                React.createElement(ItemDetailsModal, { items: [stubPlaylist] }),
+            ),
+        );
+
+        expect(playlistHtml).toContain('The Weeknd');
+        expect(playlistHtml).toContain('Late night Weeknd cuts');
+        expect(playlistHtml).toContain('12');
+        expect(playlistHtml).toContain('600s');
+        expect(playlistHtml).not.toContain('owner');
+        expect(playlistHtml).not.toContain('echo');
+        expect(playlistHtml).not.toContain('input_public');
+        expect(playlistHtml).not.toContain('pl_weeknd');
+        expect(playlistHtml).not.toContain('Synthpop');
+        expect(playlistHtml).not.toContain('42.00 MiB');
+
+        const emptyDescPlaylistHtml = renderToStaticMarkup(
+            React.createElement(
+                QueryClientProvider,
+                { client: new QueryClient() },
+                React.createElement(ItemDetailsModal, {
+                    items: [{ ...stubPlaylist, description: '   ', duration: 0, songCount: 0 }],
+                }),
+            ),
+        );
+
+        expect(emptyDescPlaylistHtml).toContain('The Weeknd');
+        expect(emptyDescPlaylistHtml).toContain('<td>0</td>');
+        expect(emptyDescPlaylistHtml).not.toContain('description');
+        expect(emptyDescPlaylistHtml).not.toContain('duration');
+        expect(emptyDescPlaylistHtml).not.toContain('pl_weeknd');
     });
 });

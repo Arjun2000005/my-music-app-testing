@@ -15,6 +15,7 @@ import { useDeleteFavorite } from '/@/renderer/features/shared/mutations/delete-
 import { useHotkeys } from '/@/renderer/hooks/use-hotkeys';
 import {
     useAppStoreActions,
+    useCurrentServerId,
     useFullScreenPlayerStore,
     useHotkeySettings,
     usePlaybackSettings,
@@ -164,20 +165,21 @@ const LyricsButton = () => {
 
 const FavoriteButton = () => {
     const currentSong = usePlayerSong();
+    const currentServerId = useCurrentServerId();
     const { bindings } = useHotkeySettings();
     const addToFavoritesMutation = useCreateFavorite({});
     const removeFromFavoritesMutation = useDeleteFavorite({});
     const handleAddToFavorites = (song: QueueSong | undefined) => {
         if (!song?.id) return;
         addToFavoritesMutation.mutate({
-            apiClientProps: { serverId: song._serverId || '' },
+            apiClientProps: { serverId: song._serverId || currentServerId || '' },
             query: { id: [song.id], type: LibraryItem.SONG },
         });
     };
     const handleRemoveFromFavorites = (song: QueueSong | undefined) => {
         if (!song?.id) return;
         removeFromFavoritesMutation.mutate({
-            apiClientProps: { serverId: song._serverId || '' },
+            apiClientProps: { serverId: song._serverId || currentServerId || '' },
             query: { id: [song.id], type: LibraryItem.SONG },
         });
     };

@@ -572,7 +572,7 @@ export const TopSearchBar = () => {
                                     <div
                                         style={{
                                             color: 'rgba(255, 255, 255, 0.4)',
-                                            fontSize: '12px',
+                                            fontSize: '13px',
                                             padding: '12px 14px',
                                             textAlign: 'center',
                                         }}

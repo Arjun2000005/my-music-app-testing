@@ -6,7 +6,8 @@
 }
 
 .windows-container {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 552px) minmax(130px, 1fr);
     gap: 0.5rem;
     align-items: center;
     width: 100%;
@@ -24,9 +25,9 @@
     position: relative;
     z-index: 501;
     display: flex;
-    flex: 0 1 552px;
     align-items: center;
     justify-content: center;
+    width: 100%;
     min-width: 0;
     height: 100%;
     -webkit-app-region: no-drag;
@@ -34,7 +35,6 @@
 
 .windows-right-section {
     display: flex;
-    flex: 1;
     align-items: center;
     justify-content: flex-end;
     min-width: 130px;
@@ -42,7 +42,6 @@
 }
 
 .right-spacer {
-    flex: 1;
     min-width: 0;
 }
 
@@ -110,23 +109,36 @@
 }
 
 @media only screen and (width < 768px) {
+    .windows-container {
+        grid-template-columns: minmax(40px, auto) minmax(0, 1fr) auto;
+    }
+
+    .macos-container {
+        grid-template-columns: minmax(76px, auto) minmax(0, 1fr) minmax(0, auto);
+    }
+
     .player-status-container {
         padding-left: 0.5rem;
     }
 
+    .player-status-text {
+        display: none;
+    }
+
     .windows-right-section {
-        min-width: 120px;
+        min-width: 108px;
     }
 
     .windows-button-group {
         flex-shrink: 0;
-        width: 120px;
+        width: 108px;
     }
 }
 
 .macos-container {
     position: relative;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(80px, 1fr) minmax(200px, 552px) minmax(0, 1fr);
     gap: 0.5rem;
     align-items: center;
     width: 100%;

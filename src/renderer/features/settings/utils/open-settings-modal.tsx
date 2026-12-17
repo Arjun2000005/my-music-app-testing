@@ -12,8 +12,9 @@ export const openSettingsModal = () => {
         size: '60rem',
         styles: {
             content: {
-                height: '100%',
-                maxWidth: '90%',
+                height: 'min(760px, calc(100dvh - 48px))',
+                maxHeight: 'calc(100dvh - 48px)',
+                maxWidth: 'min(60rem, calc(100vw - 24px))',
                 width: '100%',
             },
         },

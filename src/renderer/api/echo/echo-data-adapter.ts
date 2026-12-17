@@ -237,8 +237,120 @@ export const upgradeThumbnailUrl = (
     return upgraded;
 };
 
+const WEEKND_CHANNEL_IDS = new Set([
+    'UC0WP5P-ufpRfjbNrmOWwLBQ', // The Weeknd (Official artist channel)
+    'UClYV6hHlupm_S_ObS1W-DYw', // The Weeknd (YouTube Music channel)
+]);
+const GENERIC_ARTIST_NAMES = new Set(['artist', 'unknown', 'unknown artist', 'various artists']);
+const STORAGE_KEY_LOCKED_ARTIST_COVERS = 'echo_artist_covers_v1';
+const LOCKED_ARTIST_CACHE_LIMIT = 1500;
+
 const echoArtistCoverCache = new Map<string, string>();
 const echoArtistCoverListeners = new Map<string, Set<(url: string) => void>>();
+let hasHydratedLockedCovers = false;
+let lockedCoverFlushTimer: null | ReturnType<typeof setTimeout> = null;
+
+export const isEchoWeekndArtist = (
+    artistName?: null | string,
+    channelId?: null | string,
+): boolean => {
+    const cleanId = channelId?.startsWith('artist_')
+        ? channelId.replace(/^artist_/, '')
+        : channelId || '';
+    if (cleanId && WEEKND_CHANNEL_IDS.has(cleanId)) {
+        return true;
+    }
+    const cleanName = (artistName || '')
+        .replace(/\s*-\s*topic$/i, '')
+        .replace(/\s+vevo$/i, '')
+        .trim()
+        .toLowerCase();
+    return cleanName === 'the weeknd';
+};
+
+export const isSpotifyArtistCoverUrl = (url?: null | string): boolean => {
+    if (!url || typeof url !== 'string') return false;
+    return url.includes('scdn.co') || url.includes('spotifycdn.com');
+};
+
+const isYouTubeGoogleImageUrl = (url?: null | string): boolean => {
+    if (!url || typeof url !== 'string') return false;
+    const lower = url.toLowerCase();
+    return (
+        lower.includes('googleusercontent.com') ||
+        lower.includes('ggpht.com') ||
+        lower.includes('ytimg.com') ||
+        lower.includes('youtube.com') ||
+        lower.includes('youtu.be')
+    );
+};
+
+export const isAllowedWeekndArtistCoverUrl = (url?: null | string): boolean => {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    return isSpotifyArtistCoverUrl(trimmed) || !isYouTubeGoogleImageUrl(trimmed);
+};
+
+function flushLockedArtistCovers(): void {
+    lockedCoverFlushTimer = null;
+    if (typeof localStorage === 'undefined') return;
+    try {
+        const entries = Array.from(echoArtistCoverCache.entries());
+        const trimmed =
+            entries.length > LOCKED_ARTIST_CACHE_LIMIT
+                ? entries.slice(entries.length - LOCKED_ARTIST_CACHE_LIMIT)
+                : entries;
+        localStorage.setItem(
+            STORAGE_KEY_LOCKED_ARTIST_COVERS,
+            JSON.stringify(Object.fromEntries(trimmed)),
+        );
+    } catch {
+        // Ignore storage quota errors
+    }
+}
+
+function hydrateLockedArtistCovers(): void {
+    if (hasHydratedLockedCovers) return;
+    hasHydratedLockedCovers = true;
+    if (typeof localStorage === 'undefined') return;
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY_LOCKED_ARTIST_COVERS);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return;
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (
+                typeof k === 'string' &&
+                typeof v === 'string' &&
+                v &&
+                !echoArtistCoverCache.has(k)
+            ) {
+                echoArtistCoverCache.set(k, v);
+            }
+        }
+    } catch {
+        // Ignore malformed cache data
+    }
+}
+
+function normalizeArtistIdKey(id?: null | string): null | string {
+    if (!id || typeof id !== 'string') return null;
+    const trimmed = id.trim();
+    if (!trimmed) return null;
+    return trimmed.startsWith('artist_') ? trimmed.replace(/^artist_/, '') : trimmed;
+}
+
+function normalizeArtistNameKey(name?: null | string): null | string {
+    if (!name || typeof name !== 'string') return null;
+    const clean = name
+        .replace(/\s*-\s*topic$/i, '')
+        .replace(/\s+vevo$/i, '')
+        .trim()
+        .toLowerCase();
+    if (!clean || GENERIC_ARTIST_NAMES.has(clean)) return null;
+    return `name:${clean}`;
+}
 
 function notifyEchoArtistCoverListeners(key: string, coverUrl: string): void {
     const listeners = echoArtistCoverListeners.get(key);
@@ -248,66 +360,224 @@ function notifyEchoArtistCoverListeners(key: string, coverUrl: string): void {
     }
 }
 
-export const registerEchoArtistCover = (id?: null | string, coverUrl?: null | string): void => {
-    if (!id || !coverUrl) return;
-    if (echoArtistCoverCache.size > 1500) {
-        echoArtistCoverCache.clear();
+if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', flushLockedArtistCovers);
+}
+
+function scheduleLockedCoverFlush(): void {
+    if (typeof localStorage === 'undefined') return;
+    if (lockedCoverFlushTimer !== null) return;
+    lockedCoverFlushTimer = setTimeout(flushLockedArtistCovers, 250);
+}
+
+export const clearEchoArtistCoverCacheForTesting = (): void => {
+    echoArtistCoverCache.clear();
+    hasHydratedLockedCovers = false;
+    if (lockedCoverFlushTimer !== null) {
+        clearTimeout(lockedCoverFlushTimer);
+        lockedCoverFlushTimer = null;
     }
-    const normalizedId = id.startsWith('artist_') ? id.replace(/^artist_/, '') : id;
-    if (echoArtistCoverCache.get(id) !== coverUrl) {
-        echoArtistCoverCache.set(id, coverUrl);
-        notifyEchoArtistCoverListeners(id, coverUrl);
+};
+
+export const registerEchoArtistCover = (
+    id?: null | string,
+    coverUrl?: null | string,
+    options?: { aliasName?: null | string; forceSpotify?: boolean },
+): string => {
+    hydrateLockedArtistCovers();
+    const aliasName = options?.aliasName;
+    const isWeeknd = isEchoWeekndArtist(aliasName, id);
+    const normalizedId = normalizeArtistIdKey(id);
+    const nameKey = normalizeArtistNameKey(aliasName);
+
+    const existing = getEchoArtistCoverOverride(id, aliasName);
+    const candidate = coverUrl?.trim()
+        ? isSpotifyArtistCoverUrl(coverUrl)
+            ? coverUrl.trim()
+            : upgradeThumbnailUrl(coverUrl, 'artist')
+        : '';
+
+    if (isWeeknd) {
+        const existingIsSpotify = isSpotifyArtistCoverUrl(existing);
+        const candidateIsSpotify = isSpotifyArtistCoverUrl(candidate);
+        const canonical = existingIsSpotify
+            ? existing!
+            : candidateIsSpotify
+              ? candidate
+              : existing
+                ? existing
+                : isAllowedWeekndArtistCoverUrl(candidate)
+                  ? candidate
+                  : '';
+        if (!canonical) {
+            return '';
+        }
+
+        const keys = new Set<string>();
+        if (id) keys.add(id);
+        if (normalizedId) keys.add(normalizedId);
+        // Only share the global canonical Weeknd keys across IDs once a Spotify portrait is locked
+        if (isSpotifyArtistCoverUrl(canonical)) {
+            keys.add('name:the weeknd');
+            for (const wkId of WEEKND_CHANNEL_IDS) {
+                keys.add(wkId);
+            }
+            if (nameKey) keys.add(nameKey);
+        }
+
+        let updated = false;
+        for (const key of keys) {
+            if (echoArtistCoverCache.get(key) !== canonical) {
+                echoArtistCoverCache.set(key, canonical);
+                notifyEchoArtistCoverListeners(key, canonical);
+                updated = true;
+            }
+        }
+        if (updated) scheduleLockedCoverFlush();
+        return canonical;
     }
-    if (normalizedId !== id && echoArtistCoverCache.get(normalizedId) !== coverUrl) {
-        echoArtistCoverCache.set(normalizedId, coverUrl);
-        notifyEchoArtistCoverListeners(normalizedId, coverUrl);
+
+    // Write-once lock for all non-Weeknd artists: once a canonical image is locked, keep it forever
+    const canonical = existing || candidate;
+    if (!canonical) {
+        return '';
     }
+
+    if (echoArtistCoverCache.size > LOCKED_ARTIST_CACHE_LIMIT) {
+        const oldest = echoArtistCoverCache.keys().next().value;
+        if (oldest) echoArtistCoverCache.delete(oldest);
+    }
+
+    const keys = new Set<string>();
+    if (id) keys.add(id);
+    if (normalizedId) keys.add(normalizedId);
+    if (nameKey) keys.add(nameKey);
+
+    let updated = false;
+    for (const key of keys) {
+        const current = echoArtistCoverCache.get(key);
+        if (!current) {
+            echoArtistCoverCache.set(key, canonical);
+            notifyEchoArtistCoverListeners(key, canonical);
+            updated = true;
+        }
+    }
+    if (updated) {
+        scheduleLockedCoverFlush();
+    }
+    return canonical;
 };
 
 export const subscribeEchoArtistCover = (
     id: null | string | undefined,
     listener: (url: string) => void,
+    aliasName?: null | string,
 ): (() => void) => {
-    if (!id) return () => {};
-    const normalizedId = id.startsWith('artist_') ? id.replace(/^artist_/, '') : id;
-    let set = echoArtistCoverListeners.get(normalizedId);
-    if (!set) {
-        set = new Set();
-        echoArtistCoverListeners.set(normalizedId, set);
+    const keys = new Set<string>();
+    const normalizedId = normalizeArtistIdKey(id);
+    const nameKey = normalizeArtistNameKey(aliasName);
+    if (id) keys.add(id);
+    if (normalizedId) keys.add(normalizedId);
+    if (nameKey) keys.add(nameKey);
+
+    if (keys.size === 0) return () => {};
+
+    for (const key of keys) {
+        let set = echoArtistCoverListeners.get(key);
+        if (!set) {
+            set = new Set();
+            echoArtistCoverListeners.set(key, set);
+        }
+        set.add(listener);
     }
-    set.add(listener);
+
     return () => {
-        set.delete(listener);
-        if (set.size === 0) {
-            echoArtistCoverListeners.delete(normalizedId);
+        for (const key of keys) {
+            const set = echoArtistCoverListeners.get(key);
+            if (!set) continue;
+            set.delete(listener);
+            if (set.size === 0) {
+                echoArtistCoverListeners.delete(key);
+            }
         }
     };
 };
 
-export const getEchoArtistCoverOverride = (id?: null | string): null | string => {
-    if (!id) return null;
-    const normalizedId = id.startsWith('artist_') ? id.replace(/^artist_/, '') : id;
-    return echoArtistCoverCache.get(id) || echoArtistCoverCache.get(normalizedId) || null;
+export const getEchoArtistCoverOverride = (
+    id?: null | string,
+    name?: null | string,
+): null | string => {
+    hydrateLockedArtistCovers();
+    const isWeeknd = isEchoWeekndArtist(name, id);
+    const normalizedId = normalizeArtistIdKey(id);
+    const nameKey = normalizeArtistNameKey(name);
+
+    const candidates: Array<string | undefined> = [];
+    if (id) candidates.push(echoArtistCoverCache.get(id));
+    if (normalizedId && normalizedId !== id) {
+        candidates.push(echoArtistCoverCache.get(normalizedId));
+    }
+    if (nameKey) {
+        candidates.push(echoArtistCoverCache.get(nameKey));
+    }
+    if (isWeeknd) {
+        candidates.push(echoArtistCoverCache.get('name:the weeknd'));
+        for (const wkId of WEEKND_CHANNEL_IDS) {
+            candidates.push(echoArtistCoverCache.get(wkId));
+        }
+    }
+
+    for (const url of candidates) {
+        if (!url) continue;
+        if (isWeeknd && !isAllowedWeekndArtistCoverUrl(url)) {
+            continue;
+        }
+        return url;
+    }
+
+    return null;
 };
 
 export const resolveEchoArtistCover = (
     artist?: null | {
         id?: null | string;
         imageUrl?: null | string;
+        name?: null | string;
         portraitThumbnail?: null | string;
         thumbnail?: null | string;
+        title?: null | string;
     },
 ): string => {
     if (!artist) return '';
-    const resolved =
-        artist.portraitThumbnail ||
-        getEchoArtistCoverOverride(artist.id) ||
-        upgradeThumbnailUrl(artist.thumbnail || artist.imageUrl, 'artist') ||
-        '';
-    if (artist.id && resolved) {
-        registerEchoArtistCover(artist.id, resolved);
+    const artistName = artist.title || artist.name || '';
+    const isWeeknd = isEchoWeekndArtist(artistName, artist.id);
+
+    const locked = getEchoArtistCoverOverride(artist.id, artistName);
+    if (locked) {
+        return registerEchoArtistCover(artist.id, locked, { aliasName: artistName }) || locked;
     }
-    return resolved;
+
+    if (isWeeknd) {
+        const candidate =
+            [artist.portraitThumbnail, artist.thumbnail, artist.imageUrl].find((url) =>
+                isSpotifyArtistCoverUrl(url),
+            ) ||
+            [artist.portraitThumbnail, artist.thumbnail, artist.imageUrl].find((url) =>
+                isAllowedWeekndArtistCoverUrl(url),
+            ) ||
+            '';
+        if (candidate) {
+            return registerEchoArtistCover(artist.id, candidate, {
+                aliasName: artistName || 'The Weeknd',
+            });
+        }
+        return '';
+    }
+
+    const rawCandidate = artist.thumbnail || artist.imageUrl;
+    if (!rawCandidate) return '';
+
+    return registerEchoArtistCover(artist.id, rawCandidate, { aliasName: artistName });
 };
 
 let cachedFavRaw: null | string = null;
@@ -364,7 +634,7 @@ export const mapEchoSongToFeishinSong = (song: EchoSongItem, index = 0): Song =>
         return {
             id: artistId,
             imageId: artistId,
-            imageUrl: getEchoArtistCoverOverride(artistId),
+            imageUrl: getEchoArtistCoverOverride(artistId, a.name),
             name: a.name,
             userFavorite: false,
             userRating: null,
@@ -469,7 +739,7 @@ export const mapEchoAlbumToFeishinAlbum = (album: EchoAlbumItem): Album => {
         return {
             id: artistId,
             imageId: artistId,
-            imageUrl: getEchoArtistCoverOverride(artistId),
+            imageUrl: getEchoArtistCoverOverride(artistId, a.name),
             name: a.name,
             userFavorite: false,
             userRating: null,

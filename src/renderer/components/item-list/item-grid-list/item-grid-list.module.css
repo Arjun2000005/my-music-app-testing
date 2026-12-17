@@ -16,7 +16,7 @@
 
 .grid-list-container {
     width: 100%;
-    padding: 0 var(--theme-spacing-md) 108px;
+    padding: 0 var(--theme-spacing-md) var(--floating-player-clearance, 120px);
 }
 
 .item-list {

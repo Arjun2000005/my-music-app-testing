@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const queryStore = new Map<string, any>();
@@ -144,5 +148,44 @@ describe('Renderer singleton background upgrade listener & miss staleTime', () =
         const updatedB = queryStore.get(JSON.stringify(optsB.queryKey));
         expect(updatedA.selected?.source).toBe('BetterLyrics');
         expect(updatedB.selected).toBeNull();
+    });
+
+    it('renders LyricsSearchingIndicator in both normal and compact mini-lyrics sizes and configures smooth fade transitions in lyrics.tsx', async () => {
+        vi.doMock('lottie-web/build/player/lottie_light', () => ({
+            default: {
+                loadAnimation: vi.fn(() => ({ destroy: vi.fn(), pause: vi.fn(), play: vi.fn() })),
+            },
+        }));
+        vi.doMock('/@/renderer/assets/paperplane-searching-lottie.json', () => ({
+            default: {},
+        }));
+        vi.doMock('react-i18next', () => ({
+            useTranslation: () => ({
+                t: (_key: string, fallback?: string) => fallback || _key,
+            }),
+        }));
+
+        const { LyricsSearchingIndicator } =
+            await import('../../src/renderer/features/lyrics/components/lyrics-searching');
+
+        const fullHtml = renderToStaticMarkup(React.createElement(LyricsSearchingIndicator, {}));
+        const compactHtml = renderToStaticMarkup(
+            React.createElement(LyricsSearchingIndicator, { compact: true }),
+        );
+
+        expect(fullHtml).toContain('role="status"');
+        expect(fullHtml).not.toContain('searchingStageCompact');
+        expect(compactHtml).toContain('searchingStageCompact');
+
+        const lyricsSource = readFileSync(
+            join(process.cwd(), 'src/renderer/features/lyrics/lyrics.tsx'),
+            'utf8',
+        );
+        expect(lyricsSource).toContain('<AnimatePresence mode="wait">');
+        expect(lyricsSource).toContain(
+            '<LyricsSearchingIndicator compact={compact} paused={paused} />',
+        );
+        expect(lyricsSource).toContain("key={`lyrics-canvas-${currentSong?.id || 'none'}`}");
+        expect(lyricsSource).not.toContain('LyricsLinesSkeleton');
     });
 });

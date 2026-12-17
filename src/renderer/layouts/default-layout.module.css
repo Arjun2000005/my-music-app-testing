@@ -1,4 +1,6 @@
 .layout {
+    --floating-player-clearance: 120px;
+
     position: relative;
     display: grid;
     grid-template-areas:

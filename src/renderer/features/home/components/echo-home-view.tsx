@@ -27,10 +27,6 @@ import {
     getCachedEchoAlbumDetail,
     getCachedEchoSong,
     getEchoAlbumHistory,
-    getEchoAllPlaylistSongs,
-    getEchoFavoriteAlbumsList,
-    getEchoFavoriteArtistsList,
-    getEchoFavoriteSongsList,
     getEchoPlayHistory,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
@@ -65,13 +61,14 @@ import {
     HOME_LANGUAGE_OPTIONS,
     interleaveLists,
     isAllLanguagesSelection,
+    isExcludedHomeArtist,
+    isExcludedHomeSong,
     JumpBackInAlbum,
     ListenerStage,
     rankMadeForYouCollections,
     rankQuickPicksPersonalized,
     readHomeSnapshot,
     resolveExploreTargetsForLanguages,
-    selectForgottenFavorites,
     selectFrequentListeningSongs,
     selectJumpBackInAlbums,
     selectPersonalizedAlbums,
@@ -81,6 +78,7 @@ import {
 } from '/@/renderer/features/home/utils/echo-home-engine';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { getPlaybackHistorySnapshot } from '/@/renderer/features/player/engine/playback-history';
+import { PageLoadTransition } from '/@/renderer/features/shared/components/page-skeletons';
 import {
     buildHomeLanguageCacheKey,
     createTimedMemoryCache,
@@ -203,12 +201,12 @@ function computeLocalHomeBaseline(args: {
     tasteProfile: UserTasteProfile;
 } {
     const { allMode, jumpBackInContext, snapshotData, timeOfDay } = args;
-    const favorites = getEchoFavoriteSongsList();
-    const favoriteAlbums = getEchoFavoriteAlbumsList();
-    const favoriteArtists = getEchoFavoriteArtistsList();
-    const history = getEchoPlayHistory();
+    const favorites: Song[] = [];
+    const favoriteAlbums: Album[] = [];
+    const favoriteArtists = [];
+    const history = getEchoPlayHistory().filter((entry) => !isExcludedHomeSong(entry.song));
     const albumHistory = getEchoAlbumHistory();
-    const playlistSongs = getEchoAllPlaylistSongs();
+    const playlistSongs: Song[] = [];
     const hiddenIds = EMPTY_EXCLUDED_IDS;
     const playbackSnapshot = getPlaybackHistorySnapshot({ externalHistory: history });
 
@@ -282,14 +280,11 @@ function computeLocalHomeBaseline(args: {
     const albumsForYou = localAlbums.length > 0 ? localAlbums : snapshotData?.albumsForYou || [];
     const quickPicks =
         localQuickPicks.length > 0 ? localQuickPicks : snapshotData?.quickPicks || [];
-    const forgottenFavorites = selectForgottenFavorites({
-        excludeIds: buildSongExcludeSet([...frequentSongs, ...quickPicks]),
-        favorites,
-        history,
-        limit: 6,
-    });
+    const forgottenFavorites: Song[] = [];
     const madeForYou = snapshotData?.madeForYou || [];
-    const artists = localArtists.length > 0 ? localArtists : snapshotData?.artists || [];
+    const artists = (localArtists.length > 0 ? localArtists : snapshotData?.artists || []).filter(
+        (artist) => !isExcludedHomeArtist(artist),
+    );
     const stage: ListenerStage = tasteProfile.stage;
 
     const hasAnyLocalOrCachedContent =
@@ -321,6 +316,9 @@ function dedupeArtists(artists: EchoArtistItem[], limit = 12): EchoArtistItem[] 
     const seen = new Set<string>();
     const out: EchoArtistItem[] = [];
     for (const artist of artists) {
+        if (isExcludedHomeArtist(artist)) {
+            continue;
+        }
         const nameKey = artist.title.trim().toLowerCase();
         const idKey = artist.id?.trim();
         if (!nameKey || seen.has(nameKey) || (idKey && seen.has(idKey))) {
@@ -520,16 +518,16 @@ function readStoredUsername(): { hasSavedUsername: boolean; username: string } {
 
 function resolveJumpBackInAlbumsForContext(ctx: JumpBackInFilterContext): JumpBackInAlbum[] {
     const albumHistory = getEchoAlbumHistory();
-    const history = getEchoPlayHistory();
+    const history = getEchoPlayHistory().filter((entry) => !isExcludedHomeSong(entry.song));
 
     if (ctx.allMode) {
         return selectJumpBackInAlbums({
             albumHistory,
             fallbackAlbums: ctx.fallbackAlbums,
-            favoriteSongs: ctx.favorites,
+            favoriteSongs: [],
             history,
             limit: 8,
-            playlistSongs: ctx.playlistSongs,
+            playlistSongs: [],
         });
     }
 
@@ -1374,11 +1372,13 @@ export const EchoHomeView = memo(() => {
             }
 
             try {
-                const favorites = getEchoFavoriteSongsList();
-                const favoriteAlbums = getEchoFavoriteAlbumsList();
-                const history = getEchoPlayHistory();
+                const favorites: Song[] = [];
+                const favoriteAlbums: Album[] = [];
+                const history = getEchoPlayHistory().filter(
+                    (entry) => !isExcludedHomeSong(entry.song),
+                );
                 const albumHistory = getEchoAlbumHistory();
-                const playlistSongs = getEchoAllPlaylistSongs();
+                const playlistSongs: Song[] = [];
                 const hiddenIds = EMPTY_EXCLUDED_IDS;
                 const playbackSnapshot = getPlaybackHistorySnapshot({ externalHistory: history });
                 const tasteProfile = stage0.tasteProfile;
@@ -1499,12 +1499,7 @@ export const EchoHomeView = memo(() => {
                         tasteProfile,
                     });
 
-                    const stage1Forgotten = selectForgottenFavorites({
-                        excludeIds: buildSongExcludeSet([...stage1Frequent, ...stage1QuickPicks]),
-                        favorites,
-                        history,
-                        limit: 6,
-                    });
+                    const stage1Forgotten: Song[] = [];
 
                     if (
                         stage1NextSongs.length > 0 ||
@@ -1635,12 +1630,7 @@ export const EchoHomeView = memo(() => {
                         tasteProfile,
                     });
 
-                    const forgottenFavorites = selectForgottenFavorites({
-                        excludeIds: buildSongExcludeSet([...frequentSongs, ...quickPicks]),
-                        favorites,
-                        history,
-                        limit: 6,
-                    });
+                    const forgottenFavorites: Song[] = [];
 
                     const madeForYou = rankMadeForYouCollections({
                         chartPlaylists: chartsData.playlists,
@@ -1798,13 +1788,7 @@ export const EchoHomeView = memo(() => {
                         (artist) => artist.id && languageArtistIds.has(artist.id),
                     );
                 });
-                const matchingFavorites = favorites.filter((song) => {
-                    const key = resolveSongVideoId(song) || song.id;
-                    if (languageSongIds.has(key)) return true;
-                    return song.artists.some(
-                        (artist) => artist.id && languageArtistIds.has(artist.id),
-                    );
-                });
+                const matchingFavorites: Song[] = [];
 
                 jumpBackInContextRef.current = {
                     allMode: false,
@@ -1850,12 +1834,7 @@ export const EchoHomeView = memo(() => {
                     tasteProfile,
                 });
 
-                const forgottenFavorites = selectForgottenFavorites({
-                    excludeIds: buildSongExcludeSet([...frequentSongs, ...quickPicks]),
-                    favorites: matchingFavorites,
-                    history: matchingHistoryEntries,
-                    limit: 6,
-                });
+                const forgottenFavorites: Song[] = [];
 
                 const madeForYou = rankMadeForYouCollections({
                     chartPlaylists: chartsData.playlists,
@@ -1938,10 +1917,8 @@ export const EchoHomeView = memo(() => {
         };
 
         window.addEventListener('echo:history-updated', refreshLocalShelves);
-        window.addEventListener('echo:favorites-updated', refreshLocalShelves);
         return () => {
             window.removeEventListener('echo:history-updated', refreshLocalShelves);
-            window.removeEventListener('echo:favorites-updated', refreshLocalShelves);
         };
     }, [timeContext.timeOfDay]);
 
@@ -2349,11 +2326,15 @@ export const EchoHomeView = memo(() => {
                 greeting={timeContext.greeting}
             />
 
-            {isLoading && hasNoSections ? (
-                <div className={styles.loadingState}>
-                    <Spinner container />
-                </div>
-            ) : (
+            <PageLoadTransition
+                isLoading={isLoading && hasNoSections}
+                loader={
+                    <div className={styles.loadingState}>
+                        <Spinner size={42} />
+                    </div>
+                }
+                variant="section"
+            >
                 <>
                     <JumpBackInSection
                         albums={homeState.jumpBackIn}
@@ -2420,7 +2401,7 @@ export const EchoHomeView = memo(() => {
                         </HomeShelfSection>
                     )}
                 </>
-            )}
+            </PageLoadTransition>
 
             <Modal
                 handlers={{

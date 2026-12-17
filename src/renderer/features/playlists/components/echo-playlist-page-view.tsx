@@ -16,14 +16,17 @@ import { ContextMenuController } from '/@/renderer/features/context-menu/context
 import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { openUpdatePlaylistModal } from '/@/renderer/features/playlists/components/update-playlist-modal';
+import { useDeletePlaylistImage } from '/@/renderer/features/playlists/mutations/delete-playlist-image-mutation';
 import { useRemoveFromPlaylist } from '/@/renderer/features/playlists/mutations/remove-from-playlist-mutation';
 import { useUpdatePlaylistTracks } from '/@/renderer/features/playlists/mutations/update-playlist-tracks-mutation';
 import { useUploadPlaylistImage } from '/@/renderer/features/playlists/mutations/upload-playlist-image-mutation';
-import { EchoPlaylistCollage } from '/@/renderer/features/shared/components/echo-library-items';
+import {
+    EchoPlaylistCollage,
+    useEchoFavoriteSongIds,
+} from '/@/renderer/features/shared/components/echo-library-items';
 import {
     DetailLoadFallback,
-    DetailPageSkeleton,
-    MediaRowsSkeleton,
+    PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
 import { useCreateFavorite } from '/@/renderer/features/shared/mutations/create-favorite-mutation';
 import { useDeleteFavorite } from '/@/renderer/features/shared/mutations/delete-favorite-mutation';
@@ -88,10 +91,12 @@ export const EchoPlaylistPageView = ({
     );
 
     const uploadImageMutation = useUploadPlaylistImage({});
+    const deleteImageMutation = useDeletePlaylistImage({});
     const removeFromPlaylistMutation = useRemoveFromPlaylist();
     const updatePlaylistTracksMutation = useUpdatePlaylistTracks({});
     const createFavoriteMutation = useCreateFavorite({});
     const deleteFavoriteMutation = useDeleteFavorite({});
+    const favSongIds = useEchoFavoriteSongIds();
 
     const descriptionText = playlist?.description?.trim() || '';
 
@@ -177,6 +182,28 @@ export const EchoPlaylistPageView = ({
         [isOwnedPlaylist, playlistId, serverId, t, uploadImageMutation],
     );
 
+    const handleDirectCoverDelete = useCallback(
+        async (e: React.MouseEvent<HTMLButtonElement>) => {
+            e.stopPropagation();
+            if (!isOwnedPlaylist || !playlist?.uploadedImage) return;
+            try {
+                await deleteImageMutation.mutateAsync({
+                    apiClientProps: { serverId },
+                    query: { id: playlistId },
+                });
+                toast.success({
+                    message: t('form.editPlaylist.success'),
+                });
+            } catch (err: any) {
+                toast.error({
+                    message: err?.message,
+                    title: t('error.genericError'),
+                });
+            }
+        },
+        [deleteImageMutation, isOwnedPlaylist, playlist?.uploadedImage, playlistId, serverId, t],
+    );
+
     const handlePlayPlaylist = useCallback(
         (mode: Play) => {
             if (!songs.length) return;
@@ -221,13 +248,13 @@ export const EchoPlaylistPageView = ({
                     type: LibraryItem.PLAYLIST_SONG,
                 },
             };
-            if (song.userFavorite) {
+            if (favSongIds.has(song.id)) {
                 deleteFavoriteMutation.mutate(payload);
             } else {
                 createFavoriteMutation.mutate(payload);
             }
         },
-        [createFavoriteMutation, deleteFavoriteMutation, serverId],
+        [createFavoriteMutation, deleteFavoriteMutation, favSongIds, serverId],
     );
 
     const handleRemoveTrack = useCallback(
@@ -332,18 +359,6 @@ export const EchoPlaylistPageView = ({
         [navigate],
     );
 
-    const handlePlaylistContextMenu = useCallback(
-        (event: React.MouseEvent<HTMLElement>) => {
-            if (!playlist) return;
-            event.preventDefault();
-            ContextMenuController.call({
-                cmd: { items: [playlist], type: LibraryItem.PLAYLIST },
-                event,
-            });
-        },
-        [playlist],
-    );
-
     const handleSongContextMenu = useCallback(
         (event: React.MouseEvent<HTMLElement>, song: Song) => {
             event.preventDefault();
@@ -355,10 +370,10 @@ export const EchoPlaylistPageView = ({
         [],
     );
 
-    if (!playlist) {
-        if (isLoading) {
-            return <DetailPageSkeleton />;
-        }
+    const isPageLoading =
+        (!playlist && Boolean(isLoading)) || (Boolean(isLoadingTracks) && songs.length === 0);
+
+    if (!isPageLoading && !playlist) {
         return (
             <DetailLoadFallback
                 backLabel={t('common.back', { defaultValue: 'Back' })}
@@ -392,419 +407,453 @@ export const EchoPlaylistPageView = ({
         .join(' · ');
 
     return (
-        <div className={styles.container}>
-            {coverUrl && (
-                <div aria-hidden="true" className={styles.heroBackdrop}>
-                    <KawarpBackground
-                        animationSpeed={0.45}
-                        bottomFade
-                        className={styles.heroKawarp}
-                        dynamicBackground
-                        imageUrl={coverUrl}
-                        maxDimension={720}
-                        maxFps={16}
-                        opacity={0.7}
-                        paused={isFullScreenActive}
-                        pauseWhenOffscreen
-                        renderScale={0.65}
-                        showFallback={false}
-                    />
-                </div>
-            )}
+        <PageLoadTransition isLoading={isPageLoading} variant="page">
+            {isPageLoading ? null : (
+                <div className={styles.container}>
+                    {coverUrl && (
+                        <div aria-hidden="true" className={styles.heroBackdrop}>
+                            <KawarpBackground
+                                animationSpeed={0.45}
+                                bottomFade
+                                className={styles.heroKawarp}
+                                dynamicBackground
+                                imageUrl={coverUrl}
+                                maxDimension={720}
+                                maxFps={16}
+                                opacity={0.7}
+                                paused={isFullScreenActive}
+                                pauseWhenOffscreen
+                                renderScale={0.65}
+                                showFallback={false}
+                            />
+                        </div>
+                    )}
 
-            <section className={styles.hero} ref={headerRef}>
-                {playlist && (
-                    <button
-                        aria-label={t('page.contextMenu.more', 'More options')}
-                        className={styles.heroMoreBtn}
-                        onClick={handlePlaylistContextMenu}
-                        type="button"
-                    >
-                        <Icon icon="ellipsisHorizontal" size={18} />
-                    </button>
-                )}
-
-                <div className={styles.heroForeground}>
-                    <div
-                        className={`${styles.heroCoverWrap} ${
-                            coverDragOver ? styles.heroCoverDragOver : ''
-                        }`}
-                        onDragLeave={() => {
-                            if (coverDragOver) setCoverDragOver(false);
-                        }}
-                        onDragOver={(e) => {
-                            if (!isOwnedPlaylist) return;
-                            if (e.dataTransfer?.types?.includes('Files')) {
-                                e.preventDefault();
-                                setCoverDragOver(true);
-                            }
-                        }}
-                        onDrop={(e) => {
-                            if (!isOwnedPlaylist) return;
-                            e.preventDefault();
-                            setCoverDragOver(false);
-                            const file = e.dataTransfer?.files?.[0] || null;
-                            if (file?.type.startsWith('image/')) {
-                                void handleDirectCoverUpload(file);
-                            }
-                        }}
-                    >
-                        <button
-                            aria-label={title}
-                            className={styles.heroCoverTrigger}
-                            onClick={() => {
-                                if (heroCollageUrls.length === 4 || coverUrl) {
-                                    coverModalHandlers.open();
-                                } else if (isOwnedPlaylist && playlist) {
-                                    void openUpdatePlaylistModal({ playlist });
-                                }
-                            }}
-                            type="button"
-                        >
-                            {heroCollageUrls.length === 4 ? (
-                                <EchoPlaylistCollage alt={title} urls={heroCollageUrls} />
-                            ) : (
-                                <Image
-                                    alt={title}
-                                    className={styles.heroCoverImg}
-                                    containerClassName={styles.heroCoverImg}
-                                    src={coverUrl}
-                                    unloaderIcon="emptyPlaylistImage"
-                                />
-                            )}
-                        </button>
-
-                        {isOwnedPlaylist && (
-                            <FileButton
-                                accept="image/*"
-                                onChange={(file) => void handleDirectCoverUpload(file)}
+                    <section className={styles.hero} ref={headerRef}>
+                        <div className={styles.heroForeground}>
+                            <div
+                                className={`${styles.heroCoverWrap} ${
+                                    coverDragOver ? styles.heroCoverDragOver : ''
+                                }`}
+                                onDragLeave={() => {
+                                    if (coverDragOver) setCoverDragOver(false);
+                                }}
+                                onDragOver={(e) => {
+                                    if (!isOwnedPlaylist) return;
+                                    if (e.dataTransfer?.types?.includes('Files')) {
+                                        e.preventDefault();
+                                        setCoverDragOver(true);
+                                    }
+                                }}
+                                onDrop={(e) => {
+                                    if (!isOwnedPlaylist) return;
+                                    e.preventDefault();
+                                    setCoverDragOver(false);
+                                    const file = e.dataTransfer?.files?.[0] || null;
+                                    if (file?.type.startsWith('image/')) {
+                                        void handleDirectCoverUpload(file);
+                                    }
+                                }}
                             >
-                                {({ onClick }: { onClick: () => void }) => (
-                                    <button
-                                        aria-label={t(
-                                            'form.createPlaylist.chooseImage',
-                                            'Choose local image',
-                                        )}
-                                        className={`${styles.heroCoverUploadBtn} ${
-                                            !coverUrl ? styles.heroCoverUploadBtnVisible : ''
-                                        }`}
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            onClick();
-                                        }}
-                                        title={t(
-                                            'form.createPlaylist.chooseImage',
-                                            'Choose local image',
-                                        )}
-                                        type="button"
-                                    >
-                                        <Icon icon="uploadImage" size={16} />
-                                    </button>
-                                )}
-                            </FileButton>
-                        )}
-                    </div>
-
-                    <div className={styles.heroInfo}>
-                        <span className={styles.heroKicker}>
-                            {t('entity.playlist', { count: 1 })}
-                        </span>
-                        <h1 className={styles.heroTitle}>{title}</h1>
-
-                        {submetaParts && <div className={styles.heroSubmeta}>{submetaParts}</div>}
-
-                        {descriptionText && (
-                            <div className={styles.heroDescriptionWrap}>
-                                <p
-                                    className={`${styles.heroDescription} ${
-                                        isDescriptionOverflowing
-                                            ? styles.heroDescriptionClickable
-                                            : ''
-                                    }`}
+                                <button
+                                    aria-label={title}
+                                    className={styles.heroCoverTrigger}
                                     onClick={() => {
-                                        if (isDescriptionOverflowing) {
-                                            descriptionModalHandlers.open();
+                                        if (heroCollageUrls.length === 4 || coverUrl) {
+                                            coverModalHandlers.open();
+                                        } else if (isOwnedPlaylist && playlist) {
+                                            void openUpdatePlaylistModal({ playlist });
                                         }
                                     }}
-                                    ref={descriptionRef}
+                                    type="button"
                                 >
-                                    {descriptionText}
-                                </p>
-                                {isDescriptionOverflowing && (
-                                    <div className={styles.heroDescriptionMoreRow}>
-                                        <button
-                                            className={styles.heroDescriptionMore}
-                                            onClick={descriptionModalHandlers.open}
-                                            type="button"
+                                    {heroCollageUrls.length === 4 ? (
+                                        <EchoPlaylistCollage alt={title} urls={heroCollageUrls} />
+                                    ) : (
+                                        <Image
+                                            alt={title}
+                                            className={styles.heroCoverImg}
+                                            containerClassName={styles.heroCoverImg}
+                                            src={coverUrl}
+                                            unloaderIcon="emptyPlaylistImage"
+                                        />
+                                    )}
+                                </button>
+
+                                {isOwnedPlaylist && (
+                                    <div
+                                        className={`${styles.heroCoverActionGroup} ${
+                                            !coverUrl ? styles.heroCoverActionGroupVisible : ''
+                                        }`}
+                                    >
+                                        <FileButton
+                                            accept="image/*"
+                                            onChange={(file) => void handleDirectCoverUpload(file)}
                                         >
-                                            MORE
-                                        </button>
+                                            {({ onClick }: { onClick: () => void }) => (
+                                                <button
+                                                    aria-label={t(
+                                                        'form.createPlaylist.chooseImage',
+                                                        'Choose local image',
+                                                    )}
+                                                    className={styles.heroCoverUploadBtn}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onClick();
+                                                    }}
+                                                    title={t(
+                                                        'form.createPlaylist.chooseImage',
+                                                        'Choose local image',
+                                                    )}
+                                                    type="button"
+                                                >
+                                                    <Icon icon="edit" size={16} />
+                                                </button>
+                                            )}
+                                        </FileButton>
+                                        {playlist?.uploadedImage && (
+                                            <button
+                                                aria-label={t('common.delete', 'Delete')}
+                                                className={styles.heroCoverUploadBtn}
+                                                onClick={(e) => void handleDirectCoverDelete(e)}
+                                                title={t('common.delete', 'Delete')}
+                                                type="button"
+                                            >
+                                                <Icon icon="delete" size={16} />
+                                            </button>
+                                        )}
                                     </div>
                                 )}
                             </div>
-                        )}
 
-                        <div className={styles.heroActions}>
-                            <button
-                                className={styles.playPillBtn}
-                                disabled={songs.length === 0}
-                                onClick={() => handlePlayPlaylist(Play.NOW)}
-                                type="button"
-                            >
-                                <Icon icon="mediaPlay" size={14} />
-                                <span>{t('player.play', 'Play')}</span>
-                            </button>
+                            <div className={styles.heroInfo}>
+                                <span className={styles.heroKicker}>
+                                    {t('entity.playlist', { count: 1 })}
+                                </span>
+                                <h1 className={styles.heroTitle}>{title}</h1>
 
-                            <button
-                                className={styles.secondaryPillBtn}
-                                disabled={songs.length === 0}
-                                onClick={() => handlePlayPlaylist(Play.SHUFFLE)}
-                                type="button"
-                            >
-                                <Icon icon="mediaShuffle" size={14} />
-                                <span>{t('player.shuffle', 'Shuffle')}</span>
-                            </button>
+                                {submetaParts && (
+                                    <div className={styles.heroSubmeta}>{submetaParts}</div>
+                                )}
 
-                            {isOwnedPlaylist && playlist && (
-                                <button
-                                    className={styles.secondaryPillBtn}
-                                    onClick={() => void openUpdatePlaylistModal({ playlist })}
-                                    type="button"
-                                >
-                                    <Icon icon="edit" size={14} />
-                                    <span>{t('common.edit', 'Edit')}</span>
-                                </button>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <section className={styles.tracksSection}>
-                {songs.length > 0 && (
-                    <div className={styles.tracksToolbar}>
-                        <span className={styles.tracksToolbarMeta}>
-                            {normalizedSearch
-                                ? `${filteredSongs.length} / ${songs.length}`
-                                : trackCountText || ''}
-                        </span>
-                        <div className={styles.searchBox}>
-                            <Icon icon="search" size={14} />
-                            <input
-                                aria-label={t('common.search', 'Search')}
-                                className={styles.searchInput}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder={t('common.search', 'Search tracks, artists, albums')}
-                                type="text"
-                                value={searchQuery}
-                            />
-                            {searchQuery && (
-                                <button
-                                    aria-label={t('common.clear', 'Clear')}
-                                    className={styles.searchClearBtn}
-                                    onClick={() => setSearchQuery('')}
-                                    type="button"
-                                >
-                                    <Icon icon="x" size={13} />
-                                </button>
-                            )}
-                        </div>
-                    </div>
-                )}
-
-                {isLoadingTracks && songs.length === 0 ? (
-                    <MediaRowsSkeleton count={6} />
-                ) : filteredSongs.length > 0 ? (
-                    <div className={styles.trackList}>
-                        {filteredSongs.map((song, idx) => (
-                            <PlaylistTrackRow
-                                canReorder={canReorder}
-                                displayNumber={idx + 1}
-                                dragOverPos={dragTarget?.index === idx ? dragTarget.pos : undefined}
-                                isOwnedPlaylist={isOwnedPlaylist}
-                                isPlaybackPaused={isPlaybackPaused}
-                                isPlaying={currentSong?.id === song.id}
-                                key={song.playlistItemId || `${song.id}_${idx}`}
-                                onContextMenu={(e) => handleSongContextMenu(e, song)}
-                                onDragEnd={() => {
-                                    setDragSourceIdx(null);
-                                    setDragTarget(null);
-                                }}
-                                onDragOver={(e) => {
-                                    if (!canReorder || dragSourceIdx === null) return;
-                                    e.preventDefault();
-                                    const rect = e.currentTarget.getBoundingClientRect();
-                                    const pos =
-                                        e.clientY - rect.top < rect.height / 2 ? 'above' : 'below';
-                                    if (dragTarget?.index !== idx || dragTarget?.pos !== pos) {
-                                        setDragTarget({ index: idx, pos });
-                                    }
-                                }}
-                                onDragStart={(e) => {
-                                    if (!canReorder) return;
-                                    setDragSourceIdx(idx);
-                                    e.dataTransfer.effectAllowed = 'move';
-                                    e.dataTransfer.setData('text/plain', String(idx));
-                                }}
-                                onDrop={(e) => {
-                                    e.preventDefault();
-                                    const rect = e.currentTarget.getBoundingClientRect();
-                                    const pos =
-                                        e.clientY - rect.top < rect.height / 2 ? 'above' : 'below';
-                                    handleReorderDrop(idx, pos);
-                                }}
-                                onOpenAlbum={handleOpenAlbum}
-                                onOpenArtist={handleOpenArtist}
-                                onPlay={() => handlePlayTrack(song)}
-                                onRemove={() => void handleRemoveTrack(song)}
-                                onToggleFavorite={() => handleToggleFavorite(song)}
-                                song={song}
-                            />
-                        ))}
-                    </div>
-                ) : normalizedSearch ? (
-                    <div className={styles.emptyState}>
-                        <div className={styles.emptyStateIcon}>
-                            <Icon icon="search" size={24} />
-                        </div>
-                        <h3 className={styles.emptyStateTitle}>
-                            {t('common.noResultsFromQuery', { query: searchQuery })}
-                        </h3>
-                        <div className={styles.emptyStateActions}>
-                            <button
-                                className={styles.secondaryPillBtn}
-                                onClick={() => setSearchQuery('')}
-                                type="button"
-                            >
-                                {t('common.clear', 'Clear')}
-                            </button>
-                        </div>
-                    </div>
-                ) : (
-                    <div className={styles.emptyState}>
-                        <div className={styles.emptyStateIcon}>
-                            <Icon icon="emptyPlaylistImage" size={26} />
-                        </div>
-                        <h3 className={styles.emptyStateTitle}>
-                            {t('page.playlistDetail.empty', 'This playlist is empty')}
-                        </h3>
-                        <p className={styles.emptyStateSubtitle}>
-                            {t(
-                                'page.playlistDetail.emptyDescription',
-                                'Add tracks from any album, artist, or search result to start listening.',
-                            )}
-                        </p>
-                        <div className={styles.emptyStateActions}>
-                            <button
-                                className={styles.playPillBtn}
-                                onClick={() => navigate(AppRoute.HOME)}
-                                type="button"
-                            >
-                                <Icon icon="home" size={14} />
-                                <span>{t('page.sidebar.home', 'Home')}</span>
-                            </button>
-                            {isOwnedPlaylist && !coverUrl && playlist && (
-                                <button
-                                    className={styles.secondaryPillBtn}
-                                    onClick={() => void openUpdatePlaylistModal({ playlist })}
-                                    type="button"
-                                >
-                                    <Icon icon="uploadImage" size={14} />
-                                    <span>
-                                        {t('form.createPlaylist.chooseImage', 'Choose local image')}
-                                    </span>
-                                </button>
-                            )}
-                        </div>
-                    </div>
-                )}
-            </section>
-
-            <Modal
-                classNames={{
-                    body: styles.descriptionModalBodyWrap,
-                    content: styles.descriptionModalContent,
-                    overlay: styles.descriptionModalOverlay,
-                }}
-                handlers={descriptionModalHandlers}
-                opened={descriptionModalOpen}
-                overlayProps={{ backgroundOpacity: 0.72, blur: 14 }}
-                padding={0}
-                size="min(90vw, 620px)"
-                withCloseButton={false}
-            >
-                <div className={styles.descriptionModalHeader}>
-                    <div className={styles.descriptionModalIdentity}>
-                        {coverUrl && (
-                            <img
-                                alt={title}
-                                className={styles.descriptionModalCover}
-                                src={coverUrl}
-                            />
-                        )}
-                        <div className={styles.descriptionModalMeta}>
-                            <h2 className={styles.descriptionModalTitle}>{title}</h2>
-                            {submetaParts && (
-                                <div className={styles.descriptionModalSubmeta}>{submetaParts}</div>
-                            )}
-                        </div>
-                    </div>
-                    <button
-                        aria-label={t('common.close', 'Close')}
-                        className={styles.descriptionModalClose}
-                        onClick={descriptionModalHandlers.close}
-                        type="button"
-                    >
-                        <Icon icon="x" size={16} />
-                    </button>
-                </div>
-                <div className={styles.descriptionModalScroll}>
-                    <p className={styles.descriptionModalText}>{descriptionText}</p>
-                </div>
-            </Modal>
-
-            {typeof document !== 'undefined' &&
-                createPortal(
-                    <AnimatePresence>
-                        {coverModalOpen && (heroCollageUrls.length === 4 || coverHdUrl) && (
-                            <motion.div
-                                animate={{ opacity: 1 }}
-                                className={styles.coverLightboxBackdrop}
-                                exit={{ opacity: 0 }}
-                                initial={{ opacity: 0 }}
-                                onClick={coverModalHandlers.close}
-                                transition={{ duration: 0.2 }}
-                            >
-                                <motion.div
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    exit={{ opacity: 0, scale: 0.94 }}
-                                    initial={{ opacity: 0, scale: 0.92 }}
-                                    transition={{ damping: 26, stiffness: 260, type: 'spring' }}
-                                >
-                                    {heroCollageUrls.length === 4 ? (
-                                        <div
-                                            className={styles.coverLightboxCollage}
-                                            onClick={(e) => e.stopPropagation()}
+                                {descriptionText && (
+                                    <div className={styles.heroDescriptionWrap}>
+                                        <p
+                                            className={`${styles.heroDescription} ${
+                                                isDescriptionOverflowing
+                                                    ? styles.heroDescriptionClickable
+                                                    : ''
+                                            }`}
+                                            onClick={() => {
+                                                if (isDescriptionOverflowing) {
+                                                    descriptionModalHandlers.open();
+                                                }
+                                            }}
+                                            ref={descriptionRef}
                                         >
-                                            <EchoPlaylistCollage
-                                                alt={title}
-                                                urls={heroCollageUrls}
-                                            />
-                                        </div>
-                                    ) : (
-                                        <TiltedCard
-                                            altText={title}
-                                            imageSrc={coverHdUrl}
-                                            onClick={(e) => e.stopPropagation()}
-                                        />
+                                            {descriptionText}
+                                        </p>
+                                        {isDescriptionOverflowing && (
+                                            <div className={styles.heroDescriptionMoreRow}>
+                                                <button
+                                                    className={styles.heroDescriptionMore}
+                                                    onClick={descriptionModalHandlers.open}
+                                                    type="button"
+                                                >
+                                                    MORE
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                <div className={styles.heroActions}>
+                                    <button
+                                        className={styles.playPillBtn}
+                                        disabled={songs.length === 0}
+                                        onClick={() => handlePlayPlaylist(Play.NOW)}
+                                        type="button"
+                                    >
+                                        <Icon icon="mediaPlay" size={14} />
+                                        <span>{t('player.play', 'Play')}</span>
+                                    </button>
+
+                                    <button
+                                        className={styles.secondaryPillBtn}
+                                        disabled={songs.length === 0}
+                                        onClick={() => handlePlayPlaylist(Play.SHUFFLE)}
+                                        type="button"
+                                    >
+                                        <Icon icon="mediaShuffle" size={14} />
+                                        <span>{t('player.shuffle', 'Shuffle')}</span>
+                                    </button>
+
+                                    {isOwnedPlaylist && playlist && (
+                                        <button
+                                            className={styles.secondaryPillBtn}
+                                            onClick={() =>
+                                                void openUpdatePlaylistModal({ playlist })
+                                            }
+                                            type="button"
+                                        >
+                                            <Icon icon="edit" size={14} />
+                                            <span>{t('common.edit', 'Edit')}</span>
+                                        </button>
                                     )}
-                                </motion.div>
-                            </motion.div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section className={styles.tracksSection}>
+                        {songs.length > 0 && (
+                            <div className={styles.tracksToolbar}>
+                                <span className={styles.tracksToolbarMeta}>
+                                    {normalizedSearch
+                                        ? `${filteredSongs.length} / ${songs.length}`
+                                        : trackCountText || ''}
+                                </span>
+                                <div className={styles.searchBox}>
+                                    <Icon icon="search" size={14} />
+                                    <input
+                                        aria-label={t('common.search', 'Search')}
+                                        className={styles.searchInput}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        placeholder={t(
+                                            'common.search',
+                                            'Search tracks, artists, albums',
+                                        )}
+                                        type="text"
+                                        value={searchQuery}
+                                    />
+                                    {searchQuery && (
+                                        <button
+                                            aria-label={t('common.clear', 'Clear')}
+                                            className={styles.searchClearBtn}
+                                            onClick={() => setSearchQuery('')}
+                                            type="button"
+                                        >
+                                            <Icon icon="x" size={13} />
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
                         )}
-                    </AnimatePresence>,
-                    document.body,
-                )}
-        </div>
+
+                        {filteredSongs.length > 0 ? (
+                            <div className={styles.trackList}>
+                                {filteredSongs.map((song, idx) => (
+                                    <PlaylistTrackRow
+                                        canReorder={canReorder}
+                                        displayNumber={idx + 1}
+                                        dragOverPos={
+                                            dragTarget?.index === idx ? dragTarget.pos : undefined
+                                        }
+                                        isFavorite={favSongIds.has(song.id)}
+                                        isOwnedPlaylist={isOwnedPlaylist}
+                                        isPlaybackPaused={isPlaybackPaused}
+                                        isPlaying={currentSong?.id === song.id}
+                                        key={song.playlistItemId || `${song.id}_${idx}`}
+                                        onContextMenu={(e) => handleSongContextMenu(e, song)}
+                                        onDragEnd={() => {
+                                            setDragSourceIdx(null);
+                                            setDragTarget(null);
+                                        }}
+                                        onDragOver={(e) => {
+                                            if (!canReorder || dragSourceIdx === null) return;
+                                            e.preventDefault();
+                                            const rect = e.currentTarget.getBoundingClientRect();
+                                            const pos =
+                                                e.clientY - rect.top < rect.height / 2
+                                                    ? 'above'
+                                                    : 'below';
+                                            if (
+                                                dragTarget?.index !== idx ||
+                                                dragTarget?.pos !== pos
+                                            ) {
+                                                setDragTarget({ index: idx, pos });
+                                            }
+                                        }}
+                                        onDragStart={(e) => {
+                                            if (!canReorder) return;
+                                            setDragSourceIdx(idx);
+                                            e.dataTransfer.effectAllowed = 'move';
+                                            e.dataTransfer.setData('text/plain', String(idx));
+                                        }}
+                                        onDrop={(e) => {
+                                            e.preventDefault();
+                                            const rect = e.currentTarget.getBoundingClientRect();
+                                            const pos =
+                                                e.clientY - rect.top < rect.height / 2
+                                                    ? 'above'
+                                                    : 'below';
+                                            handleReorderDrop(idx, pos);
+                                        }}
+                                        onOpenAlbum={handleOpenAlbum}
+                                        onOpenArtist={handleOpenArtist}
+                                        onPlay={() => handlePlayTrack(song)}
+                                        onRemove={() => void handleRemoveTrack(song)}
+                                        onToggleFavorite={() => handleToggleFavorite(song)}
+                                        song={song}
+                                    />
+                                ))}
+                            </div>
+                        ) : normalizedSearch ? (
+                            <div className={styles.emptyState}>
+                                <div className={styles.emptyStateIcon}>
+                                    <Icon icon="search" size={24} />
+                                </div>
+                                <h3 className={styles.emptyStateTitle}>
+                                    {t('common.noResultsFromQuery', { query: searchQuery })}
+                                </h3>
+                                <div className={styles.emptyStateActions}>
+                                    <button
+                                        className={styles.secondaryPillBtn}
+                                        onClick={() => setSearchQuery('')}
+                                        type="button"
+                                    >
+                                        {t('common.clear', 'Clear')}
+                                    </button>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className={styles.emptyState}>
+                                <div className={styles.emptyStateIcon}>
+                                    <Icon icon="emptyPlaylistImage" size={26} />
+                                </div>
+                                <h3 className={styles.emptyStateTitle}>
+                                    {t('page.playlistDetail.empty', 'This playlist is empty')}
+                                </h3>
+                                <p className={styles.emptyStateSubtitle}>
+                                    {t(
+                                        'page.playlistDetail.emptyDescription',
+                                        'Add tracks from any album, artist, or search result to start listening.',
+                                    )}
+                                </p>
+                                <div className={styles.emptyStateActions}>
+                                    <button
+                                        className={styles.playPillBtn}
+                                        onClick={() => navigate(AppRoute.HOME)}
+                                        type="button"
+                                    >
+                                        <Icon icon="home" size={14} />
+                                        <span>{t('page.sidebar.home', 'Home')}</span>
+                                    </button>
+                                    {isOwnedPlaylist && !coverUrl && playlist && (
+                                        <button
+                                            className={styles.secondaryPillBtn}
+                                            onClick={() =>
+                                                void openUpdatePlaylistModal({ playlist })
+                                            }
+                                            type="button"
+                                        >
+                                            <Icon icon="uploadImage" size={14} />
+                                            <span>
+                                                {t(
+                                                    'form.createPlaylist.chooseImage',
+                                                    'Choose local image',
+                                                )}
+                                            </span>
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </section>
+
+                    <Modal
+                        classNames={{
+                            body: styles.descriptionModalBodyWrap,
+                            content: styles.descriptionModalContent,
+                            overlay: styles.descriptionModalOverlay,
+                        }}
+                        handlers={descriptionModalHandlers}
+                        opened={descriptionModalOpen}
+                        overlayProps={{ backgroundOpacity: 0.72, blur: 14 }}
+                        padding={0}
+                        size="min(90vw, 620px)"
+                        withCloseButton={false}
+                    >
+                        <div className={styles.descriptionModalHeader}>
+                            <div className={styles.descriptionModalIdentity}>
+                                {coverUrl && (
+                                    <img
+                                        alt={title}
+                                        className={styles.descriptionModalCover}
+                                        src={coverUrl}
+                                    />
+                                )}
+                                <div className={styles.descriptionModalMeta}>
+                                    <h2 className={styles.descriptionModalTitle}>{title}</h2>
+                                    {submetaParts && (
+                                        <div className={styles.descriptionModalSubmeta}>
+                                            {submetaParts}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                            <button
+                                aria-label={t('common.close', 'Close')}
+                                className={styles.descriptionModalClose}
+                                onClick={descriptionModalHandlers.close}
+                                type="button"
+                            >
+                                <Icon icon="x" size={16} />
+                            </button>
+                        </div>
+                        <div className={styles.descriptionModalScroll}>
+                            <p className={styles.descriptionModalText}>{descriptionText}</p>
+                        </div>
+                    </Modal>
+
+                    {typeof document !== 'undefined' &&
+                        createPortal(
+                            <AnimatePresence>
+                                {coverModalOpen && (heroCollageUrls.length === 4 || coverHdUrl) && (
+                                    <motion.div
+                                        animate={{ opacity: 1 }}
+                                        className={styles.coverLightboxBackdrop}
+                                        exit={{ opacity: 0 }}
+                                        initial={{ opacity: 0 }}
+                                        onClick={coverModalHandlers.close}
+                                        transition={{ duration: 0.2 }}
+                                    >
+                                        <motion.div
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.94 }}
+                                            initial={{ opacity: 0, scale: 0.92 }}
+                                            transition={{
+                                                damping: 26,
+                                                stiffness: 260,
+                                                type: 'spring',
+                                            }}
+                                        >
+                                            {heroCollageUrls.length === 4 ? (
+                                                <div
+                                                    className={styles.coverLightboxCollage}
+                                                    onClick={(e) => e.stopPropagation()}
+                                                >
+                                                    <EchoPlaylistCollage
+                                                        alt={title}
+                                                        urls={heroCollageUrls}
+                                                    />
+                                                </div>
+                                            ) : (
+                                                <TiltedCard
+                                                    altText={title}
+                                                    imageSrc={coverHdUrl}
+                                                    onClick={(e) => e.stopPropagation()}
+                                                />
+                                            )}
+                                        </motion.div>
+                                    </motion.div>
+                                )}
+                            </AnimatePresence>,
+                            document.body,
+                        )}
+                </div>
+            )}
+        </PageLoadTransition>
     );
 };
 
@@ -812,6 +861,7 @@ interface PlaylistTrackRowProps {
     canReorder: boolean;
     displayNumber: number;
     dragOverPos?: 'above' | 'below';
+    isFavorite: boolean;
     isOwnedPlaylist: boolean;
     isPlaybackPaused: boolean;
     isPlaying: boolean;
@@ -837,6 +887,7 @@ const PlaylistTrackRow = memo(
         canReorder,
         displayNumber,
         dragOverPos,
+        isFavorite,
         isOwnedPlaylist,
         isPlaybackPaused,
         isPlaying,
@@ -991,12 +1042,12 @@ const PlaylistTrackRow = memo(
                 <div className={styles.trackMetaControls}>
                     <button
                         aria-label={
-                            song.userFavorite
+                            isFavorite
                                 ? t('action.removeFromFavorites', 'Remove from favorites')
                                 : t('action.addToFavorites', 'Add to favorites')
                         }
                         className={`${styles.trackActionBtn} ${
-                            song.userFavorite ? styles.trackActionBtnActive : ''
+                            isFavorite ? styles.trackActionBtnActive : ''
                         }`}
                         onClick={(e) => {
                             e.stopPropagation();
@@ -1004,11 +1055,7 @@ const PlaylistTrackRow = memo(
                         }}
                         type="button"
                     >
-                        <Icon
-                            fill={song.userFavorite ? 'primary' : undefined}
-                            icon="favorite"
-                            size={15}
-                        />
+                        <Icon fill={isFavorite ? 'primary' : undefined} icon="favorite" size={15} />
                     </button>
 
                     {durationText && <span className={styles.trackDuration}>{durationText}</span>}

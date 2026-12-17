@@ -26,6 +26,7 @@ import { useSetFavorite } from '/@/renderer/features/shared/hooks/use-set-favori
 import { songsQueries } from '/@/renderer/features/songs/api/songs-api';
 import { useHotkeys } from '/@/renderer/hooks/use-hotkeys';
 import {
+    useCurrentServerId,
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
     usePlayerProperties,
@@ -103,6 +104,7 @@ export const FullScreenVideoPlayer = () => {
     const { t } = useTranslation();
     const location = useLocation();
     const currentSong = usePlayerSong();
+    const currentServerId = useCurrentServerId();
     const playerStatus = usePlayerStatus();
     const { speed } = usePlayerProperties();
     const showFavorites = useShowFavorites();
@@ -648,7 +650,7 @@ export const FullScreenVideoPlayer = () => {
     const handleToggleFavorite = () => {
         if (!currentSong?.id || !showFavorites) return;
         setFavorite(
-            currentSong._serverId,
+            currentSong._serverId || currentServerId || '',
             [currentSong.id],
             LibraryItem.SONG,
             !currentSong.userFavorite,

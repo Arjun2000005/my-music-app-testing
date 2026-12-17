@@ -2,6 +2,8 @@ import { openContextModal } from '@mantine/modals';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
+import { useCurrentServerId } from '/@/renderer/store';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { LibraryItem } from '/@/shared/types/domain-types';
 
@@ -12,6 +14,7 @@ interface ShareActionProps {
 
 export const ShareAction = ({ ids, itemType }: ShareActionProps) => {
     const { t } = useTranslation();
+    const serverId = useCurrentServerId();
 
     const resourceType = useMemo(() => {
         switch (itemType) {
@@ -40,6 +43,10 @@ export const ShareAction = ({ ids, itemType }: ShareActionProps) => {
             title: t('page.contextMenu.shareItem'),
         });
     }, [ids, resourceType, t]);
+
+    if (serverId === SERVER_ID_ECHO) {
+        return null;
+    }
 
     return (
         <ContextMenu.Item leftIcon="share" onSelect={onSelect}>

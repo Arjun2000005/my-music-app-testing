@@ -37,6 +37,11 @@ vi.mock('/@/renderer/utils/logger', () => ({
     },
 }));
 vi.mock('/@/renderer/lib/zustand', async () => import('../src/renderer/lib/zustand'));
+vi.mock('/@/renderer/events/events', async () => import('../src/renderer/events/events'));
+vi.mock(
+    '/@/renderer/events/event-emitter',
+    async () => import('../src/renderer/events/event-emitter'),
+);
 vi.mock(
     '/@/renderer/api/echo/echo-data-adapter',
     async () => import('../src/renderer/api/echo/echo-data-adapter'),

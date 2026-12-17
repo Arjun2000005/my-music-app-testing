@@ -37,6 +37,11 @@ vi.mock('/@/renderer/utils/logger', () => ({
     },
 }));
 vi.mock('/@/renderer/lib/zustand', async () => import('../src/renderer/lib/zustand'));
+vi.mock('/@/renderer/events/events', async () => import('../src/renderer/events/events'));
+vi.mock(
+    '/@/renderer/events/event-emitter',
+    async () => import('../src/renderer/events/event-emitter'),
+);
 vi.mock(
     '/@/renderer/api/echo/echo-data-adapter',
     async () => import('../src/renderer/api/echo/echo-data-adapter'),
@@ -49,6 +54,7 @@ vi.mock(
 import {
     EchoController,
     fetchEchoLocalLibrary,
+    getEchoAlbumHistory,
     getEchoFavoriteAlbumsList,
     getEchoFavoriteArtistsList,
     getEchoFavoriteSongIds,
@@ -58,6 +64,8 @@ import {
     isEchoAlbumFavorite,
     isEchoArtistFavorite,
     isEchoSongFavorite,
+    isRealEchoAlbumMeta,
+    recordEchoAlbumPlay,
     toggleEchoFavoriteAlbum,
     toggleEchoFavoriteArtist,
     toggleEchoFavoriteSong,
@@ -66,7 +74,13 @@ import {
     mapEchoSongToFeishinSong,
     SERVER_ID_ECHO,
 } from '../src/renderer/api/echo/echo-data-adapter';
-import { AlbumListSort, LibraryItem, SortOrder } from '../src/shared/types/domain-types';
+import { eventEmitter } from '../src/renderer/events/event-emitter';
+import {
+    AlbumListSort,
+    LibraryItem,
+    SongListSort,
+    SortOrder,
+} from '../src/shared/types/domain-types';
 import { ServerType } from '../src/shared/types/types';
 
 describe('Echo Favorites, Local Library Adapter, and Live Playlist Events', () => {
@@ -373,5 +387,376 @@ describe('Echo Favorites, Local Library Adapter, and Live Playlist Events', () =
 
         expect(enLocale.page.folderList.title).toBe('Local');
         expect(enLocale.page.sidebar.folders).toBe('Local');
+    });
+
+    it('reliably unlikes the last favorite song via controller/toggle, emits USER_FAVORITE, and keeps playlists/views free of stale userFavorite overrides', async () => {
+        const song = mapEchoSongToFeishinSong({
+            album: { id: 'MPREb_toggle', name: 'Test Album' },
+            artists: [{ id: 'UC_artist', name: 'Test Artist' }],
+            duration: 190,
+            explicit: false,
+            id: 'toggle_song_1',
+            thumbnail: 'https://img.example/t1.jpg',
+            title: 'Toggle Track',
+        });
+
+        const playlist = await EchoController.createPlaylist({
+            apiClientProps,
+            body: { name: 'Toggle Playlist' },
+        });
+        await EchoController.addToPlaylist({
+            apiClientProps,
+            body: { songId: [song.id] },
+            query: { id: playlist!.id },
+        });
+
+        const emitted: Array<{ favorite: boolean; id: string[]; itemType: LibraryItem }> = [];
+        const listener = (payload: { favorite: boolean; id: string[]; itemType: LibraryItem }) => {
+            emitted.push(payload);
+        };
+        eventEmitter.on('USER_FAVORITE', listener);
+
+        try {
+            // Like via controller -> playlist query hydrates userFavorite: true
+            await EchoController.createFavorite({
+                apiClientProps,
+                query: { id: [song.id], type: LibraryItem.SONG },
+            });
+            expect(isEchoSongFavorite(song.id)).toBe(true);
+            let playlistRes = await EchoController.getPlaylistSongList({
+                apiClientProps,
+                query: { id: playlist!.id },
+            });
+            expect(playlistRes.items[0]?.userFavorite).toBe(true);
+
+            // Unlike the only favorite via controller -> playlist query resets userFavorite: false
+            await EchoController.deleteFavorite({
+                apiClientProps,
+                query: { id: [song.id], type: LibraryItem.SONG },
+            });
+            expect(isEchoSongFavorite(song.id)).toBe(false);
+            playlistRes = await EchoController.getPlaylistSongList({
+                apiClientProps,
+                query: { id: playlist!.id },
+            });
+            expect(playlistRes.items[0]?.userFavorite).toBe(false);
+
+            // Like -> Unlike -> Like via toggleEchoFavoriteSong emits USER_FAVORITE for queue sync
+            expect(toggleEchoFavoriteSong(song)).toBe(true);
+            expect(toggleEchoFavoriteSong(song)).toBe(false);
+            expect(toggleEchoFavoriteSong(song)).toBe(true);
+            expect(emitted.map((e) => e.favorite)).toEqual([true, false, true]);
+            expect(emitted.every((e) => e.itemType === LibraryItem.SONG)).toBe(true);
+        } finally {
+            eventEmitter.off('USER_FAVORITE', listener);
+        }
+
+        const albumViewSource = readFileSync(
+            join(process.cwd(), 'src/renderer/features/albums/components/echo-album-page-view.tsx'),
+            'utf8',
+        );
+        const artistViewSource = readFileSync(
+            join(
+                process.cwd(),
+                'src/renderer/features/artists/components/echo-artist-page-view.tsx',
+            ),
+            'utf8',
+        );
+        const playlistViewSource = readFileSync(
+            join(
+                process.cwd(),
+                'src/renderer/features/playlists/components/echo-playlist-page-view.tsx',
+            ),
+            'utf8',
+        );
+        const itemDetailsSource = readFileSync(
+            join(
+                process.cwd(),
+                'src/renderer/features/item-details/components/item-details-modal.tsx',
+            ),
+            'utf8',
+        );
+        const audioPlayersSource = readFileSync(
+            join(process.cwd(), 'src/renderer/features/player/components/audio-players.tsx'),
+            'utf8',
+        );
+
+        expect(albumViewSource).not.toContain('|| Boolean(song.userFavorite)');
+        expect(albumViewSource).not.toContain('album?.userFavorite ||');
+        expect(artistViewSource).not.toContain('Boolean(song.userFavorite)');
+        expect(artistViewSource).not.toContain('seedArtist?.userFavorite ||');
+        expect(playlistViewSource).toContain('useEchoFavoriteSongIds');
+        expect(itemDetailsSource).not.toContain('isEchoSongFavorite(song.id) ||');
+        expect(audioPlayersSource).toContain('LibraryItem.PLAYLIST_SONG');
+        expect(audioPlayersSource).toContain('LibraryItem.QUEUE_SONG');
+    });
+
+    it('rejects Downloads, Local, Favorites, and Playlist containers from Echo album metadata and album history', () => {
+        expect(isRealEchoAlbumMeta('local_album_downloads', 'Downloads')).toBe(false);
+        expect(isRealEchoAlbumMeta('MPREb_fake', 'Downloads')).toBe(false);
+        expect(isRealEchoAlbumMeta('pl_custom_1', 'Workout')).toBe(false);
+        expect(isRealEchoAlbumMeta('favorites', 'Favorites')).toBe(false);
+        expect(isRealEchoAlbumMeta('local-library', 'Local Files')).toBe(false);
+        expect(isRealEchoAlbumMeta('album_loose', 'Loose')).toBe(false);
+        expect(isRealEchoAlbumMeta('MPREb_dawn_fm', 'Dawn FM')).toBe(true);
+
+        recordEchoAlbumPlay({
+            albumArtistName: 'Local Artist',
+            id: 'local_album_downloads',
+            imageUrl: null,
+            name: 'Downloads',
+        });
+        recordEchoAlbumPlay({
+            albumArtistName: 'User',
+            id: 'pl_my_playlist',
+            imageUrl: null,
+            name: 'Favorites',
+        });
+        recordEchoAlbumPlay({
+            albumArtistName: 'The Weeknd',
+            id: 'MPREb_dawn_fm',
+            imageUrl: 'https://img.test/dawn.jpg',
+            name: 'Dawn FM',
+        });
+
+        expect(getEchoAlbumHistory().map((e) => e.albumId)).toEqual(['MPREb_dawn_fm']);
+    });
+
+    it('getSongList fetches artist songs for albumArtistIds, skips videos/albums, and expands moreBrowseId', async () => {
+        axiosGetMock.mockImplementation(async (url: string) => {
+            if (url.endsWith('/artist/UC_artist_songs_test')) {
+                return {
+                    data: {
+                        artist: {
+                            id: 'UC_artist_songs_test',
+                            thumbnail: 'https://img.test/artist.jpg',
+                            title: 'Swae Lee',
+                        },
+                        sections: [
+                            {
+                                items: [
+                                    {
+                                        album: { id: 'MPREb_1', name: 'SremmLife' },
+                                        artists: [{ id: 'UC_artist_songs_test', name: 'Swae Lee' }],
+                                        duration: '3:10',
+                                        id: 'vid_inline_1',
+                                        thumbnail: 'https://img.test/1.jpg',
+                                        title: 'Unforgettable',
+                                        type: 'song',
+                                    },
+                                    {
+                                        browseId: 'MPREb_1',
+                                        id: 'MPREb_1',
+                                        title: 'SremmLife',
+                                        type: 'album',
+                                    },
+                                    {
+                                        id: 'vid_music_video_skip',
+                                        title: 'Music Video Only',
+                                        type: 'video',
+                                    },
+                                ],
+                                moreBrowseId: 'VL_top_songs_more',
+                                moreParams: 'params_top',
+                                title: 'Songs',
+                                type: 'top_songs',
+                            },
+                        ],
+                    },
+                };
+            }
+            if (url.endsWith('/artist/items')) {
+                return {
+                    data: {
+                        items: [
+                            {
+                                album: { id: 'MPREb_1', name: 'SremmLife' },
+                                artists: [{ id: 'UC_artist_songs_test', name: 'Swae Lee' }],
+                                duration: '3:10',
+                                id: 'vid_inline_1',
+                                thumbnail: 'https://img.test/1.jpg',
+                                title: 'Unforgettable',
+                                type: 'song',
+                            },
+                            {
+                                album: { id: 'MPREb_2', name: 'Spider-Verse' },
+                                artists: [{ id: 'UC_artist_songs_test', name: 'Swae Lee' }],
+                                duration: '2:38',
+                                id: 'vid_more_2',
+                                thumbnail: 'https://img.test/2.jpg',
+                                title: 'Sunflower',
+                                type: 'song',
+                            },
+                            {
+                                id: 'vid_more_video_skip',
+                                title: 'Live Video Skip',
+                                type: 'video',
+                            },
+                        ],
+                        title: 'Songs',
+                    },
+                };
+            }
+            return { data: {} };
+        });
+
+        const res = await EchoController.getSongList({
+            apiClientProps,
+            query: {
+                albumArtistIds: ['UC_artist_songs_test'],
+                limit: 25,
+                sortBy: SongListSort.ID,
+                sortOrder: SortOrder.ASC,
+                startIndex: 0,
+            },
+        });
+
+        expect(res.items.map((s) => s.id)).toEqual(['vid_inline_1', 'vid_more_2']);
+        expect(res.totalRecordCount).toBe(2);
+    });
+
+    it('getArtistRadio seeds /next with videoId from artist top songs instead of channel playlistId', async () => {
+        axiosGetMock.mockImplementation(async (url: string, config?: any) => {
+            if (url.endsWith('/artist/UC_radio_artist')) {
+                return {
+                    data: {
+                        artist: { id: 'UC_radio_artist', title: 'Metro Boomin' },
+                        sections: [
+                            {
+                                items: [
+                                    {
+                                        artists: [{ id: 'UC_radio_artist', name: 'Metro Boomin' }],
+                                        duration: '3:30',
+                                        id: 'seed_vid_123',
+                                        title: 'Superhero',
+                                        type: 'song',
+                                    },
+                                ],
+                                title: 'Songs',
+                                type: 'top_songs',
+                            },
+                        ],
+                    },
+                };
+            }
+            if (url.endsWith('/next')) {
+                expect(config?.params?.videoId).toBe('seed_vid_123');
+                expect(config?.params?.playlistId).toBeUndefined();
+                return {
+                    data: {
+                        items: [
+                            {
+                                artists: [{ id: 'UC_radio_artist', name: 'Metro Boomin' }],
+                                duration: '3:30',
+                                id: 'seed_vid_123',
+                                title: 'Superhero',
+                                type: 'song',
+                            },
+                            {
+                                artists: [{ id: 'UC_radio_artist', name: 'Metro Boomin' }],
+                                duration: '3:20',
+                                id: 'radio_vid_456',
+                                title: 'Creepin',
+                                type: 'song',
+                            },
+                        ],
+                    },
+                };
+            }
+            return { data: {} };
+        });
+
+        const radio = await EchoController.getArtistRadio({
+            apiClientProps,
+            query: {
+                artistId: 'UC_radio_artist',
+                count: 5,
+            },
+        });
+
+        expect(radio.map((s) => s.id)).toEqual(['seed_vid_123', 'radio_vid_456']);
+    });
+
+    it('getAlbumArtistDetail and getPlaylistDetail hydrate live artist & playlist details', async () => {
+        axiosGetMock.mockResolvedValueOnce({
+            data: {
+                artists: [{ id: 'UC_detail_art', name: 'The Weeknd' }],
+                duration: 200,
+                durationText: '3:20',
+                explicit: false,
+                id: 'vid_pl_1',
+                thumbnail: 'https://img.test/s1.jpg',
+                title: 'Blinding Lights',
+                type: 'song',
+            },
+        });
+        const songA = await EchoController.getSongDetail({
+            apiClientProps,
+            query: { id: 'vid_pl_1' },
+        });
+
+        const created = await EchoController.createPlaylist({
+            apiClientProps,
+            body: {
+                comment: 'Night drive tracks',
+                name: 'After Hours Mix',
+                public: false,
+            },
+        });
+        await EchoController.uploadPlaylistImage({
+            apiClientProps,
+            body: { image: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) },
+            query: { id: created!.id },
+        });
+        await EchoController.addToPlaylist({
+            apiClientProps,
+            body: { songId: [songA.id] },
+            query: { id: created!.id },
+        });
+
+        const playlistDetail = await EchoController.getPlaylistDetail({
+            apiClientProps,
+            query: { id: created!.id },
+        });
+
+        expect(playlistDetail.name).toBe('After Hours Mix');
+        expect(playlistDetail.description).toBe('Night drive tracks');
+        expect(playlistDetail.imageUrl).toMatch(/^data:image\/png;base64,/);
+        expect(playlistDetail.songCount).toBe(1);
+        expect(playlistDetail.duration).toBe(songA.duration);
+
+        axiosGetMock.mockResolvedValueOnce({
+            data: {
+                artist: {
+                    id: 'UC_detail_art',
+                    thumbnail: 'https://img.test/weeknd.jpg',
+                    title: 'The Weeknd',
+                },
+                description: 'Canadian singer-songwriter.',
+                sections: [
+                    {
+                        items: [
+                            {
+                                browseId: 'MPREb_ah',
+                                id: 'MPREb_ah',
+                                title: 'After Hours',
+                                type: 'album',
+                            },
+                        ],
+                        title: 'Albums',
+                        type: 'albums',
+                    },
+                ],
+            },
+        });
+
+        const artistDetail = await EchoController.getAlbumArtistDetail({
+            apiClientProps,
+            query: { id: 'UC_detail_art' },
+        });
+
+        expect(artistDetail.name).toBe('The Weeknd');
+        expect(artistDetail.biography).toBe('Canadian singer-songwriter.');
+        expect(artistDetail.imageUrl).toBe('https://img.test/weeknd.jpg');
     });
 });

@@ -47,7 +47,9 @@ import { isLinux, isMacOS, isWindows } from '/@/main/env';
 import {
     clampWindowBoundsToDisplay,
     DEFAULT_WINDOW_BOUNDS,
+    getEffectiveMinWindowSize,
     resolveWindowBounds,
+    WindowRect,
 } from '/@/main/utils/window-bounds';
 import { PlayerRepeat, PlayerStatus, PlayerType, TitleTheme } from '/@/shared/types/types';
 
@@ -122,6 +124,16 @@ app.on('before-quit', () => {
     forceQuit = true;
     stopBackendServer().catch(() => {});
     log.info('App quitting', { reason: exitFromTray ? 'tray' : 'before-quit' });
+});
+
+app.on('child-process-gone', (_event, details) => {
+    log.error('Child process gone', {
+        exitCode: details.exitCode,
+        name: details.name,
+        reason: details.reason,
+        serviceName: details.serviceName,
+        type: details.type,
+    });
 });
 let playbackMenuAccelerators: MenuPlaybackState['accelerators'] = {};
 let inputFocused = false;
@@ -421,6 +433,8 @@ async function createWindow(first = true): Promise<void> {
             : screen.getPrimaryDisplay()
     ).workArea;
     const windowBounds = resolveWindowBounds(savedBounds, workArea);
+    const { minHeight: effectiveMinHeight, minWidth: effectiveMinWidth } =
+        getEffectiveMinWindowSize(workArea);
 
     if (
         savedBounds &&
@@ -439,8 +453,8 @@ async function createWindow(first = true): Promise<void> {
         backgroundColor: store.get('theme') === 'light' ? '#ffffff' : '#000000',
         frame: false,
         icon: isWindows() ? getAssetPath('icons/icon.ico') : getAssetPath('icons/icon.png'),
-        minHeight: 120,
-        minWidth: 480,
+        minHeight: effectiveMinHeight,
+        minWidth: effectiveMinWidth,
         show: false,
         webPreferences: {
             allowRunningInsecureContent: !!store.get('ignore_ssl'),
@@ -450,6 +464,7 @@ async function createWindow(first = true): Promise<void> {
             nodeIntegration: false,
             preload: join(__dirname, '../preload/index.js'),
             sandbox: true,
+            spellcheck: false,
             webSecurity: !store.get('ignore_cors'),
         },
         ...(nativeFrame && isLinux() && nativeFrameConfig.linux),
@@ -458,10 +473,43 @@ async function createWindow(first = true): Promise<void> {
         ...DEFAULT_WINDOW_BOUNDS,
         ...windowBounds,
     });
+    mainWindow.setMinimumSize(effectiveMinWidth, effectiveMinHeight);
 
     let autoFullScreenFromRenderer = false;
     let wasMaximizedBeforeAutoFs = false;
+    let preAutoFsBounds: null | WindowRect = null;
     let kioskFallbackTimer: null | ReturnType<typeof setTimeout> = null;
+    let externalExitCheckTimer: null | ReturnType<typeof setTimeout> = null;
+
+    const restoreWindowAfterAutoFs = () => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+            return;
+        }
+        const savedUnmaximizedBounds = preAutoFsBounds;
+        if (wasMaximizedBeforeAutoFs) {
+            wasMaximizedBeforeAutoFs = false;
+            preAutoFsBounds = null;
+            if (!mainWindow.isMaximized()) {
+                mainWindow.maximize();
+            }
+            return;
+        }
+
+        if (savedUnmaximizedBounds) {
+            preAutoFsBounds = null;
+            const win = mainWindow;
+            setImmediate(() => {
+                if (win.isDestroyed()) {
+                    return;
+                }
+                if (win.isMaximized()) {
+                    win.unmaximize();
+                }
+                const targetArea = screen.getDisplayMatching(savedUnmaximizedBounds).workArea;
+                win.setBounds(clampWindowBoundsToDisplay(savedUnmaximizedBounds, targetArea));
+            });
+        }
+    };
 
     electronLocalShortcut.register(mainWindow, 'Ctrl+Shift+I', () => {
         mainWindow?.webContents.openDevTools();
@@ -487,12 +535,27 @@ async function createWindow(first = true): Promise<void> {
             clearTimeout(kioskFallbackTimer);
             kioskFallbackTimer = null;
         }
+        if (externalExitCheckTimer !== null) {
+            clearTimeout(externalExitCheckTimer);
+            externalExitCheckTimer = null;
+        }
         if (nextFullScreen) {
+            if (mainWindow.isMinimized()) {
+                mainWindow.restore();
+            }
+            if (!mainWindow.isVisible()) {
+                mainWindow.show();
+            }
             if (!mainWindow.isFullScreen() && !mainWindow.isKiosk()) {
                 autoFullScreenFromRenderer = true;
                 wasMaximizedBeforeAutoFs = mainWindow.isMaximized();
+                preAutoFsBounds = !wasMaximizedBeforeAutoFs ? mainWindow.getNormalBounds() : null;
                 if (!mainWindow.isFullScreenable()) {
                     mainWindow.setFullScreenable(true);
+                }
+                if (isLinux() && !wasMaximizedBeforeAutoFs && !mainWindow.isMaximized()) {
+                    // Expand immediately on Linux so floating/restored windows zoom to full screen before WM transition
+                    mainWindow.maximize();
                 }
                 mainWindow.setFullScreen(true);
                 if (isLinux()) {
@@ -507,27 +570,21 @@ async function createWindow(first = true): Promise<void> {
                         ) {
                             mainWindow.setKiosk(true);
                         }
-                    }, 500);
+                    }, 350);
                 }
             }
         } else {
             autoFullScreenFromRenderer = false;
             const wasKiosk = mainWindow.isKiosk();
+            const wasFullScreen = mainWindow.isFullScreen();
             if (wasKiosk) {
                 mainWindow.setKiosk(false);
             }
-            if (mainWindow.isFullScreen()) {
+            if (wasFullScreen) {
                 mainWindow.setFullScreen(false);
             }
-            if (isLinux() && wasKiosk && wasMaximizedBeforeAutoFs) {
-                wasMaximizedBeforeAutoFs = false;
-                setImmediate(() => {
-                    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMaximized()) {
-                        mainWindow.maximize();
-                    }
-                });
-            } else if (!mainWindow.isFullScreen()) {
-                wasMaximizedBeforeAutoFs = false;
+            if (!wasFullScreen) {
+                restoreWindowAfterAutoFs();
             }
         }
     };
@@ -546,6 +603,12 @@ async function createWindow(first = true): Promise<void> {
             return Promise.resolve(false);
         }
         if (mainWindow.isFullScreen() || mainWindow.isKiosk()) {
+            if (mainWindow.isMinimized()) {
+                mainWindow.restore();
+            }
+            if (!mainWindow.isVisible()) {
+                mainWindow.show();
+            }
             return Promise.resolve(false);
         }
 
@@ -691,6 +754,8 @@ async function createWindow(first = true): Promise<void> {
             }
 
             mainWindow.show();
+            // Re-apply after mapping so Linux Wayland compositors honor xdg_toplevel min size
+            mainWindow.setMinimumSize(effectiveMinWidth, effectiveMinHeight);
             createWinThumbarButtons();
         }
 
@@ -724,24 +789,73 @@ async function createWindow(first = true): Promise<void> {
     });
 
     mainWindow.on('leave-full-screen', () => {
-        const shouldRestoreMaximized = isLinux() && wasMaximizedBeforeAutoFs;
-        autoFullScreenFromRenderer = false;
-        wasMaximizedBeforeAutoFs = false;
-        if (
-            shouldRestoreMaximized &&
-            mainWindow &&
-            !mainWindow.isDestroyed() &&
-            !mainWindow.isMaximized()
-        ) {
-            mainWindow.maximize();
+        if (autoFullScreenFromRenderer) {
+            if (externalExitCheckTimer !== null) {
+                clearTimeout(externalExitCheckTimer);
+            }
+            const win = mainWindow;
+            externalExitCheckTimer = setTimeout(() => {
+                externalExitCheckTimer = null;
+                if (
+                    !win ||
+                    win.isDestroyed() ||
+                    !autoFullScreenFromRenderer ||
+                    kioskFallbackTimer !== null ||
+                    win.isFullScreen() ||
+                    win.isKiosk() ||
+                    win.isMaximized()
+                ) {
+                    return;
+                }
+                autoFullScreenFromRenderer = false;
+                restoreWindowAfterAutoFs();
+                win.webContents.send('window-external-exit-fullscreen');
+            }, 160);
+            return;
         }
+        restoreWindowAfterAutoFs();
+    });
+
+    let minSizeClampTimer: null | ReturnType<typeof setTimeout> = null;
+    mainWindow.on('resize', () => {
+        if (minSizeClampTimer !== null) {
+            clearTimeout(minSizeClampTimer);
+        }
+        minSizeClampTimer = setTimeout(() => {
+            minSizeClampTimer = null;
+            if (
+                !mainWindow ||
+                mainWindow.isDestroyed() ||
+                mainWindow.isMinimized() ||
+                mainWindow.isMaximized() ||
+                mainWindow.isFullScreen() ||
+                mainWindow.isKiosk()
+            ) {
+                return;
+            }
+            const [width, height] = mainWindow.getSize();
+            const currentWorkArea = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
+            const { minHeight, minWidth } = getEffectiveMinWindowSize(currentWorkArea);
+            if (width < minWidth || height < minHeight) {
+                mainWindow.setMinimumSize(minWidth, minHeight);
+                mainWindow.setSize(Math.max(width, minWidth), Math.max(height, minHeight));
+            }
+        }, 80);
     });
 
     mainWindow.on('closed', () => {
         log.info('Main window closed');
+        if (minSizeClampTimer !== null) {
+            clearTimeout(minSizeClampTimer);
+            minSizeClampTimer = null;
+        }
         if (kioskFallbackTimer !== null) {
             clearTimeout(kioskFallbackTimer);
             kioskFallbackTimer = null;
+        }
+        if (externalExitCheckTimer !== null) {
+            clearTimeout(externalExitCheckTimer);
+            externalExitCheckTimer = null;
         }
         ipcMain.removeHandler('window-clear-cache');
         ipcMain.removeHandler('window-is-fullscreen');
@@ -749,17 +863,24 @@ async function createWindow(first = true): Promise<void> {
         ipcMain.removeAllListeners('window-set-fullscreen');
         autoFullScreenFromRenderer = false;
         wasMaximizedBeforeAutoFs = false;
+        preAutoFsBounds = null;
         mainWindow = null;
     });
 
     mainWindow.on('close', (event) => {
         if (mainWindow) {
-            const bounds = mainWindow.getNormalBounds();
+            const bounds =
+                autoFullScreenFromRenderer && preAutoFsBounds
+                    ? preAutoFsBounds
+                    : mainWindow.getNormalBounds();
             store.set(
                 'bounds',
                 clampWindowBoundsToDisplay(bounds, screen.getDisplayMatching(bounds).workArea),
             );
-            store.set('maximized', mainWindow.isMaximized());
+            store.set(
+                'maximized',
+                autoFullScreenFromRenderer ? wasMaximizedBeforeAutoFs : mainWindow.isMaximized(),
+            );
             // Do not persist transient fullscreen entered automatically by the lyrics overlay
             store.set(
                 'fullscreen',

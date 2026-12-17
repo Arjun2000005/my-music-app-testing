@@ -65,6 +65,10 @@
     box-shadow: 0 2px 8px rgb(0 0 0 / 20%);
 }
 
+.circle {
+    border-radius: 9999px;
+}
+
 .text-container {
     display: flex;
     flex: 1;

@@ -41,11 +41,11 @@ export const SettingsHeader = ({ showUpdateAvailable }: SettingsHeaderProps) => 
     return (
         <PageHeader>
             <LibraryHeaderBar>
-                <Flex align="center" justify="space-between" w="100%">
+                <Flex align="center" gap="sm" justify="space-between" w="100%" wrap="wrap">
                     <LibraryHeaderBar.Title>
                         {t('common.setting', { count: 2 })}
                     </LibraryHeaderBar.Title>
-                    <Group pr="2rem">
+                    <Group pr={{ base: 0, sm: '1rem' }} wrap="wrap">
                         {showUpdateAvailable && <UpdateAvailableButton />}
                         <SearchInput
                             defaultValue={search}

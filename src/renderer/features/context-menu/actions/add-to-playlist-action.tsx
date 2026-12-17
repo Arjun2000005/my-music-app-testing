@@ -21,7 +21,7 @@ import { useCurrentServer, useCurrentServerId } from '/@/renderer/store';
 import { Checkbox } from '/@/shared/components/checkbox/checkbox';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { Icon } from '/@/shared/components/icon/icon';
-import { Skeleton } from '/@/shared/components/skeleton/skeleton';
+import { Spinner } from '/@/shared/components/spinner/spinner';
 import { TextInput } from '/@/shared/components/text-input/text-input';
 import { toast } from '/@/shared/components/toast/toast';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
@@ -59,7 +59,13 @@ export const AddToPlaylistAction = ({ items, itemType }: AddToPlaylistActionProp
 
     const { recentPlaylistId } = useRecentPlaylists(serverId);
 
-    const playlists = playlistsQuery.data?.items;
+    const rawPlaylists = playlistsQuery.data?.items;
+    const playlists = useMemo(() => {
+        if (!rawPlaylists) return undefined;
+        if (itemType !== LibraryItem.PLAYLIST) return rawPlaylists;
+        const excluded = new Set(items);
+        return rawPlaylists.filter((playlist) => !excluded.has(playlist.id));
+    }, [itemType, items, rawPlaylists]);
 
     const fuse = useMemo(() => {
         if (!playlists) return null;
@@ -382,7 +388,7 @@ export const AddToPlaylistAction = ({ items, itemType }: AddToPlaylistActionProp
             <ContextMenu.SubmenuContent stickyContent={searchInput}>
                 {playlistsQuery.isLoading && (
                     <ContextMenu.Item disabled>
-                        <Skeleton count={4} height="22px" />
+                        <Spinner container size={18} />
                     </ContextMenu.Item>
                 )}
                 {playlistsQuery.isError && (

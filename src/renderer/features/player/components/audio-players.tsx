@@ -1,6 +1,7 @@
 import isElectron from 'is-electron';
 import { useEffect } from 'react';
 
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
 import { UserFavoriteEventPayload, UserRatingEventPayload } from '/@/renderer/events/events';
 import { DiscordRpcHook } from '/@/renderer/features/discord-rpc/use-discord-rpc';
@@ -348,7 +349,13 @@ const AudioPlayersContent = ({
     // Listen to favorite and rating events to update queue songs
     useEffect(() => {
         const handleFavorite = (payload: UserFavoriteEventPayload) => {
-            if (payload.itemType !== LibraryItem.SONG || payload.serverId !== serverId) {
+            const isSongLike =
+                payload.itemType === LibraryItem.SONG ||
+                payload.itemType === LibraryItem.PLAYLIST_SONG ||
+                payload.itemType === LibraryItem.QUEUE_SONG;
+            const matchesServer =
+                payload.serverId === serverId || (!payload.serverId && serverId === SERVER_ID_ECHO);
+            if (!isSongLike || !matchesServer) {
                 return;
             }
 

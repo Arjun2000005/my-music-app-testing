@@ -273,8 +273,6 @@ export function PlaylistCoverField({
 
     const secondaryDisabled = !pendingFile && !(hadUploadedCover && onToggleRemoveCover);
 
-    const secondaryIcon = pendingFile ? 'x' : removeCustomCover ? 'arrowLeft' : 'delete';
-
     const iconControls = (
         <>
             <FileButton accept="image/*" onChange={onFileSelect}>
@@ -282,7 +280,7 @@ export function PlaylistCoverField({
                     const { ...triggerRest } = props;
                     return (
                         <ActionIcon
-                            icon="uploadImage"
+                            icon="edit"
                             iconProps={{ size: 'lg' }}
                             radius="xl"
                             size="sm"
@@ -293,10 +291,9 @@ export function PlaylistCoverField({
                     );
                 }}
             </FileButton>
-            {(!secondaryDisabled || hadUploadedCover) && (
+            {!secondaryDisabled && (
                 <ActionIcon
-                    disabled={secondaryDisabled}
-                    icon={secondaryIcon}
+                    icon="delete"
                     iconProps={{ size: 'lg' }}
                     onClick={secondaryAction}
                     radius="xl"
@@ -333,19 +330,37 @@ export function PlaylistCoverField({
                 }}
             >
                 {hasPreview ? (
-                    <ItemImage
-                        blurHash={showServerCover ? (playlistImage?.blurHash ?? null) : null}
-                        dominantColor={
-                            showServerCover ? (playlistImage?.dominantColor ?? null) : null
-                        }
-                        enableViewport={false}
-                        id={previewId}
-                        itemType={LibraryItem.PLAYLIST}
-                        serverId={server?.id}
-                        src={previewSrc}
-                        thumbHash={showServerCover ? (playlistImage?.thumbHash ?? null) : null}
-                        type="header"
-                    />
+                    <>
+                        <ItemImage
+                            blurHash={showServerCover ? (playlistImage?.blurHash ?? null) : null}
+                            dominantColor={
+                                showServerCover ? (playlistImage?.dominantColor ?? null) : null
+                            }
+                            enableViewport={false}
+                            id={previewId}
+                            itemType={LibraryItem.PLAYLIST}
+                            serverId={server?.id}
+                            src={previewSrc}
+                            thumbHash={showServerCover ? (playlistImage?.thumbHash ?? null) : null}
+                            type="header"
+                        />
+                        <Group
+                            gap={4}
+                            style={{
+                                background: 'rgba(0, 0, 0, 0.55)',
+                                borderRadius: 'var(--mantine-radius-xl)',
+                                bottom: 6,
+                                padding: 4,
+                                pointerEvents: 'none',
+                                position: 'absolute',
+                                right: 6,
+                                zIndex: 2,
+                            }}
+                            wrap="nowrap"
+                        >
+                            {iconControls}
+                        </Group>
+                    </>
                 ) : (
                     <FileButton accept="image/*" onChange={onFileSelect}>
                         {({ onClick }: { onClick: () => void }) => (
@@ -376,22 +391,6 @@ export function PlaylistCoverField({
                         )}
                     </FileButton>
                 )}
-                <Group
-                    gap={4}
-                    style={{
-                        background: 'rgba(0, 0, 0, 0.55)',
-                        borderRadius: 'var(--mantine-radius-xl)',
-                        bottom: 6,
-                        padding: 4,
-                        pointerEvents: 'none',
-                        position: 'absolute',
-                        right: 6,
-                        zIndex: 2,
-                    }}
-                    wrap="nowrap"
-                >
-                    {iconControls}
-                </Group>
             </DragDropZone>
         </Box>
     );

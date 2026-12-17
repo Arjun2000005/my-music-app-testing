@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const {
     mockFetchEchoNextRadio,
     mockFetchEchoRelatedPage,
+    mockGetEchoAlbumPlaylistId,
     mockGetEchoAllPlaylistSongs,
     mockGetEchoFavoriteSongsList,
     mockGetEchoPlayHistory,
@@ -14,6 +15,7 @@ const {
 } = vi.hoisted(() => ({
     mockFetchEchoNextRadio: vi.fn(),
     mockFetchEchoRelatedPage: vi.fn(),
+    mockGetEchoAlbumPlaylistId: vi.fn(),
     mockGetEchoAllPlaylistSongs: vi.fn(),
     mockGetEchoFavoriteSongsList: vi.fn(),
     mockGetEchoPlayHistory: vi.fn(),
@@ -123,6 +125,7 @@ vi.mock('/@/renderer/api/echo/echo-data-adapter', async () => {
 vi.mock('/@/renderer/api/echo/echo-controller', () => ({
     fetchEchoNextRadio: mockFetchEchoNextRadio,
     fetchEchoRelatedPage: mockFetchEchoRelatedPage,
+    getEchoAlbumPlaylistId: mockGetEchoAlbumPlaylistId,
     getEchoAllPlaylistSongs: mockGetEchoAllPlaylistSongs,
     getEchoFavoriteSongsList: mockGetEchoFavoriteSongsList,
     getEchoPlayHistory: mockGetEchoPlayHistory,
@@ -576,6 +579,141 @@ describe('Backend InnerTube Automix & Next Parser + Controller', () => {
         expect(capturedJson.relatedBrowseId).toBe('MPTRt_seed');
     });
 
+    it('follows automixPlaylistId in MusicController.getNext for OLAK5uy_ album release playlists (Echo Album Radio)', async () => {
+        const makePanelItem = (videoId: string, title: string, artist: string) => ({
+            playlistPanelVideoRenderer: {
+                lengthText: { runs: [{ text: '3:10' }] },
+                longBylineText: { runs: [{ text: artist }] },
+                title: { runs: [{ text: title }] },
+                videoId,
+            },
+        });
+
+        mockInnertubeNext
+            .mockResolvedValueOnce({
+                contents: {
+                    singleColumnMusicWatchNextResultsRenderer: {
+                        tabbedRenderer: {
+                            watchNextTabbedResultsRenderer: {
+                                tabs: [
+                                    {
+                                        tabRenderer: {
+                                            content: {
+                                                musicQueueRenderer: {
+                                                    content: {
+                                                        playlistPanelRenderer: {
+                                                            contents: [
+                                                                makePanelItem(
+                                                                    'alb1',
+                                                                    'Track 1',
+                                                                    'Artist A',
+                                                                ),
+                                                                makePanelItem(
+                                                                    'alb2',
+                                                                    'Track 2',
+                                                                    'Artist A',
+                                                                ),
+                                                                {
+                                                                    automixPreviewVideoRenderer: {
+                                                                        content: {
+                                                                            automixPlaylistVideoRenderer:
+                                                                                {
+                                                                                    navigationEndpoint:
+                                                                                        {
+                                                                                            watchPlaylistEndpoint:
+                                                                                                {
+                                                                                                    params: 'alb-mix-p',
+                                                                                                    playlistId:
+                                                                                                        'RDAMPLOLAK5uy_alb',
+                                                                                                },
+                                                                                        },
+                                                                                },
+                                                                        },
+                                                                    },
+                                                                },
+                                                            ],
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                },
+            })
+            .mockResolvedValueOnce({
+                contents: {
+                    singleColumnMusicWatchNextResultsRenderer: {
+                        tabbedRenderer: {
+                            watchNextTabbedResultsRenderer: {
+                                tabs: [
+                                    {
+                                        tabRenderer: {
+                                            content: {
+                                                musicQueueRenderer: {
+                                                    content: {
+                                                        playlistPanelRenderer: {
+                                                            contents: [
+                                                                makePanelItem(
+                                                                    'alb1',
+                                                                    'Track 1',
+                                                                    'Artist A',
+                                                                ),
+                                                                makePanelItem(
+                                                                    'albRec1',
+                                                                    'Next Radio 1',
+                                                                    'Related Artist',
+                                                                ),
+                                                            ],
+                                                            continuations: [
+                                                                {
+                                                                    nextContinuationData: {
+                                                                        continuation: 'alb-cont-2',
+                                                                    },
+                                                                },
+                                                            ],
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                },
+            });
+
+        cache.delete('next::OLAK5uy_alb::');
+        let capturedJson: any;
+        const req = { query: { playlistId: 'OLAK5uy_alb' } } as any;
+        const res = {
+            json: (payload: unknown) => {
+                capturedJson = payload;
+                return res;
+            },
+            status: vi.fn().mockReturnThis(),
+        } as any;
+
+        await MusicController.getNext(req, res);
+
+        expect(mockInnertubeNext).toHaveBeenCalledTimes(2);
+        expect(mockInnertubeNext).toHaveBeenNthCalledWith(
+            2,
+            undefined,
+            'RDAMPLOLAK5uy_alb',
+            undefined,
+            undefined,
+            'alb-mix-p',
+        );
+        expect(capturedJson.items.map((item: any) => item.id)).toEqual(['alb1', 'alb2', 'albRec1']);
+        expect(capturedJson.continuation).toBe('alb-cont-2');
+    });
+
     it('falls back to RDAMVM<videoId> in MusicController.getNext when automix endpoint is omitted on single-item panel', async () => {
         cache.delete('next:vFallback:::');
         mockInnertubeNext
@@ -822,7 +960,8 @@ describe('PlaybackContext Resolution and Policy', () => {
                 repeat: PlayerRepeat.NONE,
             }),
         ).toBe(false);
-        // Album end with autoDjEnabled false stops cleanly
+        // Album end automatically extends with next songs even when autoDjEnabled is false
+        // (matching Echo Music's AutoLoadMore + AlbumRadio), unless Repeat is enabled or paused at end.
         expect(
             shouldAutoExtendQueue({
                 autoDjEnabled: false,
@@ -832,6 +971,16 @@ describe('PlaybackContext Resolution and Policy', () => {
                 remainingInOrder: 0,
                 repeat: PlayerRepeat.NONE,
             }),
+        ).toBe(true);
+        expect(
+            shouldAutoExtendQueue({
+                autoDjEnabled: false,
+                autoDjTiming: 1,
+                context: albumCtx,
+                queueLength: 5,
+                remainingInOrder: 0,
+                repeat: PlayerRepeat.ALL,
+            }),
         ).toBe(false);
 
         expect(
@@ -839,6 +988,20 @@ describe('PlaybackContext Resolution and Policy', () => {
                 context: albumCtx,
                 pauseOnNextSongEnd: false,
                 repeat: PlayerRepeat.NONE,
+            }),
+        ).toBe(true);
+        expect(
+            canFallbackResolveOnEnd({
+                context: albumCtx,
+                pauseOnNextSongEnd: true,
+                repeat: PlayerRepeat.NONE,
+            }),
+        ).toBe(false);
+        expect(
+            canFallbackResolveOnEnd({
+                context: albumCtx,
+                pauseOnNextSongEnd: false,
+                repeat: PlayerRepeat.ALL,
             }),
         ).toBe(false);
         expect(
@@ -1035,7 +1198,7 @@ describe('PlaybackController Scenarios, Context Switching, and Concurrency', () 
         vi.restoreAllMocks();
     });
 
-    it('Scenario A: preserves exact album order from middle track and stops at album completion without injecting recommendations', async () => {
+    it('Scenario A: preserves exact album order from middle track through final track, then continues with next recommended songs after album completion', async () => {
         const albumTracks = [1, 2, 3, 4, 5].map((num) =>
             createSong(`alb-track-${num}`, {
                 album: 'Starboy',
@@ -1054,16 +1217,20 @@ describe('PlaybackController Scenarios, Context Switching, and Concurrency', () 
             songs: albumTracks,
         });
 
+        const nextSongsAfterAlbum = [
+            createSong('yt:after-alb-1', { artistName: 'Daft Punk' }),
+            createSong('yt:after-alb-2', { artistName: 'Gesaffelstein' }),
+        ];
         const collectSongs = vi.fn(async () => ({
-            continuation: null,
-            songs: [createSong('should-never-append')],
+            continuation: 'alb-cont-1',
+            songs: [albumTracks[0], ...nextSongsAfterAlbum],
         }));
         const controller = createPlaybackController({
             provider: { collectSongs },
             store: harness.adapter,
         });
 
-        // At Track 3 -> syncOnStateChange must NOT inject recommendations
+        // At Track 3 -> syncOnStateChange must NOT inject recommendations mid-album
         await controller.syncOnStateChange({
             autoDjEnabled: false,
             autoDjTiming: 2,
@@ -1072,7 +1239,7 @@ describe('PlaybackController Scenarios, Context Switching, and Concurrency', () 
         });
         expect(collectSongs).not.toHaveBeenCalled();
 
-        // Advance Track 3 -> Track 4 -> Track 5 (even if autoDjEnabled: true, never inject mid-album)
+        // Advance Track 3 -> Track 4 (even if autoDjEnabled: true, never inject mid-album)
         harness.adapter.playIndex(3);
         await controller.syncOnStateChange({
             autoDjEnabled: true,
@@ -1083,6 +1250,7 @@ describe('PlaybackController Scenarios, Context Switching, and Concurrency', () 
         expect(collectSongs).not.toHaveBeenCalled();
         expect(harness.getSnapshot().currentSong?.id).toBe('alb-track-4');
 
+        // Advance to Track 5 (final album track) -> prefetches and appends next songs after album
         harness.adapter.playIndex(4);
         await controller.syncOnStateChange({
             autoDjEnabled: false,
@@ -1090,32 +1258,42 @@ describe('PlaybackController Scenarios, Context Switching, and Concurrency', () 
             itemCount: 5,
             mode: 'songs',
         });
-        expect(collectSongs).not.toHaveBeenCalled();
+        expect(collectSongs).toHaveBeenCalledTimes(1);
         expect(harness.getSnapshot().queueItems.map((s) => s.id)).toEqual([
             'alb-track-1',
             'alb-track-2',
             'alb-track-3',
             'alb-track-4',
             'alb-track-5',
+            'yt:after-alb-1',
+            'yt:after-alb-2',
         ]);
 
-        // Single-track album also never triggers song radio when autoDjEnabled is false
+        // Completing a single-track album without prior prefetch also auto-plays the next song
         const singleAlbumCtx = advancePlaybackContextGeneration(albumContext, {
             contextId: 'MPREb_single',
             type: 'album',
         });
-        harness.setQueue(
-            [createSong('single-track', { albumId: 'MPREb_single' })],
-            0,
-            singleAlbumCtx,
-        );
-        await controller.syncOnStateChange({
-            autoDjEnabled: false,
-            autoDjTiming: 1,
-            itemCount: 5,
-            mode: 'songs',
+        const singleHarness = createHarnessStore({
+            context: singleAlbumCtx,
+            currentIndex: 0,
+            songs: [createSong('single-track', { albumId: 'MPREb_single' })],
         });
-        expect(collectSongs).not.toHaveBeenCalled();
+        const singleCollect = vi.fn(async () => ({
+            continuation: 'single-cont',
+            songs: [createSong('yt:after-single-1')],
+        }));
+        const singleController = createPlaybackController({
+            provider: { collectSongs: singleCollect },
+            store: singleHarness.adapter,
+        });
+        const continued = await singleController.handleEndOfQueueAutoplay({
+            generation: singleAlbumCtx.generation,
+            song: singleHarness.getSnapshot().currentSong,
+        });
+        expect(continued).toBe(true);
+        expect(singleCollect).toHaveBeenCalledTimes(1);
+        expect(singleHarness.getSnapshot().currentSong?.id).toBe('yt:after-single-1');
     });
 
     it('Scenario B: starts searched single song immediately, resolves recommendations asynchronously, appends ranked queue, and continues extending without duplicates', async () => {
@@ -1376,6 +1554,7 @@ describe('PlaybackController Scenarios, Context Switching, and Concurrency', () 
                 },
             ],
         });
+        mockGetEchoAlbumPlaylistId.mockReturnValue(undefined);
         mockGetEchoFavoriteSongsList.mockReturnValue([]);
         mockGetEchoPlayHistory.mockReturnValue([]);
         mockGetEchoAllPlaylistSongs.mockReturnValue([]);
@@ -1392,5 +1571,65 @@ describe('PlaybackController Scenarios, Context Switching, and Concurrency', () 
         expect(mockFetchEchoNextRadio).toHaveBeenCalledTimes(2);
         expect(result.continuation).toBe('fresh-cont');
         expect(result.songs.map((s) => s.id)).toEqual(['yt:e1', 'yt:e2']);
+    });
+
+    it('uses album OLAK5uy_ playlistId via Echo Album Radio when an album completes and filters album tracks', async () => {
+        const albumSongs = [
+            createSong('yt:albT1', { albumId: 'MPREb_testAlb', artistName: 'Tame Impala' }),
+            createSong('yt:albT2', { albumId: 'MPREb_testAlb', artistName: 'Tame Impala' }),
+        ];
+        const albumContext = advancePlaybackContextGeneration(createInitialPlaybackContext(), {
+            contextId: 'MPREb_testAlb',
+            contextName: 'Currents',
+            type: 'album',
+        });
+
+        mockGetEchoAlbumPlaylistId.mockReturnValue('OLAK5uy_testAlbPlaylist');
+        mockFetchEchoNextRadio
+            .mockResolvedValueOnce({
+                continuation: 'alb-radio-cont',
+                items: [
+                    albumSongs[0],
+                    albumSongs[1],
+                    createSong('yt:radioNext1', {
+                        artistName: 'Pond',
+                        name: 'Sweep Me Off My Feet',
+                    }),
+                ],
+                playlistId: 'RDAMPLOLAK5uy_testAlbPlaylist',
+                relatedBrowseId: null,
+            })
+            .mockResolvedValueOnce({
+                continuation: 'track-radio-cont',
+                items: [
+                    createSong('yt:radioNext2', { artistName: 'MGMT', name: 'Little Dark Age' }),
+                ],
+                relatedBrowseId: null,
+            });
+        mockFetchEchoRelatedPage.mockResolvedValue({ sections: [] });
+        mockGetEchoFavoriteSongsList.mockReturnValue([]);
+        mockGetEchoPlayHistory.mockReturnValue([]);
+        mockGetEchoAllPlaylistSongs.mockReturnValue([]);
+
+        const result = await collectAndRankSongRecommendations({
+            continuation: null,
+            count: 5,
+            playbackContext: albumContext,
+            queryClient: createFakeQueryClient(),
+            queueSongs: albumSongs,
+            seedSong: albumSongs[1],
+            serverId: 'echo-music',
+        });
+
+        expect(mockFetchEchoNextRadio).toHaveBeenCalledWith(
+            expect.objectContaining({
+                playlistId: 'OLAK5uy_testAlbPlaylist',
+            }),
+        );
+        expect(result.songs.map((s) => s.id)).not.toContain('yt:albT1');
+        expect(result.songs.map((s) => s.id)).not.toContain('yt:albT2');
+        expect(result.songs.map((s) => s.id)).toEqual(
+            expect.arrayContaining(['yt:radioNext1', 'yt:radioNext2']),
+        );
     });
 });

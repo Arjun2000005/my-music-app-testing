@@ -40,6 +40,7 @@ import { useDeleteFavorite } from '/@/renderer/features/shared/mutations/delete-
 import {
     useAppStore,
     useAppStoreActions,
+    useCurrentServerId,
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
     useGeneralSettings,
@@ -51,7 +52,7 @@ import {
     useShowFavorites,
 } from '/@/renderer/store';
 import { Icon } from '/@/shared/components/icon/icon';
-import { Skeleton } from '/@/shared/components/skeleton/skeleton';
+import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { ExplicitStatus, LibraryItem } from '/@/shared/types/domain-types';
 import { PlayerRepeat, PlayerShuffle, PlayerStatus } from '/@/shared/types/types';
@@ -426,10 +427,7 @@ export const FramedCoverArt = memo(
                             [styles.coverSkeletonOverlayHidden]: !isCoverLoading,
                         })}
                     >
-                        <Skeleton
-                            borderRadius={shape === 'circle' ? '9999px' : '12px'}
-                            circle={shape === 'circle'}
-                        />
+                        <Spinner size={34} />
                     </div>
                 )}
                 <AnimatePresence initial={false}>
@@ -565,6 +563,7 @@ interface FullscreenTrackInfoProps {
 const FullscreenTrackInfo = memo(({ onContextMenu }: FullscreenTrackInfoProps) => {
     const { t } = useTranslation();
     const currentSong = usePlayerSong();
+    const currentServerId = useCurrentServerId();
     const isRadioActive = useIsRadioActive();
     const { metadata: radioMetadata, stationName } = useRadioPlayer();
     const showFavorites = useShowFavorites();
@@ -597,7 +596,7 @@ const FullscreenTrackInfo = memo(({ onContextMenu }: FullscreenTrackInfoProps) =
             e.stopPropagation();
             if (!currentSong?.id) return;
             const args = {
-                apiClientProps: { serverId: currentSong._serverId || '' },
+                apiClientProps: { serverId: currentSong._serverId || currentServerId || '' },
                 query: { id: [currentSong.id], type: LibraryItem.SONG },
             };
             if (currentSong.userFavorite) {
@@ -606,7 +605,7 @@ const FullscreenTrackInfo = memo(({ onContextMenu }: FullscreenTrackInfoProps) =
                 addToFavoritesMutation.mutate(args);
             }
         },
-        [addToFavoritesMutation, currentSong, removeFromFavoritesMutation],
+        [addToFavoritesMutation, currentServerId, currentSong, removeFromFavoritesMutation],
     );
 
     const handleArtistNavigate = useCallback(

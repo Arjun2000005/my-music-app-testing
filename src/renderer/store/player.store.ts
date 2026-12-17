@@ -6,6 +6,7 @@ import { immer } from 'zustand/middleware/immer';
 import { useShallow } from 'zustand/react/shallow';
 import { createWithEqualityFn } from 'zustand/traditional';
 
+import { isSongFavorite, SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
 import {
     advancePlaybackContextGeneration,
@@ -1458,7 +1459,8 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                     if (shouldStop) {
                         if (
                             !toNextAlbum &&
-                            state.playbackContext.type === 'song' &&
+                            (state.playbackContext.type === 'song' ||
+                                state.playbackContext.type === 'album') &&
                             manualNextAtEndHandler
                         ) {
                             manualNextAtEndHandler({
@@ -2673,20 +2675,33 @@ export const usePlayerSpeed = () => {
     return usePlayerStoreBase((state) => state.player.speed);
 };
 
-export const usePlayerSong = () => {
-    return usePlayerStoreBase(
-        (state) => {
-            return state.getCurrentSong();
-        },
-        (prev, next) => {
-            return (
-                prev?._uniqueId === next?._uniqueId &&
-                prev?.userFavorite === next?.userFavorite &&
-                prev?.userRating === next?.userRating &&
-                prev?.duration === next?.duration
-            );
-        },
+export const isPlayerSongEqual = (prev: QueueSong | undefined, next: QueueSong | undefined) => {
+    if (prev === next) {
+        return true;
+    }
+    return (
+        prev?._uniqueId === next?._uniqueId &&
+        prev?.id === next?.id &&
+        prev?.name === next?.name &&
+        prev?.album === next?.album &&
+        prev?.albumId === next?.albumId &&
+        prev?.artistName === next?.artistName &&
+        prev?.artists?.length === next?.artists?.length &&
+        prev?.artists?.[0]?.id === next?.artists?.[0]?.id &&
+        prev?.imageUrl === next?.imageUrl &&
+        prev?.imageId === next?.imageId &&
+        prev?.duration === next?.duration &&
+        prev?.bitRate === next?.bitRate &&
+        prev?.container === next?.container &&
+        prev?.explicitStatus === next?.explicitStatus &&
+        prev?.trackNumber === next?.trackNumber &&
+        prev?.userFavorite === next?.userFavorite &&
+        prev?.userRating === next?.userRating
     );
+};
+
+export const usePlayerSong = () => {
+    return usePlayerStoreBase((state) => state.getCurrentSong(), isPlayerSongEqual);
 };
 
 export const usePlayerSongProperties = <T extends keyof QueueSong>(
@@ -2812,8 +2827,25 @@ function recalculatePlayerIndex(state: any, queue: string[]) {
 }
 
 function toQueueSong(item: Song): QueueSong {
+    const isEchoItem = !item._serverId || item._serverId === SERVER_ID_ECHO;
+    let userFavorite = item.userFavorite;
+
+    if (isEchoItem) {
+        try {
+            if (
+                typeof localStorage !== 'undefined' &&
+                localStorage.getItem('echo_user_favorites') !== null
+            ) {
+                userFavorite = isSongFavorite(item.id);
+            }
+        } catch {
+            // ignore storage access issues
+        }
+    }
+
     return {
         ...item,
         _uniqueId: nanoid(),
+        userFavorite,
     };
 }

@@ -73,7 +73,6 @@ import { Grid } from '/@/shared/components/grid/grid';
 import { Group } from '/@/shared/components/group/group';
 import { Icon } from '/@/shared/components/icon/icon';
 import { SegmentedControl } from '/@/shared/components/segmented-control/segmented-control';
-import { Skeleton } from '/@/shared/components/skeleton/skeleton';
 import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Spoiler } from '/@/shared/components/spoiler/spoiler';
 import { Stack } from '/@/shared/components/stack/stack';
@@ -244,11 +243,9 @@ const AlbumArtistMetadataBiography = ({
                             artist: artistName,
                         })}
                     </TextTitle>
-                    <Stack gap="xs">
-                        <Skeleton enableAnimation height="1rem" width="100%" />
-                        <Skeleton enableAnimation height="1rem" width="98%" />
-                        <Skeleton enableAnimation height="1rem" width="60%" />
-                    </Stack>
+                    <Center py="md">
+                        <Spinner size={24} />
+                    </Center>
                 </section>
             </Grid.Col>
         );

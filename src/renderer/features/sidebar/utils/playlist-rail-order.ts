@@ -1,3 +1,40 @@
+export const ARTIST_RAIL_PREFIX = 'artist:';
+
+export const toArtistRailId = (artistId: string): string => `${ARTIST_RAIL_PREFIX}${artistId}`;
+
+export const isArtistRailId = (railId: string): boolean => railId.startsWith(ARTIST_RAIL_PREFIX);
+
+export const syncRailOrder = ({
+    artistIds,
+    currentOrder,
+    playlistIds,
+    pruneMissingArtists = false,
+}: {
+    artistIds: string[];
+    currentOrder: string[];
+    playlistIds: string[];
+    pruneMissingArtists?: boolean;
+}): string[] => {
+    const activeArtists = new Set(artistIds);
+    const base = pruneMissingArtists
+        ? currentOrder.filter((id) => !isArtistRailId(id) || activeArtists.has(id))
+        : currentOrder;
+    const prunedChanged = base.length !== currentOrder.length;
+
+    const seen = new Set(base);
+    const newArtists = artistIds.filter((id) => !seen.has(id));
+    for (const id of newArtists) {
+        seen.add(id);
+    }
+    const newPlaylists = playlistIds.filter((id) => !seen.has(id));
+
+    if (!prunedChanged && newArtists.length === 0 && newPlaylists.length === 0) {
+        return currentOrder;
+    }
+
+    return [...newArtists, ...base, ...newPlaylists];
+};
+
 export const appendMissingPlaylistIds = (
     currentOrder: string[],
     playlistIds: string[],

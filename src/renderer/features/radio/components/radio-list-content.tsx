@@ -65,7 +65,7 @@ export const RadioListContent = () => {
             }
         >
             <ScrollArea>
-                <Stack p="md">
+                <Stack p="md" pb="var(--floating-player-clearance, 120px)">
                     <RadioListItems data={filteredAndSortedRadioStations} />
                 </Stack>
             </ScrollArea>

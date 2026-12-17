@@ -1,6 +1,9 @@
 .container {
     position: relative;
     grid-area: sidebar;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
     background: color-mix(in srgb, var(--theme-colors-background) 85%, black);
     border-right: 1px solid alpha(var(--theme-colors-border), 0.5);
 

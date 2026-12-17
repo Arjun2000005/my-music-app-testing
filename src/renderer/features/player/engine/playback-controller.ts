@@ -16,6 +16,7 @@ import { api } from '/@/renderer/api';
 import {
     fetchEchoNextRadio,
     fetchEchoRelatedPage,
+    getEchoAlbumPlaylistId,
     getEchoAllPlaylistSongs,
     getEchoFavoriteSongsList,
     getEchoPlayHistory,
@@ -54,6 +55,7 @@ export interface CollectSongRecommendationsArgs {
     count: number;
     musicFolderId?: string | string[];
     onlySimilar?: boolean;
+    playbackContext?: PlaybackContextState;
     queryClient: QueryClient;
     queueSongs: Song[];
     seedSong: Song;
@@ -118,6 +120,7 @@ export interface RecommendationProviderAdapter {
     collectSongs: (args: {
         continuation: null | string;
         count: number;
+        playbackContext?: PlaybackContextState;
         queueSongs: Song[];
         seedSong: Song;
         signal: AbortSignal;
@@ -141,6 +144,7 @@ export const isEchoTrackOrServer = (seedSong: Song, serverId?: string): boolean 
 const collectEchoSongCandidates = async (args: {
     continuation?: null | string;
     count: number;
+    playbackContext?: PlaybackContextState;
     seedSong: Song;
     serverId: string;
     signal?: AbortSignal;
@@ -149,22 +153,49 @@ const collectEchoSongCandidates = async (args: {
     nextContinuation: null | string;
     relatedArtistNames: string[];
 }> => {
-    const { continuation, count, seedSong, serverId, signal } = args;
+    const { continuation, count, playbackContext, seedSong, serverId, signal } = args;
     const candidates: TaggedCandidate[] = [];
     const relatedArtistNames: string[] = [];
     const rawVideoId = resolveSongVideoId(seedSong) || seedSong.id;
     const seedVideoId = rawVideoId?.startsWith('local_') ? '' : rawVideoId;
     let nextContinuation: null | string = null;
 
-    // 1. Primary Watch-Next / Automix radio
-    if (seedVideoId || continuation) {
+    // 0. Echo Album Radio (YouTubeAlbumRadio / LocalAlbumRadio) when an album finishes:
+    // Fetch /next with the album's OLAK5uy_ playlistId first so YouTube's album automix drives the transition.
+    if (!continuation && playbackContext?.type === 'album' && playbackContext.contextId) {
+        const albumPlaylistId = getEchoAlbumPlaylistId(playbackContext.contextId);
+        if (albumPlaylistId) {
+            try {
+                const albumRadio = await fetchEchoNextRadio({
+                    playlistId: albumPlaylistId,
+                    signal,
+                });
+                nextContinuation = albumRadio.continuation || null;
+                albumRadio.items.forEach((song, rankIndex) => {
+                    candidates.push({ rankIndex, song, source: 'next' });
+                });
+            } catch (error) {
+                if (isAbortError(error)) throw error;
+                logger.debug('Echo album /next radio fetch failed, falling back to track seed', {
+                    albumPlaylistId,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+        }
+    }
+
+    // 1. Primary Watch-Next / Automix radio (or continuation tail after album tracks)
+    if (
+        (seedVideoId && (!nextContinuation || candidates.length < Math.max(count * 2, 10))) ||
+        continuation
+    ) {
         try {
             const radio = await fetchEchoNextRadio({
                 continuation: continuation || undefined,
                 signal,
                 videoId: seedVideoId,
             });
-            nextContinuation = radio.continuation || null;
+            nextContinuation = radio.continuation || nextContinuation;
             radio.items.forEach((song, rankIndex) => {
                 candidates.push({ rankIndex, song, source: 'next' });
             });
@@ -368,6 +399,7 @@ export const collectAndRankSongRecommendations = async (
         continuation = null,
         count,
         onlySimilar = false,
+        playbackContext,
         queryClient,
         queueSongs,
         seedSong,
@@ -406,6 +438,7 @@ export const collectAndRankSongRecommendations = async (
         const firstPass = await collectEchoSongCandidates({
             continuation,
             count,
+            playbackContext,
             seedSong,
             serverId: serverId || SERVER_ID_ECHO,
             signal,
@@ -423,8 +456,9 @@ export const collectAndRankSongRecommendations = async (
 
         let resolvedContinuation = firstPass.nextContinuation;
 
-        // If a continuation token reached an already-seen tail, reset continuation and re-seed cleanly.
-        if (ranked.length === 0 && continuation) {
+        // If a continuation token or album playlist radio returned only already-queued/seen items,
+        // fall back cleanly to watch-next / related seeded from the last track.
+        if (ranked.length === 0 && (continuation || playbackContext?.type === 'album')) {
             const freshPass = await collectEchoSongCandidates({
                 continuation: null,
                 count,
@@ -594,7 +628,7 @@ export const createPlaybackController = (deps: {
                         });
                         return true;
                     }
-                    return false;
+                    // Fall through to song radio when no album could be collected (e.g. Echo albums)
                 }
 
                 const lastQueuedSong = initialSnap.queueItems[initialSnap.queueItems.length - 1];
@@ -618,6 +652,7 @@ export const createPlaybackController = (deps: {
                 const result = await provider.collectSongs({
                     continuation: initialSnap.playbackContext.continuation,
                     count: requestedCount,
+                    playbackContext: initialSnap.playbackContext,
                     queueSongs: initialSnap.queueItems,
                     seedSong,
                     signal: controller.signal,

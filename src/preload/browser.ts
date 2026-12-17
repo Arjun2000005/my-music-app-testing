@@ -40,6 +40,14 @@ const clearCache = (): Promise<void> => {
     return ipcRenderer.invoke('window-clear-cache');
 };
 
+const onExternalExitFullScreen = (callback: () => void): (() => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('window-external-exit-fullscreen', listener);
+    return () => {
+        ipcRenderer.removeListener('window-external-exit-fullscreen', listener);
+    };
+};
+
 export const browser = {
     clearCache,
     devtools,
@@ -47,6 +55,7 @@ export const browser = {
     isFullScreen,
     maximize,
     minimize,
+    onExternalExitFullScreen,
     quit,
     setFullScreen,
     setFullScreenAsync,

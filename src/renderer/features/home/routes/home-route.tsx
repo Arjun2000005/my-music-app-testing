@@ -59,7 +59,7 @@ const HomeRoute = () => {
                 <LibraryContainer>
                     <Stack
                         gap="2xl"
-                        mb="5rem"
+                        mb="var(--floating-player-clearance, 120px)"
                         pt={windowBarStyle === Platform.WEB ? '5rem' : '3rem'}
                         px="2rem"
                         ref={containerQuery.ref}

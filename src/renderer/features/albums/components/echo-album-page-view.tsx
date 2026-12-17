@@ -11,11 +11,9 @@ import styles from './echo-album-page-view.module.css';
 import {
     fetchEchoAlbumMeta,
     getEchoFavoriteSongIds,
-    isEchoAlbumFavorite,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
     recordEchoAlbumPlay,
-    toggleEchoFavoriteAlbum,
     toggleEchoFavoriteSong,
 } from '/@/renderer/api/echo/echo-controller';
 import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
@@ -24,8 +22,7 @@ import { KawarpBackground } from '/@/renderer/features/player/components/apple-m
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
     DetailLoadFallback,
-    DetailPageSkeleton,
-    MediaRowsSkeleton,
+    PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
 import { AppRoute } from '/@/renderer/router/routes';
 import { useFullScreenPlayerStore, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
@@ -74,25 +71,15 @@ export const EchoAlbumPageView = ({
     const [isDescriptionOverflowing, setIsDescriptionOverflowing] = useState(false);
     const [descriptionModalOpen, descriptionModalHandlers] = useDisclosure(false);
     const [coverModalOpen, coverModalHandlers] = useDisclosure(false);
-    const [isAlbumFavorite, setIsAlbumFavorite] = useState(() =>
-        Boolean(album?.userFavorite || isEchoAlbumFavorite(album?.id || albumId)),
-    );
     const [favSongIds, setFavSongIds] = useState<Set<string>>(() => getEchoFavoriteSongIds());
 
     useEffect(() => {
-        setIsAlbumFavorite(
-            Boolean(album?.userFavorite || isEchoAlbumFavorite(album?.id || albumId)),
-        );
-    }, [album?.id, album?.userFavorite, albumId]);
-
-    useEffect(() => {
         const syncFavorites = () => {
-            setIsAlbumFavorite(isEchoAlbumFavorite(album?.id || albumId));
             setFavSongIds(getEchoFavoriteSongIds());
         };
         window.addEventListener('echo:favorites-updated', syncFavorites);
         return () => window.removeEventListener('echo:favorites-updated', syncFavorites);
-    }, [album?.id, albumId]);
+    }, []);
 
     const { data: albumMeta } = useQuery({
         enabled: Boolean(album?.name && album.name !== 'Album'),
@@ -214,24 +201,6 @@ export const EchoAlbumPageView = ({
         [navigate],
     );
 
-    const handleAlbumContextMenu = useCallback(
-        (event: React.MouseEvent<HTMLElement>) => {
-            if (!album) return;
-            event.preventDefault();
-            ContextMenuController.call({
-                cmd: { items: [album], type: LibraryItem.ALBUM },
-                event,
-            });
-        },
-        [album],
-    );
-
-    const handleToggleAlbumFavorite = useCallback(() => {
-        if (!album) return;
-        const nextFav = toggleEchoFavoriteAlbum(album);
-        setIsAlbumFavorite(nextFav);
-    }, [album]);
-
     const handleToggleSongFavorite = useCallback((song: Song) => {
         toggleEchoFavoriteSong(song);
         setFavSongIds(getEchoFavoriteSongIds());
@@ -248,10 +217,10 @@ export const EchoAlbumPageView = ({
         [],
     );
 
-    if (!album) {
-        if (isLoading) {
-            return <DetailPageSkeleton />;
-        }
+    const isPageLoading =
+        (!album && Boolean(isLoading)) || (Boolean(isLoadingTracks) && songs.length === 0);
+
+    if (!isPageLoading && !album) {
         return (
             <DetailLoadFallback
                 backLabel={t('common.back', { defaultValue: 'Back' })}
@@ -313,308 +282,286 @@ export const EchoAlbumPageView = ({
             : null);
 
     return (
-        <div className={styles.container}>
-            {coverUrl && (
-                <div aria-hidden="true" className={styles.heroBackdrop}>
-                    <KawarpBackground
-                        animationSpeed={0.45}
-                        bottomFade
-                        className={styles.heroKawarp}
-                        dynamicBackground
-                        imageUrl={coverUrl}
-                        maxDimension={720}
-                        maxFps={16}
-                        opacity={0.7}
-                        paused={isFullScreenActive}
-                        pauseWhenOffscreen
-                        renderScale={0.65}
-                        showFallback={false}
-                    />
-                </div>
-            )}
-
-            <section className={styles.hero} ref={headerRef}>
-                {album && (
-                    <button
-                        aria-label={t('page.contextMenu.more', 'More options')}
-                        className={styles.heroMoreBtn}
-                        onClick={handleAlbumContextMenu}
-                        type="button"
-                    >
-                        <Icon icon="ellipsisHorizontal" size={18} />
-                    </button>
-                )}
-
-                <div className={styles.heroForeground}>
-                    <button
-                        aria-label={album?.name || 'Album artwork'}
-                        className={styles.heroCoverWrap}
-                        onClick={() => coverUrl && coverModalHandlers.open()}
-                        type="button"
-                    >
-                        <Image
-                            alt={album?.name || 'Album'}
-                            className={styles.heroCoverImg}
-                            containerClassName={styles.heroCoverImg}
-                            src={coverUrl}
-                            unloaderIcon="emptyAlbumImage"
-                        />
-                    </button>
-
-                    <div className={styles.heroInfo}>
-                        <div className={styles.heroTitleRow}>
-                            <h1 className={styles.heroTitle}>{album?.name || 'Album'}</h1>
-                            {albumExplicitStatus && (
-                                <ExplicitIndicator
-                                    className={styles.heroExplicit}
-                                    explicitStatus={albumExplicitStatus}
-                                    size="md"
-                                    withSpace={false}
-                                />
-                            )}
+        <PageLoadTransition isLoading={isPageLoading} variant="page">
+            {isPageLoading ? null : (
+                <div className={styles.container}>
+                    {coverUrl && (
+                        <div aria-hidden="true" className={styles.heroBackdrop}>
+                            <KawarpBackground
+                                animationSpeed={0.45}
+                                bottomFade
+                                className={styles.heroKawarp}
+                                dynamicBackground
+                                imageUrl={coverUrl}
+                                maxDimension={720}
+                                maxFps={16}
+                                opacity={0.7}
+                                paused={isFullScreenActive}
+                                pauseWhenOffscreen
+                                renderScale={0.65}
+                                showFallback={false}
+                            />
                         </div>
+                    )}
 
-                        {heroArtists.length > 0 && (
-                            <div className={styles.heroArtists}>
-                                {heroArtists.map((artist, idx) => (
-                                    <Fragment key={`${artist.id}_${idx}`}>
-                                        {idx > 0 && <span>,&nbsp;</span>}
-                                        <button
-                                            className={styles.heroArtistLink}
-                                            onClick={() => handleOpenArtist(artist.id, artist.name)}
-                                            onMouseEnter={() =>
-                                                prefetchEchoArtistPage(artist.id, artist.name)
-                                            }
-                                            type="button"
-                                        >
-                                            {artist.name}
-                                        </button>
-                                    </Fragment>
-                                ))}
-                            </div>
-                        )}
-
-                        {submetaParts && <div className={styles.heroSubmeta}>{submetaParts}</div>}
-
-                        {descriptionText && (
-                            <div className={styles.heroDescriptionWrap}>
-                                <p
-                                    className={`${styles.heroDescription} ${
-                                        isDescriptionOverflowing
-                                            ? styles.heroDescriptionClickable
-                                            : ''
-                                    }`}
-                                    onClick={() => {
-                                        if (isDescriptionOverflowing) {
-                                            descriptionModalHandlers.open();
-                                        }
-                                    }}
-                                    ref={descriptionRef}
-                                >
-                                    {descriptionText}
-                                </p>
-                                {isDescriptionOverflowing && (
-                                    <div className={styles.heroDescriptionMoreRow}>
-                                        <button
-                                            className={styles.heroDescriptionMore}
-                                            onClick={descriptionModalHandlers.open}
-                                            type="button"
-                                        >
-                                            MORE
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        <div className={styles.heroActions}>
+                    <section className={styles.hero} ref={headerRef}>
+                        <div className={styles.heroForeground}>
                             <button
-                                className={styles.playPillBtn}
-                                disabled={songs.length === 0}
-                                onClick={handlePlayAlbum}
+                                aria-label={album?.name || 'Album artwork'}
+                                className={styles.heroCoverWrap}
+                                onClick={() => coverUrl && coverModalHandlers.open()}
                                 type="button"
                             >
-                                <Icon icon="mediaPlay" size={14} />
-                                <span>{t('player.play', 'Play')}</span>
+                                <Image
+                                    alt={album?.name || 'Album'}
+                                    className={styles.heroCoverImg}
+                                    containerClassName={styles.heroCoverImg}
+                                    src={coverUrl}
+                                    unloaderIcon="emptyAlbumImage"
+                                />
                             </button>
-                            {album && (
-                                <button
-                                    aria-label={
-                                        isAlbumFavorite
-                                            ? t(
-                                                  'action.removeFromFavorites',
-                                                  'Remove from favorites',
-                                              )
-                                            : t('action.addToFavorites', 'Add to favorites')
-                                    }
-                                    className={`${styles.favoritePillBtn} ${
-                                        isAlbumFavorite ? styles.favoritePillBtnActive : ''
-                                    }`}
-                                    onClick={handleToggleAlbumFavorite}
-                                    type="button"
-                                >
-                                    <Icon
-                                        fill={isAlbumFavorite ? 'primary' : undefined}
-                                        icon="favorite"
-                                        size={15}
-                                    />
-                                    <span>
-                                        {isAlbumFavorite
-                                            ? t('common.liked', 'Liked')
-                                            : t('action.addToFavorites', 'Like')}
-                                    </span>
-                                </button>
-                            )}
+
+                            <div className={styles.heroInfo}>
+                                <div className={styles.heroTitleRow}>
+                                    <h1 className={styles.heroTitle}>{album?.name || 'Album'}</h1>
+                                    {albumExplicitStatus && (
+                                        <ExplicitIndicator
+                                            className={styles.heroExplicit}
+                                            explicitStatus={albumExplicitStatus}
+                                            size="md"
+                                            withSpace={false}
+                                        />
+                                    )}
+                                </div>
+
+                                {heroArtists.length > 0 && (
+                                    <div className={styles.heroArtists}>
+                                        {heroArtists.map((artist, idx) => (
+                                            <Fragment key={`${artist.id}_${idx}`}>
+                                                {idx > 0 && <span>,&nbsp;</span>}
+                                                <button
+                                                    className={styles.heroArtistLink}
+                                                    onClick={() =>
+                                                        handleOpenArtist(artist.id, artist.name)
+                                                    }
+                                                    onMouseEnter={() =>
+                                                        prefetchEchoArtistPage(
+                                                            artist.id,
+                                                            artist.name,
+                                                        )
+                                                    }
+                                                    type="button"
+                                                >
+                                                    {artist.name}
+                                                </button>
+                                            </Fragment>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {submetaParts && (
+                                    <div className={styles.heroSubmeta}>{submetaParts}</div>
+                                )}
+
+                                {descriptionText && (
+                                    <div className={styles.heroDescriptionWrap}>
+                                        <p
+                                            className={`${styles.heroDescription} ${
+                                                isDescriptionOverflowing
+                                                    ? styles.heroDescriptionClickable
+                                                    : ''
+                                            }`}
+                                            onClick={() => {
+                                                if (isDescriptionOverflowing) {
+                                                    descriptionModalHandlers.open();
+                                                }
+                                            }}
+                                            ref={descriptionRef}
+                                        >
+                                            {descriptionText}
+                                        </p>
+                                        {isDescriptionOverflowing && (
+                                            <div className={styles.heroDescriptionMoreRow}>
+                                                <button
+                                                    className={styles.heroDescriptionMore}
+                                                    onClick={descriptionModalHandlers.open}
+                                                    type="button"
+                                                >
+                                                    MORE
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                <div className={styles.heroActions}>
+                                    <button
+                                        className={styles.playPillBtn}
+                                        disabled={songs.length === 0}
+                                        onClick={handlePlayAlbum}
+                                        type="button"
+                                    >
+                                        <Icon icon="mediaPlay" size={14} />
+                                        <span>{t('player.play', 'Play')}</span>
+                                    </button>
+                                </div>
+                            </div>
                         </div>
-                    </div>
-                </div>
-            </section>
+                    </section>
 
-            {songs.length > 0 ? (
-                <section className={styles.tracksSection}>
-                    <div className={styles.trackList}>
-                        {songs.map((song, idx) => {
-                            const discNum = song.discNumber || 1;
-                            const prevDisc = idx > 0 ? songs[idx - 1].discNumber || 1 : -1;
-                            const showDiscHeader = hasMultipleDiscs && discNum !== prevDisc;
-                            const subtitleArtists = getTrackSubtitleArtists(song, album);
+                    {songs.length > 0 ? (
+                        <section className={styles.tracksSection}>
+                            <div className={styles.trackList}>
+                                {songs.map((song, idx) => {
+                                    const discNum = song.discNumber || 1;
+                                    const prevDisc = idx > 0 ? songs[idx - 1].discNumber || 1 : -1;
+                                    const showDiscHeader = hasMultipleDiscs && discNum !== prevDisc;
+                                    const subtitleArtists = getTrackSubtitleArtists(song, album);
 
-                            return (
-                                <Fragment key={`${song.id}_${idx}`}>
-                                    {showDiscHeader && (
-                                        <div className={styles.discHeader}>
-                                            {t('common.disc', 'Disc')} {discNum}
-                                            {song.discSubtitle ? ` - ${song.discSubtitle}` : ''}
+                                    return (
+                                        <Fragment key={`${song.id}_${idx}`}>
+                                            {showDiscHeader && (
+                                                <div className={styles.discHeader}>
+                                                    {t('common.disc', 'Disc')} {discNum}
+                                                    {song.discSubtitle
+                                                        ? ` - ${song.discSubtitle}`
+                                                        : ''}
+                                                </div>
+                                            )}
+                                            <AlbumTrackRow
+                                                displayNumber={song.trackNumber || idx + 1}
+                                                isFavorite={favSongIds.has(song.id)}
+                                                isPlaybackPaused={isPlaybackPaused}
+                                                isPlaying={currentSong?.id === song.id}
+                                                onContextMenu={(e) =>
+                                                    handleSongContextMenu(e, song)
+                                                }
+                                                onOpenArtist={handleOpenArtist}
+                                                onPlay={() => handlePlayTrack(song)}
+                                                onToggleFavorite={() =>
+                                                    handleToggleSongFavorite(song)
+                                                }
+                                                song={song}
+                                                subtitleArtists={subtitleArtists}
+                                            />
+                                        </Fragment>
+                                    );
+                                })}
+                            </div>
+                        </section>
+                    ) : null}
+
+                    {copyrightText && (
+                        <footer className={styles.footerMeta}>
+                            <div>{copyrightText}</div>
+                        </footer>
+                    )}
+
+                    {otherVersions.length > 0 && (
+                        <EchoAlbumCarousel
+                            items={otherVersions}
+                            onSelectAlbum={handleOpenAlbum}
+                            title={t('page.albumDetail.otherVersions', 'Other Versions')}
+                        />
+                    )}
+
+                    {releasesForYou.length > 0 && (
+                        <EchoAlbumCarousel
+                            items={releasesForYou}
+                            onSelectAlbum={handleOpenAlbum}
+                            title={t('page.albumDetail.releasesForYou', 'More Releases')}
+                        />
+                    )}
+
+                    <MantineModal
+                        centered
+                        classNames={{
+                            body: styles.descriptionModalBodyWrap,
+                            content: styles.descriptionModalContent,
+                            overlay: styles.descriptionModalOverlay,
+                        }}
+                        onClose={descriptionModalHandlers.close}
+                        opened={descriptionModalOpen}
+                        overlayProps={{ backgroundOpacity: 0.72, blur: 14 }}
+                        padding={0}
+                        size="min(90vw, 620px)"
+                        withCloseButton={false}
+                    >
+                        <div className={styles.descriptionModalHeader}>
+                            <div className={styles.descriptionModalIdentity}>
+                                {coverUrl && (
+                                    <img
+                                        alt={album?.name || 'Album'}
+                                        className={styles.descriptionModalCover}
+                                        src={coverUrl}
+                                    />
+                                )}
+                                <div className={styles.descriptionModalMeta}>
+                                    <h2 className={styles.descriptionModalTitle}>
+                                        {album?.name || 'About'}
+                                    </h2>
+                                    {album?.albumArtistName && (
+                                        <div className={styles.descriptionModalArtist}>
+                                            {album.albumArtistName}
                                         </div>
                                     )}
-                                    <AlbumTrackRow
-                                        displayNumber={song.trackNumber || idx + 1}
-                                        isFavorite={
-                                            favSongIds.has(song.id) || Boolean(song.userFavorite)
-                                        }
-                                        isPlaybackPaused={isPlaybackPaused}
-                                        isPlaying={currentSong?.id === song.id}
-                                        onContextMenu={(e) => handleSongContextMenu(e, song)}
-                                        onOpenArtist={handleOpenArtist}
-                                        onPlay={() => handlePlayTrack(song)}
-                                        onToggleFavorite={() => handleToggleSongFavorite(song)}
-                                        song={song}
-                                        subtitleArtists={subtitleArtists}
-                                    />
-                                </Fragment>
-                            );
-                        })}
-                    </div>
-                </section>
-            ) : isLoadingTracks ? (
-                <section className={styles.tracksSection}>
-                    <MediaRowsSkeleton count={6} withThumb={false} />
-                </section>
-            ) : null}
-
-            {copyrightText && (
-                <footer className={styles.footerMeta}>
-                    <div>{copyrightText}</div>
-                </footer>
-            )}
-
-            {otherVersions.length > 0 && (
-                <EchoAlbumCarousel
-                    items={otherVersions}
-                    onSelectAlbum={handleOpenAlbum}
-                    title={t('page.albumDetail.otherVersions', 'Other Versions')}
-                />
-            )}
-
-            {releasesForYou.length > 0 && (
-                <EchoAlbumCarousel
-                    items={releasesForYou}
-                    onSelectAlbum={handleOpenAlbum}
-                    title={t('page.albumDetail.releasesForYou', 'More Releases')}
-                />
-            )}
-
-            <MantineModal
-                centered
-                classNames={{
-                    body: styles.descriptionModalBodyWrap,
-                    content: styles.descriptionModalContent,
-                    overlay: styles.descriptionModalOverlay,
-                }}
-                onClose={descriptionModalHandlers.close}
-                opened={descriptionModalOpen}
-                overlayProps={{ backgroundOpacity: 0.72, blur: 14 }}
-                padding={0}
-                size="min(90vw, 620px)"
-                withCloseButton={false}
-            >
-                <div className={styles.descriptionModalHeader}>
-                    <div className={styles.descriptionModalIdentity}>
-                        {coverUrl && (
-                            <img
-                                alt={album?.name || 'Album'}
-                                className={styles.descriptionModalCover}
-                                src={coverUrl}
-                            />
-                        )}
-                        <div className={styles.descriptionModalMeta}>
-                            <h2 className={styles.descriptionModalTitle}>
-                                {album?.name || 'About'}
-                            </h2>
-                            {album?.albumArtistName && (
-                                <div className={styles.descriptionModalArtist}>
-                                    {album.albumArtistName}
+                                    {submetaParts && (
+                                        <div className={styles.descriptionModalSubmeta}>
+                                            {submetaParts}
+                                        </div>
+                                    )}
                                 </div>
-                            )}
-                            {submetaParts && (
-                                <div className={styles.descriptionModalSubmeta}>{submetaParts}</div>
-                            )}
-                        </div>
-                    </div>
-                    <button
-                        aria-label="Close"
-                        className={styles.descriptionModalClose}
-                        onClick={descriptionModalHandlers.close}
-                        type="button"
-                    >
-                        <Icon icon="x" size={16} />
-                    </button>
-                </div>
-                <div className={styles.descriptionModalScroll}>
-                    <p className={styles.descriptionModalText}>{descriptionText}</p>
-                </div>
-            </MantineModal>
-
-            {typeof document !== 'undefined' &&
-                createPortal(
-                    <AnimatePresence>
-                        {coverModalOpen && coverHdUrl && (
-                            <motion.div
-                                animate={{ opacity: 1 }}
-                                className={styles.coverLightboxBackdrop}
-                                exit={{ opacity: 0 }}
-                                initial={{ opacity: 0 }}
-                                onClick={coverModalHandlers.close}
-                                transition={{ duration: 0.2 }}
+                            </div>
+                            <button
+                                aria-label="Close"
+                                className={styles.descriptionModalClose}
+                                onClick={descriptionModalHandlers.close}
+                                type="button"
                             >
-                                <motion.div
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    exit={{ opacity: 0, scale: 0.94 }}
-                                    initial={{ opacity: 0, scale: 0.92 }}
-                                    transition={{ damping: 26, stiffness: 260, type: 'spring' }}
-                                >
-                                    <TiltedCard
-                                        altText={album?.name || 'Album'}
-                                        imageSrc={coverHdUrl}
-                                        onClick={(e) => e.stopPropagation()}
-                                    />
-                                </motion.div>
-                            </motion.div>
+                                <Icon icon="x" size={16} />
+                            </button>
+                        </div>
+                        <div className={styles.descriptionModalScroll}>
+                            <p className={styles.descriptionModalText}>{descriptionText}</p>
+                        </div>
+                    </MantineModal>
+
+                    {typeof document !== 'undefined' &&
+                        createPortal(
+                            <AnimatePresence>
+                                {coverModalOpen && coverHdUrl && (
+                                    <motion.div
+                                        animate={{ opacity: 1 }}
+                                        className={styles.coverLightboxBackdrop}
+                                        exit={{ opacity: 0 }}
+                                        initial={{ opacity: 0 }}
+                                        onClick={coverModalHandlers.close}
+                                        transition={{ duration: 0.2 }}
+                                    >
+                                        <motion.div
+                                            animate={{ opacity: 1, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.94 }}
+                                            initial={{ opacity: 0, scale: 0.92 }}
+                                            transition={{
+                                                damping: 26,
+                                                stiffness: 260,
+                                                type: 'spring',
+                                            }}
+                                        >
+                                            <TiltedCard
+                                                altText={album?.name || 'Album'}
+                                                imageSrc={coverHdUrl}
+                                                onClick={(e) => e.stopPropagation()}
+                                            />
+                                        </motion.div>
+                                    </motion.div>
+                                )}
+                            </AnimatePresence>,
+                            document.body,
                         )}
-                    </AnimatePresence>,
-                    document.body,
-                )}
-        </div>
+                </div>
+            )}
+        </PageLoadTransition>
     );
 };
 

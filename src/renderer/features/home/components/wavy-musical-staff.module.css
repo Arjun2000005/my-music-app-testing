@@ -2,8 +2,8 @@
     position: relative;
     width: 100%;
     max-width: 860px;
-    height: clamp(88px, 10vw, 130px);
-    margin-top: clamp(2px, 0.6vh, 8px);
+    height: clamp(68px, min(9.5cqi, 13.5dvh), 128px);
+    margin-top: clamp(2px, 0.6dvh, 8px);
     contain: strict;
     overflow: hidden;
     pointer-events: none;

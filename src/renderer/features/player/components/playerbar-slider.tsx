@@ -13,7 +13,6 @@ import {
     usePlayerWholeSeconds,
 } from '/@/renderer/store';
 import { PlayerbarSliderType, usePlayerbarSlider } from '/@/renderer/store/settings.store';
-import { Skeleton } from '/@/shared/components/skeleton/skeleton';
 import { Slider, SliderProps } from '/@/shared/components/slider/slider';
 import { Text } from '/@/shared/components/text/text';
 import { PlaybackSelectors } from '/@/shared/constants/playback-selectors';
@@ -55,7 +54,16 @@ export const PlayerbarSlider = () => {
                 <div className={styles.sliderWrapper}>
                     {isWaveform ? (
                         <Suspense
-                            fallback={<Skeleton borderRadius="9999px" height="8px" width="100%" />}
+                            fallback={
+                                <div
+                                    style={{
+                                        background: 'var(--theme-colors-surface-filled)',
+                                        borderRadius: '9999px',
+                                        height: '8px',
+                                        width: '100%',
+                                    }}
+                                />
+                            }
                         >
                             <PlayerbarWaveform />
                         </Suspense>

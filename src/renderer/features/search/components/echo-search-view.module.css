@@ -16,10 +16,13 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 30px;
+    gap: clamp(22px, 2.5cqi, 30px);
     width: 100%;
     min-height: 100%;
-    padding: 18px clamp(20px, 3vw, 40px) 80px;
+    padding: 18px clamp(16px, max(3cqi, calc((100% - 1960px) / 2)), 24vw)
+        var(--floating-player-clearance, 120px);
+    container-name: echo-search;
+    container-type: inline-size;
     color: var(--theme-colors-foreground, #f5f5f7);
 }
 
@@ -147,8 +150,8 @@
 /* Top Result Layout */
 .top-result-layout {
     display: grid;
-    grid-template-columns: minmax(210px, 270px) minmax(0, 1fr);
-    gap: 24px;
+    grid-template-columns: minmax(190px, 270px) minmax(0, 1fr);
+    gap: clamp(16px, 2cqi, 24px);
     align-items: start;
     width: 100%;
 }
@@ -157,7 +160,7 @@
     grid-template-columns: minmax(0, 440px);
 }
 
-@media (width <= 960px) {
+@container echo-search (width <= 840px) {
     .top-result-layout {
         grid-template-columns: 1fr;
     }
@@ -194,8 +197,8 @@
 
 .top-result-artist-wrap {
     position: relative;
-    width: 176px;
-    height: 176px;
+    width: clamp(132px, 16cqi, 176px);
+    height: clamp(132px, 16cqi, 176px);
     overflow: hidden;
     background: var(--theme-colors-surface, #15151b);
     border-radius: 50%;
@@ -283,8 +286,8 @@
 .top-result-artwork-wrap {
     position: relative;
     flex-shrink: 0;
-    width: 108px;
-    height: 108px;
+    width: clamp(82px, 11cqi, 108px);
+    height: clamp(82px, 11cqi, 108px);
     overflow: hidden;
     background: rgb(255 255 255 / 5%);
     border-radius: 8px;
@@ -633,7 +636,7 @@
     display: none;
 }
 
-@container (width <= 540px) {
+@container (width <= 600px) {
     .song-row {
         grid-template-columns: 44px minmax(0, 1fr) auto;
     }
@@ -647,6 +650,19 @@
         gap: 6px;
         align-items: center;
         min-width: 0;
+    }
+}
+
+@container (width <= 460px) {
+    .song-row {
+        grid-template-columns: 40px minmax(0, 1fr) auto;
+        gap: 10px;
+        padding: 6px 8px;
+    }
+
+    .song-thumb-container {
+        width: 40px;
+        height: 40px;
     }
 }
 
@@ -715,9 +731,25 @@
 /* Borderless Grid Cards matching EchoHomeView & Artist Reference Image */
 .card-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(clamp(146px, 15.5cqi, 210px), 1fr));
     gap: 20px 18px;
     width: 100%;
+}
+
+.shelf-card-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 20px 18px;
+    width: 100%;
+
+    @container echo-search (width <= 960px) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    @container echo-search (width <= 540px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px 14px;
+    }
 }
 
 .media-card {
@@ -834,6 +866,10 @@
         box-shadow: 0 0 0 2px #fff;
         opacity: 1;
     }
+
+    @media (hover: none) {
+        opacity: 0.88;
+    }
 }
 
 .card-play-svg {
@@ -921,9 +957,12 @@
 
 .loading-wrap {
     display: flex;
-    flex-direction: column;
-    gap: 24px;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    min-height: min(55vh, 400px);
     padding-top: 8px;
+    padding-bottom: 4rem;
 }
 
 .empty-state {

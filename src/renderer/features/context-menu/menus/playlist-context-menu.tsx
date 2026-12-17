@@ -1,12 +1,10 @@
 import { useMemo } from 'react';
 
 import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
-import { AddToPlaylistAction } from '/@/renderer/features/context-menu/actions/add-to-playlist-action';
 import { DeletePlaylistAction } from '/@/renderer/features/context-menu/actions/delete-playlist-action';
 import { EditPlaylistAction } from '/@/renderer/features/context-menu/actions/edit-playlist-action';
 import { GetInfoAction } from '/@/renderer/features/context-menu/actions/get-info-action';
 import { PlayAction } from '/@/renderer/features/context-menu/actions/play-action';
-import { ContextMenuPreview } from '/@/renderer/features/context-menu/components/context-menu-preview';
 import { usePermissions } from '/@/renderer/store';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { LibraryItem, Playlist } from '/@/shared/types/domain-types';
@@ -16,7 +14,7 @@ interface PlaylistContextMenuProps {
     type: LibraryItem.PLAYLIST;
 }
 
-export const PlaylistContextMenu = ({ items, type }: PlaylistContextMenuProps) => {
+export const PlaylistContextMenu = ({ items }: PlaylistContextMenuProps) => {
     const { ids } = useMemo(() => {
         const ids = items.map((item) => item.id);
         return { ids };
@@ -37,12 +35,8 @@ export const PlaylistContextMenu = ({ items, type }: PlaylistContextMenuProps) =
         !includesRemoteEchoPlaylist && (canEditPublic || !includesNonOwnedPublic);
 
     return (
-        <ContextMenu.Content
-            bottomStickyContent={<ContextMenuPreview items={items} itemType={type} />}
-        >
+        <ContextMenu.Content>
             <PlayAction ids={ids} itemType={LibraryItem.PLAYLIST} />
-            <ContextMenu.Divider />
-            <AddToPlaylistAction items={ids} itemType={LibraryItem.PLAYLIST} />
             <ContextMenu.Divider />
             <EditPlaylistAction disabled={!canEditPlaylist} items={items} />
             <DeletePlaylistAction disabled={!canDeletePlaylist} items={items} />

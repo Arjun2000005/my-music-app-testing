@@ -16,7 +16,6 @@ import {
     LibraryBackgroundOverlay,
 } from '/@/renderer/features/shared/components/library-background-overlay';
 import { LibraryContainer } from '/@/renderer/features/shared/components/library-container';
-import { LibraryHeaderBar } from '/@/renderer/features/shared/components/library-header-bar';
 import { PageErrorBoundary } from '/@/renderer/features/shared/components/page-error-boundary';
 import { DetailPageSkeleton } from '/@/renderer/features/shared/components/page-skeletons';
 import { useFastAverageColor } from '/@/renderer/hooks';
@@ -27,7 +26,6 @@ const ALBUM_DETAIL_BG_FALLBACK = 'var(--theme-colors-foreground-muted)';
 
 const EchoAlbumDetailRouteContent = ({ albumId }: { albumId: string }) => {
     const scrollAreaRef = useRef<HTMLDivElement>(null);
-    const headerRef = useRef<HTMLDivElement>(null);
     const serverId = useCurrentServerId();
     const location = useLocation();
     const locationAlbum = (location.state as null | { item?: Partial<Album> })?.item;
@@ -42,30 +40,10 @@ const EchoAlbumDetailRouteContent = ({ albumId }: { albumId: string }) => {
 
     return (
         <AnimatedPage key={`album-detail-${albumId}`}>
-            <NativeScrollArea
-                pageHeaderProps={{
-                    children: (
-                        <LibraryHeaderBar>
-                            <LibraryHeaderBar.PlayButton
-                                ids={[albumId]}
-                                itemType={LibraryItem.ALBUM}
-                                songs={detailQuery.data?.songs}
-                                variant="default"
-                            />
-                            <LibraryHeaderBar.Title>
-                                {detailQuery.data?.name}
-                            </LibraryHeaderBar.Title>
-                        </LibraryHeaderBar>
-                    ),
-                    offset: 200,
-                    target: headerRef,
-                }}
-                ref={scrollAreaRef}
-            >
+            <NativeScrollArea noHeader ref={scrollAreaRef}>
                 <EchoAlbumPageView
                     album={detailQuery.data}
                     albumId={albumId}
-                    headerRef={headerRef as React.Ref<HTMLDivElement>}
                     isLoading={detailQuery.isLoading}
                     isLoadingTracks={detailQuery.isPlaceholderData && detailQuery.isFetching}
                     onRetry={() => void detailQuery.refetch()}
@@ -107,24 +85,7 @@ const StandardAlbumDetailRoute = () => {
 
     return (
         <AnimatedPage key={`album-detail-${albumId}`}>
-            <NativeScrollArea
-                pageHeaderProps={{
-                    backgroundColor: backgroundColor ?? ALBUM_DETAIL_BG_FALLBACK,
-                    children: (
-                        <LibraryHeaderBar>
-                            <LibraryHeaderBar.PlayButton
-                                ids={[albumId]}
-                                itemType={LibraryItem.ALBUM}
-                                variant="default"
-                            />
-                            <LibraryHeaderBar.Title>{detailQuery.data.name}</LibraryHeaderBar.Title>
-                        </LibraryHeaderBar>
-                    ),
-                    offset: 200,
-                    target: headerRef,
-                }}
-                ref={scrollAreaRef}
-            >
+            <NativeScrollArea noHeader ref={scrollAreaRef}>
                 {showBlurredImage ? (
                     <LibraryBackgroundImage
                         blur={albumBackgroundBlur || 2.5}
