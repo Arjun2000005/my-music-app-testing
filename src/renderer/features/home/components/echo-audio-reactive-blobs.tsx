@@ -682,11 +682,28 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
     useEffect(() => {
         const stage = stageRef.current;
         if (!stage || typeof ResizeObserver === 'undefined') return undefined;
-        const observer = new ResizeObserver(() => {
+        let rafId = 0;
+        let lastWidth = Math.round(stage.clientWidth);
+        let lastHeight = Math.round(stage.clientHeight);
+        const syncIfChanged = () => {
+            rafId = 0;
+            const nextWidth = Math.round(stage.clientWidth);
+            const nextHeight = Math.round(stage.clientHeight);
+            if (nextWidth === lastWidth && nextHeight === lastHeight) return;
+            lastWidth = nextWidth;
+            lastHeight = nextHeight;
             syncSpritesRef.current(activePaletteRef.current);
+        };
+        const observer = new ResizeObserver(() => {
+            if (!rafId) {
+                rafId = requestAnimationFrame(syncIfChanged);
+            }
         });
         observer.observe(stage);
-        return () => observer.disconnect();
+        return () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            observer.disconnect();
+        };
     }, []);
 
     return (

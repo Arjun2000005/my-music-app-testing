@@ -1447,45 +1447,68 @@ const HomeShelfSection = memo(
             canScrollRight: false,
         });
 
-        const updateScrollButtons = useCallback(() => {
-            const el = shelfRef.current;
-            if (!el) return;
-
-            const maxScrollLeft = el.scrollWidth - el.clientWidth;
-            const nextLeft = el.scrollLeft > 4;
-            const nextRight = maxScrollLeft > 4 && el.scrollLeft < maxScrollLeft - 4;
-
-            setScrollState((prev) =>
-                prev.canScrollLeft === nextLeft && prev.canScrollRight === nextRight
-                    ? prev
-                    : { canScrollLeft: nextLeft, canScrollRight: nextRight },
-            );
-        }, []);
-
         useEffect(() => {
             const el = shelfRef.current;
             if (!el) return undefined;
 
-            updateScrollButtons();
+            let rafId = 0;
+            let lastClientWidth = -1;
+            let lastScrollLeft = -1;
+            let lastScrollWidth = -1;
 
-            const handleScroll = () => updateScrollButtons();
-            el.addEventListener('scroll', handleScroll, { passive: true });
+            const measureAndSync = () => {
+                rafId = 0;
+                const clientWidth = el.clientWidth;
+                const scrollWidth = el.scrollWidth;
+                const scrollLeft = el.scrollLeft;
+                if (
+                    clientWidth === lastClientWidth &&
+                    scrollWidth === lastScrollWidth &&
+                    scrollLeft === lastScrollLeft
+                ) {
+                    return;
+                }
+                lastClientWidth = clientWidth;
+                lastScrollWidth = scrollWidth;
+                lastScrollLeft = scrollLeft;
+
+                const maxScrollLeft = scrollWidth - clientWidth;
+                const nextLeft = scrollLeft > 4;
+                const nextRight = maxScrollLeft > 4 && scrollLeft < maxScrollLeft - 4;
+
+                setScrollState((prev) =>
+                    prev.canScrollLeft === nextLeft && prev.canScrollRight === nextRight
+                        ? prev
+                        : { canScrollLeft: nextLeft, canScrollRight: nextRight },
+                );
+            };
+
+            const scheduleUpdate = () => {
+                if (!rafId) {
+                    rafId = requestAnimationFrame(measureAndSync);
+                }
+            };
+
+            measureAndSync();
+            el.addEventListener('scroll', scheduleUpdate, { passive: true });
 
             if (typeof ResizeObserver !== 'undefined') {
-                const observer = new ResizeObserver(updateScrollButtons);
+                const observer = new ResizeObserver(scheduleUpdate);
                 observer.observe(el);
                 return () => {
-                    el.removeEventListener('scroll', handleScroll);
+                    if (rafId) cancelAnimationFrame(rafId);
+                    el.removeEventListener('scroll', scheduleUpdate);
                     observer.disconnect();
                 };
             }
 
-            window.addEventListener('resize', handleScroll);
+            window.addEventListener('resize', scheduleUpdate, { passive: true });
             return () => {
-                el.removeEventListener('scroll', handleScroll);
-                window.removeEventListener('resize', handleScroll);
+                if (rafId) cancelAnimationFrame(rafId);
+                el.removeEventListener('scroll', scheduleUpdate);
+                window.removeEventListener('resize', scheduleUpdate);
             };
-        }, [itemCount, updateScrollButtons]);
+        }, [itemCount]);
 
         const handleScrollBy = useCallback((direction: -1 | 1) => {
             const el = shelfRef.current;
@@ -2510,26 +2533,39 @@ export const EchoHomeView = memo(() => {
         };
     }, [timeContext.timeOfDay]);
 
-    // Keep multi-column song rows balanced & track active vertical scroll without interrupting native wheel scrolling
+    // Keep multi-column song rows balanced & track active vertical scroll with rAF throttling
     useEffect(() => {
         const el = mainRef.current;
         if (!el) return undefined;
 
+        let resizeRafId = 0;
+        let lastWidth = -1;
         const syncColumns = () => {
-            const nextCols = resolveSongListColumns(el.clientWidth);
+            resizeRafId = 0;
+            const nextWidth = el.clientWidth;
+            if (nextWidth === lastWidth) return;
+            lastWidth = nextWidth;
+            const nextCols = resolveSongListColumns(nextWidth);
             setSongColumns((prev) => (prev === nextCols ? prev : nextCols));
+        };
+        const scheduleResizeSync = () => {
+            if (!resizeRafId) {
+                resizeRafId = requestAnimationFrame(syncColumns);
+            }
         };
         syncColumns();
 
         const observer =
-            typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncColumns) : null;
+            typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResizeSync) : null;
         observer?.observe(el);
 
         const viewport =
             (el.closest('[data-overlayscrollbars-viewport]') as HTMLElement | null) ||
             el.parentElement;
+        let scrollRafId = 0;
         let scrollIdleTimer: null | ReturnType<typeof setTimeout> = null;
-        const onViewportScroll = () => {
+        const flushScrollTick = () => {
+            scrollRafId = 0;
             isActivelyScrollingRef.current = true;
             if (scrollIdleTimer) {
                 clearTimeout(scrollIdleTimer);
@@ -2539,10 +2575,18 @@ export const EchoHomeView = memo(() => {
                 scrollIdleTimer = null;
             }, 150);
         };
+        const onViewportScroll = () => {
+            isActivelyScrollingRef.current = true;
+            if (!scrollRafId) {
+                scrollRafId = requestAnimationFrame(flushScrollTick);
+            }
+        };
         viewport?.addEventListener('scroll', onViewportScroll, { passive: true });
 
         return () => {
             observer?.disconnect();
+            if (resizeRafId) cancelAnimationFrame(resizeRafId);
+            if (scrollRafId) cancelAnimationFrame(scrollRafId);
             viewport?.removeEventListener('scroll', onViewportScroll);
             if (scrollIdleTimer) {
                 clearTimeout(scrollIdleTimer);

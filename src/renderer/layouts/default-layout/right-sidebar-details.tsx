@@ -752,14 +752,28 @@ export const RightSidebarDetails = memo(
         useEffect(() => {
             const el = heroRef.current;
             if (!el || typeof ResizeObserver === 'undefined') return undefined;
+            let rafId = 0;
+            let lastHeight = 0;
             const measure = () => {
+                rafId = 0;
                 const h = Math.round(el.clientHeight);
-                if (h > 0) setHeroHeight(h);
+                if (h > 0 && h !== lastHeight) {
+                    lastHeight = h;
+                    setHeroHeight(h);
+                }
+            };
+            const scheduleMeasure = () => {
+                if (!rafId) {
+                    rafId = requestAnimationFrame(measure);
+                }
             };
             measure();
-            const observer = new ResizeObserver(measure);
+            const observer = new ResizeObserver(scheduleMeasure);
             observer.observe(el);
-            return () => observer.disconnect();
+            return () => {
+                if (rafId) cancelAnimationFrame(rafId);
+                observer.disconnect();
+            };
         }, []);
 
         const songImageUrl = useItemImageUrl({
