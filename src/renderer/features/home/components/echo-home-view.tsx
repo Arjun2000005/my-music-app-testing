@@ -92,7 +92,7 @@ import {
     createTimedMemoryCache,
 } from '/@/renderer/features/shared/utils/navigation-state';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useCurrentServer, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { useCurrentServer, usePlayerSongProperties, usePlayerStoreBase } from '/@/renderer/store';
 import {
     CoverVisuals,
     getCachedCoverVisuals,
@@ -103,7 +103,14 @@ import { AppIcon, Icon } from '/@/shared/components/icon/icon';
 import { Modal } from '/@/shared/components/modal/modal';
 import { Spinner } from '/@/shared/components/spinner/spinner';
 import { TextInput } from '/@/shared/components/text-input/text-input';
-import { Album, ExplicitStatus, LibraryItem, ServerType, Song } from '/@/shared/types/domain-types';
+import {
+    Album,
+    ExplicitStatus,
+    LibraryItem,
+    QueueSong,
+    ServerType,
+    Song,
+} from '/@/shared/types/domain-types';
 import { Play, PlayerStatus } from '/@/shared/types/types';
 import { resolveSongVideoId } from '/@/shared/utils/youtube-video-id';
 
@@ -957,6 +964,38 @@ const TilePlayCutoutIcon = memo(({ playing }: { playing: boolean }) => {
 
 TilePlayCutoutIcon.displayName = 'TilePlayCutoutIcon';
 
+const HEADER_SONG_COVER_PROPERTIES: (keyof QueueSong)[] = ['_serverId', 'imageId', 'imageUrl'];
+
+function resolveMatchingJumpBackInIndex(
+    albums: JumpBackInAlbum[],
+    currentSong: null | QueueSong | undefined,
+): number {
+    if (!currentSong || albums.length === 0) return -1;
+    const currentAlbumLower = currentSong.album?.trim().toLowerCase() || '';
+    const currentArtistLower = (
+        currentSong.albumArtistName ||
+        currentSong.artistName ||
+        ''
+    ).toLowerCase();
+
+    for (let i = 0; i < albums.length; i += 1) {
+        const album = albums[i];
+        if (currentSong.albumId && currentSong.albumId === album.id) {
+            return i;
+        }
+        if (
+            currentAlbumLower &&
+            currentAlbumLower === album.name.trim().toLowerCase() &&
+            (!album.albumArtistName ||
+                album.albumArtistName === 'Album' ||
+                currentArtistLower.includes(album.albumArtistName.trim().toLowerCase()))
+        ) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 const EchoHomeHeader = memo(
     ({
         displayName,
@@ -967,13 +1006,13 @@ const EchoHomeHeader = memo(
         fallbackCoverUrl: null | string;
         greeting: string;
     }) => {
-        const currentSong = usePlayerSong();
+        const currentSongCover = usePlayerSongProperties(HEADER_SONG_COVER_PROPERTIES);
 
         const playingSongCoverUrl = useItemImageUrl({
-            id: currentSong?.imageId || undefined,
-            imageUrl: currentSong?.imageUrl,
+            id: currentSongCover.imageId || undefined,
+            imageUrl: currentSongCover.imageUrl,
             itemType: LibraryItem.SONG,
-            serverId: currentSong?._serverId,
+            serverId: currentSongCover._serverId,
             type: 'itemCard',
         });
 
@@ -1030,6 +1069,117 @@ const EchoHomeHeader = memo(
 
 EchoHomeHeader.displayName = 'EchoHomeHeader';
 
+interface JumpBackInTileProps {
+    active: boolean;
+    album: JumpBackInAlbum;
+    index: number;
+    onContextMenu: (event: MouseEvent<HTMLElement>, album: JumpBackInAlbum) => void;
+    onHoverAlbum: (album: JumpBackInAlbum) => void;
+    onOpenAlbum: (album: JumpBackInAlbum) => void;
+    onPlayOrPauseAlbum: (
+        event: MouseEvent,
+        album: JumpBackInAlbum,
+        isCurrentlyActive: boolean,
+    ) => void;
+    playing: boolean;
+}
+
+const JumpBackInTile = memo(
+    ({
+        active,
+        album,
+        index,
+        onContextMenu,
+        onHoverAlbum,
+        onOpenAlbum,
+        onPlayOrPauseAlbum,
+        playing,
+    }: JumpBackInTileProps) => {
+        const handleClick = useCallback(() => {
+            onOpenAlbum(album);
+        }, [album, onOpenAlbum]);
+
+        const handleContextMenu = useCallback(
+            (e: MouseEvent<HTMLElement>) => {
+                onContextMenu(e, album);
+            },
+            [album, onContextMenu],
+        );
+
+        const handleKeyDown = useCallback(
+            (e: KeyboardEvent<HTMLDivElement>) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    onOpenAlbum(album);
+                }
+            },
+            [album, onOpenAlbum],
+        );
+
+        const handleMouseEnter = useCallback(() => {
+            onHoverAlbum(album);
+        }, [album, onHoverAlbum]);
+
+        const handlePlayClick = useCallback(
+            (e: MouseEvent) => {
+                onPlayOrPauseAlbum(e, album, active);
+            },
+            [active, album, onPlayOrPauseAlbum],
+        );
+
+        return (
+            <div
+                className={styles.tile}
+                onClick={handleClick}
+                onContextMenu={handleContextMenu}
+                onKeyDown={handleKeyDown}
+                onMouseEnter={handleMouseEnter}
+                role="button"
+                tabIndex={0}
+            >
+                <span className={styles.tileArtWrap}>
+                    <HomeArtwork
+                        alt={album.name}
+                        className={styles.tileArt}
+                        fallbackIcon="album"
+                        lazy={false}
+                        seed={index}
+                        sizeVariant="thumb"
+                        src={album.imageUrl}
+                    />
+                </span>
+                <span className={styles.tileMeta}>
+                    <span className={clsx(styles.tileText, active && styles.activeTileText)}>
+                        {album.name}
+                    </span>
+                    <span className={styles.tileSubtext}>{album.albumArtistName || 'Album'}</span>
+                </span>
+                {active && (
+                    <span
+                        aria-hidden="true"
+                        className={clsx(styles.playingEq, !playing && styles.playingEqPaused)}
+                    >
+                        <span className={styles.playingEqBar} />
+                        <span className={styles.playingEqBar} />
+                        <span className={styles.playingEqBar} />
+                        <span className={styles.playingEqBar} />
+                    </span>
+                )}
+                <button
+                    aria-label={playing ? `Pause ${album.name}` : `Play ${album.name}`}
+                    className={styles.tilePlayButton}
+                    onClick={handlePlayClick}
+                    type="button"
+                >
+                    <TilePlayCutoutIcon playing={playing} />
+                </button>
+            </div>
+        );
+    },
+);
+
+JumpBackInTile.displayName = 'JumpBackInTile';
+
 const JumpBackInSection = memo(
     ({
         albums,
@@ -1048,9 +1198,12 @@ const JumpBackInSection = memo(
             isCurrentlyActive: boolean,
         ) => void;
     }) => {
-        const currentSong = usePlayerSong();
-        const playerStatus = usePlayerStatus();
-        const isPlaying = playerStatus === PlayerStatus.PLAYING;
+        const activeIndex = usePlayerStoreBase((state) =>
+            resolveMatchingJumpBackInIndex(albums, state.getCurrentSong()),
+        );
+        const isSectionPlaying = usePlayerStoreBase(
+            (state) => activeIndex >= 0 && state.player.status === PlayerStatus.PLAYING,
+        );
 
         if (albums.length === 0) return null;
 
@@ -1061,90 +1214,19 @@ const JumpBackInSection = memo(
                 </div>
                 <div className={styles.jumpList}>
                     {albums.map((album, idx) => {
-                        const active = Boolean(
-                            currentSong &&
-                            ((currentSong.albumId && currentSong.albumId === album.id) ||
-                                (currentSong.album &&
-                                    currentSong.album.trim().toLowerCase() ===
-                                        album.name.trim().toLowerCase() &&
-                                    (!album.albumArtistName ||
-                                        album.albumArtistName === 'Album' ||
-                                        (
-                                            currentSong.albumArtistName ||
-                                            currentSong.artistName ||
-                                            ''
-                                        )
-                                            .toLowerCase()
-                                            .includes(
-                                                album.albumArtistName.trim().toLowerCase(),
-                                            )))),
-                        );
-                        const playing = active && isPlaying;
+                        const active = idx === activeIndex;
                         return (
-                            <div
-                                className={styles.tile}
+                            <JumpBackInTile
+                                active={active}
+                                album={album}
+                                index={idx}
                                 key={album.id}
-                                onClick={() => onOpenAlbum(album)}
-                                onContextMenu={(e) => onContextMenu(e, album)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        onOpenAlbum(album);
-                                    }
-                                }}
-                                onMouseEnter={() => onHoverAlbum(album)}
-                                role="button"
-                                tabIndex={0}
-                            >
-                                <span className={styles.tileArtWrap}>
-                                    <HomeArtwork
-                                        alt={album.name}
-                                        className={styles.tileArt}
-                                        fallbackIcon="album"
-                                        lazy={false}
-                                        seed={idx}
-                                        sizeVariant="thumb"
-                                        src={album.imageUrl}
-                                    />
-                                </span>
-                                <span className={styles.tileMeta}>
-                                    <span
-                                        className={clsx(
-                                            styles.tileText,
-                                            active && styles.activeTileText,
-                                        )}
-                                    >
-                                        {album.name}
-                                    </span>
-                                    <span className={styles.tileSubtext}>
-                                        {album.albumArtistName || 'Album'}
-                                    </span>
-                                </span>
-                                {active && (
-                                    <span
-                                        aria-hidden="true"
-                                        className={clsx(
-                                            styles.playingEq,
-                                            !playing && styles.playingEqPaused,
-                                        )}
-                                    >
-                                        <span className={styles.playingEqBar} />
-                                        <span className={styles.playingEqBar} />
-                                        <span className={styles.playingEqBar} />
-                                        <span className={styles.playingEqBar} />
-                                    </span>
-                                )}
-                                <button
-                                    aria-label={
-                                        playing ? `Pause ${album.name}` : `Play ${album.name}`
-                                    }
-                                    className={styles.tilePlayButton}
-                                    onClick={(e) => onPlayOrPauseAlbum(e, album, active)}
-                                    type="button"
-                                >
-                                    <TilePlayCutoutIcon playing={playing} />
-                                </button>
-                            </div>
+                                onContextMenu={onContextMenu}
+                                onHoverAlbum={onHoverAlbum}
+                                onOpenAlbum={onOpenAlbum}
+                                onPlayOrPauseAlbum={onPlayOrPauseAlbum}
+                                playing={active && isSectionPlaying}
+                            />
                         );
                     })}
                 </div>
@@ -1154,6 +1236,97 @@ const JumpBackInSection = memo(
 );
 
 JumpBackInSection.displayName = 'JumpBackInSection';
+
+interface HomeSongRowProps {
+    activeTrack: boolean;
+    index: number;
+    onContextMenu: (event: MouseEvent<HTMLElement>, song: Song) => void;
+    onPlaySong: (song: Song, isActiveTrack: boolean) => void;
+    playing: boolean;
+    song: Song;
+}
+
+const HomeSongRow = memo(
+    ({ activeTrack, index, onContextMenu, onPlaySong, playing, song }: HomeSongRowProps) => {
+        const durationText =
+            song.duration && song.duration > 0 ? formatDuration(song.duration) : '';
+
+        const handleClick = useCallback(() => {
+            onPlaySong(song, activeTrack);
+        }, [activeTrack, onPlaySong, song]);
+
+        const handleContextMenu = useCallback(
+            (e: MouseEvent<HTMLElement>) => {
+                onContextMenu(e, song);
+            },
+            [onContextMenu, song],
+        );
+
+        const handleKeyDown = useCallback(
+            (e: KeyboardEvent<HTMLDivElement>) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    onPlaySong(song, activeTrack);
+                }
+            },
+            [activeTrack, onPlaySong, song],
+        );
+
+        return (
+            <div
+                className={clsx(styles.row, activeTrack && styles.activeRow)}
+                onClick={handleClick}
+                onContextMenu={handleContextMenu}
+                onKeyDown={handleKeyDown}
+                role="button"
+                tabIndex={0}
+            >
+                <span className={styles.rowArtWrap}>
+                    <HomeArtwork
+                        alt={song.name}
+                        className={styles.rowArt}
+                        fallbackIcon="itemSong"
+                        seed={index + 3}
+                        sizeVariant="thumb"
+                        src={song.imageUrl}
+                    />
+                    <span
+                        aria-hidden="true"
+                        className={clsx(
+                            styles.rowThumbOverlay,
+                            activeTrack && styles.rowThumbOverlayActive,
+                        )}
+                    >
+                        {activeTrack && (
+                            <span
+                                className={clsx(
+                                    styles.playingEq,
+                                    styles.rowThumbEq,
+                                    !playing && styles.playingEqPaused,
+                                )}
+                            >
+                                <span className={styles.playingEqBar} />
+                                <span className={styles.playingEqBar} />
+                                <span className={styles.playingEqBar} />
+                                <span className={styles.playingEqBar} />
+                            </span>
+                        )}
+                        <span className={styles.rowThumbPlayIcon}>
+                            <Icon icon={playing ? 'mediaPause' : 'mediaPlay'} size="xs" />
+                        </span>
+                    </span>
+                </span>
+                <span className={styles.rowMeta}>
+                    <b className={styles.rowTitle}>{song.name}</b>
+                    <small className={styles.muted}>{song.artistName || 'Unknown artist'}</small>
+                </span>
+                {durationText && <span className={styles.rowDuration}>{durationText}</span>}
+            </div>
+        );
+    },
+);
+
+HomeSongRow.displayName = 'HomeSongRow';
 
 const HomeSongListSection = memo(
     ({
@@ -1174,16 +1347,40 @@ const HomeSongListSection = memo(
         title: string;
     }) => {
         const sectionRef = useRef<HTMLElement | null>(null);
-        const currentSong = usePlayerSong();
-        const playerStatus = usePlayerStatus();
-        const isPlaying = playerStatus === PlayerStatus.PLAYING;
-        const currentKey = currentSong ? resolveSongVideoId(currentSong) || currentSong.id : '';
 
         const visibleSongs = useMemo(() => {
             if (columns <= 1) return songs;
             const fullRowCount = Math.floor(songs.length / columns) * columns;
             return songs.slice(0, fullRowCount);
         }, [columns, songs]);
+
+        const songKeyToIndex = useMemo(() => {
+            const indexMap = new Map<string, number>();
+            for (let i = 0; i < visibleSongs.length; i += 1) {
+                const s = visibleSongs[i];
+                if (s.id && !indexMap.has(s.id)) {
+                    indexMap.set(s.id, i);
+                }
+                const targetKey = resolveSongVideoId(s);
+                if (targetKey && !indexMap.has(targetKey)) {
+                    indexMap.set(targetKey, i);
+                }
+            }
+            return indexMap;
+        }, [visibleSongs]);
+
+        const activeIndex = usePlayerStoreBase((state) => {
+            if (songKeyToIndex.size === 0) return -1;
+            const song = state.getCurrentSong();
+            if (!song) return -1;
+            const direct = songKeyToIndex.get(song.id);
+            if (direct !== undefined) return direct;
+            const vid = resolveSongVideoId(song);
+            return vid ? (songKeyToIndex.get(vid) ?? -1) : -1;
+        });
+        const isSectionPlaying = usePlayerStoreBase(
+            (state) => activeIndex >= 0 && state.player.status === PlayerStatus.PLAYING,
+        );
 
         useEffect(() => {
             if (!onNearViewportChange) return undefined;
@@ -1221,78 +1418,17 @@ const HomeSongListSection = memo(
                 </div>
                 <div className={styles.list}>
                     {visibleSongs.map((song, idx) => {
-                        const targetKey = resolveSongVideoId(song) || song.id;
-                        const activeTrack = Boolean(
-                            currentSong &&
-                            (currentSong.id === song.id || (targetKey && targetKey === currentKey)),
-                        );
-                        const playing = isPlaying && activeTrack;
-                        const durationText =
-                            song.duration && song.duration > 0 ? formatDuration(song.duration) : '';
-
+                        const activeTrack = idx === activeIndex;
                         return (
-                            <div
-                                className={clsx(styles.row, activeTrack && styles.activeRow)}
+                            <HomeSongRow
+                                activeTrack={activeTrack}
+                                index={idx}
                                 key={song.id}
-                                onClick={() => onPlaySong(song, activeTrack)}
-                                onContextMenu={(e) => onContextMenu(e, song)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        onPlaySong(song, activeTrack);
-                                    }
-                                }}
-                                role="button"
-                                tabIndex={0}
-                            >
-                                <span className={styles.rowArtWrap}>
-                                    <HomeArtwork
-                                        alt={song.name}
-                                        className={styles.rowArt}
-                                        fallbackIcon="itemSong"
-                                        seed={idx + 3}
-                                        sizeVariant="thumb"
-                                        src={song.imageUrl}
-                                    />
-                                    <span
-                                        aria-hidden="true"
-                                        className={clsx(
-                                            styles.rowThumbOverlay,
-                                            activeTrack && styles.rowThumbOverlayActive,
-                                        )}
-                                    >
-                                        {activeTrack && (
-                                            <span
-                                                className={clsx(
-                                                    styles.playingEq,
-                                                    styles.rowThumbEq,
-                                                    !playing && styles.playingEqPaused,
-                                                )}
-                                            >
-                                                <span className={styles.playingEqBar} />
-                                                <span className={styles.playingEqBar} />
-                                                <span className={styles.playingEqBar} />
-                                                <span className={styles.playingEqBar} />
-                                            </span>
-                                        )}
-                                        <span className={styles.rowThumbPlayIcon}>
-                                            <Icon
-                                                icon={playing ? 'mediaPause' : 'mediaPlay'}
-                                                size="xs"
-                                            />
-                                        </span>
-                                    </span>
-                                </span>
-                                <span className={styles.rowMeta}>
-                                    <b className={styles.rowTitle}>{song.name}</b>
-                                    <small className={styles.muted}>
-                                        {song.artistName || 'Unknown artist'}
-                                    </small>
-                                </span>
-                                {durationText && (
-                                    <span className={styles.rowDuration}>{durationText}</span>
-                                )}
-                            </div>
+                                onContextMenu={onContextMenu}
+                                onPlaySong={onPlaySong}
+                                playing={activeTrack && isSectionPlaying}
+                                song={song}
+                            />
                         );
                     })}
                 </div>
@@ -1400,6 +1536,71 @@ const HomeShelfSection = memo(
 
 HomeShelfSection.displayName = 'HomeShelfSection';
 
+interface HomeCollectionCardProps {
+    entry: EchoHomeCollectionEntry;
+    index: number;
+    lazy: boolean;
+    onContextMenu: (event: MouseEvent<HTMLElement>, entry: EchoHomeCollectionEntry) => void;
+    onHoverEntry: (entry: EchoHomeCollectionEntry) => void;
+    onOpen: (entry: EchoHomeCollectionEntry) => void;
+}
+
+const HomeCollectionCard = memo(
+    ({ entry, index, lazy, onContextMenu, onHoverEntry, onOpen }: HomeCollectionCardProps) => {
+        const handleClick = useCallback(() => {
+            onOpen(entry);
+        }, [entry, onOpen]);
+
+        const handleContextMenu = useCallback(
+            (e: MouseEvent<HTMLElement>) => {
+                onContextMenu(e, entry);
+            },
+            [entry, onContextMenu],
+        );
+
+        const handleKeyDown = useCallback(
+            (e: KeyboardEvent<HTMLDivElement>) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    onOpen(entry);
+                }
+            },
+            [entry, onOpen],
+        );
+
+        const handleMouseEnter = useCallback(() => {
+            onHoverEntry(entry);
+        }, [entry, onHoverEntry]);
+
+        return (
+            <div
+                className={clsx(styles.item, styles.shelfCard)}
+                onClick={handleClick}
+                onContextMenu={handleContextMenu}
+                onKeyDown={handleKeyDown}
+                onMouseEnter={handleMouseEnter}
+                role="button"
+                tabIndex={0}
+            >
+                <div className={styles.cardArtWrap}>
+                    <HomeArtwork
+                        alt={entry.title}
+                        className={styles.itemArt}
+                        fallbackIcon={entry.kind === 'playlist' ? 'playlist' : 'album'}
+                        lazy={lazy}
+                        seed={index + 2}
+                        src={entry.thumbnail}
+                    />
+                </div>
+                <b className={styles.itemTitle}>{entry.title}</b>
+                <small className={styles.muted}>{entry.subtitle}</small>
+            </div>
+        );
+    },
+);
+
+HomeCollectionCard.displayName = 'HomeCollectionCard';
+
 const HomeCollectionGridSection = memo(
     ({
         eagerCount = 0,
@@ -1421,34 +1622,15 @@ const HomeCollectionGridSection = memo(
         return (
             <HomeShelfSection itemCount={entries.length} title={title}>
                 {entries.map((entry, idx) => (
-                    <div
-                        className={clsx(styles.item, styles.shelfCard)}
+                    <HomeCollectionCard
+                        entry={entry}
+                        index={idx}
                         key={entry.id}
-                        onClick={() => onOpen(entry)}
-                        onContextMenu={(e) => onContextMenu(e, entry)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                                e.preventDefault();
-                                onOpen(entry);
-                            }
-                        }}
-                        onMouseEnter={() => onHoverEntry(entry)}
-                        role="button"
-                        tabIndex={0}
-                    >
-                        <div className={styles.cardArtWrap}>
-                            <HomeArtwork
-                                alt={entry.title}
-                                className={styles.itemArt}
-                                fallbackIcon={entry.kind === 'playlist' ? 'playlist' : 'album'}
-                                lazy={idx >= eagerCount}
-                                seed={idx + 2}
-                                src={entry.thumbnail}
-                            />
-                        </div>
-                        <b className={styles.itemTitle}>{entry.title}</b>
-                        <small className={styles.muted}>{entry.subtitle}</small>
-                    </div>
+                        lazy={idx >= eagerCount}
+                        onContextMenu={onContextMenu}
+                        onHoverEntry={onHoverEntry}
+                        onOpen={onOpen}
+                    />
                 ))}
             </HomeShelfSection>
         );
@@ -1467,20 +1649,34 @@ interface ArtistCardProps {
 const EchoHomeArtistCard = memo(({ artist, index, onContextMenu, onOpen }: ArtistCardProps) => {
     const resolvedCover = useEchoArtistCover(artist);
 
-    const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-        if (event.key === 'Enter') {
-            event.preventDefault();
-            onOpen(artist);
-        }
-    };
+    const handleClick = useCallback(() => {
+        onOpen(artist);
+    }, [artist, onOpen]);
+
+    const handleContextMenu = useCallback(
+        (event: MouseEvent<HTMLElement>) => {
+            onContextMenu(event, artist);
+        },
+        [artist, onContextMenu],
+    );
+
+    const handleKeyDown = useCallback(
+        (event: KeyboardEvent<HTMLDivElement>) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                onOpen(artist);
+            }
+        },
+        [artist, onOpen],
+    );
 
     const subtitle = artist.subscriberCountText?.trim() || 'Artist';
 
     return (
         <div
             className={clsx(styles.item, styles.round, styles.shelfArtistCard)}
-            onClick={() => onOpen(artist)}
-            onContextMenu={(event) => onContextMenu(event, artist)}
+            onClick={handleClick}
+            onContextMenu={handleContextMenu}
             onKeyDown={handleKeyDown}
             role="button"
             tabIndex={0}
