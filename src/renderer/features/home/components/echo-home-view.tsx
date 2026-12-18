@@ -159,6 +159,7 @@ interface ArtworkProps {
     alt: string;
     className: string;
     fallbackIcon?: keyof typeof AppIcon;
+    lazy?: boolean;
     seed?: number;
     sizeVariant?: ThumbnailVariant;
     src?: null | string;
@@ -884,6 +885,7 @@ const HomeArtwork = memo(
         alt,
         className,
         fallbackIcon = 'album',
+        lazy = true,
         seed = 0,
         sizeVariant = 'card',
         src,
@@ -902,7 +904,7 @@ const HomeArtwork = memo(
                     alt={alt}
                     className={clsx(styles.artworkImg, className)}
                     decoding="async"
-                    loading="lazy"
+                    loading={lazy ? 'lazy' : 'eager'}
                     onError={() => setFailed(true)}
                     src={normalizedUrl}
                 />
@@ -1099,6 +1101,7 @@ const JumpBackInSection = memo(
                                         alt={album.name}
                                         className={styles.tileArt}
                                         fallbackIcon="album"
+                                        lazy={false}
                                         seed={idx}
                                         sizeVariant="thumb"
                                         src={album.imageUrl}
@@ -1399,12 +1402,14 @@ HomeShelfSection.displayName = 'HomeShelfSection';
 
 const HomeCollectionGridSection = memo(
     ({
+        eagerCount = 0,
         entries,
         onContextMenu,
         onHoverEntry,
         onOpen,
         title,
     }: {
+        eagerCount?: number;
         entries: EchoHomeCollectionEntry[];
         onContextMenu: (event: MouseEvent<HTMLElement>, entry: EchoHomeCollectionEntry) => void;
         onHoverEntry: (entry: EchoHomeCollectionEntry) => void;
@@ -1436,6 +1441,7 @@ const HomeCollectionGridSection = memo(
                                 alt={entry.title}
                                 className={styles.itemArt}
                                 fallbackIcon={entry.kind === 'playlist' ? 'playlist' : 'album'}
+                                lazy={idx >= eagerCount}
                                 seed={idx + 2}
                                 src={entry.thumbnail}
                             />
@@ -2849,6 +2855,7 @@ export const EchoHomeView = memo(() => {
                     />
 
                     <HomeCollectionGridSection
+                        eagerCount={5}
                         entries={homeState.albumsForYou}
                         onContextMenu={handleCollectionContextMenu}
                         onHoverEntry={handleHoverCollection}
