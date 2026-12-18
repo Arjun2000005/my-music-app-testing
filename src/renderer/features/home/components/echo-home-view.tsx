@@ -720,6 +720,9 @@ function scheduleIdleBaselineWork(task: () => void): () => void {
 }
 
 const SNAPSHOT_WRITE_DEBOUNCE_MS = 400;
+const DURATION_HYDRATION_CONCURRENCY = 2;
+const attemptedDurationVideoIds = new Set<string>();
+const hydratedDurationCache = new Map<string, number>();
 const lastWrittenSnapshotState = new Map<string, EchoHomeState>();
 const pendingSnapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSnapshotIdleCancels = new Map<string, () => void>();
@@ -1150,16 +1153,21 @@ const HomeSongListSection = memo(
     ({
         columns = 3,
         onContextMenu,
+        onNearViewportChange,
         onPlaySong,
+        sectionKey,
         songs,
         title,
     }: {
         columns?: 1 | 2 | 3;
         onContextMenu: (event: MouseEvent<HTMLElement>, song: Song) => void;
+        onNearViewportChange?: (sectionKey: string, nearViewport: boolean) => void;
         onPlaySong: (song: Song, isActiveTrack: boolean) => void;
+        sectionKey: string;
         songs: Song[];
         title: string;
     }) => {
+        const sectionRef = useRef<HTMLElement | null>(null);
         const currentSong = usePlayerSong();
         const playerStatus = usePlayerStatus();
         const isPlaying = playerStatus === PlayerStatus.PLAYING;
@@ -1171,10 +1179,37 @@ const HomeSongListSection = memo(
             return songs.slice(0, fullRowCount);
         }, [columns, songs]);
 
+        useEffect(() => {
+            if (!onNearViewportChange) return undefined;
+            if (visibleSongs.length === 0) {
+                onNearViewportChange(sectionKey, false);
+                return undefined;
+            }
+            const el = sectionRef.current;
+            if (!el || typeof IntersectionObserver === 'undefined') {
+                onNearViewportChange(sectionKey, true);
+                return () => onNearViewportChange(sectionKey, false);
+            }
+            const observer = new IntersectionObserver(
+                (entries) => {
+                    onNearViewportChange(
+                        sectionKey,
+                        entries.some((entry) => entry.isIntersecting),
+                    );
+                },
+                { rootMargin: '250px 0px' },
+            );
+            observer.observe(el);
+            return () => {
+                observer.disconnect();
+                onNearViewportChange(sectionKey, false);
+            };
+        }, [onNearViewportChange, sectionKey, visibleSongs.length]);
+
         if (visibleSongs.length === 0) return null;
 
         return (
-            <section className={styles.section}>
+            <section className={styles.section} ref={sectionRef}>
                 <div className={styles.sectionHeader}>
                     <h2 className={styles.sectionTitle}>{title}</h2>
                 </div>
@@ -1576,7 +1611,9 @@ export const EchoHomeView = memo(() => {
     const [songColumns, setSongColumns] = useState<1 | 2 | 3>(3);
     const mainRef = useRef<HTMLElement | null>(null);
     const isActivelyScrollingRef = useRef(false);
-    const hydratedDurationIdsRef = useRef(new Set<string>());
+    const [nearViewportSongSections, setNearViewportSongSections] = useState<
+        Record<string, boolean>
+    >({});
     const selectedLanguagesRef = useRef<string[]>(selectedLanguages);
     selectedLanguagesRef.current = selectedLanguages;
 
@@ -2315,34 +2352,55 @@ export const EchoHomeView = memo(() => {
         };
     }, []);
 
-    // Hydrate missing song durations silently in the background without blocking Home render
+    const handleSongSectionNearViewport = useCallback((sectionKey: string, visible: boolean) => {
+        setNearViewportSongSections((prev) =>
+            Boolean(prev[sectionKey]) === visible ? prev : { ...prev, [sectionKey]: visible },
+        );
+    }, []);
+
+    // Hydrate missing song durations only when near viewport, bounded to concurrency 2 during idle time
     useEffect(() => {
-        const allDisplayedSongs = [
-            ...homeState.frequentSongs,
-            ...homeState.quickPicks,
-            ...homeState.forgottenFavorites,
+        const sectionCandidates: Array<{ songs: Song[]; visible: boolean }> = [
+            {
+                songs: homeState.frequentSongs,
+                visible: Boolean(nearViewportSongSections.frequent),
+            },
+            {
+                songs: homeState.quickPicks,
+                visible: Boolean(nearViewportSongSections.quickPicks),
+            },
+            {
+                songs: homeState.forgottenFavorites,
+                visible: Boolean(nearViewportSongSections.forgotten),
+            },
         ];
-        if (allDisplayedSongs.length === 0) return undefined;
 
         const cachePatchMap = new Map<string, number>();
         const toFetchIds: string[] = [];
+        const queuedSet = new Set<string>();
 
-        for (const song of allDisplayedSongs) {
-            if (!song?.id || (song.duration && song.duration > 0)) continue;
-            const cached = getCachedEchoSong(song.id);
-            if (cached?.duration && cached.duration > 0) {
-                cachePatchMap.set(song.id, cached.duration);
-                continue;
-            }
-            const videoId = resolveSongVideoId(song) || song.id;
-            if (
-                videoId &&
-                !videoId.startsWith('local_') &&
-                !hydratedDurationIdsRef.current.has(videoId) &&
-                !toFetchIds.includes(videoId)
-            ) {
-                hydratedDurationIdsRef.current.add(videoId);
-                toFetchIds.push(videoId);
+        for (const section of sectionCandidates) {
+            for (const song of section.songs) {
+                if (!song?.id || (song.duration && song.duration > 0)) continue;
+                const videoId = resolveSongVideoId(song) || song.id;
+                const cachedDuration =
+                    hydratedDurationCache.get(song.id) ??
+                    hydratedDurationCache.get(videoId) ??
+                    getCachedEchoSong(song.id)?.duration;
+                if (cachedDuration && cachedDuration > 0) {
+                    cachePatchMap.set(song.id, cachedDuration);
+                    continue;
+                }
+                if (!section.visible) continue;
+                if (
+                    videoId &&
+                    !videoId.startsWith('local_') &&
+                    !attemptedDurationVideoIds.has(videoId) &&
+                    !queuedSet.has(videoId)
+                ) {
+                    queuedSet.add(videoId);
+                    toFetchIds.push(videoId);
+                }
             }
         }
 
@@ -2360,24 +2418,26 @@ export const EchoHomeView = memo(() => {
                 });
                 return changed ? next : list;
             };
-            setHomeState((prev) => {
-                const frequentSongs = patchList(prev.frequentSongs);
-                const quickPicks = patchList(prev.quickPicks);
-                const forgottenFavorites = patchList(prev.forgottenFavorites);
-                if (
-                    frequentSongs === prev.frequentSongs &&
-                    quickPicks === prev.quickPicks &&
-                    forgottenFavorites === prev.forgottenFavorites
-                ) {
-                    return prev;
-                }
-                const next = { ...prev, forgottenFavorites, frequentSongs, quickPicks };
-                const activeKey = buildHomeLanguageCacheKey(selectedLanguagesRef.current);
-                echoHomeFeedCache.patch(activeKey, (existing) => ({
-                    ...existing,
-                    data: next,
-                }));
-                return next;
+            startTransition(() => {
+                setHomeState((prev) => {
+                    const frequentSongs = patchList(prev.frequentSongs);
+                    const quickPicks = patchList(prev.quickPicks);
+                    const forgottenFavorites = patchList(prev.forgottenFavorites);
+                    if (
+                        frequentSongs === prev.frequentSongs &&
+                        quickPicks === prev.quickPicks &&
+                        forgottenFavorites === prev.forgottenFavorites
+                    ) {
+                        return prev;
+                    }
+                    const next = { ...prev, forgottenFavorites, frequentSongs, quickPicks };
+                    const activeKey = buildHomeLanguageCacheKey(selectedLanguagesRef.current);
+                    echoHomeFeedCache.patch(activeKey, (existing) => ({
+                        ...existing,
+                        data: next,
+                    }));
+                    return next;
+                });
             });
         };
 
@@ -2385,33 +2445,67 @@ export const EchoHomeView = memo(() => {
             applyDurationPatches(cachePatchMap);
         }
 
-        if (toFetchIds.length === 0) return undefined;
+        const queue = toFetchIds.slice(0, 6);
+        if (queue.length === 0) return undefined;
 
         let cancelled = false;
-        void Promise.allSettled(
-            toFetchIds.slice(0, 6).map((videoId) => fetchEchoNextRadio({ videoId })),
-        ).then((results) => {
+        const controller = new AbortController();
+        const cancelIdle = scheduleIdleBaselineWork(() => {
             if (cancelled) return;
+            for (const id of queue) {
+                attemptedDurationVideoIds.add(id);
+            }
             const fetchedMap = new Map<string, number>();
-            results.forEach((res, idx) => {
-                if (res.status !== 'fulfilled' || !res.value?.items?.length) return;
-                const targetVideoId = toFetchIds[idx];
-                const match =
-                    res.value.items.find(
-                        (item) =>
-                            item.id === targetVideoId || resolveSongVideoId(item) === targetVideoId,
-                    ) || res.value.items[0];
-                if (match?.duration && match.duration > 0) {
-                    fetchedMap.set(targetVideoId, match.duration);
+            let cursor = 0;
+
+            const worker = async () => {
+                while (!cancelled) {
+                    const index = cursor;
+                    cursor += 1;
+                    if (index >= queue.length) return;
+                    const targetVideoId = queue[index];
+                    try {
+                        const res = await fetchEchoNextRadio({
+                            signal: controller.signal,
+                            videoId: targetVideoId,
+                        });
+                        if (cancelled || !res?.items?.length) continue;
+                        const match =
+                            res.items.find(
+                                (item) =>
+                                    item.id === targetVideoId ||
+                                    resolveSongVideoId(item) === targetVideoId,
+                            ) || res.items[0];
+                        if (match?.duration && match.duration > 0) {
+                            hydratedDurationCache.set(targetVideoId, match.duration);
+                            if (match.id) hydratedDurationCache.set(match.id, match.duration);
+                            fetchedMap.set(targetVideoId, match.duration);
+                        }
+                    } catch {
+                        // ignore network or abort failure on background duration hydration
+                    }
+                }
+            };
+
+            const workerCount = Math.min(DURATION_HYDRATION_CONCURRENCY, queue.length);
+            void Promise.all(Array.from({ length: workerCount }, () => worker())).then(() => {
+                if (!cancelled && fetchedMap.size > 0) {
+                    applyDurationPatches(fetchedMap);
                 }
             });
-            applyDurationPatches(fetchedMap);
         });
 
         return () => {
             cancelled = true;
+            cancelIdle();
+            controller.abort();
         };
-    }, [homeState.forgottenFavorites, homeState.frequentSongs, homeState.quickPicks]);
+    }, [
+        homeState.forgottenFavorites,
+        homeState.frequentSongs,
+        homeState.quickPicks,
+        nearViewportSongSections,
+    ]);
 
     const handlePlaySingleSong = useCallback(
         (song: Song, isActiveTrack: boolean) => {
@@ -2707,7 +2801,9 @@ export const EchoHomeView = memo(() => {
                     <HomeSongListSection
                         columns={songColumns}
                         onContextMenu={handleSongContextMenu}
+                        onNearViewportChange={handleSongSectionNearViewport}
                         onPlaySong={handlePlaySingleSong}
+                        sectionKey="frequent"
                         songs={homeState.frequentSongs}
                         title="Frequent listening"
                     />
@@ -2715,7 +2811,9 @@ export const EchoHomeView = memo(() => {
                     <HomeSongListSection
                         columns={songColumns}
                         onContextMenu={handleSongContextMenu}
+                        onNearViewportChange={handleSongSectionNearViewport}
                         onPlaySong={handlePlaySingleSong}
+                        sectionKey="quickPicks"
                         songs={homeState.quickPicks}
                         title="Quick picks"
                     />
@@ -2723,7 +2821,9 @@ export const EchoHomeView = memo(() => {
                     <HomeSongListSection
                         columns={songColumns}
                         onContextMenu={handleSongContextMenu}
+                        onNearViewportChange={handleSongSectionNearViewport}
                         onPlaySong={handlePlaySingleSong}
+                        sectionKey="forgotten"
                         songs={homeState.forgottenFavorites}
                         title="Forgotten favorites"
                     />
