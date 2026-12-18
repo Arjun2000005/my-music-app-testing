@@ -206,6 +206,7 @@ export async function fetchEchoBrowsePage(args: {
     browseId?: null | string;
     continuation?: null | string;
     params?: null | string;
+    signal?: AbortSignal;
 }): Promise<EchoHomeResponse> {
     try {
         const res = await axios.get<EchoHomeResponse>(`${ECHO_API_BASE}/browse`, {
@@ -214,30 +215,42 @@ export async function fetchEchoBrowsePage(args: {
                 ...(args.params ? { params: args.params } : {}),
                 ...(args.continuation ? { continuation: args.continuation } : {}),
             },
+            signal: args.signal,
         });
         return {
             chips: res.data?.chips || [],
             continuation: res.data?.continuation || null,
             sections: res.data?.sections || [],
         };
-    } catch {
+    } catch (error) {
+        if (axios.isCancel(error) || args.signal?.aborted) {
+            return { chips: [], continuation: null, sections: [] };
+        }
         // Fallback when talking to an un-restarted backend without /api/browse
         if (args.params) {
-            return fetchEchoHomePage({ params: args.params });
+            return fetchEchoHomePage({ params: args.params, signal: args.signal });
         }
         return { chips: [], continuation: null, sections: [] };
     }
 }
 
-export async function fetchEchoChartsPage(): Promise<EchoChartsResponse> {
-    const res = await axios.get<EchoChartsResponse>(`${ECHO_API_BASE}/charts`);
+export async function fetchEchoChartsPage(args?: {
+    signal?: AbortSignal;
+}): Promise<EchoChartsResponse> {
+    const res = await axios.get<EchoChartsResponse>(`${ECHO_API_BASE}/charts`, {
+        signal: args?.signal,
+    });
     return {
         sections: res.data?.sections || [],
     };
 }
 
-export async function fetchEchoExplorePage(): Promise<EchoExploreResponse> {
-    const res = await axios.get<EchoExploreResponse>(`${ECHO_API_BASE}/explore`);
+export async function fetchEchoExplorePage(args?: {
+    signal?: AbortSignal;
+}): Promise<EchoExploreResponse> {
+    const res = await axios.get<EchoExploreResponse>(`${ECHO_API_BASE}/explore`, {
+        signal: args?.signal,
+    });
     return {
         moodAndGenres: res.data?.moodAndGenres || [],
         newReleaseAlbums: res.data?.newReleaseAlbums || [],
@@ -247,12 +260,14 @@ export async function fetchEchoExplorePage(): Promise<EchoExploreResponse> {
 export async function fetchEchoHomePage(args?: {
     continuation?: string;
     params?: string;
+    signal?: AbortSignal;
 }): Promise<EchoHomeResponse> {
     const res = await axios.get<EchoHomeResponse>(`${ECHO_API_BASE}/home`, {
         params: {
             ...(args?.continuation ? { continuation: args.continuation } : {}),
             ...(args?.params ? { params: args.params } : {}),
         },
+        signal: args?.signal,
     });
     return {
         chips: res.data?.chips || [],
