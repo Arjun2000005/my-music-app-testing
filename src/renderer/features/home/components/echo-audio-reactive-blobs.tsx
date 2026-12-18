@@ -6,23 +6,25 @@ import {
     type BanglePalette,
     type BangleRingInput,
     type BlobFrameState,
-    computeBandMicroFlux,
+    computeBandMicroFluxInto,
     computeBeatFlux,
-    computeDetailedAudioBands,
+    computeDetailedAudioBandsInto,
     computeHighFlux,
-    computeTimeDomainMetrics,
+    computeTimeDomainMetricsInto,
     computeVolumeCompensationDb,
     createBlobFrameState,
     createCoupledBanglesState,
+    type DetailedAudioBands,
     OnsetTrackerState,
     PassageDynamicsState,
     resetCoupledBanglesAccumulator,
-    stepAdaptiveBand,
-    stepBeatImpulse,
-    stepContinuousOnset,
+    stepAdaptiveBandInPlace,
+    stepBeatImpulseValue,
+    stepContinuousOnsetValue,
     stepCoupledBanglesPhysics,
     stepLaggedWave,
     stepPassageDynamics,
+    type TimeDomainMetrics,
 } from './audio-reactive-blobs-math';
 import styles from './echo-audio-reactive-blobs.module.css';
 
@@ -273,6 +275,26 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
 
         // Preallocated scratch & physics buffers eliminate per-frame heap churn
         const noiseHistogram = new Uint16Array(256);
+        const bandsOut: DetailedAudioBands = {
+            bass: 0,
+            highMid: 0,
+            lowMid: 0,
+            mid: 0,
+            noiseFloor: 0,
+            subBass: 0,
+            treble: 0,
+            vocalSpread: 0,
+        };
+        const timeMetricsOut: TimeDomainMetrics = { edge: 0, peak: 0, rms: 0 };
+        const microFluxOut: [number, number, number] = [0, 0, 0];
+        const dynamicsArgs = {
+            activeSignal: false,
+            bassLevel: 0,
+            dtSec: 0,
+            highFlux: 0,
+            overallLevel: 0,
+            state: dynamicsRef.current,
+        };
         const outFrames: [BlobFrameState, BlobFrameState, BlobFrameState] = [
             createBlobFrameState(),
             createBlobFrameState(),
@@ -283,12 +305,28 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
             { beatPulse: 0, flexDrive: 0, impulseKick: 0, microRaw: 0, normalizedBand: 0 },
             { beatPulse: 0, flexDrive: 0, impulseKick: 0, microRaw: 0, normalizedBand: 0 },
         ];
+        const physicsArgs = {
+            activeSignal: false,
+            dtSec: 0,
+            dynamics: dynamicsRef.current,
+            inputs: ringInputs,
+            outFrames,
+            state: coupledStateRef.current,
+        };
         const ringSettled = [false, false, false];
-        const lastTransforms = ['', '', ''];
-        const lastOpacities = ['', '', ''];
+        const lastScaleX = [-1, -1, -1];
+        const lastScaleY = [-1, -1, -1];
+        const lastOpacityVals = [-1, -1, -1];
         let lastFrameCommitMs = 0;
 
         const shouldRun = () => isVisible && !document.hidden && !isFullScreenCoveredRef.current;
+
+        const pauseLoop = () => {
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
+        };
 
         const tick = (nowMs: number) => {
             rafId = 0;
@@ -335,23 +373,25 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                     mutedRef.current,
                 );
 
-                const bands = computeDetailedAudioBands(
+                computeDetailedAudioBandsInto(
                     freqData,
+                    bandsOut,
                     sampleRate,
                     fftSize,
                     compensationDb,
                     DB_RANGE,
                     noiseHistogram,
                 );
-                const timeMetrics = computeTimeDomainMetrics(timeData, compensationDb);
+                computeTimeDomainMetricsInto(timeData, timeMetricsOut, compensationDb);
 
                 const prevSpectrum = hasPrevSpectrumRef.current ? prevFreqData : null;
                 const kickFlux = computeBeatFlux(freqData, prevSpectrum, sampleRate, fftSize);
                 const highFlux = computeHighFlux(freqData, prevSpectrum, sampleRate, fftSize);
-                const floor = bands.noiseFloor;
-                const microFlux = computeBandMicroFlux(
+                const floor = bandsOut.noiseFloor;
+                computeBandMicroFluxInto(
                     freqData,
                     prevSpectrum,
+                    microFluxOut,
                     sampleRate,
                     fftSize,
                     floor,
@@ -359,77 +399,91 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                 prevFreqData.set(freqData);
                 hasPrevSpectrumRef.current = true;
 
-                const peakSignal = Math.max(bands.subBass, bands.bass, bands.mid, bands.treble);
-                activeSignal = timeMetrics.rms > 0.001 || Math.max(0, peakSignal - floor) > 2;
+                const peakSignal = Math.max(
+                    bandsOut.subBass,
+                    bandsOut.bass,
+                    bandsOut.mid,
+                    bandsOut.treble,
+                );
+                activeSignal = timeMetricsOut.rms > 0.001 || Math.max(0, peakSignal - floor) > 2;
 
                 const overallLevel = Math.min(
                     1,
-                    (bands.subBass + bands.bass + bands.mid + bands.treble) / 520,
+                    (bandsOut.subBass + bandsOut.bass + bandsOut.mid + bandsOut.treble) / 520,
                 );
-                const bassLevel = Math.min(1, (bands.subBass + bands.bass) / 300);
+                const bassLevel = Math.min(1, (bandsOut.subBass + bandsOut.bass) / 300);
 
-                const dynamics = stepPassageDynamics({
-                    activeSignal,
-                    bassLevel,
-                    dtSec,
-                    highFlux,
-                    overallLevel,
-                    state: dynamicsRef.current,
-                });
+                dynamicsArgs.activeSignal = activeSignal;
+                dynamicsArgs.bassLevel = bassLevel;
+                dynamicsArgs.dtSec = dtSec;
+                dynamicsArgs.highFlux = highFlux;
+                dynamicsArgs.overallLevel = overallLevel;
+                dynamicsArgs.state = dynamicsRef.current;
+                const dynamics = stepPassageDynamics(dynamicsArgs);
                 const boost = dynamics.quietBoost;
 
                 const tr = trackersRef.current;
-                const subBassStep = stepAdaptiveBand(
-                    bands.subBass,
+                const subBassNorm = stepAdaptiveBandInPlace(
+                    bandsOut.subBass,
                     tr.subBass,
                     dtSec,
                     floor,
                     boost,
                 );
-                const bassStep = stepAdaptiveBand(bands.bass, tr.bass, dtSec, floor, boost);
-                const lowMidStep = stepAdaptiveBand(bands.lowMid, tr.lowMid, dtSec, floor, boost);
-                const midStep = stepAdaptiveBand(bands.mid, tr.mid, dtSec, floor, boost);
-                const highMidStep = stepAdaptiveBand(
-                    bands.highMid,
+                const bassNorm = stepAdaptiveBandInPlace(
+                    bandsOut.bass,
+                    tr.bass,
+                    dtSec,
+                    floor,
+                    boost,
+                );
+                const lowMidNorm = stepAdaptiveBandInPlace(
+                    bandsOut.lowMid,
+                    tr.lowMid,
+                    dtSec,
+                    floor,
+                    boost,
+                );
+                const midNorm = stepAdaptiveBandInPlace(bandsOut.mid, tr.mid, dtSec, floor, boost);
+                const highMidNorm = stepAdaptiveBandInPlace(
+                    bandsOut.highMid,
                     tr.highMid,
                     dtSec,
                     floor,
                     boost,
                 );
-                const trebleStep = stepAdaptiveBand(bands.treble, tr.treble, dtSec, floor, boost);
-                const vocalStep = stepAdaptiveBand(
-                    bands.vocalSpread,
+                const trebleNorm = stepAdaptiveBandInPlace(
+                    bandsOut.treble,
+                    tr.treble,
+                    dtSec,
+                    floor,
+                    boost,
+                );
+                const vocalNorm = stepAdaptiveBandInPlace(
+                    bandsOut.vocalSpread,
                     tr.vocal,
                     dtSec,
                     floor,
                     boost,
                 );
 
-                tr.subBass = subBassStep.nextTracker;
-                tr.bass = bassStep.nextTracker;
-                tr.lowMid = lowMidStep.nextTracker;
-                tr.mid = midStep.nextTracker;
-                tr.highMid = highMidStep.nextTracker;
-                tr.treble = trebleStep.nextTracker;
-                tr.vocal = vocalStep.nextTracker;
-
-                kickStrength = stepContinuousOnset({
+                kickStrength = stepContinuousOnsetValue(
                     dtSec,
-                    flux: kickFlux,
-                    minFlux: 5,
-                    state: kickOnsetStateRef.current,
-                }).onsetStrength;
-                highStrength = stepContinuousOnset({
+                    kickFlux,
+                    kickOnsetStateRef.current,
+                    5,
+                );
+                highStrength = stepContinuousOnsetValue(
                     dtSec,
-                    flux: highFlux,
-                    minFlux: 6,
-                    state: highOnsetStateRef.current,
-                }).onsetStrength;
+                    highFlux,
+                    highOnsetStateRef.current,
+                    6,
+                );
 
-                const transientCrest = Math.max(0, timeMetrics.peak - timeMetrics.rms);
-                const micro0 = Math.min(1, microFlux[0] * 0.78 + transientCrest * 0.42);
-                const micro1 = Math.min(1, microFlux[1] * 0.86 + timeMetrics.edge * 0.24);
-                const micro2 = Math.min(1, microFlux[2] * 0.76 + timeMetrics.edge * 0.56);
+                const transientCrest = Math.max(0, timeMetricsOut.peak - timeMetricsOut.rms);
+                const micro0 = Math.min(1, microFluxOut[0] * 0.78 + transientCrest * 0.42);
+                const micro1 = Math.min(1, microFluxOut[1] * 0.86 + timeMetricsOut.edge * 0.24);
+                const micro2 = Math.min(1, microFluxOut[2] * 0.76 + timeMetricsOut.edge * 0.56);
 
                 ringInputs[0].microRaw = micro0;
                 ringInputs[1].microRaw = micro1;
@@ -437,23 +491,20 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
 
                 ringInputs[0].normalizedBand = Math.min(
                     1.25,
-                    subBassStep.normalized * 0.38 +
-                        bassStep.normalized * 0.44 +
-                        timeMetrics.rms * 0.34 +
+                    subBassNorm * 0.38 +
+                        bassNorm * 0.44 +
+                        timeMetricsOut.rms * 0.34 +
                         transientCrest * 0.3,
                 );
                 ringInputs[1].normalizedBand = Math.min(
                     1.25,
-                    lowMidStep.normalized * 0.26 +
-                        midStep.normalized * 0.38 +
-                        vocalStep.normalized * 0.32 +
-                        highMidStep.normalized * 0.14,
+                    lowMidNorm * 0.26 + midNorm * 0.38 + vocalNorm * 0.32 + highMidNorm * 0.14,
                 );
                 ringInputs[2].normalizedBand = Math.min(
                     1.25,
-                    trebleStep.normalized * 0.55 +
-                        highMidStep.normalized * 0.28 +
-                        timeMetrics.edge * 0.3 +
+                    trebleNorm * 0.55 +
+                        highMidNorm * 0.28 +
+                        timeMetricsOut.edge * 0.3 +
                         snarePulse * 0.25,
                 );
 
@@ -470,23 +521,22 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                 prevMicro1 = micro1;
                 prevMicro2 = micro2;
 
-                ringInputs[0].flexDrive = (subBassStep.normalized - bassStep.normalized) * 0.016;
-                ringInputs[1].flexDrive = (lowMidStep.normalized - highMidStep.normalized) * 0.02;
-                ringInputs[2].flexDrive = (highMidStep.normalized - trebleStep.normalized) * 0.018;
+                ringInputs[0].flexDrive = (subBassNorm - bassNorm) * 0.016;
+                ringInputs[1].flexDrive = (lowMidNorm - highMidNorm) * 0.02;
+                ringInputs[2].flexDrive = (highMidNorm - trebleNorm) * 0.018;
             } else {
                 hasPrevSpectrumRef.current = false;
                 prevKickStrength = 0;
                 prevHighStrength = 0;
                 prevMicro1 = 0;
                 prevMicro2 = 0;
-                stepPassageDynamics({
-                    activeSignal: false,
-                    bassLevel: 0,
-                    dtSec,
-                    highFlux: 0,
-                    overallLevel: 0,
-                    state: dynamicsRef.current,
-                });
+                dynamicsArgs.activeSignal = false;
+                dynamicsArgs.bassLevel = 0;
+                dynamicsArgs.dtSec = dtSec;
+                dynamicsArgs.highFlux = 0;
+                dynamicsArgs.overallLevel = 0;
+                dynamicsArgs.state = dynamicsRef.current;
+                stepPassageDynamics(dynamicsArgs);
             }
 
             const playingChanged = playing !== lastPlaying;
@@ -495,18 +545,8 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                 resetCoupledBanglesAccumulator(coupledStateRef.current);
             }
 
-            beatPulse0 = stepBeatImpulse({
-                dtSec,
-                onset: kickStrength > 0,
-                prevPulse: beatPulse0,
-                strength: kickStrength,
-            });
-            snarePulse = stepBeatImpulse({
-                dtSec,
-                onset: highStrength > 0,
-                prevPulse: snarePulse,
-                strength: highStrength,
-            });
+            beatPulse0 = stepBeatImpulseValue(dtSec, kickStrength > 0, beatPulse0, kickStrength);
+            snarePulse = stepBeatImpulseValue(dtSec, highStrength > 0, snarePulse, highStrength);
             beatPulse1 = stepLaggedWave(beatPulse0, beatPulse1, dtSec, 22);
             beatPulse2 = stepLaggedWave(beatPulse1, beatPulse2, dtSec, 20);
 
@@ -515,14 +555,13 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
             ringInputs[2].beatPulse = beatPulse2;
 
             const coupledState = coupledStateRef.current;
-            stepCoupledBanglesPhysics({
-                activeSignal,
-                dtSec,
-                dynamics: dynamicsRef.current,
-                inputs: ringInputs,
-                outFrames,
-                state: coupledState,
-            });
+            physicsArgs.activeSignal = activeSignal;
+            physicsArgs.dtSec = dtSec;
+            physicsArgs.dynamics = dynamicsRef.current;
+            physicsArgs.inputs = ringInputs;
+            physicsArgs.outFrames = outFrames;
+            physicsArgs.state = coupledState;
+            stepCoupledBanglesPhysics(physicsArgs);
 
             let allSettled = true;
             for (let i = 0; i < 3; i += 1) {
@@ -550,16 +589,19 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
 
                 ringSettled[i] = isCalm;
 
-                // Animate only static pre-baked GPU bitmap layers via transform & opacity
-                const nextTransform = `translate3d(-50%, -50%, 0) scale(${frame.scaleX.toFixed(4)}, ${frame.scaleY.toFixed(4)})`;
-                const nextOpacity = (playing ? frame.opacity : 0.76).toFixed(3);
-                if (lastTransforms[i] !== nextTransform) {
-                    el.style.transform = nextTransform;
-                    lastTransforms[i] = nextTransform;
+                // Animate only static pre-baked GPU bitmap layers via transform & opacity above epsilon
+                const targetOpacity = playing ? frame.opacity : 0.76;
+                if (
+                    Math.abs(frame.scaleX - lastScaleX[i]) > 1e-4 ||
+                    Math.abs(frame.scaleY - lastScaleY[i]) > 1e-4
+                ) {
+                    lastScaleX[i] = frame.scaleX;
+                    lastScaleY[i] = frame.scaleY;
+                    el.style.transform = `translate3d(-50%, -50%, 0) scale(${frame.scaleX.toFixed(4)}, ${frame.scaleY.toFixed(4)})`;
                 }
-                if (lastOpacities[i] !== nextOpacity) {
-                    el.style.opacity = nextOpacity;
-                    lastOpacities[i] = nextOpacity;
+                if (Math.abs(targetOpacity - lastOpacityVals[i]) > 5e-4) {
+                    lastOpacityVals[i] = targetOpacity;
+                    el.style.opacity = targetOpacity.toFixed(3);
                 }
             }
 
@@ -569,22 +611,36 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
         };
 
         const wake = () => {
-            if (!rafId && shouldRun()) {
+            if (!shouldRun()) {
+                pauseLoop();
+                return;
+            }
+            if (!rafId) {
                 lastTimeMs = performance.now();
+                lastFrameCommitMs = 0;
+                resetCoupledBanglesAccumulator(coupledStateRef.current);
                 rafId = requestAnimationFrame(tick);
             }
         };
         wakeRef.current = wake;
 
         const onVisibilityChange = () => {
-            wake();
+            if (document.hidden) {
+                pauseLoop();
+            } else {
+                wake();
+            }
         };
 
         let observer: IntersectionObserver | null = null;
         if (stageRef.current && typeof IntersectionObserver !== 'undefined') {
             observer = new IntersectionObserver((entries) => {
                 isVisible = entries.some((entry) => entry.isIntersecting);
-                wake();
+                if (!isVisible) {
+                    pauseLoop();
+                } else {
+                    wake();
+                }
             });
             observer.observe(stageRef.current);
         }

@@ -162,15 +162,32 @@ export function computeBandMicroFlux(
     fftSize = 2048,
     noiseFloor = 0,
 ): [number, number, number] {
+    const out: [number, number, number] = [0, 0, 0];
+    computeBandMicroFluxInto(current, previous, out, sampleRate, fftSize, noiseFloor);
+    return out;
+}
+
+/**
+ * In-place zero-allocation variant of computeBandMicroFlux for 60fps animation loops.
+ */
+export function computeBandMicroFluxInto(
+    current: ArrayLike<number>,
+    previous: ArrayLike<number> | null,
+    out: [number, number, number],
+    sampleRate = 48_000,
+    fftSize = 2048,
+    noiseFloor = 0,
+): void {
     if (!previous || current.length === 0) {
-        return [0, 0, 0];
+        out[0] = 0;
+        out[1] = 0;
+        out[2] = 0;
+        return;
     }
 
-    return [
-        measureBandNovelty(current, previous, 24, 240, sampleRate, fftSize, noiseFloor),
-        measureBandNovelty(current, previous, 240, 2600, sampleRate, fftSize, noiseFloor),
-        measureBandNovelty(current, previous, 2600, 14500, sampleRate, fftSize, noiseFloor),
-    ];
+    out[0] = measureBandNovelty(current, previous, 24, 240, sampleRate, fftSize, noiseFloor);
+    out[1] = measureBandNovelty(current, previous, 240, 2600, sampleRate, fftSize, noiseFloor);
+    out[2] = measureBandNovelty(current, previous, 2600, 14500, sampleRate, fftSize, noiseFloor);
 }
 
 export function computeBeatFlux(
@@ -190,17 +207,50 @@ export function computeDetailedAudioBands(
     dbRange = DEFAULT_DB_RANGE,
     noiseHistogram?: Uint16Array,
 ): DetailedAudioBands {
+    const out: DetailedAudioBands = {
+        bass: 0,
+        highMid: 0,
+        lowMid: 0,
+        mid: 0,
+        noiseFloor: 0,
+        subBass: 0,
+        treble: 0,
+        vocalSpread: 0,
+    };
+    computeDetailedAudioBandsInto(
+        freq,
+        out,
+        sampleRate,
+        fftSize,
+        compensationDb,
+        dbRange,
+        noiseHistogram,
+    );
+    return out;
+}
+
+/**
+ * In-place zero-allocation variant of computeDetailedAudioBands for 60fps animation loops.
+ */
+export function computeDetailedAudioBandsInto(
+    freq: ArrayLike<number>,
+    out: DetailedAudioBands,
+    sampleRate = 48_000,
+    fftSize = 2048,
+    compensationDb = 0,
+    dbRange = DEFAULT_DB_RANGE,
+    noiseHistogram?: Uint16Array,
+): void {
     if (freq.length === 0) {
-        return {
-            bass: 0,
-            highMid: 0,
-            lowMid: 0,
-            mid: 0,
-            noiseFloor: 0,
-            subBass: 0,
-            treble: 0,
-            vocalSpread: 0,
-        };
+        out.bass = 0;
+        out.highMid = 0;
+        out.lowMid = 0;
+        out.mid = 0;
+        out.noiseFloor = 0;
+        out.subBass = 0;
+        out.treble = 0;
+        out.vocalSpread = 0;
+        return;
     }
 
     let maxBin = 0;
@@ -218,29 +268,19 @@ export function computeDetailedAudioBands(
     const hzPerBin = sampleRate / Math.max(2, fftSize);
     const toBin = (hz: number) => Math.round(hz / hzPerBin);
 
-    const subBass = readBandStats(freq, toBin(24), toBin(72), 0.78, liftBytes);
-    const bass = readBandStats(freq, toBin(68), toBin(160), 0.72, liftBytes);
-    const lowMid = readBandStats(freq, toBin(160), toBin(420), 0.58, liftBytes);
-    const mid = readBandStats(freq, toBin(420), toBin(1450), 0.54, liftBytes);
-    const highMid = readBandStats(freq, toBin(1450), toBin(2800), 0.56, liftBytes);
-    const treble = readBandStats(freq, toBin(2800), toBin(13500), 0.64, liftBytes);
+    out.subBass = readBandStats(freq, toBin(24), toBin(72), 0.78, liftBytes);
+    out.bass = readBandStats(freq, toBin(68), toBin(160), 0.72, liftBytes);
+    out.lowMid = readBandStats(freq, toBin(160), toBin(420), 0.58, liftBytes);
+    out.mid = readBandStats(freq, toBin(420), toBin(1450), 0.54, liftBytes);
+    out.highMid = readBandStats(freq, toBin(1450), toBin(2800), 0.56, liftBytes);
+    out.treble = readBandStats(freq, toBin(2800), toBin(13500), 0.64, liftBytes);
+    out.noiseFloor = noiseFloor;
 
     // Measure peak-vs-mean melodic richness across the core vocal/instrument formants
     const v0 = readBandStats(freq, toBin(240), toBin(550), 0.62, liftBytes);
     const v1 = readBandStats(freq, toBin(550), toBin(1150), 0.62, liftBytes);
     const v2 = readBandStats(freq, toBin(1150), toBin(2200), 0.62, liftBytes);
-    const vocalSpread = Math.max(v0, v1, v2);
-
-    return {
-        bass,
-        highMid,
-        lowMid,
-        mid,
-        noiseFloor,
-        subBass,
-        treble,
-        vocalSpread,
-    };
+    out.vocalSpread = Math.max(v0, v1, v2);
 }
 
 export function computeHighFlux(
@@ -256,9 +296,25 @@ export function computeTimeDomainMetrics(
     timeData: ArrayLike<number>,
     compensationDb = 0,
 ): TimeDomainMetrics {
+    const out: TimeDomainMetrics = { edge: 0, peak: 0, rms: 0 };
+    computeTimeDomainMetricsInto(timeData, out, compensationDb);
+    return out;
+}
+
+/**
+ * In-place zero-allocation variant of computeTimeDomainMetrics for 60fps animation loops.
+ */
+export function computeTimeDomainMetricsInto(
+    timeData: ArrayLike<number>,
+    out: TimeDomainMetrics,
+    compensationDb = 0,
+): void {
     const len = timeData.length;
     if (len === 0) {
-        return { edge: 0, peak: 0, rms: 0 };
+        out.edge = 0;
+        out.peak = 0;
+        out.rms = 0;
+        return;
     }
 
     let sumSq = 0;
@@ -279,16 +335,17 @@ export function computeTimeDomainMetrics(
 
     const rawRms = Math.sqrt(sumSq / len);
     if (rawRms < 0.0015 && peak < 0.004) {
-        return { edge: 0, peak: 0, rms: 0 };
+        out.edge = 0;
+        out.peak = 0;
+        out.rms = 0;
+        return;
     }
 
     const rawEdge = sumEdge / Math.max(1, len - 1);
     const gain = compensationDb > 0 ? Math.min(4.8, Math.pow(10, compensationDb / 20)) : 1;
-    return {
-        edge: Math.min(1, Math.pow(rawEdge * gain * 2.2, 0.78)),
-        peak: Math.min(1, peak * gain),
-        rms: Math.min(1, rawRms * gain),
-    };
+    out.edge = Math.min(1, Math.pow(rawEdge * gain * 2.2, 0.78));
+    out.peak = Math.min(1, peak * gain);
+    out.rms = Math.min(1, rawRms * gain);
 }
 
 /**
@@ -617,6 +674,27 @@ export function stepAdaptiveBand(
     noiseFloor = 0,
     sensitivityBoost = 1,
 ): { nextTracker: AdaptiveBandTracker; normalized: number } {
+    const nextTracker: AdaptiveBandTracker = { floor: tracker.floor, peak: tracker.peak };
+    const normalized = stepAdaptiveBandInPlace(
+        rawValue,
+        nextTracker,
+        dtSec,
+        noiseFloor,
+        sensitivityBoost,
+    );
+    return { nextTracker, normalized };
+}
+
+/**
+ * In-place zero-allocation variant of stepAdaptiveBand that updates tracker in place.
+ */
+export function stepAdaptiveBandInPlace(
+    rawValue: number,
+    tracker: AdaptiveBandTracker,
+    dtSec: number,
+    noiseFloor = 0,
+    sensitivityBoost = 1,
+): number {
     const dt = Math.min(0.05, Math.max(0.002, dtSec));
     const signalAboveNoise = noiseFloor > 0 ? Math.max(0, rawValue - noiseFloor * 0.92) : rawValue;
     const floorFollowRate =
@@ -624,11 +702,11 @@ export function stepAdaptiveBand(
     const floor = tracker.floor + (signalAboveNoise - tracker.floor) * floorFollowRate;
     const peak = Math.max(signalAboveNoise, tracker.peak * Math.exp(-dt * 0.82), 10);
 
+    tracker.floor = floor;
+    tracker.peak = peak;
+
     if (signalAboveNoise < 1.5 && floor < 2) {
-        return {
-            nextTracker: { floor, peak },
-            normalized: 0,
-        };
+        return 0;
     }
 
     const baseline = floor * 0.84;
@@ -639,10 +717,7 @@ export function stepAdaptiveBand(
     // Compressive curve lifts delicate micro-notes while preserving high beat contrast
     const shaped = Math.pow(Math.min(1.18, contrast * 0.78 + absoluteLevel * 0.28), 0.8) * boost;
 
-    return {
-        nextTracker: { floor, peak },
-        normalized: Math.min(1.25, shaped),
-    };
+    return Math.min(1.25, shaped);
 }
 
 export function stepBeatImpulse(args: {
@@ -651,7 +726,18 @@ export function stepBeatImpulse(args: {
     prevPulse: number;
     strength?: number;
 }): number {
-    const { dtSec, onset, prevPulse, strength = 0.92 } = args;
+    return stepBeatImpulseValue(args.dtSec, args.onset, args.prevPulse, args.strength ?? 0.92);
+}
+
+/**
+ * Scalar zero-allocation variant of stepBeatImpulse.
+ */
+export function stepBeatImpulseValue(
+    dtSec: number,
+    onset: boolean,
+    prevPulse: number,
+    strength = 0.92,
+): number {
     const decayed = prevPulse * Math.exp(-dtSec * 7.2);
     if (onset && strength > 0) {
         return Math.min(1, Math.max(decayed, strength));
@@ -743,7 +829,25 @@ export function stepContinuousOnset(args: {
     minFlux?: number;
     state: OnsetTrackerState;
 }): { onsetStrength: number } {
-    const { dtSec, flux, minFlux = 5, state } = args;
+    return {
+        onsetStrength: stepContinuousOnsetValue(
+            args.dtSec,
+            args.flux,
+            args.state,
+            args.minFlux ?? 5,
+        ),
+    };
+}
+
+/**
+ * Scalar zero-allocation variant of stepContinuousOnset.
+ */
+export function stepContinuousOnsetValue(
+    dtSec: number,
+    flux: number,
+    state: OnsetTrackerState,
+    minFlux = 5,
+): number {
     const dt = Math.min(0.05, Math.max(0.002, dtSec));
 
     const alphaFloor = 1 - Math.exp(-dt * 3.2);
@@ -757,12 +861,11 @@ export function stepContinuousOnset(args: {
 
     const threshold = nextFloor + Math.max(minFlux, nextVar * 1.15);
     if (flux <= threshold) {
-        return { onsetStrength: 0 };
+        return 0;
     }
 
     const headroom = Math.max(8, threshold * 0.85);
-    const onsetStrength = Math.min(1, Math.pow((flux - threshold) / headroom, 0.72));
-    return { onsetStrength };
+    return Math.min(1, Math.pow((flux - threshold) / headroom, 0.72));
 }
 
 /**
