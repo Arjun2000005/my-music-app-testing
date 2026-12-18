@@ -4,8 +4,8 @@
     flex: none;
     align-items: center;
     justify-content: center;
-    width: clamp(180px, min(25cqi, 33dvh), 350px);
-    height: clamp(172px, min(23cqi, 30dvh), 330px);
+    width: clamp(164px, min(22cqi, 28dvh), 296px);
+    height: clamp(156px, min(20cqi, 26dvh), 282px);
     contain: strict;
     pointer-events: none;
     user-select: none;
@@ -18,48 +18,45 @@
     left: 50%;
     box-sizing: border-box;
     pointer-events: none;
-    border-radius: 50%;
-    mask-image: radial-gradient(
-        farthest-side,
-        transparent calc(100% - var(--ring-width, 10px)),
-        rgb(0 0 0 / 100%) calc(100% - var(--ring-width, 10px) + 1.5px)
-    );
     transform: translate(-50%, -50%) scale(0.9);
-    transition: background 450ms ease;
     will-change: transform, opacity;
 }
 
+.blob-canvas {
+    position: absolute;
+    top: -28px;
+    left: -28px;
+    display: block;
+    width: calc(100% + 56px);
+    height: calc(100% + 56px);
+    pointer-events: none;
+}
+
 .blob0 {
-    --ring-width: 9px;
+    --ring-width: 8px;
 
     z-index: 3;
-    width: clamp(56px, min(7.6cqi, 10dvh), 102px);
-    height: clamp(56px, min(7.6cqi, 10dvh), 102px);
-    background: linear-gradient(135deg, #ff6ec4, #7873f5);
+    width: clamp(50px, min(6.6cqi, 8.6dvh), 88px);
+    height: clamp(50px, min(6.6cqi, 8.6dvh), 88px);
     opacity: 0.96;
-    filter: drop-shadow(0 0 12px rgb(255 110 196 / 45%));
 }
 
 .blob1 {
-    --ring-width: 9px;
+    --ring-width: 8px;
 
     z-index: 2;
-    width: clamp(102px, min(13.8cqi, 18dvh), 184px);
-    height: clamp(102px, min(13.8cqi, 18dvh), 184px);
-    background: linear-gradient(135deg, #00ffc8, #c800ff);
+    width: clamp(90px, min(11.8cqi, 15.4dvh), 156px);
+    height: clamp(90px, min(11.8cqi, 15.4dvh), 156px);
     opacity: 0.92;
-    filter: drop-shadow(0 0 14px rgb(0 255 200 / 35%));
 }
 
 .blob2 {
-    --ring-width: 8px;
+    --ring-width: 7px;
 
     z-index: 1;
-    width: clamp(148px, min(20cqi, 26dvh), 266px);
-    height: clamp(148px, min(20cqi, 26dvh), 266px);
-    background: linear-gradient(135deg, #50c8ff, #7850ff);
+    width: clamp(130px, min(17cqi, 22dvh), 224px);
+    height: clamp(130px, min(17cqi, 22dvh), 224px);
     opacity: 0.88;
-    filter: drop-shadow(0 0 16px rgb(80 200 255 / 35%));
 }
 
 @media (width <= 700px) {

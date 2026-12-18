@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef } from 'react';
 
 import {
     AdaptiveBandTracker,
@@ -53,6 +53,62 @@ const DEFAULT_PALETTE: BanglePalette = {
 const DB_MIN = -105;
 const DB_MAX = -18;
 const DB_RANGE = DB_MAX - DB_MIN;
+const RING_SPRITE_PAD = 28;
+const RING_GLOW_BLURS = [11, 12, 13] as const;
+const RING_FALLBACK_DIAMETERS = [102, 184, 266] as const;
+const RING_FALLBACK_WIDTHS = [9, 9, 8] as const;
+
+function bakeRingSpriteCanvas(
+    canvas: HTMLCanvasElement,
+    slot: HTMLElement,
+    ringIndex: number,
+    colors: readonly [string, string],
+): void {
+    const diameter = slot.clientWidth || RING_FALLBACK_DIAMETERS[ringIndex] || 102;
+    const rawRingWidth = Number.parseFloat(getComputedStyle(slot).getPropertyValue('--ring-width'));
+    const ringWidth =
+        Number.isFinite(rawRingWidth) && rawRingWidth > 0
+            ? rawRingWidth
+            : RING_FALLBACK_WIDTHS[ringIndex] || 8;
+    const blurPx = RING_GLOW_BLURS[ringIndex] || 12;
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const spriteKey = `${diameter}|${ringWidth}|${dpr}|${colors[0]}|${colors[1]}`;
+    if (canvas.dataset.spriteKey === spriteKey) return;
+    canvas.dataset.spriteKey = spriteKey;
+
+    const cssSize = diameter + RING_SPRITE_PAD * 2;
+    const pixelSize = Math.max(1, Math.round(cssSize * dpr));
+    if (canvas.width !== pixelSize) canvas.width = pixelSize;
+    if (canvas.height !== pixelSize) canvas.height = pixelSize;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssSize, cssSize);
+
+    const cx = cssSize / 2;
+    const cy = cssSize / 2;
+    const radius = Math.max(4, diameter / 2 - ringWidth / 2);
+    const diag = (diameter / 2) * Math.SQRT1_2;
+    const grad = ctx.createLinearGradient(cx - diag, cy - diag, cx + diag, cy + diag);
+    grad.addColorStop(0, colors[0]);
+    grad.addColorStop(1, colors[1]);
+
+    ctx.save();
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = ringWidth;
+    ctx.shadowColor = colors[0];
+    ctx.shadowBlur = blurPx;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = 'transparent';
+    ctx.stroke();
+    ctx.restore();
+}
 
 const createTracker = (floor = 12, peak = 42): AdaptiveBandTracker => ({ floor, peak });
 
@@ -80,6 +136,7 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
 
     const stageRef = useRef<HTMLDivElement | null>(null);
     const blobRefs = useRef<(HTMLDivElement | null)[]>([null, null, null]);
+    const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([null, null, null]);
     const wakeRef = useRef<(() => void) | null>(null);
     const analyserRef = useRef<AnalyserNode | null>(null);
     const freqDataRef = useRef<null | Uint8Array<ArrayBuffer>>(null);
@@ -227,19 +284,21 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
             { beatPulse: 0, flexDrive: 0, impulseKick: 0, microRaw: 0, normalizedBand: 0 },
         ];
         const ringSettled = [false, false, false];
+        const lastTransforms = ['', '', ''];
+        const lastOpacities = ['', '', ''];
         let lastFrameCommitMs = 0;
 
         const shouldRun = () => isVisible && !document.hidden && !isFullScreenCoveredRef.current;
 
         const tick = (nowMs: number) => {
+            rafId = 0;
             if (!shouldRun()) {
-                rafId = 0;
                 return;
             }
-            rafId = requestAnimationFrame(tick);
 
             // Avoid redundant >60fps DOM writes on high-refresh monitors while keeping smooth dt integration
             if (lastFrameCommitMs && nowMs - lastFrameCommitMs < 15) {
+                rafId = requestAnimationFrame(tick);
                 return;
             }
             lastFrameCommitMs = nowMs;
@@ -465,12 +524,14 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                 state: coupledState,
             });
 
+            let allSettled = true;
             for (let i = 0; i < 3; i += 1) {
                 const el = blobRefs.current[i];
                 if (!el) continue;
 
                 const frame = outFrames[i];
                 const isCalm =
+                    !playing &&
                     frame.energy < 0.0015 &&
                     Math.abs(frame.velocity) < 0.001 &&
                     Math.abs(coupledState.disps[i]) < 0.0005 &&
@@ -479,15 +540,31 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                     ringInputs[i].beatPulse === 0 &&
                     coupledState.microImpulses[i] === 0;
 
+                if (!isCalm) {
+                    allSettled = false;
+                }
+
                 if (isCalm && ringSettled[i] && !playingChanged) {
                     continue;
                 }
 
                 ringSettled[i] = isCalm;
 
-                // Animate only transform & opacity per frame so radial mask & drop-shadow stay cached on GPU
-                el.style.transform = `translate3d(-50%, -50%, 0) scale(${frame.scaleX.toFixed(4)}, ${frame.scaleY.toFixed(4)})`;
-                el.style.opacity = (playing ? frame.opacity : 0.76).toFixed(3);
+                // Animate only static pre-baked GPU bitmap layers via transform & opacity
+                const nextTransform = `translate3d(-50%, -50%, 0) scale(${frame.scaleX.toFixed(4)}, ${frame.scaleY.toFixed(4)})`;
+                const nextOpacity = (playing ? frame.opacity : 0.76).toFixed(3);
+                if (lastTransforms[i] !== nextTransform) {
+                    el.style.transform = nextTransform;
+                    lastTransforms[i] = nextTransform;
+                }
+                if (lastOpacities[i] !== nextOpacity) {
+                    el.style.opacity = nextOpacity;
+                    lastOpacities[i] = nextOpacity;
+                }
+            }
+
+            if (shouldRun() && (playing || !allSettled)) {
+                rafId = requestAnimationFrame(tick);
             }
         };
 
@@ -526,39 +603,54 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
     }, []);
 
     const activePalette = palette || DEFAULT_PALETTE;
+    const activePaletteRef = useRef(activePalette);
+    activePaletteRef.current = activePalette;
+
+    const syncSprites = (nextPalette: BanglePalette) => {
+        const rings = [nextPalette.ring0, nextPalette.ring1, nextPalette.ring2] as const;
+        for (let i = 0; i < 3; i += 1) {
+            const slot = blobRefs.current[i];
+            const canvas = canvasRefs.current[i];
+            if (slot && canvas) {
+                bakeRingSpriteCanvas(canvas, slot, i, rings[i]);
+            }
+        }
+    };
+    const syncSpritesRef = useRef(syncSprites);
+    syncSpritesRef.current = syncSprites;
+
+    useLayoutEffect(() => {
+        syncSpritesRef.current(activePalette);
+    }, [activePalette]);
+
+    useEffect(() => {
+        const stage = stageRef.current;
+        if (!stage || typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(() => {
+            syncSpritesRef.current(activePaletteRef.current);
+        });
+        observer.observe(stage);
+        return () => observer.disconnect();
+    }, []);
 
     return (
         <div aria-hidden="true" className={styles.blobsStage} ref={stageRef}>
-            <div
-                className={clsx(styles.blob, styles.blob0)}
-                ref={(el) => {
-                    blobRefs.current[0] = el;
-                }}
-                style={{
-                    background: `linear-gradient(135deg, ${activePalette.ring0[0]}, ${activePalette.ring0[1]})`,
-                    filter: `drop-shadow(0 0 11px ${activePalette.ring0[0]})`,
-                }}
-            />
-            <div
-                className={clsx(styles.blob, styles.blob1)}
-                ref={(el) => {
-                    blobRefs.current[1] = el;
-                }}
-                style={{
-                    background: `linear-gradient(135deg, ${activePalette.ring1[0]}, ${activePalette.ring1[1]})`,
-                    filter: `drop-shadow(0 0 12px ${activePalette.ring1[0]})`,
-                }}
-            />
-            <div
-                className={clsx(styles.blob, styles.blob2)}
-                ref={(el) => {
-                    blobRefs.current[2] = el;
-                }}
-                style={{
-                    background: `linear-gradient(135deg, ${activePalette.ring2[0]}, ${activePalette.ring2[1]})`,
-                    filter: `drop-shadow(0 0 13px ${activePalette.ring2[0]})`,
-                }}
-            />
+            {([styles.blob0, styles.blob1, styles.blob2] as const).map((ringClass, i) => (
+                <div
+                    className={clsx(styles.blob, ringClass)}
+                    key={ringClass}
+                    ref={(el) => {
+                        blobRefs.current[i] = el;
+                    }}
+                >
+                    <canvas
+                        className={styles.blobCanvas}
+                        ref={(el) => {
+                            canvasRefs.current[i] = el;
+                        }}
+                    />
+                </div>
+            ))}
         </div>
     );
 });

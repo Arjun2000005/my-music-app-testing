@@ -44,7 +44,7 @@ export const useFullScreenPlayerStore = createWithEqualityFn<FullScreenPlayerSli
                         set({ ...get(), ...data });
                     },
                 },
-                activeTab: '',
+                activeTab: 'lyrics',
                 coverArtSize: 75,
                 dynamicBackground: true,
                 dynamicImageBlur: 6,

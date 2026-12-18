@@ -22,7 +22,7 @@
 }
 
 .main-content-stage {
-    --right-sidebar-width: clamp(310px, 26vw, 420px);
+    --right-sidebar-width: clamp(302px, 25vw, 405px);
 
     position: relative;
     flex: 1;

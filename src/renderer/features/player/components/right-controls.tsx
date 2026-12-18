@@ -146,10 +146,10 @@ const LyricsButton = () => {
             }}
             onClick={(e) => {
                 e.stopPropagation();
-                if (!isFullScreenPlayerExpanded) {
-                    setStore({ activeTab: 'lyrics', expanded: true });
+                if (isFullScreenPlayerExpanded && activeTab === 'lyrics') {
+                    setStore({ expanded: false });
                 } else {
-                    setStore({ activeTab: activeTab === 'lyrics' ? '' : 'lyrics' });
+                    setStore({ activeTab: 'lyrics', expanded: true });
                 }
             }}
             role="button"

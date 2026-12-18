@@ -18,14 +18,14 @@ import {
 } from '/@/renderer/api/echo/echo-controller';
 import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
-import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
     DetailLoadFallback,
     PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
+import { StaticHeroBackdrop } from '/@/renderer/features/shared/components/static-hero-backdrop';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useFullScreenPlayerStore, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
@@ -63,9 +63,6 @@ export const EchoAlbumPageView = ({
     const currentSong = usePlayerSong();
     const playerStatus = usePlayerStatus();
     const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
-    const isFullScreenActive = useFullScreenPlayerStore(
-        (state) => state.expanded || state.visualizerExpanded,
-    );
 
     const descriptionRef = useRef<HTMLParagraphElement>(null);
     const [isDescriptionOverflowing, setIsDescriptionOverflowing] = useState(false);
@@ -92,6 +89,8 @@ export const EchoAlbumPageView = ({
         queryKey: ['echo-album-meta', albumId, album?.name || '', album?.albumArtistName || ''],
         staleTime: Infinity,
     });
+
+    const coverUrl = album?.imageUrl || '';
 
     const songs = useMemo(() => album?.songs || [], [album?.songs]);
     const otherVersions = useMemo(
@@ -232,7 +231,6 @@ export const EchoAlbumPageView = ({
         );
     }
 
-    const coverUrl = album?.imageUrl || '';
     const coverHdUrl = (coverUrl && upgradeThumbnailUrl(coverUrl, 'artist')) || coverUrl;
     const releaseYear = album?.releaseYear || album?.originalYear || null;
     const genreName = album?.genres?.[0]?.name || albumMeta?.genre || null;
@@ -285,24 +283,7 @@ export const EchoAlbumPageView = ({
         <PageLoadTransition isLoading={isPageLoading} variant="page">
             {isPageLoading ? null : (
                 <div className={styles.container}>
-                    {coverUrl && (
-                        <div aria-hidden="true" className={styles.heroBackdrop}>
-                            <KawarpBackground
-                                animationSpeed={0.45}
-                                bottomFade
-                                className={styles.heroKawarp}
-                                dynamicBackground
-                                imageUrl={coverUrl}
-                                maxDimension={720}
-                                maxFps={16}
-                                opacity={0.7}
-                                paused={isFullScreenActive}
-                                pauseWhenOffscreen
-                                renderScale={0.65}
-                                showFallback={false}
-                            />
-                        </div>
-                    )}
+                    {coverUrl && <StaticHeroBackdrop imageUrl={coverUrl} />}
 
                     <section className={styles.hero} ref={headerRef}>
                         <div className={styles.heroForeground}>

@@ -13,7 +13,6 @@ import {
 } from '/@/renderer/api/echo/echo-controller';
 import { SERVER_ID_ECHO, upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
-import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { openUpdatePlaylistModal } from '/@/renderer/features/playlists/components/update-playlist-modal';
 import { useDeletePlaylistImage } from '/@/renderer/features/playlists/mutations/delete-playlist-image-mutation';
@@ -28,15 +27,11 @@ import {
     DetailLoadFallback,
     PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
+import { StaticHeroBackdrop } from '/@/renderer/features/shared/components/static-hero-backdrop';
 import { useCreateFavorite } from '/@/renderer/features/shared/mutations/create-favorite-mutation';
 import { useDeleteFavorite } from '/@/renderer/features/shared/mutations/delete-favorite-mutation';
 import { AppRoute } from '/@/renderer/router/routes';
-import {
-    useCurrentServerId,
-    useFullScreenPlayerStore,
-    usePlayerSong,
-    usePlayerStatus,
-} from '/@/renderer/store';
+import { useCurrentServerId, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { FileButton } from '/@/shared/components/file-button/file-button';
 import { Icon } from '/@/shared/components/icon/icon';
@@ -74,9 +69,6 @@ export const EchoPlaylistPageView = ({
     const playerStatus = usePlayerStatus();
     const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
     const serverId = useCurrentServerId() || SERVER_ID_ECHO;
-    const isFullScreenActive = useFullScreenPlayerStore(
-        (state) => state.expanded || state.visualizerExpanded,
-    );
 
     const isOwnedPlaylist = playlistId.startsWith('pl_');
     const descriptionRef = useRef<HTMLParagraphElement>(null);
@@ -410,24 +402,7 @@ export const EchoPlaylistPageView = ({
         <PageLoadTransition isLoading={isPageLoading} variant="page">
             {isPageLoading ? null : (
                 <div className={styles.container}>
-                    {coverUrl && (
-                        <div aria-hidden="true" className={styles.heroBackdrop}>
-                            <KawarpBackground
-                                animationSpeed={0.45}
-                                bottomFade
-                                className={styles.heroKawarp}
-                                dynamicBackground
-                                imageUrl={coverUrl}
-                                maxDimension={720}
-                                maxFps={16}
-                                opacity={0.7}
-                                paused={isFullScreenActive}
-                                pauseWhenOffscreen
-                                renderScale={0.65}
-                                showFallback={false}
-                            />
-                        </div>
-                    )}
+                    {coverUrl && <StaticHeroBackdrop imageUrl={coverUrl} />}
 
                     <section className={styles.hero} ref={headerRef}>
                         <div className={styles.heroForeground}>

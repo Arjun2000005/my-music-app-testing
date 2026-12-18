@@ -70,7 +70,7 @@ export const LeftControls = () => {
                 visualizerReturnToPlayer: false,
             });
         } else {
-            setFullScreenPlayerStore({ expanded: true });
+            setFullScreenPlayerStore({ activeTab: 'lyrics', expanded: true });
         }
     };
 

@@ -58,7 +58,9 @@ import { ExplicitStatus, LibraryItem } from '/@/shared/types/domain-types';
 import { PlayerRepeat, PlayerShuffle, PlayerStatus } from '/@/shared/types/types';
 
 export interface FullScreenPlayerImageProps {
+    isActive?: boolean;
     isCoverFocused?: boolean;
+    isSettled?: boolean;
     layout?: 'horizontal' | 'vertical';
     onToggleCoverFocus?: () => void;
 }
@@ -315,6 +317,7 @@ export interface FramedCoverArtProps {
         artist?: null | string;
         enabled: boolean;
         onAvailableChange?: (available: boolean) => void;
+        paused?: boolean;
         title?: null | string;
     };
     onClick?: (e: MouseEvent<HTMLDivElement>) => void;
@@ -470,6 +473,7 @@ export const FramedCoverArt = memo(
                                 artist={motionCover.artist}
                                 enabled={motionCover.enabled}
                                 onAvailableChange={motionCover.onAvailableChange}
+                                paused={motionCover.paused}
                                 title={motionCover.title}
                             />
                         )}
@@ -483,13 +487,21 @@ export const FramedCoverArt = memo(
 FramedCoverArt.displayName = 'FramedCoverArt';
 
 interface FullscreenCoverArtProps {
+    isActive?: boolean;
+    isSettled?: boolean;
     onClick?: (e: MouseEvent<HTMLDivElement>) => void;
     onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
     onMotionAvailableChange?: (available: boolean) => void;
 }
 
 const FullscreenCoverArt = memo(
-    ({ onClick, onContextMenu, onMotionAvailableChange }: FullscreenCoverArtProps) => {
+    ({
+        isActive = true,
+        isSettled = true,
+        onClick,
+        onContextMenu,
+        onMotionAvailableChange,
+    }: FullscreenCoverArtProps) => {
         const isRadioActive = useIsRadioActive();
         const isPlayingRadio = useIsPlayingRadio();
         const { currentStationArt, stationName } = useRadioPlayer();
@@ -540,6 +552,7 @@ const FullscreenCoverArt = memo(
                               artist: currentSong.artistName,
                               enabled: motionCoversEnabled,
                               onAvailableChange: onMotionAvailableChange,
+                              paused: !isActive || !isSettled,
                               title: currentSong.name,
                           }
                         : undefined
@@ -676,7 +689,7 @@ const FullscreenTrackInfo = memo(({ onContextMenu }: FullscreenTrackInfoProps) =
 
 FullscreenTrackInfo.displayName = 'FullscreenTrackInfo';
 
-const FullscreenTimeline = memo(() => {
+const FullscreenTimeline = memo(({ suspended = false }: { suspended?: boolean }) => {
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
     const showTimeRemaining = useAppStore((state) => state.showTimeRemaining);
@@ -740,6 +753,7 @@ const FullscreenTimeline = memo(() => {
                 maxDurationSec={durationSec}
                 onDisplayPositionChange={handleDisplayPositionChange}
                 size="fullscreen"
+                suspended={suspended}
             />
 
             <div className={styles.timeRow}>
@@ -923,7 +937,9 @@ const FullscreenTransportControls = memo(
 FullscreenTransportControls.displayName = 'FullscreenTransportControls';
 
 export const FullScreenPlayerImage = ({
+    isActive = true,
     isCoverFocused = false,
+    isSettled = true,
     layout = 'vertical',
     onToggleCoverFocus,
 }: FullScreenPlayerImageProps) => {
@@ -989,6 +1005,8 @@ export const FullScreenPlayerImage = ({
                     )}
                 >
                     <FullscreenCoverArt
+                        isActive={isActive}
+                        isSettled={isSettled}
                         onClick={onToggleCoverFocus ? handleCoverClick : undefined}
                         onContextMenu={handleContextMenu}
                         onMotionAvailableChange={handleMotionAvailableChange}
@@ -1021,7 +1039,10 @@ export const FullScreenPlayerImage = ({
                         )}
                     >
                         <FullscreenTrackInfo onContextMenu={handleContextMenu} />
-                        <FullscreenTimeline key={currentSong?._uniqueId || 'no-song'} />
+                        <FullscreenTimeline
+                            key={currentSong?._uniqueId || 'no-song'}
+                            suspended={!isActive}
+                        />
                         <FullscreenTransportControls hasAnimatedCover={hasAnimatedCover} />
                         <FullscreenVolumeControl />
                     </div>

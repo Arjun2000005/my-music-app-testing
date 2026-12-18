@@ -898,8 +898,9 @@ export const RightSidebarDetails = memo(
                                     <MotionCover
                                         album={currentSong.album}
                                         artist={currentSong.artistName}
-                                        enabled={isActive && motionCoversEnabled}
+                                        enabled={motionCoversEnabled}
                                         onAvailableChange={handleMotionAvailableChange}
+                                        paused={!isActive}
                                         title={currentSong.name}
                                     />
                                 )}
@@ -1014,7 +1015,7 @@ export const RightSidebarDetails = memo(
                                                     handleLyricsAvailabilityChange
                                                 }
                                                 paused={!isActive}
-                                                settingsKey="sidebar"
+                                                settingsKey="compact"
                                             />
                                         </>
                                     )}

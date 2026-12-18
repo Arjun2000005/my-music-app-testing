@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { LineLayout, LyricLineModel } from '../src/renderer/features/lyrics/canvas/types';
 
@@ -16,8 +16,10 @@ import {
     backgroundFont,
     createLyricsTypography,
     INTER_FONT_FAMILY,
+    loadLyricsFonts,
     LYRICS_TYPOGRAPHY,
     mainFont,
+    resolveCanvasLyricsFontSize,
     subtitleFont,
 } from '../src/renderer/features/lyrics/canvas/math-and-timing';
 import {
@@ -556,5 +558,129 @@ describe('Canvas Lyrics Engine (Liner animation in Inter font)', () => {
             expect(placed.token.text.startsWith('\u09BC')).toBe(false);
             expect(placed.x + placed.width).toBeLessThanOrEqual(16 + 160 + 0.01);
         }
+    });
+});
+
+describe('loadLyricsFonts', () => {
+    const originalDocument = globalThis.document;
+
+    afterEach(() => {
+        if (originalDocument === undefined) {
+            // @ts-expect-error test cleanup when document did not exist
+            delete globalThis.document;
+        } else {
+            globalThis.document = originalDocument;
+        }
+    });
+
+    it('returns false immediately without calling fonts.load when check confirms fonts are ready', async () => {
+        const load = vi.fn().mockResolvedValue([{}]);
+        const check = vi.fn().mockReturnValue(true);
+        // @ts-expect-error minimal document stub
+        globalThis.document = { fonts: { check, load } };
+
+        const loaded = await loadLyricsFonts(createLyricsTypography(32, 8), 'Hello world');
+        expect(loaded).toBe(false);
+        expect(check).toHaveBeenCalledTimes(3);
+        expect(load).not.toHaveBeenCalled();
+    });
+
+    it('loads fonts and returns true only when font faces are actually loaded', async () => {
+        const load = vi.fn().mockResolvedValue([{ family: 'Inter' }]);
+        const check = vi.fn().mockReturnValue(false);
+        // @ts-expect-error minimal document stub
+        globalThis.document = { fonts: { check, load } };
+
+        const loaded = await loadLyricsFonts(createLyricsTypography(32, 8), 'aabb');
+        expect(loaded).toBe(true);
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(load.mock.calls[0][1]).toBe('ab');
+
+        const emptyLoad = vi.fn().mockResolvedValue([]);
+        // @ts-expect-error minimal document stub
+        globalThis.document = { fonts: { check, load: emptyLoad } };
+        expect(await loadLyricsFonts(createLyricsTypography(32, 8))).toBe(false);
+    });
+});
+
+describe('resolveCanvasLyricsFontSize', () => {
+    it('keeps mini-lyrics, right-sidebar full lyrics, and full-screen lyrics unlinked', () => {
+        // Windows defaults: mini-lyrics = 28, right sidebar full = 32, full-screen = 42
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: true,
+                configuredFontSize: 24,
+                isWindows: true,
+                settingsKey: 'compact',
+            }),
+        ).toBe(28);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                isWindows: true,
+                settingsKey: 'sidebar',
+            }),
+        ).toBe(32);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                isWindows: true,
+                settingsKey: 'default',
+            }),
+        ).toBe(42);
+
+        // Linux mini-lyrics increases to 28 while non-Linux/non-Windows defaults stay 18 / 21 / 32
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: true,
+                configuredFontSize: 24,
+                isLinux: true,
+                settingsKey: 'compact',
+            }),
+        ).toBe(28);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: true,
+                configuredFontSize: 24,
+                isWindows: false,
+                settingsKey: 'compact',
+            }),
+        ).toBe(18);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                isWindows: false,
+                settingsKey: 'sidebar',
+            }),
+        ).toBe(21);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                isWindows: false,
+                settingsKey: 'default',
+            }),
+        ).toBe(32);
+
+        // Customizing one view does not cross-scale or affect another view
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 50,
+                isWindows: true,
+                settingsKey: 'sidebar',
+            }),
+        ).toBe(50);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: true,
+                configuredFontSize: 22,
+                isWindows: true,
+                settingsKey: 'compact',
+            }),
+        ).toBe(22);
     });
 });

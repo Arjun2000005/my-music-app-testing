@@ -53,12 +53,16 @@ const moduleContentVariants: Variants = {
 };
 
 interface FullScreenPlayerQueueProps {
+    isActive?: boolean;
     isPanelVisible?: boolean;
+    isPaused?: boolean;
     onLyricsAvailabilityChange?: (status: LyricsAvailabilityStatus) => void;
 }
 
 export const FullScreenPlayerQueue = ({
+    isActive = true,
     isPanelVisible,
+    isPaused = false,
     onLyricsAvailabilityChange,
 }: FullScreenPlayerQueueProps) => {
     const activeTab = useFullScreenPlayerStore((state) => state.activeTab);
@@ -117,8 +121,9 @@ export const FullScreenPlayerQueue = ({
                         <Lyrics
                             fadeOutNoLyricsMessage={false}
                             onAvailabilityChange={onLyricsAvailabilityChange}
-                            paused={isCollapsed}
+                            paused={isCollapsed || isPaused}
                             showSettings={false}
+                            suspended={!isActive}
                         />
                     </motion.div>
                 ) : activeTab === 'visualizer' && webAudio ? (

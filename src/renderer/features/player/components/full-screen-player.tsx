@@ -28,6 +28,7 @@ import { LibraryItem } from '/@/shared/types/domain-types';
 const mainBackground = 'var(--theme-colors-background)';
 const CONTROLS_IDLE_MS = 1400;
 const OPENING_SLIDE_SETTLE_MS = 260;
+const CLOSING_SLIDE_SETTLE_MS = 240;
 
 const containerVariants: Variants = {
     closed: {
@@ -51,6 +52,10 @@ interface PlayerContainerProps {
     cursorHidden?: boolean;
     dynamicBackground: boolean | undefined;
     fullWindow?: boolean;
+    isExpanded: boolean;
+    isHiddenAtRest: boolean;
+    isShaderPaused: boolean;
+    onAnimationComplete: (definition: unknown) => void;
     opacity: number;
 }
 
@@ -60,6 +65,10 @@ const PlayerContainer = memo(
         cursorHidden = false,
         dynamicBackground,
         fullWindow = false,
+        isExpanded,
+        isHiddenAtRest,
+        isShaderPaused,
+        onAnimationComplete,
         opacity,
     }: PlayerContainerProps) => {
         const currentSong = usePlayerSong();
@@ -82,28 +91,19 @@ const PlayerContainer = memo(
             src: imageUrl,
             srcLoaded: Boolean(imageUrl),
         });
-        const [isSlideSettled, setIsSlideSettled] = useState(false);
-
-        useEffect(() => {
-            const timer = setTimeout(() => {
-                setIsSlideSettled(true);
-            }, OPENING_SLIDE_SETTLE_MS);
-
-            return () => {
-                clearTimeout(timer);
-            };
-        }, []);
 
         return (
             <motion.div
-                animate="open"
+                animate={isExpanded ? 'open' : 'closed'}
+                aria-hidden={!isExpanded}
                 className={clsx(
                     styles.container,
                     fullWindow && styles.containerFullWindow,
+                    isHiddenAtRest && styles.containerHiddenAtRest,
                     cursorHidden && styles.containerCursorHidden,
                 )}
-                exit="closed"
                 initial="closed"
+                onAnimationComplete={onAnimationComplete}
                 style={{
                     backgroundColor: background || mainBackground,
                 }}
@@ -112,8 +112,9 @@ const PlayerContainer = memo(
                 <AppleMusicBackground
                     dynamicBackground={dynamicBackground}
                     opacity={opacity}
-                    paused={!isSlideSettled}
+                    paused={isShaderPaused}
                     showFallback={false}
+                    suspended={isHiddenAtRest}
                 />
                 {children}
             </motion.div>
@@ -123,7 +124,12 @@ const PlayerContainer = memo(
 
 PlayerContainer.displayName = 'PlayerContainer';
 
-export const FullScreenPlayer = () => {
+export interface FullScreenPlayerProps {
+    isExpanded?: boolean;
+    onExitComplete?: () => void;
+}
+
+export const FullScreenPlayer = ({ isExpanded = true, onExitComplete }: FullScreenPlayerProps) => {
     const activeTab = useFullScreenPlayerStore((state) => state.activeTab);
     const dynamicBackground = useFullScreenPlayerStore((state) => state.dynamicBackground);
     const opacity = useFullScreenPlayerStore((state) => state.opacity);
@@ -131,12 +137,93 @@ export const FullScreenPlayer = () => {
     const { webAudio } = usePlaybackSettings();
     const [hasLyricsPanel, setHasLyricsPanel] = useState(true);
     const [isCoverFocused, setIsCoverFocused] = useState(false);
+    const [isSlideSettled, setIsSlideSettled] = useState(false);
+    const [isHiddenAtRest, setIsHiddenAtRest] = useState(!isExpanded);
+
+    const isExpandedRef = useRef(isExpanded);
+    isExpandedRef.current = isExpanded;
+    const onExitCompleteRef = useRef(onExitComplete);
+    onExitCompleteRef.current = onExitComplete;
+    const exitCompletedRef = useRef(false);
+    const openFallbackTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
+    const closeFallbackTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
+
+    const finalizeClose = useCallback(() => {
+        if (closeFallbackTimerRef.current) {
+            clearTimeout(closeFallbackTimerRef.current);
+            closeFallbackTimerRef.current = null;
+        }
+        if (isExpandedRef.current || exitCompletedRef.current) return;
+        exitCompletedRef.current = true;
+        setIsHiddenAtRest(true);
+        onExitCompleteRef.current?.();
+    }, []);
 
     useLayoutEffect(() => {
+        if (openFallbackTimerRef.current) {
+            clearTimeout(openFallbackTimerRef.current);
+            openFallbackTimerRef.current = null;
+        }
+        if (closeFallbackTimerRef.current) {
+            clearTimeout(closeFallbackTimerRef.current);
+            closeFallbackTimerRef.current = null;
+        }
+
+        if (isExpanded) {
+            exitCompletedRef.current = false;
+            setIsHiddenAtRest(false);
+            setIsSlideSettled(false);
+            openFallbackTimerRef.current = setTimeout(() => {
+                openFallbackTimerRef.current = null;
+                if (isExpandedRef.current) {
+                    setIsSlideSettled(true);
+                }
+            }, OPENING_SLIDE_SETTLE_MS + 35);
+            return () => {
+                if (openFallbackTimerRef.current) {
+                    clearTimeout(openFallbackTimerRef.current);
+                    openFallbackTimerRef.current = null;
+                }
+            };
+        }
+
+        setIsSlideSettled(false);
+        setIsCoverFocused(false);
+        if (!isHiddenAtRest) {
+            closeFallbackTimerRef.current = setTimeout(finalizeClose, CLOSING_SLIDE_SETTLE_MS);
+        }
+        return () => {
+            if (closeFallbackTimerRef.current) {
+                clearTimeout(closeFallbackTimerRef.current);
+                closeFallbackTimerRef.current = null;
+            }
+        };
+    }, [finalizeClose, isExpanded, isHiddenAtRest]);
+
+    const handleContainerAnimationComplete = useCallback(
+        (definition: unknown) => {
+            if (definition === 'open' && isExpandedRef.current) {
+                if (openFallbackTimerRef.current) {
+                    clearTimeout(openFallbackTimerRef.current);
+                    openFallbackTimerRef.current = null;
+                }
+                setIsSlideSettled(true);
+            } else if (definition === 'closed' && !isExpandedRef.current) {
+                finalizeClose();
+            }
+        },
+        [finalizeClose],
+    );
+
+    useLayoutEffect(() => {
+        if (!activeTab) {
+            setStore({ activeTab: 'lyrics' });
+            return;
+        }
         if (activeTab !== 'lyrics') {
             setHasLyricsPanel(true);
         }
-    }, [activeTab]);
+    }, [activeTab, setStore]);
 
     const handleLyricsAvailabilityChange = useCallback((status: LyricsAvailabilityStatus) => {
         // Keep the current layout during background fetches so consecutive tracks do not jump.
@@ -177,7 +264,7 @@ export const FullScreenPlayer = () => {
     const effectiveDynamicBackground = dynamicBackground && !isPlayingRadio;
 
     const location = useLocation();
-    const isOpenedRef = useRef<boolean | null>(null);
+    const prevLocationKeyRef = useRef(`${location.pathname}${location.search}${location.hash}`);
     const [controlsVisible, setControlsVisible] = useState(false);
     const controlsVisibleRef = useRef(false);
     const controlsHoveredRef = useRef(false);
@@ -207,6 +294,18 @@ export const FullScreenPlayer = () => {
     }, [scheduleControlsHide]);
 
     useEffect(() => {
+        if (!isExpanded) {
+            controlsHoveredRef.current = false;
+            if (hideControlsTimerRef.current) {
+                clearTimeout(hideControlsTimerRef.current);
+                hideControlsTimerRef.current = null;
+            }
+            controlsVisibleRef.current = false;
+            setControlsVisible(false);
+            lastPointerPosRef.current = null;
+            return undefined;
+        }
+
         mountedAtRef.current = performance.now();
 
         const onWindowMouseMove = (e: globalThis.MouseEvent) => {
@@ -254,21 +353,32 @@ export const FullScreenPlayer = () => {
                 hideControlsTimerRef.current = null;
             }
         };
-    }, [showControlsOnMove]);
+    }, [isExpanded, showControlsOnMove]);
 
     useLayoutEffect(() => {
-        if (isOpenedRef.current !== null) {
+        const nextLocationKey = `${location.pathname}${location.search}${location.hash}`;
+        if (nextLocationKey === prevLocationKeyRef.current) {
+            return;
+        }
+        prevLocationKeyRef.current = nextLocationKey;
+        if (useFullScreenPlayerStore.getState().expanded) {
             setStore({ expanded: false });
         }
+    }, [location.hash, location.pathname, location.search, setStore]);
 
-        isOpenedRef.current = true;
-    }, [location, setStore]);
+    const fullWindow = activeTab === 'lyrics' || !activeTab;
+    const isContainerHiddenAtRest = !isExpanded && isHiddenAtRest;
+    const isShaderPaused = !isExpanded || !isSlideSettled;
 
     return (
         <PlayerContainer
             cursorHidden={!controlsVisible}
             dynamicBackground={effectiveDynamicBackground}
-            fullWindow={activeTab === 'lyrics'}
+            fullWindow={fullWindow}
+            isExpanded={isExpanded}
+            isHiddenAtRest={isContainerHiddenAtRest}
+            isShaderPaused={isShaderPaused}
+            onAnimationComplete={handleContainerAnimationComplete}
             opacity={opacity}
         >
             {!isCoverFocused && (
@@ -301,7 +411,10 @@ export const FullScreenPlayer = () => {
                         top: 0,
                     }}
                 >
-                    <SharedFullscreenPlayerSettings showListConfig={false} />
+                    <SharedFullscreenPlayerSettings
+                        hotkeyActive={isExpanded}
+                        showListConfig={false}
+                    />
                 </Group>
             )}
             <div className={styles.responsiveContainer}>
@@ -311,13 +424,17 @@ export const FullScreenPlayer = () => {
                     })}
                 >
                     <FullScreenPlayerImage
+                        isActive={isExpanded}
                         isCoverFocused={isCoverFocused}
+                        isSettled={isSlideSettled}
                         layout="vertical"
                         onToggleCoverFocus={handleToggleCoverFocus}
                     />
                 </div>
                 <FullScreenPlayerQueue
+                    isActive={isExpanded}
                     isPanelVisible={effectiveShowSidePanel}
+                    isPaused={!isExpanded || !isSlideSettled}
                     onLyricsAvailabilityChange={handleLyricsAvailabilityChange}
                 />
             </div>

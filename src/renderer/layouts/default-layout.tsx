@@ -8,6 +8,7 @@ import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { prewarmFullscreenKawarp } from '/@/renderer/features/player/components/apple-music-background';
 import { prefetchSquareSource } from '/@/renderer/features/player/components/kawarp-engine';
+import { prewarmFastAverageColor } from '/@/renderer/hooks/use-fast-average-color';
 import { MainContent } from '/@/renderer/layouts/default-layout/main-content';
 import { PlayerBar } from '/@/renderer/layouts/default-layout/player-bar';
 import { WindowBar } from '/@/renderer/layouts/window-bar';
@@ -49,8 +50,9 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
         (state) => !shell && state.videoExpanded && Boolean(currentSong?._isVideo),
     );
     const isLyricsFullScreen = useFullScreenPlayerStore(
-        (state) => !shell && state.expanded && state.activeTab === 'lyrics',
+        (state) => !shell && state.expanded && (state.activeTab === 'lyrics' || !state.activeTab),
     );
+
     const chromeClassName = isVideoFullScreen
         ? styles.chromeHidden
         : isLyricsFullScreen
@@ -80,6 +82,7 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
         if (shell || !playingCoverUrl) return undefined;
         const timer = setTimeout(() => {
             prefetchSquareSource(playingCoverUrl);
+            void prewarmFastAverageColor({ algorithm: 'dominant', src: playingCoverUrl });
             if (useFullScreenPlayerStore.getState().dynamicBackground) {
                 prewarmFullscreenKawarp(playingCoverUrl);
             }

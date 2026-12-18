@@ -51,6 +51,24 @@ describe('Desktop minimum window bounds and fullscreen lyrics sync', () => {
         });
 
         expect(resolveWindowBounds(undefined, workArea)).toEqual(DEFAULT_WINDOW_BOUNDS);
+
+        // Shifts bottom/right overflow back inside workArea so the OS taskbar never overlaps
+        expect(
+            clampWindowBoundsToDisplay({ height: 900, width: 1440, x: 600, y: 260 }, workArea),
+        ).toEqual({
+            height: 900,
+            width: 1440,
+            x: 480,
+            y: 140,
+        });
+        expect(resolveWindowBounds({ height: 900, width: 1440, x: 600, y: 260 }, workArea)).toEqual(
+            {
+                height: 900,
+                width: 1440,
+                x: 480,
+                y: 140,
+            },
+        );
     });
 
     it('wires fullscreen zoom restoration and external-exit sync for fullscreen lyrics', () => {

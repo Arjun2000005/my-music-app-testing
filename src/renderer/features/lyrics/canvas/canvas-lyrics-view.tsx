@@ -2,14 +2,17 @@ import type { SyncedRomajiLyrics } from '/@/renderer/features/lyrics/hooks/use-f
 
 import clsx from 'clsx';
 import isElectron from 'is-electron';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import styles from './canvas-lyrics-view.module.css';
 
 import { normalizeLyrics } from '/@/renderer/features/lyrics/api/lyrics-utils';
 import { LyricsCanvasRenderer } from '/@/renderer/features/lyrics/canvas/draw-scene';
 import { createFeishinLyricsClock } from '/@/renderer/features/lyrics/canvas/feishin-clock';
-import { createLyricsTypography } from '/@/renderer/features/lyrics/canvas/math-and-timing';
+import {
+    createLyricsTypography,
+    resolveCanvasLyricsFontSize,
+} from '/@/renderer/features/lyrics/canvas/math-and-timing';
 import { usePlayerActions } from '/@/renderer/store/player.store';
 import {
     useLyricsDisplaySettings,
@@ -31,11 +34,6 @@ const mpris = isElectron() && utils?.isLinux() ? window.api.mpris : null;
 
 const FREE_SCROLL_MS = 2000;
 const LINE_DELTA_PX = 40;
-const PREVIEW_FONT_SIZE = 20;
-const COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 18;
-const SIDEBAR_DEFAULT_FONT_SIZE = 21;
-const FULLSCREEN_DEFAULT_FONT_SIZE = 32;
-const FEISHIN_FACTORY_DEFAULT_FONT_SIZE = 24;
 const FRESH_TRACK_MS = 2000;
 const TOP_PIN_MAX_MS = 8000;
 
@@ -52,6 +50,7 @@ export interface CanvasLyricsViewProps extends Partial<Omit<FullLyricsMetadata, 
     romajiLyrics?: null | SynchronizedLyricsData;
     settingsKey?: string;
     style?: React.CSSProperties;
+    suspended?: boolean;
     syncedRomajiLyrics?: null | SyncedRomajiLyrics;
     translatedLyrics?: null | string;
     translationLyrics?: null | SynchronizedLyricsData;
@@ -93,6 +92,7 @@ export const CanvasLyricsView = ({
     settingsKey = 'default',
     source,
     style,
+    suspended = false,
     syncedRomajiLyrics,
     translatedLyrics,
     translationLyrics,
@@ -113,33 +113,32 @@ export const CanvasLyricsView = ({
     const delayMsRef = useRef<number>(offsetMs ?? 0);
     const pausedRef = useRef<boolean>(paused);
     pausedRef.current = paused;
+    const suspendedRef = useRef<boolean>(suspended);
+    suspendedRef.current = suspended;
+    const syncSizeRef = useRef<(() => void) | null>(null);
+    const appliedLyricsInputRef = useRef<null | Parameters<LyricsCanvasRenderer['setLyrics']>[0]>(
+        null,
+    );
+    const appliedTypographyRef = useRef<null | {
+        paddingLeft: number;
+        paddingRight: number;
+        typography: ReturnType<typeof createLyricsTypography>;
+    }>(null);
 
     const [edges, setEdges] = useState({ atBottom: true, atTop: true });
 
-    const effectiveFontSize = useMemo(() => {
-        if (preview) return PREVIEW_FONT_SIZE;
-        const configured = displaySettings.fontSize;
-        if (settingsKey === 'sidebar') {
-            const sidebarBase =
-                configured && configured !== FEISHIN_FACTORY_DEFAULT_FONT_SIZE
-                    ? configured
-                    : SIDEBAR_DEFAULT_FONT_SIZE;
-            if (compact) {
-                return Math.max(
-                    15,
-                    Math.round(
-                        sidebarBase *
-                            (COMPACT_SIDEBAR_DEFAULT_FONT_SIZE / SIDEBAR_DEFAULT_FONT_SIZE),
-                    ),
-                );
-            }
-            return sidebarBase;
-        }
-        if (!configured || configured === FEISHIN_FACTORY_DEFAULT_FONT_SIZE) {
-            return FULLSCREEN_DEFAULT_FONT_SIZE;
-        }
-        return configured;
-    }, [compact, displaySettings.fontSize, preview, settingsKey]);
+    const effectiveFontSize = useMemo(
+        () =>
+            resolveCanvasLyricsFontSize({
+                compact,
+                configuredFontSize: displaySettings.fontSize,
+                isLinux: Boolean(utils?.isLinux()),
+                isWindows: Boolean(utils?.isWindows()),
+                preview,
+                settingsKey,
+            }),
+        [compact, displaySettings.fontSize, preview, settingsKey],
+    );
 
     const typography = useMemo(
         () => createLyricsTypography(effectiveFontSize, compact ? 4 : 8),
@@ -222,7 +221,7 @@ export const CanvasLyricsView = ({
     );
 
     // Mount renderer and playback clock once per view lifecycle
-    useEffect(() => {
+    useLayoutEffect(() => {
         const host = hostRef.current;
         const stage = stageRef.current;
         const canvas = canvasRef.current;
@@ -231,7 +230,11 @@ export const CanvasLyricsView = ({
 
         const clockController = createFeishinLyricsClock({
             delayMsRef,
-            onSeekOrStatusChange: () => rendererRef.current?.invalidate(),
+            onSeekOrStatusChange: () => {
+                if (!suspendedRef.current) {
+                    rendererRef.current?.invalidate();
+                }
+            },
         });
         clockRef.current = clockController;
 
@@ -252,7 +255,9 @@ export const CanvasLyricsView = ({
         reducedMotionQuery?.addEventListener?.('change', onMotionChange);
 
         let currentSize = '';
+        let resizeFrameId: null | number = null;
         const updateSize = () => {
+            if (suspendedRef.current) return;
             const { dpr, height, width } = snapStage(host, stage);
             const next = `${width}x${height}@${dpr}`;
             if (next === currentSize) return;
@@ -261,32 +266,60 @@ export const CanvasLyricsView = ({
                 renderer.resize(width, height, dpr);
             }
         };
+        const scheduleSizeUpdate = () => {
+            if (suspendedRef.current || resizeFrameId !== null) return;
+            resizeFrameId = window.requestAnimationFrame(() => {
+                resizeFrameId = null;
+                updateSize();
+            });
+        };
 
-        updateSize();
-        const resizeObserver = new ResizeObserver(updateSize);
+        syncSizeRef.current = updateSize;
+        if (!suspendedRef.current) {
+            updateSize();
+        }
+        const resizeObserver = new ResizeObserver(scheduleSizeUpdate);
         resizeObserver.observe(host);
-        window.addEventListener('resize', updateSize, { passive: true });
+        window.addEventListener('resize', scheduleSizeUpdate, { passive: true });
 
         return () => {
+            syncSizeRef.current = null;
+            if (resizeFrameId !== null) {
+                window.cancelAnimationFrame(resizeFrameId);
+                resizeFrameId = null;
+            }
             clearFreeTimer();
             clearPinTimer();
-            window.removeEventListener('resize', updateSize);
+            window.removeEventListener('resize', scheduleSizeUpdate);
             resizeObserver.disconnect();
             reducedMotionQuery?.removeEventListener?.('change', onMotionChange);
             renderer.dispose();
             clockController.dispose();
+            appliedLyricsInputRef.current = null;
+            appliedTypographyRef.current = null;
             rendererRef.current = null;
             clockRef.current = null;
         };
     }, [clearFreeTimer, clearPinTimer]);
 
     // Sync typography & padding changes
-    useEffect(() => {
+    useLayoutEffect(() => {
         const renderer = rendererRef.current;
-        if (!renderer) return;
+        if (!renderer || suspended) return;
+        syncSizeRef.current?.();
+        const prev = appliedTypographyRef.current;
+        if (
+            prev &&
+            prev.typography === typography &&
+            prev.paddingLeft === paddingLeft &&
+            prev.paddingRight === paddingRight
+        ) {
+            return;
+        }
+        appliedTypographyRef.current = { paddingLeft, paddingRight, typography };
         renderer.setTypography(typography);
         renderer.setPadding(paddingLeft, paddingRight);
-    }, [paddingLeft, paddingRight, typography]);
+    }, [paddingLeft, paddingRight, suspended, typography]);
 
     // Sync auto-follow toggle
     useEffect(() => {
@@ -295,7 +328,12 @@ export const CanvasLyricsView = ({
 
     // Pause animation loop when offscreen
     useEffect(() => {
-        rendererRef.current?.setPaused(paused);
+        const renderer = rendererRef.current;
+        if (!renderer) return;
+        if (!paused && !suspendedRef.current) {
+            clockRef.current?.syncFromStore();
+        }
+        renderer.setPaused(paused);
     }, [paused]);
 
     // Sync edge fog enabled state (disable edge fog in compact search preview)
@@ -306,17 +344,38 @@ export const CanvasLyricsView = ({
     // Sync per-song / global offset
     useEffect(() => {
         delayMsRef.current = offsetMs ?? 0;
-        rendererRef.current?.invalidate();
+        if (!suspendedRef.current) {
+            rendererRef.current?.invalidate();
+        }
     }, [offsetMs]);
 
     // Sync lyrics dataset + fresh-track top pinning
-    useEffect(() => {
+    useLayoutEffect(() => {
         const renderer = rendererRef.current;
         if (!renderer) return;
 
         clearFreeTimer();
         clearPinTimer();
-        renderer.setLyrics(lyricsInput);
+
+        if (suspended) {
+            if (
+                appliedLyricsInputRef.current !== null &&
+                appliedLyricsInputRef.current !== lyricsInput
+            ) {
+                renderer.clear();
+            }
+            return undefined;
+        }
+
+        syncSizeRef.current?.();
+        clockRef.current?.syncFromStore();
+
+        if (appliedLyricsInputRef.current !== lyricsInput) {
+            appliedLyricsInputRef.current = lyricsInput;
+            renderer.setLyrics(lyricsInput, true);
+        } else {
+            renderer.syncStaticFrame(true);
+        }
 
         let unsubscribePinProgress: (() => void) | undefined;
         const initialTimeMs = useTimestampStoreBase.getState().timestamp * 1000;
@@ -338,16 +397,14 @@ export const CanvasLyricsView = ({
             renderer.setPinnedTop(false);
         }
 
-        clockRef.current?.syncFromStore();
-
         return () => {
             unsubscribePinProgress?.();
         };
-    }, [clearFreeTimer, clearPinTimer, lyricsInput, preview, releasePin]);
+    }, [clearFreeTimer, clearPinTimer, lyricsInput, preview, releasePin, suspended]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
-        if (!canvas || preview || compact) return;
+        if (!canvas || preview || compact || suspended) return;
         const onWheel = (event: WheelEvent) => {
             event.preventDefault();
             event.stopPropagation();
@@ -361,7 +418,7 @@ export const CanvasLyricsView = ({
         };
         canvas.addEventListener('wheel', onWheel, { passive: false });
         return () => canvas.removeEventListener('wheel', onWheel);
-    }, [clearFreeTimer, compact, followAgain, followEnabled, preview, releasePin]);
+    }, [clearFreeTimer, compact, followAgain, followEnabled, preview, releasePin, suspended]);
 
     const lineStartAt = (event: React.MouseEvent<HTMLCanvasElement>): null | number => {
         const rect = event.currentTarget.getBoundingClientRect();

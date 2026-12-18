@@ -536,7 +536,7 @@ export const EchoCollectionHero = ({
     title,
 }: EchoCollectionHeroProps) => {
     const isFullScreenActive = useFullScreenPlayerStore(
-        (state) => state.expanded || state.visualizerExpanded,
+        (state) => state.expanded || state.visualizerExpanded || state.videoExpanded,
     );
     const accent = useAccent();
     const theme = useThemeSettings();

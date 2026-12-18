@@ -2,7 +2,11 @@ import type { MantineThemeOverride } from '@mantine/core';
 
 import { generateColors } from '@mantine/colors-generator';
 import { useMantineColorScheme } from '@mantine/core';
+import isElectron from 'is-electron';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+const WINDOWS_PRIMARY_COLOR = 'rgb(250, 45, 72)';
+const isWindowsClient = () => isElectron() && Boolean(window.api?.utils?.isWindows?.());
 
 import { useCustomThemes } from '/@/renderer/store/custom-themes.store';
 import {
@@ -162,10 +166,12 @@ export const useAppTheme = (overrideTheme?: AppTheme) => {
     const appTheme: AppThemeConfiguration = useMemo(() => {
         const themeProperties = getAppTheme(selectedTheme);
 
-        // Use theme's primary color if useThemeAccentColor is enabled, otherwise use custom accent
-        const primaryColor = useThemeAccentColor
-            ? themeProperties.colors?.primary || themeProperties.colors?.['state-info'] || accent
-            : accent;
+        // On Windows, enforce the app's pink-red primary color; otherwise follow existing theme/accent settings.
+        const primaryColor = isWindowsClient()
+            ? WINDOWS_PRIMARY_COLOR
+            : useThemeAccentColor
+              ? themeProperties.colors?.primary || themeProperties.colors?.['state-info'] || accent
+              : accent;
 
         // Use theme's primary shade if useThemePrimaryShade is enabled, otherwise use slider value (0-9)
         const effectivePrimaryShade: MantineThemeOverride['primaryShade'] = useThemePrimaryShade
@@ -201,9 +207,11 @@ export const useAppTheme = (overrideTheme?: AppTheme) => {
     useEffect(() => {
         const root = document.documentElement;
         const themeProperties = getAppTheme(selectedTheme);
-        const primaryColor = useThemeAccentColor
-            ? themeProperties.colors?.primary || themeProperties.colors?.['state-info'] || accent
-            : accent;
+        const primaryColor = isWindowsClient()
+            ? WINDOWS_PRIMARY_COLOR
+            : useThemeAccentColor
+              ? themeProperties.colors?.primary || themeProperties.colors?.['state-info'] || accent
+              : accent;
         const effectivePrimaryShade: MantineThemeOverride['primaryShade'] = useThemePrimaryShade
             ? themeProperties.mantineOverride?.primaryShade
             : ({ dark: primaryShade, light: primaryShade } as MantineThemeOverride['primaryShade']);
@@ -219,7 +227,10 @@ export const useAppTheme = (overrideTheme?: AppTheme) => {
         );
         const primaryScale = generateColors(primaryColor);
         const primaryAtShade = primaryScale[shadeIndex];
-        root.style.setProperty('--theme-colors-primary', primaryAtShade);
+        root.style.setProperty(
+            '--theme-colors-primary',
+            isWindowsClient() ? WINDOWS_PRIMARY_COLOR : primaryAtShade,
+        );
     }, [
         accent,
         customThemes,
@@ -335,10 +346,12 @@ export const useAppThemeColors = () => {
     const appTheme: AppThemeConfiguration = useMemo(() => {
         const themeProperties = getAppTheme(selectedTheme);
 
-        // Use theme's primary color if useThemeAccentColor is enabled, otherwise use custom accent
-        const primaryColor = useThemeAccentColor
-            ? themeProperties.colors?.primary || themeProperties.colors?.['state-info'] || accent
-            : accent;
+        // On Windows, enforce the app's pink-red primary color; otherwise follow existing theme/accent settings.
+        const primaryColor = isWindowsClient()
+            ? WINDOWS_PRIMARY_COLOR
+            : useThemeAccentColor
+              ? themeProperties.colors?.primary || themeProperties.colors?.['state-info'] || accent
+              : accent;
 
         // Use theme's primary shade if useThemePrimaryShade is enabled, otherwise use slider value (0-9)
         const effectivePrimaryShade: MantineThemeOverride['primaryShade'] = useThemePrimaryShade

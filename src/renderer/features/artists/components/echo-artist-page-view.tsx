@@ -101,7 +101,7 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
     const playerStatus = usePlayerStatus();
     const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
     const isFullScreenActive = useFullScreenPlayerStore(
-        (state) => state.expanded || state.visualizerExpanded,
+        (state) => state.expanded || state.visualizerExpanded || state.videoExpanded,
     );
 
     const cleanArtistId = artistId.startsWith('artist_')

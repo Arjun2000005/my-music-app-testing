@@ -22,6 +22,7 @@ interface MotionCoverProps {
     className?: string;
     enabled?: boolean;
     onAvailableChange?: (available: boolean) => void;
+    paused?: boolean;
     title?: null | string;
 }
 
@@ -246,8 +247,18 @@ function usePrefersReducedMotion(): boolean {
 }
 
 export const MotionCover = memo(
-    ({ album, artist, className, enabled = true, onAvailableChange, title }: MotionCoverProps) => {
+    ({
+        album,
+        artist,
+        className,
+        enabled = true,
+        onAvailableChange,
+        paused = false,
+        title,
+    }: MotionCoverProps) => {
         const prefersReducedMotion = usePrefersReducedMotion();
+        const pausedRef = useRef(paused);
+        pausedRef.current = paused;
         const lookupKey =
             title && artist && isElectron() ? buildLookupKey({ album, artist, title }) : '';
 
@@ -294,25 +305,26 @@ export const MotionCover = memo(
 
         useEffect(() => {
             if (!clip) return undefined;
-            const onVisibilityChange = () => {
+            const syncPlayback = () => {
                 const video = activeVideoRef.current;
                 if (!video) return;
-                if (document.hidden) {
+                if (document.hidden || pausedRef.current) {
                     video.pause();
                 } else {
                     video.play().catch(() => {});
                 }
             };
-            document.addEventListener('visibilitychange', onVisibilityChange);
-            return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-        }, [clip]);
+            syncPlayback();
+            document.addEventListener('visibilitychange', syncPlayback);
+            return () => document.removeEventListener('visibilitychange', syncPlayback);
+        }, [clip, paused]);
 
         if (!clip) return null;
 
         if (clip.tall) {
             return (
                 <video
-                    autoPlay={!document.hidden}
+                    autoPlay={!document.hidden && !paused}
                     className={clsx(styles.motionLayer, styles.motionVideo, className)}
                     disablePictureInPicture
                     key={clip.url}
@@ -360,7 +372,7 @@ export const MotionCover = memo(
             >
                 <video
                     {...baseProps}
-                    autoPlay={!document.hidden}
+                    autoPlay={!document.hidden && !paused}
                     onPlaying={() => setReadyUrl(clip.url)}
                     ref={firstRef}
                 />

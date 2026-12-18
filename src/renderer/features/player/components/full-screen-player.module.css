@@ -36,6 +36,11 @@
     z-index: 600;
 }
 
+.container-hidden-at-rest {
+    visibility: hidden;
+    pointer-events: none;
+}
+
 .container-cursor-hidden,
 .container-cursor-hidden * {
     cursor: none !important;

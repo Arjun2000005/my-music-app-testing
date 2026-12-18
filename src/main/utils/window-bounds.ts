@@ -34,11 +34,15 @@ export const clampWindowBoundsToDisplay = (
     workArea: WindowRect,
 ): WindowRect => {
     const { minHeight, minWidth } = getEffectiveMinWindowSize(workArea);
+    const width = Math.min(Math.max(bounds.width, minWidth), workArea.width);
+    const height = Math.min(Math.max(bounds.height, minHeight), workArea.height);
+    const maxX = workArea.x + workArea.width - width;
+    const maxY = workArea.y + workArea.height - height;
     return {
-        height: Math.min(Math.max(bounds.height, minHeight), workArea.height),
-        width: Math.min(Math.max(bounds.width, minWidth), workArea.width),
-        x: bounds.x,
-        y: bounds.y,
+        height,
+        width,
+        x: Math.min(Math.max(bounds.x, workArea.x), maxX),
+        y: Math.min(Math.max(bounds.y, workArea.y), maxY),
     };
 };
 
@@ -80,5 +84,13 @@ export const resolveWindowBounds = (
         return { height, width };
     }
 
-    return { height, width, x: saved.x, y: saved.y };
+    const maxX = workArea.x + workArea.width - width;
+    const maxY = workArea.y + workArea.height - height;
+
+    return {
+        height,
+        width,
+        x: Math.min(Math.max(saved.x, workArea.x), maxX),
+        y: Math.min(Math.max(saved.y, workArea.y), maxY),
+    };
 };

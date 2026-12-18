@@ -33,11 +33,9 @@ function readSavedTab(): RightSidebarTab {
 export const RightSidebar = () => {
     const { t } = useTranslation();
     const rightExpanded = useSidebarRightExpanded();
-    const {
-        expanded: isFullScreenPlayerExpanded,
-        videoExpanded: isFullScreenVideoExpanded,
-        visualizerExpanded: isFullScreenVisualizerExpanded,
-    } = useFullScreenPlayerStore();
+    const isFullscreenActive = useFullScreenPlayerStore(
+        (state) => state.expanded || state.visualizerExpanded || state.videoExpanded,
+    );
     const [shouldRender, setShouldRender] = useState(rightExpanded);
     const isRadioActive = useIsRadioActive();
     const [activeTab, setActiveTab] = useState<RightSidebarTab>(readSavedTab);
@@ -58,9 +56,6 @@ export const RightSidebar = () => {
             handleSelectTab('details');
         }
     }, [activeTab, handleSelectTab, isRadioActive, lyricsAvailability]);
-
-    const isFullscreenActive =
-        isFullScreenPlayerExpanded || isFullScreenVisualizerExpanded || isFullScreenVideoExpanded;
 
     useEffect(() => {
         if (!rightExpanded) {

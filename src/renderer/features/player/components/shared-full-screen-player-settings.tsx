@@ -12,25 +12,28 @@ import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { ItemListKey, ListDisplayType } from '/@/shared/types/types';
 
 interface SharedFullscreenPlayerSettingsProps {
+    hotkeyActive?: boolean;
     showListConfig?: boolean;
 }
 
 export const SharedFullscreenPlayerSettings = ({
+    hotkeyActive = true,
     showListConfig = true,
 }: SharedFullscreenPlayerSettingsProps) => {
     const { t } = useTranslation();
-    const { expanded } = useFullScreenPlayerStore();
+    const expanded = useFullScreenPlayerStore((state) => state.expanded);
     const { setStore } = useFullScreenPlayerStoreActions();
 
     const handleToggleFullScreenPlayer = () => {
+        if (!expanded) return;
         setStore({
-            expanded: !expanded,
+            expanded: false,
             visualizerExpanded: false,
             visualizerReturnToPlayer: false,
         });
     };
 
-    useHotkeys([['Escape', handleToggleFullScreenPlayer]]);
+    useHotkeys(hotkeyActive && expanded ? [['Escape', handleToggleFullScreenPlayer]] : []);
 
     return (
         <>

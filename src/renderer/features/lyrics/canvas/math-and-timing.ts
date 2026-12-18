@@ -14,6 +14,16 @@ const DEFAULT_WEIGHT = 600;
 const LINE_HEIGHT_RATIO = 1.4;
 const PADDING_Y_RATIO = 0.625;
 
+export const LYRICS_PREVIEW_FONT_SIZE = 20;
+export const COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 18;
+export const LINUX_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 28;
+export const WINDOWS_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 28;
+export const SIDEBAR_DEFAULT_FONT_SIZE = 21;
+export const WINDOWS_SIDEBAR_DEFAULT_FONT_SIZE = 32;
+export const FULLSCREEN_DEFAULT_FONT_SIZE = 32;
+export const WINDOWS_FULLSCREEN_DEFAULT_FONT_SIZE = 42;
+export const FEISHIN_FACTORY_DEFAULT_FONT_SIZE = 24;
+
 export function createLyricsTypography(
     size = DEFAULT_FONT_SIZE,
     paddingX = DEFAULT_PADDING_X,
@@ -28,6 +38,49 @@ export function createLyricsTypography(
         size: safeSize,
         weight: DEFAULT_WEIGHT,
     };
+}
+
+export function resolveCanvasLyricsFontSize({
+    compact = false,
+    configuredFontSize,
+    isLinux = false,
+    isWindows = false,
+    preview = false,
+    settingsKey = 'default',
+}: {
+    compact?: boolean;
+    configuredFontSize?: number;
+    isLinux?: boolean;
+    isWindows?: boolean;
+    preview?: boolean;
+    settingsKey?: string;
+}): number {
+    if (preview) return LYRICS_PREVIEW_FONT_SIZE;
+
+    const hasCustomSize =
+        typeof configuredFontSize === 'number' &&
+        configuredFontSize !== FEISHIN_FACTORY_DEFAULT_FONT_SIZE;
+
+    if (compact || settingsKey === 'compact') {
+        if (hasCustomSize) {
+            return Math.max(15, configuredFontSize);
+        }
+        if (isWindows) return WINDOWS_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE;
+        if (isLinux) return LINUX_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE;
+        return COMPACT_SIDEBAR_DEFAULT_FONT_SIZE;
+    }
+
+    if (settingsKey === 'sidebar') {
+        if (hasCustomSize) {
+            return configuredFontSize;
+        }
+        return isWindows ? WINDOWS_SIDEBAR_DEFAULT_FONT_SIZE : SIDEBAR_DEFAULT_FONT_SIZE;
+    }
+
+    if (hasCustomSize) {
+        return configuredFontSize;
+    }
+    return isWindows ? WINDOWS_FULLSCREEN_DEFAULT_FONT_SIZE : FULLSCREEN_DEFAULT_FONT_SIZE;
 }
 
 export const LYRICS_TYPOGRAPHY: LyricsTypography = createLyricsTypography();
@@ -48,19 +101,29 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number) {
     };
 }
 
-export async function loadLyricsFonts(type: LyricsTypography, text?: string): Promise<void> {
+export async function loadLyricsFonts(type: LyricsTypography, text?: string): Promise<boolean> {
     if (typeof document === 'undefined' || !document.fonts?.load) {
-        return;
+        return false;
     }
 
     const fonts = [mainFont(type), backgroundFont(type), subtitleFont(type)];
     const sample = text ? Array.from(new Set(text)).join('') : undefined;
 
-    await Promise.allSettled(
+    if (
+        typeof document.fonts.check === 'function' &&
+        fonts.every((font) =>
+            sample ? document.fonts.check(font, sample) : document.fonts.check(font),
+        )
+    ) {
+        return false;
+    }
+
+    const results = await Promise.allSettled(
         fonts.map((font) =>
             sample ? document.fonts.load(font, sample) : document.fonts.load(font),
         ),
     );
+    return results.some((result) => result.status === 'fulfilled' && result.value.length > 0);
 }
 
 // --- Easing curves ---

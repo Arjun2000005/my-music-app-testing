@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import styles from './apple-music-background.module.css';
 
@@ -31,6 +31,7 @@ export interface AppleMusicBackgroundProps {
     opacity?: number;
     paused?: boolean;
     showFallback?: boolean;
+    suspended?: boolean;
 }
 
 export interface KawarpBackgroundProps {
@@ -47,6 +48,7 @@ export interface KawarpBackgroundProps {
     pauseWhenOffscreen?: boolean;
     renderScale?: number;
     showFallback?: boolean;
+    suspended?: boolean;
 }
 
 /**
@@ -138,10 +140,12 @@ export const KawarpBackground = memo(
         pauseWhenOffscreen = false,
         renderScale = KAWARP_RENDER_SCALE,
         showFallback = true,
+        suspended = false,
     }: KawarpBackgroundProps) => {
         const containerRef = useRef<HTMLDivElement | null>(null);
         const canvasRef = useRef<HTMLCanvasElement | null>(null);
         const engineRef = useRef<KawarpEngine | null>(null);
+        const applySizeRef = useRef<(() => void) | null>(null);
         const fadeTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
         const onReadyRef = useRef(onReady);
 
@@ -167,8 +171,12 @@ export const KawarpBackground = memo(
             !kawarpFailed &&
             !reducedMotion &&
             !paused &&
+            !suspended &&
             isVisible &&
             !isCoveredByFullscreen;
+        const suspendedRef = useRef(suspended);
+        suspendedRef.current = suspended;
+        const wasSuspendedRef = useRef(suspended);
 
         useEffect(() => {
             if (!dynamicBackground || kawarpFailed) return;
@@ -313,6 +321,7 @@ export const KawarpBackground = memo(
             let settleTimer: null | ReturnType<typeof setTimeout> = null;
 
             const applySize = () => {
+                if (suspendedRef.current) return;
                 const rect = container.getBoundingClientRect();
                 if (rect.width <= 0 || rect.height <= 0) return;
                 const maxDim = Math.max(rect.width, rect.height);
@@ -328,6 +337,7 @@ export const KawarpBackground = memo(
             };
 
             const scheduleSize = () => {
+                if (suspendedRef.current) return;
                 if (settleTimer) clearTimeout(settleTimer);
                 settleTimer = setTimeout(() => {
                     settleTimer = null;
@@ -335,17 +345,29 @@ export const KawarpBackground = memo(
                 }, KAWARP_RESIZE_SETTLE_MS);
             };
 
+            applySizeRef.current = applySize;
             const resizeObserver = new ResizeObserver(scheduleSize);
             resizeObserver.observe(container);
             window.addEventListener('resize', scheduleSize, { passive: true });
             applySize();
 
             return () => {
+                if (applySizeRef.current === applySize) {
+                    applySizeRef.current = null;
+                }
                 if (settleTimer) clearTimeout(settleTimer);
                 resizeObserver.disconnect();
                 window.removeEventListener('resize', scheduleSize);
             };
         }, [dynamicBackground, engineVersion, kawarpFailed, maxDimension, renderScale]);
+
+        useLayoutEffect(() => {
+            const wasSuspended = wasSuspendedRef.current;
+            wasSuspendedRef.current = suspended;
+            if (suspended || !wasSuspended || !dynamicBackground || kawarpFailed) return;
+            applySizeRef.current?.();
+            engineRef.current?.renderSingleFrame();
+        }, [dynamicBackground, kawarpFailed, suspended]);
 
         useEffect(() => {
             if (!dynamicBackground || kawarpFailed) {
@@ -436,6 +458,7 @@ export const AppleMusicBackground = memo(
         opacity,
         paused = false,
         showFallback = true,
+        suspended = false,
     }: AppleMusicBackgroundProps) => {
         const currentSong = usePlayerSong();
         const isRadioActive = useIsRadioActive();
@@ -460,6 +483,7 @@ export const AppleMusicBackground = memo(
                 opacity={opacity}
                 paused={paused}
                 showFallback={showFallback}
+                suspended={suspended}
             />
         );
     },

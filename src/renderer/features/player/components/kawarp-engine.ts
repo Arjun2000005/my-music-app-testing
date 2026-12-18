@@ -256,7 +256,7 @@ export class KawarpEngine {
             antialias: false,
             depth: false,
             ...(alpha && { premultipliedAlpha: true }),
-            preserveDrawingBuffer: false,
+            preserveDrawingBuffer: true,
             stencil: false,
         });
         if (!gl) throw new Error('WebGL not supported');

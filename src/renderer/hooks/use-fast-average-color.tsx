@@ -10,10 +10,77 @@ const ignoredColors: FastAverageColorIgnoredColor = [
     [0, 0, 0, 0, 40], // Transparent
 ];
 
+interface ColorCacheEntry {
+    background: string | undefined;
+    isDark: boolean;
+    isLight: boolean;
+}
+
+const MAX_COLOR_CACHE = 64;
+const colorCache = new Map<string, ColorCacheEntry>();
+const pendingColorRequests = new Map<string, Promise<ColorCacheEntry | null>>();
+
+const buildColorCacheKey = (src: string, algorithm?: 'dominant' | 'simple' | 'sqrt') =>
+    `${algorithm || 'dominant'}|${src}`;
+
+const setColorCacheEntry = (key: string, entry: ColorCacheEntry) => {
+    if (colorCache.size >= MAX_COLOR_CACHE) {
+        const oldestKey = colorCache.keys().next().value;
+        if (oldestKey !== undefined) {
+            colorCache.delete(oldestKey);
+        }
+    }
+    colorCache.set(key, entry);
+};
+
+export const prewarmFastAverageColor = (args: {
+    algorithm?: 'dominant' | 'simple' | 'sqrt';
+    src?: null | string;
+}): Promise<ColorCacheEntry | null> => {
+    const { algorithm, src } = args;
+    if (!src) return Promise.resolve(null);
+    const key = buildColorCacheKey(src, algorithm);
+    const cached = colorCache.get(key);
+    if (cached) return Promise.resolve(cached);
+
+    const existing = pendingColorRequests.get(key);
+    if (existing) return existing;
+
+    const fac = new FastAverageColor();
+    const request = fac
+        .getColorAsync(src, {
+            algorithm: algorithm || 'dominant',
+            ignoredColor: ignoredColors,
+            mode: 'speed',
+        })
+        .then((color) => {
+            const entry: ColorCacheEntry = {
+                background: color.rgb,
+                isDark: color.isDark,
+                isLight: color.isLight,
+            };
+            setColorCacheEntry(key, entry);
+            return entry;
+        })
+        .catch(() => null)
+        .finally(() => {
+            fac.destroy();
+            pendingColorRequests.delete(key);
+        });
+
+    pendingColorRequests.set(key, request);
+    return request;
+};
+
 export const getFastAverageColor = async (args: {
     algorithm?: 'dominant' | 'simple' | 'sqrt';
     src: string;
 }) => {
+    const cached = colorCache.get(buildColorCacheKey(args.src, args.algorithm));
+    if (cached?.background) {
+        return cached.background;
+    }
+
     return new Promise<string>((resolve, reject) => {
         setTimeout(() => {
             const fac = new FastAverageColor();
@@ -23,6 +90,11 @@ export const getFastAverageColor = async (args: {
                 mode: 'speed',
             })
                 .then((background) => {
+                    setColorCacheEntry(buildColorCacheKey(args.src, args.algorithm), {
+                        background: background.rgb,
+                        isDark: background.isDark,
+                        isLight: background.isLight,
+                    });
                     resolve(background.rgb);
                     fac.destroy();
                 })
@@ -47,14 +119,18 @@ export const useFastAverageColor = (args: {
 
     const [isLoading, setIsLoading] = useState(false);
 
-    const [background, setBackground] = useState<{
-        background: string | undefined;
-        isDark: boolean;
-        isLight: boolean;
-    }>({
-        background: defaultColor,
-        isDark: true,
-        isLight: false,
+    const [background, setBackground] = useState<ColorCacheEntry>(() => {
+        if (src && srcLoaded) {
+            const cached = colorCache.get(buildColorCacheKey(src, algorithm));
+            if (cached) {
+                return cached;
+            }
+        }
+        return {
+            background: defaultColor,
+            isDark: true,
+            isLight: false,
+        };
     });
 
     useEffect(() => {
@@ -69,6 +145,16 @@ export const useFastAverageColor = (args: {
         }
 
         if (src && srcLoaded) {
+            const cacheKey = buildColorCacheKey(src, algorithm);
+            const cached = colorCache.get(cacheKey);
+            if (cached) {
+                idRef.current = id;
+                processingSrcRef.current = null;
+                setBackground(cached);
+                setIsLoading(false);
+                return undefined;
+            }
+
             processingSrcRef.current = src;
             setIsLoading(true);
 
@@ -85,14 +171,16 @@ export const useFastAverageColor = (args: {
                     mode: 'speed',
                 })
                     .then((color) => {
+                        const entry: ColorCacheEntry = {
+                            background: color.rgb,
+                            isDark: color.isDark,
+                            isLight: color.isLight,
+                        };
+                        setColorCacheEntry(cacheKey, entry);
                         // Only update if this is still the current src being processed
                         if (isMounted && processingSrcRef.current === src) {
                             idRef.current = id;
-                            setBackground({
-                                background: color.rgb,
-                                isDark: color.isDark,
-                                isLight: color.isLight,
-                            });
+                            setBackground(entry);
                             setIsLoading(false);
                             processingSrcRef.current = null;
                         }

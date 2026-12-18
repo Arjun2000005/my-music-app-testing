@@ -22,43 +22,6 @@
     animation: content-reveal 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.hero-backdrop {
-    position: absolute;
-    top: 0;
-    right: 0;
-    left: 0;
-    z-index: 0;
-    height: clamp(360px, 50dvh, 580px);
-    overflow: hidden;
-    pointer-events: none;
-}
-
-.hero-backdrop::after {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    content: '';
-    background: linear-gradient(
-        180deg,
-        rgb(0 0 0 / 28%) 0%,
-        rgb(0 0 0 / 52%) 56%,
-        var(--theme-colors-background, #0a0a0a) 100%
-    );
-
-    @mixin light {
-        background: linear-gradient(
-            180deg,
-            rgb(255 255 255 / 15%) 0%,
-            rgb(255 255 255 / 45%) 56%,
-            var(--theme-colors-background, #fff) 100%
-        );
-    }
-}
-
-.hero-backdrop .hero-kawarp {
-    background-color: transparent;
-}
-
 .hero {
     position: relative;
     z-index: 1;

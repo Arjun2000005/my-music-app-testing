@@ -70,6 +70,7 @@ type LyricsProps = {
     paused?: boolean;
     settingsKey?: string;
     showSettings?: boolean;
+    suspended?: boolean;
 };
 
 export const Lyrics = ({
@@ -79,6 +80,7 @@ export const Lyrics = ({
     paused = false,
     settingsKey = 'default',
     showSettings = true,
+    suspended = false,
 }: LyricsProps) => {
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
@@ -908,6 +910,7 @@ export const Lyrics = ({
                                 compact={compact}
                                 isRealWordSynced={isRealWordSynced}
                                 paused={paused}
+                                suspended={suspended}
                             />
                         </motion.div>
                     ) : null}

@@ -122,6 +122,14 @@ interface LivePiece {
     width: number;
 }
 
+interface RenderedBitmap {
+    canvas: HTMLCanvasElement;
+    cssHeight: number;
+    cssWidth: number;
+    height: number;
+    width: number;
+}
+
 interface SceneFrame {
     bitmaps: LineBitmaps;
     ctx: CanvasRenderingContext2D;
@@ -174,6 +182,7 @@ interface VisibleLine {
 class FrameLoop {
     private lastFrame = 0;
     private paused = false;
+    private pendingStatic = false;
     private pollId: null | number = null;
     private rafId: null | number = null;
 
@@ -186,11 +195,27 @@ class FrameLoop {
         if (this.pollId !== null) window.clearTimeout(this.pollId);
         this.rafId = null;
         this.pollId = null;
+        this.pendingStatic = false;
         document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
 
-    poke() {
-        if (this.paused) return;
+    poke(allowStaticWhenPaused = false) {
+        if (this.paused) {
+            if (allowStaticWhenPaused) {
+                this.pendingStatic = true;
+                if (this.rafId === null) {
+                    this.rafId = requestAnimationFrame(this.onFrame);
+                }
+            } else {
+                this.pendingStatic = false;
+                if (this.rafId !== null) {
+                    cancelAnimationFrame(this.rafId);
+                    this.rafId = null;
+                }
+            }
+            return;
+        }
+        this.pendingStatic = false;
         if (this.pollId !== null) {
             window.clearTimeout(this.pollId);
             this.pollId = null;
@@ -202,6 +227,7 @@ class FrameLoop {
     setPaused(paused: boolean) {
         if (this.paused === paused) return;
         this.paused = paused;
+        this.pendingStatic = false;
         if (paused) {
             if (this.rafId !== null) cancelAnimationFrame(this.rafId);
             if (this.pollId !== null) window.clearTimeout(this.pollId);
@@ -215,7 +241,14 @@ class FrameLoop {
 
     private readonly onFrame = (now: number) => {
         this.rafId = null;
-        if (this.paused || document.visibilityState === 'hidden') return;
+        if (document.visibilityState === 'hidden') return;
+        if (this.paused) {
+            if (!this.pendingStatic) return;
+            this.pendingStatic = false;
+            this.onTick(now, 0);
+            return;
+        }
+        this.pendingStatic = false;
         const elapsed = this.lastFrame === 0 ? 16 : Math.min(100, now - this.lastFrame);
         this.lastFrame = now;
         const demand = this.onTick(now, elapsed);
@@ -231,8 +264,8 @@ class FrameLoop {
     };
 
     private readonly onVisibilityChange = () => {
-        if (!this.paused && document.visibilityState === 'visible') {
-            this.poke();
+        if (document.visibilityState === 'visible' && (!this.paused || this.pendingStatic)) {
+            this.poke(this.pendingStatic);
         }
     };
 }
@@ -272,11 +305,13 @@ class LineBitmaps {
         dpr: number,
         blurPx: number,
         paint: (ctx: CanvasRenderingContext2D, top: number) => void,
-    ): HTMLCanvasElement | null {
+    ): null | RenderedBitmap {
         this.seen.add(index);
         const cssHeight = height + BITMAP_PAD * 2;
         const pixelWidth = Math.max(1, Math.ceil(width * dpr));
         const pixelHeight = Math.max(1, Math.ceil(cssHeight * dpr));
+        const sharpCssWidth = pixelWidth / dpr;
+        const sharpCssHeight = pixelHeight / dpr;
 
         let entry = this.bitmaps.get(index);
         if (!entry) {
@@ -309,14 +344,30 @@ class LineBitmaps {
 
         if (!entry.sharpCanvas) return null;
         if (blurPx <= 0.05 || !('filter' in entry.sharpCtx!)) {
-            return entry.sharpCanvas;
+            return {
+                canvas: entry.sharpCanvas,
+                cssHeight: sharpCssHeight,
+                cssWidth: sharpCssWidth,
+                height: pixelHeight,
+                width: pixelWidth,
+            };
         }
 
         const blurKey = blurPx.toFixed(2);
         const cached = entry.blurred.get(blurKey);
         if (cached) {
-            return cached;
+            return {
+                canvas: cached,
+                cssHeight: sharpCssHeight,
+                cssWidth: sharpCssWidth,
+                height: cached.height,
+                width: cached.width,
+            };
         }
+
+        const blurDpr = blurPx >= 1.5 ? Math.min(dpr, Math.max(0.6, dpr * 0.5)) : dpr;
+        const blurPixelWidth = Math.max(1, Math.ceil(sharpCssWidth * blurDpr));
+        const blurPixelHeight = Math.max(1, Math.ceil(sharpCssHeight * blurDpr));
 
         let target: HTMLCanvasElement;
         if (entry.blurred.size >= BLUR_STOP_CACHE_MAX) {
@@ -328,15 +379,23 @@ class LineBitmaps {
             target = document.createElement('canvas');
         }
 
-        if (target.width !== pixelWidth) target.width = pixelWidth;
-        if (target.height !== pixelHeight) target.height = pixelHeight;
+        if (target.width !== blurPixelWidth) target.width = blurPixelWidth;
+        if (target.height !== blurPixelHeight) target.height = blurPixelHeight;
         const ctx = target.getContext('2d');
-        if (!ctx) return entry.sharpCanvas;
+        if (!ctx) {
+            return {
+                canvas: entry.sharpCanvas,
+                cssHeight: sharpCssHeight,
+                cssWidth: sharpCssWidth,
+                height: pixelHeight,
+                width: pixelWidth,
+            };
+        }
 
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, pixelWidth, pixelHeight);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, blurPixelWidth, blurPixelHeight);
+        ctx.setTransform(blurDpr, 0, 0, blurDpr, 0, 0);
         ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
         ctx.drawImage(
             entry.sharpCanvas,
@@ -346,12 +405,18 @@ class LineBitmaps {
             pixelHeight,
             0,
             0,
-            pixelWidth / dpr,
-            pixelHeight / dpr,
+            sharpCssWidth,
+            sharpCssHeight,
         );
         ctx.restore();
         entry.blurred.set(blurKey, target);
-        return target;
+        return {
+            canvas: target,
+            cssHeight: sharpCssHeight,
+            cssWidth: sharpCssWidth,
+            height: blurPixelHeight,
+            width: blurPixelWidth,
+        };
     }
 
     getBlended(
@@ -365,7 +430,7 @@ class LineBitmaps {
         blurTo: number,
         blurMix: number,
         paint: (ctx: CanvasRenderingContext2D, top: number) => void,
-    ): HTMLCanvasElement | null {
+    ): null | RenderedBitmap {
         if (Math.abs(blurFrom - blurTo) < 0.05 || blurMix >= 0.999) {
             return this.get(index, sharpKey, boxLeft, width, height, dpr, blurTo, paint);
         }
@@ -376,10 +441,10 @@ class LineBitmaps {
         const fromBitmap = this.get(index, sharpKey, boxLeft, width, height, dpr, blurFrom, paint);
         const toBitmap = this.get(index, sharpKey, boxLeft, width, height, dpr, blurTo, paint);
         if (!fromBitmap) return toBitmap;
-        if (!toBitmap || fromBitmap === toBitmap) return fromBitmap;
+        if (!toBitmap || fromBitmap.canvas === toBitmap.canvas) return fromBitmap;
 
-        const pixelWidth = toBitmap.width;
-        const pixelHeight = toBitmap.height;
+        const pixelWidth = Math.max(fromBitmap.width, toBitmap.width);
+        const pixelHeight = Math.max(fromBitmap.height, toBitmap.height);
         if (!this.blendCanvas) {
             this.blendCanvas = document.createElement('canvas');
             this.blendCtx = this.blendCanvas.getContext('2d');
@@ -395,12 +460,38 @@ class LineBitmaps {
         ctx.clearRect(0, 0, pixelWidth, pixelHeight);
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1 - blurMix;
-        ctx.drawImage(fromBitmap, 0, 0);
+        ctx.drawImage(
+            fromBitmap.canvas,
+            0,
+            0,
+            fromBitmap.width,
+            fromBitmap.height,
+            0,
+            0,
+            pixelWidth,
+            pixelHeight,
+        );
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = blurMix;
-        ctx.drawImage(toBitmap, 0, 0);
+        ctx.drawImage(
+            toBitmap.canvas,
+            0,
+            0,
+            toBitmap.width,
+            toBitmap.height,
+            0,
+            0,
+            pixelWidth,
+            pixelHeight,
+        );
         ctx.restore();
-        return this.blendCanvas;
+        return {
+            canvas: this.blendCanvas,
+            cssHeight: toBitmap.cssHeight,
+            cssWidth: toBitmap.cssWidth,
+            height: pixelHeight,
+            width: pixelWidth,
+        };
     }
 
     keep(index: number) {
@@ -591,16 +682,21 @@ class LyricsScene {
         };
     }
 
+    private disposed = false;
+
     constructor(
         private readonly ctx: CanvasRenderingContext2D,
         private readonly onFontsReady: () => void,
     ) {
         this.measure = createTextMeasure(ctx);
         document.fonts?.addEventListener('loadingdone', this.remeasure);
-        void loadLyricsFonts(this.typography).then(this.remeasure);
+        void loadLyricsFonts(this.typography).then((loaded) => {
+            if (!this.disposed && loaded) this.remeasure();
+        });
     }
 
     dispose() {
+        this.disposed = true;
         document.fonts?.removeEventListener('loadingdone', this.remeasure);
     }
 
@@ -663,7 +759,9 @@ class LyricsScene {
         this.typography = typography;
         this.measure = createTextMeasure(this.ctx);
         this.relayout();
-        void loadLyricsFonts(this.typography).then(this.remeasure);
+        void loadLyricsFonts(this.typography).then((loaded) => {
+            if (!this.disposed && loaded) this.remeasure();
+        });
     }
 
     private readonly remeasure = () => {
@@ -705,6 +803,13 @@ export class LyricsCanvasRenderer {
         this.scene = new LyricsScene(ctx, () => this.snap());
     }
 
+    clear() {
+        this.signature = '';
+        this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        this.live.hide();
+    }
+
     dispose() {
         this.loop.dispose();
         this.scene.dispose();
@@ -718,7 +823,7 @@ export class LyricsCanvasRenderer {
     }
 
     invalidate() {
-        this.loop.poke();
+        this.loop.poke(true);
     }
 
     lineStartAt(y: number): null | number {
@@ -728,13 +833,18 @@ export class LyricsCanvasRenderer {
     }
 
     resize(width: number, height: number, dpr: number) {
+        if (this.dpr === dpr && this.scene.width === width && this.scene.height === height) {
+            return;
+        }
         this.dpr = dpr;
         const pixelWidth = Math.max(1, Math.round(width * dpr));
         const pixelHeight = Math.max(1, Math.round(height * dpr));
+        const bufferCleared =
+            this.canvas.width !== pixelWidth || this.canvas.height !== pixelHeight;
         if (this.canvas.width !== pixelWidth) this.canvas.width = pixelWidth;
         if (this.canvas.height !== pixelHeight) this.canvas.height = pixelHeight;
         this.scene.setSize(width, height);
-        this.snap();
+        this.snap(bufferCleared);
     }
 
     setAutoFollow(enabled: boolean) {
@@ -751,12 +861,12 @@ export class LyricsCanvasRenderer {
         this.loop.poke();
     }
 
-    setLyrics(input: FeishinCanvasLyricsInput) {
+    setLyrics(input: FeishinCanvasLyricsInput, immediate = false) {
         this.scene.setLyrics(input);
         this.focus.reset();
         this.instantFocus = true;
         this.motion.jumpTo(0);
-        this.snap();
+        this.snap(immediate);
     }
 
     setPadding(paddingLeft: number, paddingRight: number) {
@@ -790,6 +900,12 @@ export class LyricsCanvasRenderer {
         this.snap();
     }
 
+    syncStaticFrame(immediate = false) {
+        this.focus.reset();
+        this.instantFocus = true;
+        this.snap(immediate);
+    }
+
     wheel(deltaY: number) {
         this.following = false;
         this.motion.wheel(deltaY);
@@ -806,17 +922,7 @@ export class LyricsCanvasRenderer {
         return this.clock.timeMs() + this.scene.shiftMs;
     }
 
-    private snap() {
-        this.signature = '';
-        this.motion.setMax(this.scene.maxScroll());
-        this.follower.reset();
-        if (this.following) {
-            this.followScroll(null);
-        }
-        this.loop.poke();
-    }
-
-    private readonly tick = (now: number, elapsedMs: number): FrameDemand => {
+    private runFrame(now: number, elapsedMs: number) {
         if (this.following) {
             this.followScroll(now);
         }
@@ -828,7 +934,7 @@ export class LyricsCanvasRenderer {
             this.onEdges(atTop, atBottom);
         }
 
-        const { animating, fading, signature } = drawScene(
+        const result = drawScene(
             {
                 bitmaps: this.bitmaps,
                 ctx: this.ctx,
@@ -845,8 +951,29 @@ export class LyricsCanvasRenderer {
             this.signature,
             this.live,
         );
-        this.signature = signature;
+        this.signature = result.signature;
         this.instantFocus = false;
+        return result;
+    }
+
+    private snap(immediate = false) {
+        this.instantFocus = true;
+        this.signature = '';
+        this.motion.setMax(this.scene.maxScroll());
+        this.follower.reset();
+        if (this.following) {
+            this.followScroll(null);
+        }
+        if (immediate) {
+            this.runFrame(performance.now(), 0);
+            this.loop.poke();
+            return;
+        }
+        this.loop.poke(true);
+    }
+
+    private readonly tick = (now: number, elapsedMs: number): FrameDemand => {
+        const { animating, fading } = this.runFrame(now, elapsedMs);
 
         if (this.motion.isMoving() || this.fog.isMoving(now) || this.focus.isMoving() || fading)
             return 'animate';
@@ -1059,39 +1186,34 @@ function drawLineBitmap(
     );
     if (!bitmap) return;
 
-    const pixelWidth = Math.max(1, Math.ceil(line.width * frame.dpr));
-    const pixelHeight = Math.max(1, Math.ceil((line.height + BITMAP_PAD * 2) * frame.dpr));
-    const drawW = Math.min(bitmap.width, pixelWidth);
-    const drawH = Math.min(bitmap.height, pixelHeight);
-
     if (line.alpha < 0.999) {
         ctx.save();
         ctx.globalAlpha = line.alpha;
         ctx.drawImage(
-            bitmap,
+            bitmap.canvas,
             0,
             0,
-            drawW,
-            drawH,
+            bitmap.width,
+            bitmap.height,
             line.boxLeft,
             targetTop,
-            drawW / frame.dpr,
-            drawH / frame.dpr,
+            bitmap.cssWidth,
+            bitmap.cssHeight,
         );
         ctx.restore();
         return;
     }
 
     ctx.drawImage(
-        bitmap,
+        bitmap.canvas,
         0,
         0,
-        drawW,
-        drawH,
+        bitmap.width,
+        bitmap.height,
         line.boxLeft,
         targetTop,
-        drawW / frame.dpr,
-        drawH / frame.dpr,
+        bitmap.cssWidth,
+        bitmap.cssHeight,
     );
 }
 

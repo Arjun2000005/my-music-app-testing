@@ -7,11 +7,8 @@ import isElectron from 'is-electron';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { generatePath, useNavigate } from 'react-router';
 
-import { AuroraAuraStops } from './audio-reactive-blobs-math';
-import { AuroraBackground } from './aurora-background';
 import { EchoAudioReactiveBlobs } from './echo-audio-reactive-blobs';
 import styles from './echo-home-view.module.css';
-import { WavyMusicalStaff } from './wavy-musical-staff';
 
 import {
     EchoChartSection,
@@ -79,18 +76,13 @@ import {
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import { getPlaybackHistorySnapshot } from '/@/renderer/features/player/engine/playback-history';
 import { PageLoadTransition } from '/@/renderer/features/shared/components/page-skeletons';
+import { StaticHeroBackdrop } from '/@/renderer/features/shared/components/static-hero-backdrop';
 import {
     buildHomeLanguageCacheKey,
     createTimedMemoryCache,
 } from '/@/renderer/features/shared/utils/navigation-state';
 import { AppRoute } from '/@/renderer/router/routes';
-import {
-    useCurrentServer,
-    useFullScreenPlayerStore,
-    usePlayerSong,
-    usePlayerStatus,
-} from '/@/renderer/store';
-import { useAppTheme } from '/@/renderer/themes/use-app-theme';
+import { useCurrentServer, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import {
     CoverVisuals,
     getCachedCoverVisuals,
@@ -109,7 +101,6 @@ const LANGUAGE_STORAGE_KEY = 'echo_home_languages';
 const USERNAME_STORAGE_KEY = 'echo_home_username';
 const CACHED_OS_USER_STORAGE_KEY = 'echo_home_cached_os_user';
 const MAX_USERNAME_LENGTH = 10;
-const DEFAULT_AURORA_STOPS: AuroraAuraStops = ['#423a78', '#423a78', '#423a78'];
 
 interface CachedEchoHomeEntry {
     data: EchoHomeState;
@@ -657,6 +648,7 @@ const HomeArtwork = memo(
                     alt={alt}
                     className={clsx(styles.artworkImg, className)}
                     decoding="async"
+                    loading="lazy"
                     onError={() => setFailed(true)}
                     src={normalizedUrl}
                 />
@@ -720,10 +712,6 @@ const EchoHomeHeader = memo(
         greeting: string;
     }) => {
         const currentSong = usePlayerSong();
-        const { mode: themeMode } = useAppTheme();
-        const isFullScreenActive = useFullScreenPlayerStore(
-            (state) => state.expanded || state.visualizerExpanded,
-        );
 
         const playingSongCoverUrl = useItemImageUrl({
             id: currentSong?.imageId || undefined,
@@ -766,39 +754,14 @@ const EchoHomeHeader = memo(
         }, [ambientCoverUrl]);
 
         const resolvedVisuals = getCachedCoverVisuals(ambientCoverUrl) ?? coverVisuals;
-        const auroraStops = resolvedVisuals?.auraStops ?? DEFAULT_AURORA_STOPS;
 
         return (
             <>
-                <div aria-hidden="true" className={styles.heroBackdrop}>
-                    <AuroraBackground
-                        amplitude={0.85}
-                        blend={0.55}
-                        brightness={themeMode === 'light' ? 0.92 : 0.86}
-                        className={styles.heroAurora}
-                        colorStops={auroraStops}
-                        direction="top"
-                        dpr={0.65}
-                        glow={0.52}
-                        height={0.38}
-                        intro={false}
-                        layers={2}
-                        lightMode={themeMode === 'light'}
-                        mouseInteraction={false}
-                        opacity={themeMode === 'light' ? 0.62 : 0.92}
-                        paused={isFullScreenActive}
-                        scale={1}
-                        speed={0.85}
-                    />
-                </div>
+                <StaticHeroBackdrop imageUrl={ambientCoverUrl} visuals={resolvedVisuals} />
                 <header className={styles.header}>
                     <div className={styles.welcomeBlock}>
                         <p className={styles.welcomeLabel}>{greeting}</p>
                         <h1 className={styles.userName}>{displayName}</h1>
-                        <WavyMusicalStaff
-                            className={styles.welcomeStaff}
-                            palette={resolvedVisuals?.palette ?? null}
-                        />
                     </div>
                     <div className={styles.headerVisual}>
                         <EchoAudioReactiveBlobs palette={resolvedVisuals?.palette ?? null} />

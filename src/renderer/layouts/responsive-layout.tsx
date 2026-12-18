@@ -99,7 +99,7 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
         (state) =>
             !shell &&
             ((state.videoExpanded && Boolean(currentSong?._isVideo)) ||
-                (state.expanded && state.activeTab === 'lyrics')),
+                (state.expanded && (state.activeTab === 'lyrics' || !state.activeTab))),
     );
     const { setStore } = useFullScreenPlayerStoreActions();
     const enteredOsFullScreenRef = useRef(false);
@@ -145,13 +145,23 @@ const LyricsFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
             };
 
             if (isOverlayFullScreen && utils?.isWindows()) {
-                // Let the 260ms GPU slide animation complete before switching Windows HWND fullscreen.
-                delayTimer = setTimeout(() => {
-                    delayTimer = null;
-                    if (!cancelled) {
-                        void syncOsFullScreen();
-                    }
-                }, WINDOWS_FULLSCREEN_DELAY_MS);
+                // Skip delay if already OS fullscreen; otherwise wait for the 260ms slide to finish first.
+                void browser
+                    .isFullScreen()
+                    .catch(() => false)
+                    .then((alreadyFullScreen) => {
+                        if (cancelled) return;
+                        if (alreadyFullScreen) {
+                            void syncOsFullScreen();
+                            return;
+                        }
+                        delayTimer = setTimeout(() => {
+                            delayTimer = null;
+                            if (!cancelled) {
+                                void syncOsFullScreen();
+                            }
+                        }, WINDOWS_FULLSCREEN_DELAY_MS);
+                    });
             } else {
                 void syncOsFullScreen();
             }
@@ -304,6 +314,69 @@ const LayoutHotkeys = () => {
             localSettings?.setZoomFactor(zoomFactor);
         }
     }, [zoomFactor]);
+
+    const zoomFactorRef = useRef(zoomFactor);
+    zoomFactorRef.current = zoomFactor;
+
+    useEffect(() => {
+        const handleHardcodedHotkeys = (event: KeyboardEvent) => {
+            if (event.ctrlKey && !event.altKey) {
+                const isZoomIn =
+                    event.key === '=' ||
+                    event.key === '+' ||
+                    event.code === 'Equal' ||
+                    event.code === 'NumpadAdd';
+                const isZoomOut =
+                    event.key === '-' || event.code === 'Minus' || event.code === 'NumpadSubtract';
+
+                if (isZoomIn || isZoomOut) {
+                    if (!localSettings) return;
+                    event.preventDefault();
+                    const nextZoom = zoomFactorRef.current + (isZoomIn ? 5 : -5);
+                    if (nextZoom > 300 || nextZoom < 50) return;
+                    setSettings({
+                        general: {
+                            zoomFactor: nextZoom,
+                        },
+                    });
+                    localSettings.setZoomFactor(nextZoom);
+                    return;
+                }
+            }
+
+            if (
+                event.repeat ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.altKey ||
+                (event.key !== 'f' && event.key !== 'F')
+            ) {
+                return;
+            }
+
+            const target = event.target;
+            if (
+                target instanceof HTMLElement &&
+                (target.isContentEditable ||
+                    target.closest('input, textarea, select, [contenteditable="true"]'))
+            ) {
+                return;
+            }
+
+            event.preventDefault();
+            const fullScreenState = useFullScreenPlayerStore.getState();
+            if (fullScreenState.expanded && fullScreenState.activeTab === 'lyrics') {
+                fullScreenState.actions.setStore({ expanded: false });
+            } else {
+                fullScreenState.actions.setStore({ activeTab: 'lyrics', expanded: true });
+            }
+        };
+
+        window.addEventListener('keydown', handleHardcodedHotkeys);
+        return () => {
+            window.removeEventListener('keydown', handleHardcodedHotkeys);
+        };
+    }, [setSettings]);
 
     const hotkeys = useMemo<HotkeyItem[]>(
         () => [

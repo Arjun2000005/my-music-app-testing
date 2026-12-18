@@ -1315,6 +1315,17 @@ const platformDefaultWindowBarStyle: Platform = getPlatformDefaultWindowBarStyle
 
 const IS_BETA_BUILD = packageJson.version.includes('-beta');
 
+const DEFAULT_LYRICS_DISPLAY_SETTINGS = {
+    fontSize: 24,
+    fontSizeUnsync: 24,
+    gap: 24,
+    gapUnsync: 24,
+    opacityNonActive: 0.2,
+    paddingLeft: 0,
+    paddingRight: 0,
+    scaleNonActive: 0.95,
+};
+
 const initialState: SettingsState = {
     autoDJ: {
         albumStrategy: AUTO_DJ_STRATEGY.SIMILAR,
@@ -1347,7 +1358,7 @@ const initialState: SettingsState = {
         type: FontType.BUILT_IN,
     },
     general: {
-        accent: 'rgb(53, 116, 252)',
+        accent: utils?.isWindows() ? 'rgb(250, 45, 72)' : 'rgb(53, 116, 252)',
         albumBackground: false,
         albumBackgroundBlur: 6,
         albumGroupImageSize: 0,
@@ -1453,7 +1464,7 @@ const initialState: SettingsState = {
         useThemePrimaryShade: true,
         volumeWheelStep: 5,
         volumeWidth: 124,
-        zoomFactor: 100,
+        zoomFactor: utils?.isWindows() ? 75 : 100,
     },
     hotkeys: {
         bindings: {
@@ -2099,16 +2110,9 @@ const initialState: SettingsState = {
         translationTargetLanguage: 'en',
     },
     lyricsDisplay: {
-        default: {
-            fontSize: 24,
-            fontSizeUnsync: 24,
-            gap: 24,
-            gapUnsync: 24,
-            opacityNonActive: 0.2,
-            paddingLeft: 0,
-            paddingRight: 0,
-            scaleNonActive: 0.95,
-        },
+        compact: { ...DEFAULT_LYRICS_DISPLAY_SETTINGS },
+        default: { ...DEFAULT_LYRICS_DISPLAY_SETTINGS },
+        sidebar: { ...DEFAULT_LYRICS_DISPLAY_SETTINGS },
     },
     playback: {
         audioDeviceId: undefined,
@@ -3087,7 +3091,10 @@ export const useMpvSettings = () =>
 export const useLyricsSettings = () => useSettingsStore((state) => state.lyrics, shallow);
 
 export const useLyricsDisplaySettings = (key: string = 'default') =>
-    useSettingsStore((state) => state.lyricsDisplay[key] || state.lyricsDisplay.default, shallow);
+    useSettingsStore(
+        (state) => state.lyricsDisplay[key] || DEFAULT_LYRICS_DISPLAY_SETTINGS,
+        shallow,
+    );
 
 export const useRemoteSettings = () => useSettingsStore((state) => state.remote, shallow);
 
