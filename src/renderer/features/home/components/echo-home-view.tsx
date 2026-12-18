@@ -119,6 +119,31 @@ function formatDisplayName(raw?: null | string): string {
 const ECHO_HOME_CACHE_TTL_MS = 1000 * 60 * 5;
 const echoHomeFeedCache = createTimedMemoryCache<CachedEchoHomeEntry>(ECHO_HOME_CACHE_TTL_MS);
 const EMPTY_EXCLUDED_IDS = new Set<string>();
+const MAX_LOCAL_BASELINE_CACHE = 4;
+
+interface CachedLocalBaselineEntry {
+    hasAnyLocalOrCachedContent: boolean;
+    key: string;
+    state: EchoHomeState;
+    tasteProfile: UserTasteProfile;
+}
+
+const localBaselineCache = new Map<string, CachedLocalBaselineEntry>();
+const snapshotRawCache = new Map<
+    string,
+    { parsed: ReturnType<typeof readHomeSnapshot>; rawSig: string }
+>();
+
+const EMPTY_HOME_STATE: EchoHomeState = {
+    albumsForYou: [],
+    artists: [],
+    forgottenFavorites: [],
+    frequentSongs: [],
+    jumpBackIn: [],
+    madeForYou: [],
+    quickPicks: [],
+    stage: 'new',
+};
 
 interface ArtworkProps {
     alt: string;
@@ -139,6 +164,62 @@ interface JumpBackInFilterContext {
     playlistSongs: Song[];
 }
 
+function areCollectionEntriesEquivalent(
+    a: EchoHomeCollectionEntry[],
+    b: EchoHomeCollectionEntry[],
+): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+        if (
+            a[i].id !== b[i].id ||
+            a[i].title !== b[i].title ||
+            a[i].subtitle !== b[i].subtitle ||
+            a[i].thumbnail !== b[i].thumbnail
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function areHomeStatesEquivalent(a: EchoHomeState, b: EchoHomeState): boolean {
+    if (a === b) return true;
+    if (a.stage !== b.stage) return false;
+    if (a.jumpBackIn.length !== b.jumpBackIn.length) return false;
+    for (let i = 0; i < a.jumpBackIn.length; i += 1) {
+        const x = a.jumpBackIn[i];
+        const y = b.jumpBackIn[i];
+        if (
+            x.id !== y.id ||
+            x.name !== y.name ||
+            x.imageUrl !== y.imageUrl ||
+            x.playCount !== y.playCount
+        ) {
+            return false;
+        }
+    }
+    if (!areCollectionEntriesEquivalent(a.albumsForYou, b.albumsForYou)) return false;
+    if (!areCollectionEntriesEquivalent(a.madeForYou, b.madeForYou)) return false;
+    if (!areSongListsEquivalent(a.frequentSongs, b.frequentSongs)) return false;
+    if (!areSongListsEquivalent(a.quickPicks, b.quickPicks)) return false;
+    if (!areSongListsEquivalent(a.forgottenFavorites, b.forgottenFavorites)) return false;
+    if (a.artists.length !== b.artists.length) return false;
+    for (let i = 0; i < a.artists.length; i += 1) {
+        const x = a.artists[i];
+        const y = b.artists[i];
+        if (
+            x.id !== y.id ||
+            x.title !== y.title ||
+            x.thumbnail !== y.thumbnail ||
+            x.subscriberCountText !== y.subscriberCountText
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
 function areSameIds<T extends { id: string }>(prev: T[], next: T[]): boolean {
     if (prev === next) return true;
     if (prev.length !== next.length) return false;
@@ -146,6 +227,32 @@ function areSameIds<T extends { id: string }>(prev: T[], next: T[]): boolean {
         if (prev[i].id !== next[i].id) return false;
     }
     return true;
+}
+
+function areSongListsEquivalent(a: Song[], b: Song[]): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+        if (
+            a[i].id !== b[i].id ||
+            a[i].name !== b[i].name ||
+            a[i].duration !== b[i].duration ||
+            a[i].imageUrl !== b[i].imageUrl
+        ) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function buildBaselineCacheKey(args: {
+    allMode: boolean;
+    cacheKey: string;
+    contextUpdatedAt: number;
+    hasContextAlbums: boolean;
+    timeOfDay: TimeOfDay;
+}): string {
+    return `${args.cacheKey}|${args.allMode ? '1' : '0'}|${args.timeOfDay}|${args.contextUpdatedAt}|${args.hasContextAlbums ? '1' : '0'}|${getHistoryStorageVersion()}`;
 }
 
 function buildExcludedAlbumSet(
@@ -448,6 +555,17 @@ function extractSectionsFromHomeResponse(sections: EchoHomeSection[]): {
     return { albums, artists, playlists, songs };
 }
 
+function getHistoryStorageVersion(): string {
+    try {
+        if (typeof localStorage === 'undefined') return 'no-storage';
+        const playRaw = localStorage.getItem('echo_play_history') || '';
+        const albumRaw = localStorage.getItem('echo_album_history') || '';
+        return `${playRaw.length}:${playRaw.slice(0, 96)}|${albumRaw.length}:${albumRaw.slice(0, 96)}`;
+    } catch {
+        return 'err';
+    }
+}
+
 function isAlbumItem(item: EchoYTItem): item is EchoAlbumItem {
     return item.type === 'album' || ('browseId' in item && 'playlistId' in item);
 }
@@ -467,6 +585,27 @@ function isPlaylistItem(item: EchoYTItem): item is EchoPlaylistItem {
 
 function isSongItem(item: EchoYTItem): item is EchoSongItem {
     return item.type === 'song' || ('artists' in item && !('browseId' in item));
+}
+
+function readHomeSnapshotCached(cacheKey: string): ReturnType<typeof readHomeSnapshot> {
+    try {
+        if (typeof localStorage === 'undefined') return null;
+        const raw = localStorage.getItem(`echo_home_snapshot_v3:${cacheKey}`) || '';
+        const rawSig = `${raw.length}:${raw.slice(0, 64)}:${raw.slice(-48)}`;
+        const hit = snapshotRawCache.get(cacheKey);
+        if (hit && hit.rawSig === rawSig) {
+            return hit.parsed;
+        }
+        const parsed = readHomeSnapshot(cacheKey);
+        if (snapshotRawCache.size >= MAX_LOCAL_BASELINE_CACHE) {
+            const oldest = snapshotRawCache.keys().next().value;
+            if (oldest !== undefined) snapshotRawCache.delete(oldest);
+        }
+        snapshotRawCache.set(cacheKey, { parsed, rawSig });
+        return parsed;
+    } catch {
+        return readHomeSnapshot(cacheKey);
+    }
 }
 
 function readStoredLanguages(): { hasSavedPreference: boolean; languages: string[] } {
@@ -558,6 +697,19 @@ function resolveSongListColumns(width: number): 1 | 2 | 3 {
     if (width <= 620) return 1;
     if (width <= 980) return 2;
     return 3;
+}
+
+function scheduleIdleBaselineWork(task: () => void): () => void {
+    const win = window as Window & {
+        cancelIdleCallback?: (id: number) => void;
+        requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+        const id = win.requestIdleCallback(task, { timeout: 120 });
+        return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(task, 16);
+    return () => clearTimeout(timer);
 }
 
 function toFeishinAlbumFromJumpBackIn(item: JumpBackInAlbum): Album {
@@ -1260,9 +1412,10 @@ export const EchoHomeView = memo(() => {
     const initialSetup = useMemo(() => {
         const cacheKey = buildHomeLanguageCacheKey(initialStored.languages);
         const memEntry = echoHomeFeedCache.get(cacheKey);
-        const persisted = readHomeSnapshot(cacheKey);
+        const persisted = memEntry ? null : readHomeSnapshotCached(cacheKey);
+        const allMode = isAllLanguagesSelection(initialStored.languages);
         const baselineContext: JumpBackInFilterContext = memEntry?.value.jumpBackInContext ?? {
-            allMode: isAllLanguagesSelection(initialStored.languages),
+            allMode,
             fallbackAlbums: [],
             favorites: [],
             languageAlbumIds: new Set(),
@@ -1270,16 +1423,49 @@ export const EchoHomeView = memo(() => {
             languageSongIds: new Set(),
             playlistSongs: [],
         };
-        const baseline = computeLocalHomeBaseline({
-            allMode: isAllLanguagesSelection(initialStored.languages),
-            jumpBackInContext: baselineContext,
-            snapshotData: memEntry?.value.data ?? persisted?.data ?? null,
+        const snapshotData = memEntry?.value.data ?? persisted?.data ?? null;
+        const baselineKey = buildBaselineCacheKey({
+            allMode,
+            cacheKey,
+            contextUpdatedAt: memEntry?.updatedAt ?? persisted?.updatedAt ?? 0,
+            hasContextAlbums: baselineContext.fallbackAlbums.length > 0,
             timeOfDay: timeContext.timeOfDay,
         });
+        const cachedBaseline = localBaselineCache.get(baselineKey);
+        if (cachedBaseline) {
+            return {
+                baselineContext,
+                baselineKey,
+                hasImmediateContent: cachedBaseline.hasAnyLocalOrCachedContent,
+                needsIdleRecompute: false,
+                state: cachedBaseline.state,
+            };
+        }
+
+        if (snapshotData) {
+            const hasContent =
+                snapshotData.jumpBackIn.length > 0 ||
+                snapshotData.albumsForYou.length > 0 ||
+                snapshotData.frequentSongs.length > 0 ||
+                snapshotData.quickPicks.length > 0 ||
+                snapshotData.forgottenFavorites.length > 0 ||
+                snapshotData.madeForYou.length > 0 ||
+                snapshotData.artists.length > 0;
+            return {
+                baselineContext,
+                baselineKey,
+                hasImmediateContent: hasContent,
+                needsIdleRecompute: true,
+                state: snapshotData,
+            };
+        }
+
         return {
             baselineContext,
-            hasImmediateContent: baseline.hasAnyLocalOrCachedContent,
-            state: baseline.state,
+            baselineKey,
+            hasImmediateContent: false,
+            needsIdleRecompute: true,
+            state: EMPTY_HOME_STATE,
         };
     }, [initialStored.languages, timeContext.timeOfDay]);
 
@@ -1301,13 +1487,54 @@ export const EchoHomeView = memo(() => {
     const loadGenerationRef = useRef(0);
     const jumpBackInContextRef = useRef<JumpBackInFilterContext>(initialSetup.baselineContext);
 
+    const resolveCachedLocalBaseline = useCallback(
+        (args: {
+            allMode: boolean;
+            cacheKey: string;
+            contextUpdatedAt: number;
+            jumpBackInContext: JumpBackInFilterContext;
+            snapshotData?: EchoHomeState | null;
+        }): CachedLocalBaselineEntry => {
+            const baselineKey = buildBaselineCacheKey({
+                allMode: args.allMode,
+                cacheKey: args.cacheKey,
+                contextUpdatedAt: args.contextUpdatedAt,
+                hasContextAlbums: args.jumpBackInContext.fallbackAlbums.length > 0,
+                timeOfDay: timeContext.timeOfDay,
+            });
+            const hit = localBaselineCache.get(baselineKey);
+            if (hit) {
+                return hit;
+            }
+            const computed = computeLocalHomeBaseline({
+                allMode: args.allMode,
+                jumpBackInContext: args.jumpBackInContext,
+                snapshotData: args.snapshotData,
+                timeOfDay: timeContext.timeOfDay,
+            });
+            const entry: CachedLocalBaselineEntry = {
+                hasAnyLocalOrCachedContent: computed.hasAnyLocalOrCachedContent,
+                key: baselineKey,
+                state: computed.state,
+                tasteProfile: computed.tasteProfile,
+            };
+            if (localBaselineCache.size >= MAX_LOCAL_BASELINE_CACHE) {
+                const oldest = localBaselineCache.keys().next().value;
+                if (oldest !== undefined) localBaselineCache.delete(oldest);
+            }
+            localBaselineCache.set(baselineKey, entry);
+            return entry;
+        },
+        [timeContext.timeOfDay],
+    );
+
     const loadHomeFeed = useCallback(
         async (languagesToLoad: string[]) => {
             const generation = ++loadGenerationRef.current;
             const cacheKey = buildHomeLanguageCacheKey(languagesToLoad);
             const allMode = isAllLanguagesSelection(languagesToLoad);
             const memEntry = echoHomeFeedCache.get(cacheKey);
-            const persisted = !memEntry ? readHomeSnapshot(cacheKey) : null;
+            const persisted = !memEntry ? readHomeSnapshotCached(cacheKey) : null;
 
             const activeContext: JumpBackInFilterContext = memEntry?.value.jumpBackInContext ?? {
                 allMode,
@@ -1320,16 +1547,73 @@ export const EchoHomeView = memo(() => {
             };
             jumpBackInContextRef.current = activeContext;
 
-            // Stage 0 (0ms synchronous): Render persisted/memory snapshot overlaid with fresh local history
-            const stage0 = computeLocalHomeBaseline({
+            const stage0Key = buildBaselineCacheKey({
                 allMode,
-                jumpBackInContext: activeContext,
-                snapshotData: memEntry?.value.data ?? persisted?.data ?? null,
+                cacheKey,
+                contextUpdatedAt: memEntry?.updatedAt ?? persisted?.updatedAt ?? 0,
+                hasContextAlbums: activeContext.fallbackAlbums.length > 0,
                 timeOfDay: timeContext.timeOfDay,
             });
-            setHomeState(stage0.state);
-            setIsLoading(!stage0.hasAnyLocalOrCachedContent);
+            const cachedStage0 = localBaselineCache.get(stage0Key);
 
+            if (cachedStage0) {
+                setHomeState((prev) =>
+                    areHomeStatesEquivalent(prev, cachedStage0.state) ? prev : cachedStage0.state,
+                );
+                setIsLoading(!cachedStage0.hasAnyLocalOrCachedContent);
+                if (memEntry && echoHomeFeedCache.isFresh(memEntry)) {
+                    return;
+                }
+            } else {
+                const snapshotData = memEntry?.value.data ?? persisted?.data ?? null;
+                if (snapshotData) {
+                    setHomeState((prev) =>
+                        areHomeStatesEquivalent(prev, snapshotData) ? prev : snapshotData,
+                    );
+                    setIsLoading(false);
+                }
+            }
+
+            const stage0 = cachedStage0
+                ? cachedStage0
+                : await new Promise<CachedLocalBaselineEntry>((resolve) => {
+                      scheduleIdleBaselineWork(() => {
+                          if (generation !== loadGenerationRef.current) {
+                              resolve({
+                                  hasAnyLocalOrCachedContent: false,
+                                  key: stage0Key,
+                                  state: EMPTY_HOME_STATE,
+                                  tasteProfile: buildUserTasteProfile({
+                                      albumHistory: [],
+                                      excludedIds: EMPTY_EXCLUDED_IDS,
+                                      favoriteAlbums: [],
+                                      favoriteArtists: [],
+                                      favorites: [],
+                                      history: [],
+                                      playlistSongs: [],
+                                      timeOfDay: timeContext.timeOfDay,
+                                  }),
+                              });
+                              return;
+                          }
+                          const computed = resolveCachedLocalBaseline({
+                              allMode,
+                              cacheKey,
+                              contextUpdatedAt: memEntry?.updatedAt ?? persisted?.updatedAt ?? 0,
+                              jumpBackInContext: activeContext,
+                              snapshotData: memEntry?.value.data ?? persisted?.data ?? null,
+                          });
+                          setHomeState((prev) =>
+                              areHomeStatesEquivalent(prev, computed.state) ? prev : computed.state,
+                          );
+                          setIsLoading(!computed.hasAnyLocalOrCachedContent);
+                          resolve(computed);
+                      });
+                  });
+
+            if (generation !== loadGenerationRef.current) {
+                return;
+            }
             if (memEntry && echoHomeFeedCache.isFresh(memEntry)) {
                 return;
             }
@@ -1846,11 +2130,14 @@ export const EchoHomeView = memo(() => {
                 }
             }
         },
-        [timeContext.timeOfDay],
+        [resolveCachedLocalBaseline, timeContext.timeOfDay],
     );
 
     useEffect(() => {
         void loadHomeFeed(selectedLanguages);
+        return () => {
+            loadGenerationRef.current += 1;
+        };
     }, [loadHomeFeed, selectedLanguages]);
 
     useEffect(() => {
