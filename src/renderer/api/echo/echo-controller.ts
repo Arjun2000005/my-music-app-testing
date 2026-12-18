@@ -1889,22 +1889,42 @@ export async function fetchEchoSongCredits(
     }
 }
 
-export function prefetchEchoArtistPage(artistId: string, artistName?: string): void {
-    if (!artistId) return;
+export function isEchoArtistCoverResolvedOrCached(artist: {
+    id?: null | string;
+    imageUrl?: null | string;
+    name?: null | string;
+    portraitThumbnail?: null | string;
+    thumbnail?: null | string;
+    title?: null | string;
+}): boolean {
+    const artistId = artist.id || '';
+    const cleanId = artistId.startsWith('artist_') ? artistId.replace(/^artist_/, '') : artistId;
+    if (artistId && (artistPageDataCache.get(artistId) || artistPageDataCache.get(cleanId))) {
+        return true;
+    }
+    const artistName = artist.title || artist.name || '';
+    if (getEchoArtistCoverOverride(artistId, artistName)) {
+        return true;
+    }
+    return Boolean(resolveEchoArtistCover(artist));
+}
+
+export function prefetchEchoArtistPage(artistId: string, artistName?: string): Promise<void> {
+    if (!artistId) return Promise.resolve();
     const cleanId = artistId.startsWith('artist_') ? artistId.replace(/^artist_/, '') : artistId;
 
     const existing = artistPageDataCache.get(artistId) || artistPageDataCache.get(cleanId);
     if (existing?.artist && existing.artist.portraitThumbnail !== undefined) {
         preloadPortraitUrl(existing.artist.portraitThumbnail);
         preloadPortraitUrl(existing.artist.kawarpThumbnail);
-        return;
+        return Promise.resolve();
     }
 
     if (!existing && isWeekndArtist(artistName, cleanId)) {
         void fetchEchoArtistPortrait(artistName || '', cleanId);
     }
 
-    void fetchEchoArtistPage(artistId).then(async (data) => {
+    return fetchEchoArtistPage(artistId).then(async (data) => {
         if (!data?.artist) return;
 
         const topSongsSec = data.sections?.find(

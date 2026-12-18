@@ -34,6 +34,7 @@ import {
     getCachedEchoSong,
     getEchoAlbumHistory,
     getEchoPlayHistory,
+    isEchoArtistCoverResolvedOrCached,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
     prefetchEchoPlaylistPage,
@@ -720,9 +721,11 @@ function scheduleIdleBaselineWork(task: () => void): () => void {
 }
 
 const SNAPSHOT_WRITE_DEBOUNCE_MS = 400;
+const ARTIST_PREFETCH_CONCURRENCY = 2;
 const DURATION_HYDRATION_CONCURRENCY = 2;
 const attemptedDurationVideoIds = new Set<string>();
 const hydratedDurationCache = new Map<string, number>();
+const prefetchedHomeArtistIds = new Set<string>();
 const lastWrittenSnapshotState = new Map<string, EchoHomeState>();
 const pendingSnapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSnapshotIdleCancels = new Map<string, () => void>();
@@ -1457,12 +1460,6 @@ interface ArtistCardProps {
 
 const EchoHomeArtistCard = memo(({ artist, index, onContextMenu, onOpen }: ArtistCardProps) => {
     const resolvedCover = useEchoArtistCover(artist);
-
-    useEffect(() => {
-        if (!resolvedCover && artist.id && !artist.id.startsWith('artist_')) {
-            prefetchEchoArtistPage(artist.id, artist.title);
-        }
-    }, [artist.id, artist.title, resolvedCover]);
 
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
         if (event.key === 'Enter') {
@@ -2506,6 +2503,67 @@ export const EchoHomeView = memo(() => {
         homeState.quickPicks,
         nearViewportSongSections,
     ]);
+
+    // Stagger missing artist card prefetches via idle callbacks with concurrency 2 and module-level dedupe
+    useEffect(() => {
+        if (homeState.artists.length === 0) return undefined;
+
+        const queue: Array<{ id: string; title: string }> = [];
+        const queued = new Set<string>();
+        for (const artist of homeState.artists) {
+            if (!artist?.id || artist.id.startsWith('artist_')) continue;
+            if (queued.has(artist.id) || prefetchedHomeArtistIds.has(artist.id)) continue;
+            if (isEchoArtistCoverResolvedOrCached(artist)) {
+                prefetchedHomeArtistIds.add(artist.id);
+                continue;
+            }
+            queued.add(artist.id);
+            queue.push({ id: artist.id, title: artist.title });
+        }
+
+        if (queue.length === 0) return undefined;
+
+        let cancelled = false;
+        const cancelCallbacks: Array<() => void> = [];
+        let cursor = 0;
+
+        const runWorker = () => {
+            const scheduleNext = () => {
+                if (cancelled || cursor >= queue.length) return;
+                const cancelIdle = scheduleIdleBaselineWork(() => {
+                    if (cancelled) return;
+                    const idx = cursor;
+                    cursor += 1;
+                    if (idx >= queue.length) return;
+                    const item = queue[idx];
+                    if (prefetchedHomeArtistIds.has(item.id)) {
+                        scheduleNext();
+                        return;
+                    }
+                    prefetchedHomeArtistIds.add(item.id);
+                    void prefetchEchoArtistPage(item.id, item.title)
+                        .catch(() => {})
+                        .finally(() => {
+                            scheduleNext();
+                        });
+                });
+                cancelCallbacks.push(cancelIdle);
+            };
+            scheduleNext();
+        };
+
+        const workers = Math.min(ARTIST_PREFETCH_CONCURRENCY, queue.length);
+        for (let i = 0; i < workers; i += 1) {
+            runWorker();
+        }
+
+        return () => {
+            cancelled = true;
+            for (const cancel of cancelCallbacks) {
+                cancel();
+            }
+        };
+    }, [homeState.artists]);
 
     const handlePlaySingleSong = useCallback(
         (song: Song, isActiveTrack: boolean) => {
