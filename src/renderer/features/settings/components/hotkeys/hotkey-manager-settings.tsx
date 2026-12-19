@@ -1,5 +1,4 @@
 import isElectron from 'is-electron';
-import debounce from 'lodash/debounce';
 import { ChangeEvent, KeyboardEvent, memo, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,6 +13,7 @@ import {
 import { useSettingSearchStore } from '/@/renderer/features/settings/store/search.store';
 import { BindingActions, useHotkeySettings, useSettingsStoreActions } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
+import { Button } from '/@/shared/components/button/button';
 import { Checkbox } from '/@/shared/components/checkbox/checkbox';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Table } from '/@/shared/components/table/table';
@@ -25,88 +25,112 @@ import {
 
 const ipc = isElectron() ? window.api.ipc : null;
 
-const BINDINGS_MAP: Record<BindingActions, string> = {
-    browserBack: i18n.t('setting.hotkey', { context: 'browserBack' }),
-    browserForward: i18n.t('setting.hotkey', {
-        context: 'browserForward',
-    }),
-    favoriteCurrentAdd: i18n.t('setting.hotkey', {
-        context: 'favoriteCurrentSong',
-    }),
-    favoriteCurrentRemove: i18n.t('setting.hotkey', {
-        context: 'unfavoriteCurrentSong',
-    }),
-    favoriteCurrentToggle: i18n.t('setting.hotkey', {
-        context: 'toggleCurrentSongFavorite',
-    }),
-    favoritePreviousAdd: i18n.t('setting.hotkey', {
-        context: 'favoritePreviousSong',
-    }),
-    favoritePreviousRemove: i18n.t('setting.hotkey', {
-        context: 'unfavoritePreviousSong',
-    }),
-    favoritePreviousToggle: i18n.t('setting.hotkey', {
-        context: 'togglePreviousSongFavorite',
-    }),
-    globalSearch: i18n.t('setting.hotkey', {
-        context: 'globalSearch',
-    }),
-    listNavigateToPage: i18n.t('setting.hotkey', {
-        context: 'listNavigateToPage',
-    }),
-    listPlayDefault: i18n.t('setting.hotkey', {
-        context: 'listPlayDefault',
-    }),
-    listPlayLast: i18n.t('setting.hotkey', {
-        context: 'listPlayLast',
-    }),
-    listPlayNext: i18n.t('setting.hotkey', {
-        context: 'listPlayNext',
-    }),
-    listPlayNow: i18n.t('setting.hotkey', { context: 'listPlayNow' }),
-    listShowPlayingSong: i18n.t('setting.hotkey', { context: 'listShowPlayingSong' }),
-    localSearch: i18n.t('setting.hotkey', { context: 'localSearch' }),
-    navigateHome: i18n.t('setting.hotkey', {
-        context: 'navigateHome',
-    }),
-    next: i18n.t('setting.hotkey', { context: 'playbackNext' }),
-    nextAlbum: i18n.t('setting.hotkey', { context: 'playbackNextAlbum' }),
-    pause: i18n.t('setting.hotkey', { context: 'playbackPause' }),
-    play: i18n.t('setting.hotkey', { context: 'playbackPlay' }),
-    playPause: i18n.t('setting.hotkey', {
-        context: 'playbackPlayPause',
-    }),
-    previous: i18n.t('setting.hotkey', {
-        context: 'playbackPrevious',
-    }),
-    previousAlbum: i18n.t('setting.hotkey', { context: 'playbackPreviousAlbum' }),
-    rate0: i18n.t('setting.hotkey', { context: 'rate0' }),
-    rate1: i18n.t('setting.hotkey', { context: 'rate1' }),
-    rate2: i18n.t('setting.hotkey', { context: 'rate2' }),
-    rate3: i18n.t('setting.hotkey', { context: 'rate3' }),
-    rate4: i18n.t('setting.hotkey', { context: 'rate4' }),
-    rate5: i18n.t('setting.hotkey', { context: 'rate5' }),
-    skipBackward: i18n.t('setting.hotkey', {
-        context: 'skipBackward',
-    }),
-    skipForward: i18n.t('setting.hotkey', { context: 'skipForward' }),
-    stop: i18n.t('setting.hotkey', { context: 'playbackStop' }),
-    toggleFullscreenPlayer: i18n.t('setting.hotkey', {
-        context: 'toggleFullScreenPlayer',
-    }),
-    toggleQueue: i18n.t('setting.hotkey', { context: 'toggleQueue' }),
-    toggleRepeat: i18n.t('setting.hotkey', {
-        context: 'toggleRepeat',
-    }),
-    toggleShuffle: i18n.t('setting.hotkey', {
-        context: 'toggleShuffle',
-    }),
-    volumeDown: i18n.t('setting.hotkey', { context: 'volumeDown' }),
-    volumeMute: i18n.t('setting.hotkey', { context: 'volumeMute' }),
-    volumeUp: i18n.t('setting.hotkey', { context: 'volumeUp' }),
-    zoomIn: i18n.t('setting.hotkey', { context: 'zoomIn' }),
-    zoomOut: i18n.t('setting.hotkey', { context: 'zoomOut' }),
-};
+const ESSENTIAL_BINDINGS: Array<{ action: BindingActions; defaultKey: string; label: string }> = [
+    {
+        action: BindingActions.PLAY_PAUSE,
+        defaultKey: 'space',
+        label: i18n.t('setting.hotkey', { context: 'playbackPlayPause' }),
+    },
+    {
+        action: BindingActions.PREVIOUS,
+        defaultKey: 'mod+arrowleft',
+        label: i18n.t('setting.hotkey', { context: 'playbackPrevious' }),
+    },
+    {
+        action: BindingActions.NEXT,
+        defaultKey: 'mod+arrowright',
+        label: i18n.t('setting.hotkey', { context: 'playbackNext' }),
+    },
+    {
+        action: BindingActions.SKIP_BACKWARD,
+        defaultKey: 'arrowleft',
+        label: i18n.t('setting.hotkey', { context: 'skipBackward' }),
+    },
+    {
+        action: BindingActions.SKIP_FORWARD,
+        defaultKey: 'arrowright',
+        label: i18n.t('setting.hotkey', { context: 'skipForward' }),
+    },
+    {
+        action: BindingActions.SHUFFLE,
+        defaultKey: 's',
+        label: i18n.t('setting.hotkey', { context: 'toggleShuffle' }),
+    },
+    {
+        action: BindingActions.TOGGLE_REPEAT,
+        defaultKey: 'r',
+        label: i18n.t('setting.hotkey', { context: 'toggleRepeat' }),
+    },
+    {
+        action: BindingActions.VOLUME_UP,
+        defaultKey: 'arrowup',
+        label: i18n.t('setting.hotkey', { context: 'volumeUp' }),
+    },
+    {
+        action: BindingActions.VOLUME_DOWN,
+        defaultKey: 'arrowdown',
+        label: i18n.t('setting.hotkey', { context: 'volumeDown' }),
+    },
+    {
+        action: BindingActions.MUTE,
+        defaultKey: 'm',
+        label: i18n.t('setting.hotkey', { context: 'volumeMute' }),
+    },
+    {
+        action: BindingActions.TOGGLE_FULLSCREEN_PLAYER,
+        defaultKey: 'f',
+        label: i18n.t('setting.hotkey', { context: 'toggleFullScreenPlayer' }),
+    },
+    {
+        action: BindingActions.TOGGLE_QUEUE,
+        defaultKey: 'q',
+        label: i18n.t('setting.hotkey', { context: 'toggleQueue' }),
+    },
+    {
+        action: BindingActions.FAVORITE_CURRENT_TOGGLE,
+        defaultKey: 'l',
+        label: i18n.t('setting.hotkey', { context: 'toggleCurrentSongFavorite' }),
+    },
+    {
+        action: BindingActions.GLOBAL_SEARCH,
+        defaultKey: 'mod+k',
+        label: i18n.t('setting.hotkey', { context: 'globalSearch' }),
+    },
+    {
+        action: BindingActions.ZOOM_IN,
+        defaultKey: 'mod+equal',
+        label: i18n.t('setting.hotkey', { context: 'zoomIn' }),
+    },
+    {
+        action: BindingActions.ZOOM_OUT,
+        defaultKey: 'mod+minus',
+        label: i18n.t('setting.hotkey', { context: 'zoomOut' }),
+    },
+];
+
+function formatHotkeyLabel(hotkey: string): string {
+    if (!hotkey) return '';
+    const map: Record<string, string> = {
+        alt: 'Alt',
+        arrowdown: 'Down',
+        arrowleft: 'Left',
+        arrowright: 'Right',
+        arrowup: 'Up',
+        equal: '=',
+        meta: 'Meta',
+        minus: '-',
+        mod: 'Ctrl',
+        shift: 'Shift',
+        space: 'Space',
+    };
+    return hotkey
+        .split('+')
+        .map((part) => {
+            const lower = part.trim().toLowerCase();
+            return map[lower] ?? (lower.length === 1 ? lower.toUpperCase() : part);
+        })
+        .join('+');
+}
 
 export const HotkeyManagerSettings = memo(() => {
     const { t } = useTranslation();
@@ -115,14 +139,15 @@ export const HotkeyManagerSettings = memo(() => {
     const [selected, setSelected] = useState<BindingActions | null>(null);
     const { search: keyword } = useSettingSearchStore();
 
-    const debouncedSetHotkey = debounce(
+    const handleSetHotkey = useCallback(
         (binding: BindingActions, e: KeyboardEvent<HTMLInputElement>) => {
             e.preventDefault();
+            e.stopPropagation();
+
             const keys: string[] = [];
-            if (e.ctrlKey) keys.push('mod');
+            if (e.ctrlKey || e.metaKey) keys.push('mod');
             if (e.altKey) keys.push('alt');
             if (e.shiftKey) keys.push('shift');
-            if (e.metaKey) keys.push('meta');
 
             if (!MODIFIER_KEY_CODES.has(e.code) && e.code !== 'Escape') {
                 const hotkeyKey = keyboardCodeToHotkeyKey(e.code);
@@ -131,6 +156,7 @@ export const HotkeyManagerSettings = memo(() => {
                 }
             }
 
+            if (keys.length === 0) return;
             const bindingString = keys.join('+');
 
             const updatedBindings = {
@@ -146,14 +172,7 @@ export const HotkeyManagerSettings = memo(() => {
 
             ipc?.send('set-global-shortcuts', updatedBindings);
         },
-        20,
-    );
-
-    const handleSetHotkey = useCallback(
-        (binding: BindingActions, e: KeyboardEvent<HTMLInputElement>) => {
-            debouncedSetHotkey(binding, e);
-        },
-        [debouncedSetHotkey],
+        [bindings, setSettings],
     );
 
     const handleSetGlobalHotkey = useCallback(
@@ -192,42 +211,43 @@ export const HotkeyManagerSettings = memo(() => {
         [bindings, setSettings],
     );
 
-    const duplicateHotkeyMap = useMemo(() => {
-        const countPerHotkey = Object.values(bindings).reduce(
-            (acc, key) => {
-                const hotkey = key.hotkey;
-                if (!hotkey) return acc;
+    const handleResetDefaults = useCallback(() => {
+        const updatedBindings = { ...bindings };
+        for (const item of ESSENTIAL_BINDINGS) {
+            updatedBindings[item.action] = {
+                ...updatedBindings[item.action],
+                hotkey: item.defaultKey,
+                isGlobal: false,
+            };
+        }
 
-                if (acc[hotkey]) {
-                    acc[hotkey] += 1;
-                } else {
-                    acc[hotkey] = 1;
-                }
-
-                return acc;
+        setSettings({
+            hotkeys: {
+                bindings: updatedBindings,
             },
-            {} as Record<string, number>,
-        );
+        });
 
-        const duplicateKeys = Object.keys(countPerHotkey).filter((key) => countPerHotkey[key] > 1);
+        ipc?.send('set-global-shortcuts', updatedBindings);
+    }, [bindings, setSettings]);
 
-        return duplicateKeys;
+    const duplicateHotkeyMap = useMemo(() => {
+        const countPerHotkey: Record<string, number> = {};
+        for (const item of ESSENTIAL_BINDINGS) {
+            const hotkey = bindings[item.action]?.hotkey;
+            if (!hotkey) continue;
+            countPerHotkey[hotkey] = (countPerHotkey[hotkey] ?? 0) + 1;
+        }
+        return Object.keys(countPerHotkey).filter((key) => countPerHotkey[key] > 1);
     }, [bindings]);
 
     const filteredBindings = useMemo(() => {
-        const base = Object.keys(bindings);
-
-        if (keyword === '') {
-            return base.filter((binding) => BINDINGS_MAP[binding as keyof typeof BINDINGS_MAP]);
+        if (!keyword) {
+            return ESSENTIAL_BINDINGS;
         }
-
-        return base.filter((binding) => {
-            const item = BINDINGS_MAP[binding as keyof typeof BINDINGS_MAP];
-            if (!item) return false;
-
-            return item.toLocaleLowerCase().includes(keyword);
-        });
-    }, [bindings, keyword]);
+        return ESSENTIAL_BINDINGS.filter((item) =>
+            item.label.toLocaleLowerCase().includes(keyword),
+        );
+    }, [keyword]);
 
     const options: SettingOption[] = [];
 
@@ -236,7 +256,11 @@ export const HotkeyManagerSettings = memo(() => {
             extra={
                 <>
                     <SettingsOptions
-                        control={<></>}
+                        control={
+                            <Button onClick={handleResetDefaults} size="xs" variant="default">
+                                Reset defaults
+                            </Button>
+                        }
                         description={t('setting.applicationHotkeys', {
                             context: 'description',
                         })}
@@ -244,101 +268,96 @@ export const HotkeyManagerSettings = memo(() => {
                     />
                     <div className={styles.container}>
                         <Table withColumnBorders withRowBorders>
+                            <Table.Thead>
+                                <Table.Tr>
+                                    <Table.Th>Action</Table.Th>
+                                    <Table.Th>Shortcut</Table.Th>
+                                    {isElectron() && <Table.Th>Global</Table.Th>}
+                                    <Table.Th />
+                                </Table.Tr>
+                            </Table.Thead>
                             <Table.Tbody>
-                                {filteredBindings.map((binding) => (
-                                    <Table.Tr key={`hotkey-${binding}`}>
-                                        <Table.Td style={{ userSelect: 'none' }}>
-                                            {BINDINGS_MAP[binding as keyof typeof BINDINGS_MAP]}
-                                        </Table.Td>
-                                        <Table.Td>
-                                            <TextInput
-                                                id={`hotkey-${binding}`}
-                                                leftSection={<Icon icon="keyboard" />}
-                                                onBlur={() => setSelected(null)}
-                                                onChange={() => {}}
-                                                onKeyDownCapture={(e) => {
-                                                    if (selected !== (binding as BindingActions))
-                                                        return;
-                                                    handleSetHotkey(binding as BindingActions, e);
-                                                }}
-                                                readOnly
-                                                rightSection={
-                                                    <ActionIcon
-                                                        icon="edit"
-                                                        onClick={() => {
-                                                            setSelected(binding as BindingActions);
-                                                            document
-                                                                .getElementById(`hotkey-${binding}`)
-                                                                ?.focus();
+                                {filteredBindings.map((item) => {
+                                    const entry = bindings[item.action];
+                                    const isSelected = selected === item.action;
+                                    const isDuplicate = Boolean(
+                                        entry.hotkey && duplicateHotkeyMap.includes(entry.hotkey),
+                                    );
+                                    return (
+                                        <Table.Tr key={`hotkey-${item.action}`}>
+                                            <Table.Td style={{ userSelect: 'none' }}>
+                                                {item.label}
+                                            </Table.Td>
+                                            <Table.Td>
+                                                <TextInput
+                                                    id={`hotkey-${item.action}`}
+                                                    leftSection={<Icon icon="keyboard" />}
+                                                    onBlur={() => setSelected(null)}
+                                                    onChange={() => {}}
+                                                    onKeyDownCapture={(e) => {
+                                                        if (!isSelected) return;
+                                                        handleSetHotkey(item.action, e);
+                                                    }}
+                                                    placeholder="Click edit & press key"
+                                                    readOnly
+                                                    rightSection={
+                                                        <ActionIcon
+                                                            aria-label={`Edit ${item.label} shortcut`}
+                                                            icon="edit"
+                                                            onClick={() => {
+                                                                setSelected(item.action);
+                                                                document
+                                                                    .getElementById(
+                                                                        `hotkey-${item.action}`,
+                                                                    )
+                                                                    ?.focus();
+                                                            }}
+                                                            variant="transparent"
+                                                        />
+                                                    }
+                                                    style={{
+                                                        opacity: isSelected ? 0.8 : 1,
+                                                        outline: isDuplicate
+                                                            ? '1px dashed red'
+                                                            : undefined,
+                                                    }}
+                                                    value={formatHotkeyLabel(entry.hotkey)}
+                                                />
+                                            </Table.Td>
+                                            {isElectron() && (
+                                                <Table.Td>
+                                                    <Checkbox
+                                                        checked={entry.isGlobal}
+                                                        disabled={
+                                                            !entry.allowGlobal ||
+                                                            entry.hotkey === ''
+                                                        }
+                                                        onChange={(e) =>
+                                                            handleSetGlobalHotkey(item.action, e)
+                                                        }
+                                                        size="md"
+                                                        style={{
+                                                            opacity: entry.allowGlobal ? 1 : 0,
                                                         }}
+                                                    />
+                                                </Table.Td>
+                                            )}
+                                            <Table.Td>
+                                                {entry.hotkey && (
+                                                    <ActionIcon
+                                                        aria-label={`Clear ${item.label} shortcut`}
+                                                        icon="x"
+                                                        iconProps={{ color: 'error' }}
+                                                        onClick={() =>
+                                                            handleClearHotkey(item.action)
+                                                        }
                                                         variant="transparent"
                                                     />
-                                                }
-                                                style={{
-                                                    opacity:
-                                                        selected === (binding as BindingActions)
-                                                            ? 0.8
-                                                            : 1,
-                                                    outline: duplicateHotkeyMap.includes(
-                                                        bindings[
-                                                            binding as keyof typeof BINDINGS_MAP
-                                                        ].hotkey!,
-                                                    )
-                                                        ? '1px dashed red'
-                                                        : undefined,
-                                                }}
-                                                value={
-                                                    bindings[binding as keyof typeof BINDINGS_MAP]
-                                                        .hotkey
-                                                }
-                                            />
-                                        </Table.Td>
-                                        {isElectron() && (
-                                            <Table.Td>
-                                                <Checkbox
-                                                    checked={
-                                                        bindings[
-                                                            binding as keyof typeof BINDINGS_MAP
-                                                        ].isGlobal
-                                                    }
-                                                    disabled={
-                                                        bindings[
-                                                            binding as keyof typeof BINDINGS_MAP
-                                                        ].hotkey === ''
-                                                    }
-                                                    onChange={(e) =>
-                                                        handleSetGlobalHotkey(
-                                                            binding as BindingActions,
-                                                            e,
-                                                        )
-                                                    }
-                                                    size="md"
-                                                    style={{
-                                                        opacity: bindings[
-                                                            binding as keyof typeof BINDINGS_MAP
-                                                        ].allowGlobal
-                                                            ? 1
-                                                            : 0,
-                                                    }}
-                                                />
+                                                )}
                                             </Table.Td>
-                                        )}
-                                        {bindings[binding as keyof typeof BINDINGS_MAP].hotkey && (
-                                            <Table.Td>
-                                                <ActionIcon
-                                                    icon="x"
-                                                    iconProps={{
-                                                        color: 'error',
-                                                    }}
-                                                    onClick={() =>
-                                                        handleClearHotkey(binding as BindingActions)
-                                                    }
-                                                    variant="transparent"
-                                                />
-                                            </Table.Td>
-                                        )}
-                                    </Table.Tr>
-                                ))}
+                                        </Table.Tr>
+                                    );
+                                })}
                             </Table.Tbody>
                         </Table>
                     </div>
@@ -348,3 +367,5 @@ export const HotkeyManagerSettings = memo(() => {
         />
     );
 });
+
+HotkeyManagerSettings.displayName = 'HotkeyManagerSettings';

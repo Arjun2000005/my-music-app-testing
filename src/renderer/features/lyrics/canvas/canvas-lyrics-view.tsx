@@ -157,6 +157,7 @@ export const CanvasLyricsView = ({
             agents,
             alignment: forceLeftAlignment ? ('left' as const) : lyricsSettings.alignment,
             disableAgentAlignment: forceLeftAlignment,
+            disableBackground: compact,
             extraOverlayLyrics,
             isRealWordSynced,
             lyrics: normalizedLyrics,
@@ -168,6 +169,7 @@ export const CanvasLyricsView = ({
         }),
         [
             agents,
+            compact,
             extraOverlayLyrics,
             forceLeftAlignment,
             isRealWordSynced,

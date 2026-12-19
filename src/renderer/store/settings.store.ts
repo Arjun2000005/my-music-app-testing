@@ -1472,7 +1472,7 @@ const initialState: SettingsState = {
             browserForward: { allowGlobal: false, hotkey: '', isGlobal: false },
             favoriteCurrentAdd: { allowGlobal: true, hotkey: '', isGlobal: false },
             favoriteCurrentRemove: { allowGlobal: true, hotkey: '', isGlobal: false },
-            favoriteCurrentToggle: { allowGlobal: true, hotkey: '', isGlobal: false },
+            favoriteCurrentToggle: { allowGlobal: true, hotkey: 'l', isGlobal: false },
             favoritePreviousAdd: { allowGlobal: true, hotkey: '', isGlobal: false },
             favoritePreviousRemove: { allowGlobal: true, hotkey: '', isGlobal: false },
             favoritePreviousToggle: { allowGlobal: true, hotkey: '', isGlobal: false },
@@ -1485,12 +1485,12 @@ const initialState: SettingsState = {
             listShowPlayingSong: { allowGlobal: false, hotkey: 'mod+l', isGlobal: false },
             localSearch: { allowGlobal: false, hotkey: 'mod+f', isGlobal: false },
             navigateHome: { allowGlobal: false, hotkey: '', isGlobal: false },
-            next: { allowGlobal: true, hotkey: '', isGlobal: false },
+            next: { allowGlobal: true, hotkey: 'mod+arrowright', isGlobal: false },
             nextAlbum: { allowGlobal: true, hotkey: '', isGlobal: false },
             pause: { allowGlobal: true, hotkey: '', isGlobal: false },
             play: { allowGlobal: true, hotkey: '', isGlobal: false },
             playPause: { allowGlobal: true, hotkey: 'space', isGlobal: false },
-            previous: { allowGlobal: true, hotkey: '', isGlobal: false },
+            previous: { allowGlobal: true, hotkey: 'mod+arrowleft', isGlobal: false },
             previousAlbum: { allowGlobal: true, hotkey: '', isGlobal: false },
             rate0: { allowGlobal: true, hotkey: '', isGlobal: false },
             rate1: { allowGlobal: true, hotkey: '', isGlobal: false },
@@ -1498,18 +1498,18 @@ const initialState: SettingsState = {
             rate3: { allowGlobal: true, hotkey: '', isGlobal: false },
             rate4: { allowGlobal: true, hotkey: '', isGlobal: false },
             rate5: { allowGlobal: true, hotkey: '', isGlobal: false },
-            skipBackward: { allowGlobal: true, hotkey: '', isGlobal: false },
-            skipForward: { allowGlobal: true, hotkey: '', isGlobal: false },
+            skipBackward: { allowGlobal: true, hotkey: 'arrowleft', isGlobal: false },
+            skipForward: { allowGlobal: true, hotkey: 'arrowright', isGlobal: false },
             stop: { allowGlobal: true, hotkey: '', isGlobal: false },
-            toggleFullscreenPlayer: { allowGlobal: false, hotkey: '', isGlobal: false },
-            toggleQueue: { allowGlobal: false, hotkey: '', isGlobal: false },
-            toggleRepeat: { allowGlobal: true, hotkey: '', isGlobal: false },
-            toggleShuffle: { allowGlobal: true, hotkey: '', isGlobal: false },
-            volumeDown: { allowGlobal: true, hotkey: '', isGlobal: false },
-            volumeMute: { allowGlobal: true, hotkey: '', isGlobal: false },
-            volumeUp: { allowGlobal: true, hotkey: '', isGlobal: false },
-            zoomIn: { allowGlobal: true, hotkey: '', isGlobal: false },
-            zoomOut: { allowGlobal: true, hotkey: '', isGlobal: false },
+            toggleFullscreenPlayer: { allowGlobal: false, hotkey: 'f', isGlobal: false },
+            toggleQueue: { allowGlobal: false, hotkey: 'q', isGlobal: false },
+            toggleRepeat: { allowGlobal: true, hotkey: 'r', isGlobal: false },
+            toggleShuffle: { allowGlobal: true, hotkey: 's', isGlobal: false },
+            volumeDown: { allowGlobal: true, hotkey: 'arrowdown', isGlobal: false },
+            volumeMute: { allowGlobal: true, hotkey: 'm', isGlobal: false },
+            volumeUp: { allowGlobal: true, hotkey: 'arrowup', isGlobal: false },
+            zoomIn: { allowGlobal: true, hotkey: 'mod+equal', isGlobal: false },
+            zoomOut: { allowGlobal: true, hotkey: 'mod+minus', isGlobal: false },
         },
         globalMediaHotkeys: Boolean(utils?.isMacOS()),
     },
@@ -3038,10 +3038,42 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     state.hotkeys.globalMediaHotkeys = false;
                 }
 
+                if (version < 43 && state.hotkeys?.bindings) {
+                    const defaultEssentialHotkeys: Partial<Record<BindingActions, string>> = {
+                        favoriteCurrentToggle: 'l',
+                        globalSearch: 'mod+k',
+                        next: 'mod+arrowright',
+                        playPause: 'space',
+                        previous: 'mod+arrowleft',
+                        skipBackward: 'arrowleft',
+                        skipForward: 'arrowright',
+                        toggleFullscreenPlayer: 'f',
+                        toggleQueue: 'q',
+                        toggleRepeat: 'r',
+                        toggleShuffle: 's',
+                        volumeDown: 'arrowdown',
+                        volumeMute: 'm',
+                        volumeUp: 'arrowup',
+                        zoomIn: 'mod+equal',
+                        zoomOut: 'mod+minus',
+                    };
+                    for (const [key, hotkey] of Object.entries(defaultEssentialHotkeys)) {
+                        const action = key as BindingActions;
+                        const entry = state.hotkeys.bindings[action];
+                        if (entry && !entry.hotkey) {
+                            entry.hotkey = hotkey;
+                        }
+                    }
+                }
+
+                if (version < 45 && utils?.isLinux() && Number(state.general?.zoomFactor) === 95) {
+                    state.general.zoomFactor = 100;
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 42,
+            version: 45,
         },
     ),
 );
@@ -3079,6 +3111,7 @@ export const useLayoutHotkeyBindings = () =>
             browserForward: state.hotkeys.bindings.browserForward,
             globalSearch: state.hotkeys.bindings.globalSearch,
             navigateHome: state.hotkeys.bindings.navigateHome,
+            toggleQueue: state.hotkeys.bindings.toggleQueue,
             zoomIn: state.hotkeys.bindings.zoomIn,
             zoomOut: state.hotkeys.bindings.zoomOut,
         }),

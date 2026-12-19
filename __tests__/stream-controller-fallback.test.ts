@@ -46,6 +46,7 @@ describe('StreamController Innertube client fallback and playability errors', ()
     afterEach(() => {
         vi.restoreAllMocks();
         cache.delete('stream_info:vidFallback1');
+        cache.delete('stream_info:vidAndroidVr1');
         cache.delete('stream_info:vidDownload1');
         cache.delete('stream_info:vidHead1');
         cache.delete('stream_info:2h8M185Yoeo');
@@ -350,6 +351,68 @@ describe('StreamController Innertube client fallback and playability errors', ()
 
         expect(fetchSpy).toHaveBeenCalledTimes(2);
         expect(res.statusCodeSent).toBe(200);
+        expect(res.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses bounded chunked Range fetching for ANDROID_VR streams to avoid upstream 403', async () => {
+        vi.spyOn(innertubeService, 'player').mockResolvedValueOnce({
+            playabilityStatus: { status: 'OK' },
+            streamingData: {
+                adaptiveFormats: [
+                    {
+                        bitrate: 131371,
+                        contentLength: '700000',
+                        itag: 140,
+                        mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                        url: 'https://rr6.googlevideo.com/videoplayback?c=ANDROID_VR&itag=140',
+                    },
+                ],
+            },
+            videoDetails: { author: 'Artist', lengthSeconds: '180', title: 'Track' },
+        });
+
+        const fetchSpy = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(524288), {
+                    headers: {
+                        'content-range': 'bytes 0-524287/700000',
+                        'content-type': 'audio/mp4',
+                    },
+                    status: 206,
+                }),
+            )
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(175712), {
+                    headers: {
+                        'content-range': 'bytes 524288-699999/700000',
+                        'content-type': 'audio/mp4',
+                    },
+                    status: 206,
+                }),
+            );
+
+        const req = {
+            headers: { range: 'bytes=0-' },
+            method: 'GET',
+            on: vi.fn(),
+            params: { id: 'vidAndroidVr1' },
+            query: {},
+        } as unknown as Request;
+        const res = createMockRes();
+
+        await StreamController.proxyStream(req, res);
+
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        const firstHeaders = fetchSpy.mock.calls[0][1]?.headers as Record<string, string>;
+        const secondHeaders = fetchSpy.mock.calls[1][1]?.headers as Record<string, string>;
+        expect(firstHeaders['Range']).toBe('bytes=0-524287');
+        expect(firstHeaders['User-Agent']).toBe(CLIENTS.ANDROID_VR_1_65_10.userAgent);
+        expect(secondHeaders['Range']).toBe('bytes=524288-699999');
+        expect(secondHeaders['User-Agent']).toBe(CLIENTS.ANDROID_VR_1_65_10.userAgent);
+        expect(res.statusCodeSent).toBe(206);
+        expect(res.headersMap['content-range']).toBe('bytes 0-699999/700000');
+        expect(res.headersMap['content-length']).toBe('700000');
         expect(res.end).toHaveBeenCalledTimes(1);
     });
 });

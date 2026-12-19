@@ -1,5 +1,5 @@
 import isElectron from 'is-electron';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
@@ -121,7 +121,7 @@ function isSafari() {
 export const AudioPlayers = () => {
     const playbackType = usePlaybackType();
     const serverId = useCurrentServerId();
-    const { resetSampleRate } = useSettingsStoreActions();
+    const { resetSampleRate, setSettings } = useSettingsStoreActions();
     const {
         audioDeviceId,
         mpvProperties: { audioSampleRateHz },
@@ -162,6 +162,7 @@ export const AudioPlayers = () => {
                 playbackType={playbackType}
                 resetSampleRate={resetSampleRate}
                 serverId={serverId}
+                setSettings={setSettings}
                 setWebAudio={setWebAudio}
                 webAudio={webAudio}
             />
@@ -178,6 +179,7 @@ const AudioPlayersContent = ({
     playbackType,
     resetSampleRate,
     serverId,
+    setSettings,
     setWebAudio,
     webAudio,
 }: {
@@ -187,10 +189,19 @@ const AudioPlayersContent = ({
     playbackType: PlayerType;
     resetSampleRate: ReturnType<typeof useSettingsStoreActions>['resetSampleRate'];
     serverId: null | string;
+    setSettings: ReturnType<typeof useSettingsStoreActions>['setSettings'];
     setWebAudio: ReturnType<typeof useWebAudio>['setWebAudio'];
     webAudio: boolean;
 }) => {
     const isRadioActive = useIsRadioActive();
+    const hasSetSinkRef = useRef(false);
+
+    useEffect(() => {
+        // Keep Web Audio silently enabled so EQ and audio-reactive visuals always work
+        if (playbackType === PlayerType.WEB && !webAudio) {
+            setSettings({ playback: { webAudio: true } });
+        }
+    }, [playbackType, setSettings, webAudio]);
 
     useEffect(() => {
         logger.info('Playback engine', { playbackType });
@@ -232,10 +243,8 @@ const AudioPlayersContent = ({
 
         const gains = [context.createGain(), context.createGain()];
 
-        // Build DSP chain from persisted settings so EQ/compressor
-        // are active immediately on first playback, not just after
-        // the user opens the settings panel.
-        const { compressor, equalizer } = useSettingsStore.getState().playback;
+        // Build DSP chain from persisted settings so EQ is active immediately on first playback
+        const { equalizer } = useSettingsStore.getState().playback;
 
         // Preamp gain — converts dB to linear
         const preampGain = context.createGain();
@@ -252,22 +261,13 @@ const AudioPlayersContent = ({
             return filter;
         });
 
-        // DynamicsCompressorNode — always present, pass-through when disabled
-        // (ratio=1, threshold=0 = mathematically transparent)
+        // DynamicsCompressorNode kept in neutral pass-through since its UI was removed
         const compressorNode = context.createDynamicsCompressor();
-        if (compressor.enabled) {
-            compressorNode.threshold.value = compressor.threshold;
-            compressorNode.ratio.value = compressor.ratio;
-            compressorNode.attack.value = compressor.attack / 1000;
-            compressorNode.release.value = compressor.release / 1000;
-            compressorNode.knee.value = compressor.knee;
-        } else {
-            compressorNode.threshold.value = 0;
-            compressorNode.ratio.value = 1;
-            compressorNode.attack.value = 0;
-            compressorNode.release.value = 0.25;
-            compressorNode.knee.value = 0;
-        }
+        compressorNode.threshold.value = 0;
+        compressorNode.ratio.value = 1;
+        compressorNode.attack.value = 0;
+        compressorNode.release.value = 0.25;
+        compressorNode.knee.value = 0;
 
         // Wire: each gain → preamp → eq[0] → eq[1] → ... → compressor → destination
         for (const gain of gains) {
@@ -331,20 +331,36 @@ const AudioPlayersContent = ({
             return;
         }
 
-        if (audioContext && 'setSinkId' in audioContext.context && audioDeviceId) {
+        if (
+            audioContext &&
+            'setSinkId' in audioContext.context &&
+            (audioDeviceId || hasSetSinkRef.current)
+        ) {
+            const targetSinkId = !audioDeviceId || audioDeviceId === 'default' ? '' : audioDeviceId;
             const setSink = async () => {
                 try {
                     if (audioContext.context.state !== 'closed') {
-                        await (audioContext.context as any).setSinkId(audioDeviceId);
+                        await (audioContext.context as any).setSinkId(targetSinkId);
+                        hasSetSinkRef.current = Boolean(targetSinkId);
                     }
                 } catch (error) {
+                    if ((error as Error).name === 'NotFoundError' && targetSinkId !== '') {
+                        try {
+                            await (audioContext.context as any).setSinkId('');
+                            hasSetSinkRef.current = false;
+                            setSettings({ playback: { audioDeviceId: 'default' } });
+                            return;
+                        } catch {
+                            // Fall through to error toast
+                        }
+                    }
                     toast.error({ message: `Error setting sink: ${(error as Error).message}` });
                 }
             };
 
-            setSink();
+            void setSink();
         }
-    }, [audioContext, audioDeviceId, playbackType]);
+    }, [audioContext, audioDeviceId, playbackType, setSettings]);
 
     // Listen to favorite and rating events to update queue songs
     useEffect(() => {

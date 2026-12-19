@@ -32,6 +32,11 @@ import path, { join } from 'path';
 import packageJson from '../../package.json';
 import { startBackendServer, stopBackendServer } from './backend/server';
 import { initializeLocalLibraryConfig } from './backend/services/local-library.service';
+import {
+    initAnalytics,
+    notifyAnalyticsPlayback,
+    stopAnalytics,
+} from './features/core/analytics/bootstrap';
 import { getMotionCoverFilePath } from './features/core/artwork/motion-cover';
 import { disableMediaKeys, enableMediaKeys } from './features/core/player/media-keys';
 import { shutdownServer } from './features/core/remote';
@@ -123,6 +128,7 @@ let currentShuffleEnabled = false;
 
 app.on('before-quit', () => {
     forceQuit = true;
+    stopAnalytics();
     stopBackendServer().catch(() => {});
     log.info('App quitting', { reason: exitFromTray ? 'tray' : 'before-quit' });
 });
@@ -1249,6 +1255,7 @@ if (!singleInstance) {
             startBackendServer().catch((error) => {
                 log.error('Failed to start Echo backend server', error);
             });
+            initAnalytics();
 
             log.info('App ready', {
                 arch: process.arch,
@@ -1409,6 +1416,7 @@ if (!singleInstance) {
                 'local-network',
                 'local-network-access',
                 'loopback-network',
+                'speaker-selection',
             ]);
             session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
                 ALLOWED_PERMISSIONS.has(permission),
@@ -1530,6 +1538,7 @@ if (!ipcMain.eventNames().includes('open-application-directory')) {
 
 ipcMain.on('update-playback', (_event, status: PlayerStatus) => {
     currentPlaybackStatus = status;
+    notifyAnalyticsPlayback(status === PlayerStatus.PLAYING);
 
     if (!isMacOS()) return;
 

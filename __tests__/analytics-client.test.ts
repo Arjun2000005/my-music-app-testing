@@ -1,0 +1,143 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+    ANALYTICS_STORE_KEYS,
+    createAnalyticsClient,
+    sanitizeAnalyticsNickname,
+} from '../src/main/features/core/analytics';
+
+function createMemoryStore(initial: Record<string, unknown> = {}) {
+    const map = new Map<string, unknown>(Object.entries(initial));
+    return {
+        delete: (key: string) => {
+            map.delete(key);
+        },
+        get: (key: string) => map.get(key),
+        set: (key: string, value: unknown) => {
+            map.set(key, value);
+        },
+        snapshot: () => Object.fromEntries(map.entries()),
+    };
+}
+
+describe('OX Music Analytics desktop client', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-20T04:00:00.000Z'));
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('sanitizes nickname and treats default Music Listener as null', () => {
+        expect(sanitizeAnalyticsNickname('Music Listener')).toBeNull();
+        expect(sanitizeAnalyticsNickname('   music listener  ')).toBeNull();
+        expect(sanitizeAnalyticsNickname('')).toBeNull();
+        expect(sanitizeAnalyticsNickname('  The Weeknd\n')).toBe('The Weeknd');
+    });
+
+    it('stays completely silent when opted out (default opt-in behavior)', async () => {
+        const store = createMemoryStore();
+        const fetchMock = vi.fn();
+        const client = createAnalyticsClient({
+            appVersion: '1.17.1-beta.9',
+            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
+            fetchImpl: fetchMock as unknown as typeof fetch,
+            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
+            store,
+        });
+
+        expect(client.getStatus()).toEqual({ configured: true, enabled: false });
+        client.start();
+        client.setPlaying(true);
+        client.setNickname('The Weeknd');
+        await vi.advanceTimersByTimeAsync(15 * 60_000);
+        client.stop();
+
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
+    });
+
+    it('registers with a separate UUID on opt-in, sends pings, and wipes credentials on opt-out', async () => {
+        const store = createMemoryStore({
+            anonymous_install_id: '00000000-0000-4000-8000-000000000001',
+        });
+        const calls: Array<{ body: Record<string, unknown>; url: string }> = [];
+        const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+            calls.push({
+                body: JSON.parse(String(init?.body || '{}')),
+                url: String(url),
+            });
+            if (String(url).endsWith('/v1/register')) {
+                return new Response(
+                    JSON.stringify({
+                        deviceToken: 'a'.repeat(64),
+                        nextHeartbeatSec: 600,
+                        ok: true,
+                        publicHandle: 'ox-12345678',
+                    }),
+                    { status: 201 },
+                );
+            }
+            if (String(url).endsWith('/v1/ping')) {
+                return new Response(null, {
+                    headers: { 'x-heartbeat-interval': '600' },
+                    status: 204,
+                });
+            }
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        });
+
+        const client = createAnalyticsClient({
+            appVersion: '1.17.1-beta.9',
+            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
+            fetchImpl: fetchMock as unknown as typeof fetch,
+            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
+            store,
+        });
+
+        client.setNickname('The Weeknd');
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        await client.setEnabled(true);
+        expect(calls[0].url).toBe('https://ox-music-analytics.ox-music.workers.dev/v1/register');
+        expect(calls[0].body.installId).not.toBe('00000000-0000-4000-8000-000000000001');
+        expect(calls[0].body.nickname).toBe('The Weeknd');
+
+        // Start playback -> debounced 5s ping
+        client.setPlaying(true);
+        await vi.advanceTimersByTimeAsync(5_100);
+        expect(calls.some((c) => c.url.endsWith('/v1/ping') && c.body.isPlaying === true)).toBe(
+            true,
+        );
+
+        // Opt-out calls /v1/opt-out and wipes local analytics ID & token (keeps feedback ID intact)
+        await client.setEnabled(false);
+        expect(calls[calls.length - 1].url).toBe(
+            'https://ox-music-analytics.ox-music.workers.dev/v1/opt-out',
+        );
+        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
+        expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBeUndefined();
+        expect(store.get('anonymous_install_id')).toBe('00000000-0000-4000-8000-000000000001');
+    });
+
+    it('never throws when network fails', async () => {
+        const store = createMemoryStore();
+        const fetchMock = vi.fn(async () => {
+            throw new Error('offline');
+        });
+        const client = createAnalyticsClient({
+            appVersion: '1.17.1-beta.9',
+            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
+            fetchImpl: fetchMock as unknown as typeof fetch,
+            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
+            store,
+        });
+
+        await expect(client.setEnabled(true)).resolves.toBe(true);
+        client.setPlaying(true);
+        await expect(vi.advanceTimersByTimeAsync(6_000)).resolves.toBeDefined();
+        expect(() => client.stop()).not.toThrow();
+    });
+});

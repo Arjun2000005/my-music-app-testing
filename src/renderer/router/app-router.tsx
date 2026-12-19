@@ -1,3 +1,4 @@
+import { type ContextModalProps } from '@mantine/modals';
 import { lazy, Suspense } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router';
 
@@ -19,9 +20,9 @@ const LazySettingsContextModal = lazy(() =>
     })),
 );
 
-const SettingsContextModal = () => (
+const SettingsContextModal = (props: ContextModalProps<Record<string, never>>) => (
     <Suspense fallback={<ModalContentSkeleton />}>
-        <LazySettingsContextModal />
+        <LazySettingsContextModal {...props} />
     </Suspense>
 );
 import { RouterErrorBoundary } from '/@/renderer/features/shared/components/router-error-boundary';
@@ -182,6 +183,30 @@ const LazyFullScreenPlayerSettingsContextModal = lazy(() =>
     ),
 );
 
+const LazyFeedbackContextModal = lazy(() =>
+    import('/@/renderer/features/feedback/components/feedback-modal').then((module) => ({
+        default: module.FeedbackContextModal,
+    })),
+);
+
+const FeedbackContextModal = (props: any) => (
+    <Suspense fallback={<ModalContentSkeleton />}>
+        <LazyFeedbackContextModal {...props} />
+    </Suspense>
+);
+
+const LazyProfileContextModal = lazy(() =>
+    import('/@/renderer/features/profile/components/profile-modal').then((module) => ({
+        default: module.ProfileContextModal,
+    })),
+);
+
+const ProfileContextModal = (props: any) => (
+    <Suspense fallback={<ModalContentSkeleton />}>
+        <LazyProfileContextModal {...props} />
+    </Suspense>
+);
+
 const FullScreenPlayerSettingsContextModal = (props: any) => (
     <Suspense fallback={<ModalContentSkeleton />}>
         <LazyFullScreenPlayerSettingsContextModal {...props} />
@@ -192,9 +217,11 @@ const appRouterModals = {
     addToPlaylist: AddToPlaylistContextModal,
     base: BaseContextModal,
     editMetadata: SongEditContextModal,
+    feedback: FeedbackContextModal,
     fullScreenPlayerSettings: FullScreenPlayerSettingsContextModal,
     listConfigSettings: ListConfigSettingsContextModal,
     lyricsSettings: LyricsSettingsContextModal,
+    profile: ProfileContextModal,
     saveAndReplace: SaveAndReplaceContextModal,
     settings: SettingsContextModal,
     shareItem: ShareItemContextModal,

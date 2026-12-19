@@ -30,6 +30,9 @@ import { artistsQueries } from '/@/renderer/features/artists/api/artists-api';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { openCreatePlaylistModal } from '/@/renderer/features/playlists/components/create-playlist-form';
+import { ProfileAvatar } from '/@/renderer/features/profile/components/profile-avatar';
+import { openProfileModal } from '/@/renderer/features/profile/components/profile-modal';
+import { openSettingsModal } from '/@/renderer/features/settings/utils/open-settings-modal';
 import { EchoPlaylistCollage } from '/@/renderer/features/shared/components/echo-library-items';
 import {
     computeSiblingOffsetY,
@@ -40,10 +43,9 @@ import {
     toArtistRailId,
 } from '/@/renderer/features/sidebar/utils/playlist-rail-order';
 import { openSystemMonitorModal } from '/@/renderer/features/system-monitor/components/system-monitor-modal';
-import { AppMenu } from '/@/renderer/features/titlebar/components/app-menu';
 import { AppRoute } from '/@/renderer/router/routes';
 import { useCurrentServer, useWindowSettings } from '/@/renderer/store';
-import { DropdownMenu } from '/@/shared/components/dropdown-menu/dropdown-menu';
+import { useProfileStore } from '/@/renderer/store/profile.store';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
@@ -479,11 +481,11 @@ export const CollapsedSidebar = () => {
     );
 
     const isHomeActive = pathname === AppRoute.HOME;
-    const isSettingsActive = pathname.startsWith(AppRoute.SETTINGS);
     const isFavoritesActive = pathname.startsWith(AppRoute.FAVORITES);
     const isFoldersActive = pathname.startsWith(AppRoute.LIBRARY_FOLDERS);
     const isPlaylistsActive = pathname === AppRoute.PLAYLISTS;
     const isDraggingAny = dragState !== null;
+    const profileDisplayName = useProfileStore((state) => state.displayName);
 
     return (
         <nav
@@ -714,46 +716,58 @@ export const CollapsedSidebar = () => {
             </div>
 
             <div className={styles.bottomSection}>
-                {isElectron() ? (
+                <div aria-hidden="true" className={styles.bottomDivider} />
+
+                <div className={styles.utilityDock}>
+                    {isElectron() ? (
+                        <Tooltip
+                            label={t('page.sidebar.monitor', 'Monitor')}
+                            openDelay={0}
+                            position="right"
+                            withinPortal
+                        >
+                            <button
+                                aria-label={t('page.sidebar.monitor', 'Monitor')}
+                                className={styles.monitorButton}
+                                onClick={openSystemMonitorModal}
+                                type="button"
+                            >
+                                <Icon color="primary" icon="activity" size={20} />
+                            </button>
+                        </Tooltip>
+                    ) : null}
+
+                    {isElectron() ? (
+                        <div aria-hidden="true" className={styles.utilityDivider} />
+                    ) : null}
+
                     <Tooltip
-                        label={t('page.sidebar.monitor', 'Monitor')}
+                        label={t('page.sidebar.settings', 'Settings')}
                         openDelay={0}
                         position="right"
                         withinPortal
                     >
                         <button
-                            aria-label={t('page.sidebar.monitor', 'Monitor')}
-                            className={styles.monitorButton}
-                            onClick={openSystemMonitorModal}
+                            aria-label={t('page.sidebar.settings', 'Settings')}
+                            className={styles.settingsDockButton}
+                            onClick={openSettingsModal}
                             type="button"
                         >
-                            <Icon color="primary" icon="activity" size={24} />
+                            <RiSettings3Fill className={styles.settingsIcon} size={22} />
                         </button>
                     </Tooltip>
-                ) : null}
+                </div>
 
-                <NavRailButton
-                    icon={<RiSettings3Fill size={27} />}
-                    isActive={isSettingsActive}
-                    label={t('page.sidebar.settings', 'Settings')}
-                    to={AppRoute.SETTINGS}
-                />
-
-                <DropdownMenu position="right-end">
-                    <DropdownMenu.Target>
-                        <button
-                            aria-label={t('common.menu')}
-                            className={styles.avatarButton}
-                            title="Vishnu Karthick"
-                            type="button"
-                        >
-                            <span className={styles.avatarBadge}>VK</span>
-                        </button>
-                    </DropdownMenu.Target>
-                    <DropdownMenu.Dropdown>
-                        <AppMenu />
-                    </DropdownMenu.Dropdown>
-                </DropdownMenu>
+                <Tooltip label={profileDisplayName} openDelay={0} position="right" withinPortal>
+                    <button
+                        aria-label={t('common.profile', 'Profile')}
+                        className={styles.avatarButton}
+                        onClick={openProfileModal}
+                        type="button"
+                    >
+                        <ProfileAvatar className={styles.avatarBadge} />
+                    </button>
+                </Tooltip>
             </div>
         </nav>
     );

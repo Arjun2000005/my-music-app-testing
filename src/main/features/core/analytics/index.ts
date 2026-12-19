@@ -1,0 +1,530 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+
+export interface AnalyticsClientDeps {
+    appVersion: string;
+    baseUrl: string;
+    fetchImpl?: typeof fetch;
+    logDebug?: (message: string, meta?: Record<string, unknown>) => void;
+    now?: () => number;
+    osInfo?: () => { os: AnalyticsOs; osVersion: string };
+    store: AnalyticsStoreAdapter;
+}
+export type AnalyticsOs = 'Linux' | 'macOS' | 'Other' | 'Windows';
+
+export type AnalyticsPingEvent = 'heartbeat' | 'launch' | 'playback' | 'stop';
+
+export interface AnalyticsStoreAdapter {
+    delete: (key: string) => void;
+    get: (key: string) => unknown;
+    set: (key: string, value: unknown) => void;
+}
+
+export const ANALYTICS_STORE_KEYS = {
+    deviceToken: 'analytics_device_token',
+    enabled: 'analytics_enabled',
+    installId: 'analytics_install_id',
+    nickname: 'analytics_nickname',
+} as const;
+
+const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS_REGEX = /[\u0000-\u001F\u007F]/g;
+
+const LAUNCH_DELAY_MS = 8_000;
+const PLAYBACK_DEBOUNCE_MS = 5_000;
+const DEFAULT_HEARTBEAT_SEC = 600;
+const MIN_HEARTBEAT_SEC = 60;
+const MAX_HEARTBEAT_SEC = 3_600;
+const NORMAL_TIMEOUT_MS = 5_000;
+const QUIT_TIMEOUT_MS = 1_500;
+const LAUNCH_DEDUP_MS = 10 * 60_000;
+const BACKOFF_STEPS_MS = [2 * 60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
+
+let cachedLinuxVersion: null | string = null;
+
+export function createAnalyticsClient(deps: AnalyticsClientDeps) {
+    const baseUrl = normalizeBaseUrl(deps.baseUrl);
+    const fetchFn = deps.fetchImpl ?? fetch;
+    const getNow = deps.now ?? (() => Date.now());
+    const getOsInfo = deps.osInfo ?? resolveAnalyticsOsInfo;
+    const logDebug = deps.logDebug ?? (() => {});
+
+    let launchTimer: null | ReturnType<typeof setTimeout> = null;
+    let playbackDebounceTimer: null | ReturnType<typeof setTimeout> = null;
+    let heartbeatTimer: null | ReturnType<typeof setInterval> = null;
+
+    let isPlaying = false;
+    let isSuspended = false;
+    let inFlight = false;
+    let heartbeatIntervalSec = DEFAULT_HEARTBEAT_SEC;
+    let backoffLevel = 0;
+    let nextAllowedAtMs = 0;
+
+    let lastSent: null | {
+        dayUtc: string;
+        isPlaying: boolean;
+        nickname: null | string;
+        sentAt: number;
+    } = null;
+
+    const isConfigured = () => baseUrl.length > 0;
+    const isEnabled = () => isConfigured() && deps.store.get(ANALYTICS_STORE_KEYS.enabled) === true;
+
+    const getStoredInstallId = (): null | string => {
+        const raw = deps.store.get(ANALYTICS_STORE_KEYS.installId);
+        return typeof raw === 'string' && UUID_V4_REGEX.test(raw) ? raw : null;
+    };
+
+    const getStoredToken = (): null | string => {
+        const raw = deps.store.get(ANALYTICS_STORE_KEYS.deviceToken);
+        return typeof raw === 'string' && raw.length >= 32 ? raw : null;
+    };
+
+    const getStoredNickname = (): null | string =>
+        sanitizeAnalyticsNickname(deps.store.get(ANALYTICS_STORE_KEYS.nickname));
+
+    const clearTimers = () => {
+        if (launchTimer) {
+            clearTimeout(launchTimer);
+            launchTimer = null;
+        }
+        if (playbackDebounceTimer) {
+            clearTimeout(playbackDebounceTimer);
+            playbackDebounceTimer = null;
+        }
+        if (heartbeatTimer) {
+            clearInterval(heartbeatTimer);
+            heartbeatTimer = null;
+        }
+    };
+
+    const clearLocalCredentials = () => {
+        deps.store.delete(ANALYTICS_STORE_KEYS.installId);
+        deps.store.delete(ANALYTICS_STORE_KEYS.deviceToken);
+        lastSent = null;
+    };
+
+    const recordFailure = () => {
+        const delay = BACKOFF_STEPS_MS[Math.min(backoffLevel, BACKOFF_STEPS_MS.length - 1)];
+        backoffLevel = Math.min(backoffLevel + 1, BACKOFF_STEPS_MS.length);
+        nextAllowedAtMs = getNow() + delay;
+    };
+
+    const recordSuccess = () => {
+        backoffLevel = 0;
+        nextAllowedAtMs = 0;
+    };
+
+    const syncHeartbeatTimer = () => {
+        if (heartbeatTimer) {
+            clearInterval(heartbeatTimer);
+            heartbeatTimer = null;
+        }
+        if (!isEnabled() || !isPlaying || isSuspended) {
+            return;
+        }
+        heartbeatTimer = setInterval(() => {
+            void sendPing('heartbeat');
+        }, heartbeatIntervalSec * 1000);
+        heartbeatTimer.unref?.();
+    };
+
+    const postJson = async (
+        path: string,
+        body: Record<string, unknown>,
+        headers: Record<string, string>,
+        timeoutMs: number,
+    ): Promise<null | Response> => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            return await fetchFn(`${baseUrl}${path}`, {
+                body: JSON.stringify(body),
+                headers: {
+                    'content-type': 'application/json',
+                    ...headers,
+                },
+                method: 'POST',
+                signal: controller.signal,
+            });
+        } catch (err) {
+            logDebug('Analytics request failed', {
+                error: err instanceof Error ? err.message : String(err),
+                path,
+            });
+            return null;
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+
+    const ensureRegistered = async (timeoutMs: number): Promise<boolean> => {
+        if (getStoredInstallId() && getStoredToken()) {
+            return true;
+        }
+        const installId = getStoredInstallId() ?? randomUUID();
+        deps.store.set(ANALYTICS_STORE_KEYS.installId, installId);
+
+        const osMeta = getOsInfo();
+        const nickname = getStoredNickname();
+        const res = await postJson(
+            '/v1/register',
+            {
+                appVersion: deps.appVersion,
+                installId,
+                nickname,
+                os: osMeta.os,
+                osVersion: osMeta.osVersion,
+            },
+            {},
+            timeoutMs,
+        );
+        if (!res) {
+            recordFailure();
+            return false;
+        }
+        if (res.status === 409) {
+            // Rare collision or lost token: rotate to a fresh anonymous UUID once
+            deps.store.set(ANALYTICS_STORE_KEYS.installId, randomUUID());
+            recordFailure();
+            return false;
+        }
+        if (!res.ok) {
+            recordFailure();
+            return false;
+        }
+
+        try {
+            const data = (await res.json()) as {
+                deviceToken?: string;
+                nextHeartbeatSec?: number;
+            };
+            if (typeof data.deviceToken !== 'string' || data.deviceToken.length < 32) {
+                recordFailure();
+                return false;
+            }
+            deps.store.set(ANALYTICS_STORE_KEYS.deviceToken, data.deviceToken);
+            const nextSec = clampHeartbeatSec(data.nextHeartbeatSec);
+            if (nextSec !== null && nextSec !== heartbeatIntervalSec) {
+                heartbeatIntervalSec = nextSec;
+                syncHeartbeatTimer();
+            }
+            const nowMs = getNow();
+            lastSent = {
+                dayUtc: new Date(nowMs).toISOString().slice(0, 10),
+                isPlaying: false,
+                nickname,
+                sentAt: nowMs,
+            };
+            recordSuccess();
+            return true;
+        } catch {
+            recordFailure();
+            return false;
+        }
+    };
+
+    const sendPing = async (
+        event: AnalyticsPingEvent,
+        options: { force?: boolean; timeoutMs?: number } = {},
+    ): Promise<void> => {
+        if (!isEnabled() || isSuspended) {
+            return;
+        }
+        const nowMs = getNow();
+        if (!options.force && nowMs < nextAllowedAtMs) {
+            return;
+        }
+        if (inFlight && event !== 'stop') {
+            return;
+        }
+
+        const todayUtc = new Date(nowMs).toISOString().slice(0, 10);
+        const nickname = getStoredNickname();
+        const playingState = event === 'stop' ? false : isPlaying;
+
+        if (
+            !options.force &&
+            event === 'launch' &&
+            lastSent &&
+            lastSent.dayUtc === todayUtc &&
+            lastSent.isPlaying === playingState &&
+            lastSent.nickname === nickname &&
+            nowMs - lastSent.sentAt < LAUNCH_DEDUP_MS
+        ) {
+            return;
+        }
+
+        inFlight = true;
+        try {
+            const timeoutMs = options.timeoutMs ?? NORMAL_TIMEOUT_MS;
+            const registered = await ensureRegistered(timeoutMs);
+            if (!registered || !isEnabled()) {
+                return;
+            }
+            if (
+                event === 'launch' &&
+                !playingState &&
+                lastSent &&
+                nowMs - lastSent.sentAt < 2_000
+            ) {
+                return;
+            }
+
+            const installId = getStoredInstallId();
+            const token = getStoredToken();
+            if (!installId || !token) {
+                return;
+            }
+
+            const osMeta = getOsInfo();
+            const res = await postJson(
+                '/v1/ping',
+                {
+                    appVersion: deps.appVersion,
+                    event,
+                    isPlaying: playingState,
+                    nickname,
+                    os: osMeta.os,
+                    osVersion: osMeta.osVersion,
+                },
+                {
+                    authorization: `Bearer ${token}`,
+                    'x-install-id': installId,
+                },
+                timeoutMs,
+            );
+
+            if (!res) {
+                recordFailure();
+                return;
+            }
+            if (res.status === 404) {
+                // Server record deleted manually or expired: reset credentials for clean re-register
+                clearLocalCredentials();
+                return;
+            }
+            if (res.status === 429 || res.status >= 500) {
+                recordFailure();
+                return;
+            }
+            if (res.ok) {
+                const remoteInterval = clampHeartbeatSec(res.headers.get('x-heartbeat-interval'));
+                if (remoteInterval !== null && remoteInterval !== heartbeatIntervalSec) {
+                    heartbeatIntervalSec = remoteInterval;
+                    syncHeartbeatTimer();
+                }
+                lastSent = {
+                    dayUtc: todayUtc,
+                    isPlaying: playingState,
+                    nickname,
+                    sentAt: getNow(),
+                };
+                recordSuccess();
+            }
+        } finally {
+            inFlight = false;
+        }
+    };
+
+    const start = () => {
+        if (!isEnabled()) {
+            return;
+        }
+        if (launchTimer) {
+            clearTimeout(launchTimer);
+        }
+        launchTimer = setTimeout(() => {
+            launchTimer = null;
+            void sendPing('launch');
+        }, LAUNCH_DELAY_MS);
+        launchTimer.unref?.();
+        syncHeartbeatTimer();
+    };
+
+    const setEnabled = async (nextEnabled: boolean): Promise<boolean> => {
+        if (!isConfigured()) {
+            deps.store.set(ANALYTICS_STORE_KEYS.enabled, false);
+            return false;
+        }
+
+        if (nextEnabled) {
+            deps.store.set(ANALYTICS_STORE_KEYS.enabled, true);
+            recordSuccess();
+            syncHeartbeatTimer();
+            await sendPing(isPlaying ? 'playback' : 'launch', { force: true });
+            return true;
+        }
+
+        deps.store.set(ANALYTICS_STORE_KEYS.enabled, false);
+        clearTimers();
+
+        const installId = getStoredInstallId();
+        const token = getStoredToken();
+        clearLocalCredentials();
+
+        if (installId && token) {
+            await postJson(
+                '/v1/opt-out',
+                {},
+                {
+                    authorization: `Bearer ${token}`,
+                    'x-install-id': installId,
+                },
+                NORMAL_TIMEOUT_MS,
+            );
+        }
+        return false;
+    };
+
+    const setPlaying = (playing: boolean) => {
+        if (playing === isPlaying) {
+            return;
+        }
+        isPlaying = playing;
+        syncHeartbeatTimer();
+
+        if (!isEnabled() || isSuspended) {
+            return;
+        }
+        if (playbackDebounceTimer) {
+            clearTimeout(playbackDebounceTimer);
+        }
+        playbackDebounceTimer = setTimeout(() => {
+            playbackDebounceTimer = null;
+            void sendPing(isPlaying ? 'playback' : 'stop');
+        }, PLAYBACK_DEBOUNCE_MS);
+        playbackDebounceTimer.unref?.();
+    };
+
+    const setNickname = (rawNickname: unknown) => {
+        const sanitized = sanitizeAnalyticsNickname(rawNickname);
+        const prev = getStoredNickname();
+        if (sanitized === prev) {
+            return;
+        }
+        if (sanitized) {
+            deps.store.set(ANALYTICS_STORE_KEYS.nickname, sanitized);
+        } else {
+            deps.store.delete(ANALYTICS_STORE_KEYS.nickname);
+        }
+        if (isEnabled() && !isSuspended) {
+            void sendPing(isPlaying ? 'playback' : 'launch', { force: true });
+        }
+    };
+
+    const onSuspend = () => {
+        isSuspended = true;
+        if (heartbeatTimer) {
+            clearInterval(heartbeatTimer);
+            heartbeatTimer = null;
+        }
+    };
+
+    const onResume = () => {
+        isSuspended = false;
+        syncHeartbeatTimer();
+        if (isEnabled() && isPlaying) {
+            void sendPing('heartbeat');
+        }
+    };
+
+    const stop = () => {
+        clearTimers();
+        if (!isEnabled() || !getStoredToken()) {
+            return;
+        }
+        if (isPlaying) {
+            isPlaying = false;
+            void sendPing('stop', { force: true, timeoutMs: QUIT_TIMEOUT_MS });
+        }
+    };
+
+    return {
+        getStatus: () => ({
+            configured: isConfigured(),
+            enabled: isEnabled(),
+        }),
+        onResume,
+        onSuspend,
+        setEnabled,
+        setNickname,
+        setPlaying,
+        start,
+        stop,
+    };
+}
+
+export function resolveAnalyticsOsInfo(): { os: AnalyticsOs; osVersion: string } {
+    const release = os.release();
+    if (process.platform === 'win32') {
+        const parts = release.split('.');
+        const major = parts[0] || '';
+        const build = Number.parseInt(parts[2] || '0', 10);
+        const winVer =
+            major === '10' && build >= 22000
+                ? 'Windows 11'
+                : major === '10'
+                  ? 'Windows 10'
+                  : `Windows ${release.split('-')[0] || ''}`.trim();
+        return { os: 'Windows', osVersion: winVer.slice(0, 40) };
+    }
+    if (process.platform === 'linux') {
+        return { os: 'Linux', osVersion: readLinuxPrettyVersion() };
+    }
+    if (process.platform === 'darwin') {
+        const macVer = release.split('.').slice(0, 2).join('.') || release;
+        return { os: 'macOS', osVersion: `macOS ${macVer}`.slice(0, 40) };
+    }
+    return { os: 'Other', osVersion: release.split('-')[0].slice(0, 40) };
+}
+
+export function sanitizeAnalyticsNickname(raw: unknown): null | string {
+    if (typeof raw !== 'string') {
+        return null;
+    }
+    const cleaned = raw.replace(CONTROL_CHARS_REGEX, '').trim().slice(0, 40);
+    if (!cleaned || cleaned.toLowerCase() === 'music listener') {
+        return null;
+    }
+    return cleaned;
+}
+
+function clampHeartbeatSec(raw: unknown): null | number {
+    const parsed = typeof raw === 'number' ? raw : Number.parseInt(String(raw ?? ''), 10);
+    if (!Number.isFinite(parsed)) {
+        return null;
+    }
+    return Math.min(MAX_HEARTBEAT_SEC, Math.max(MIN_HEARTBEAT_SEC, Math.round(parsed)));
+}
+
+function normalizeBaseUrl(raw: string): string {
+    const trimmed = raw.trim().replace(/\/+$/, '');
+    return /^https?:\/\/.+/i.test(trimmed) ? trimmed : '';
+}
+
+function readLinuxPrettyVersion(): string {
+    if (cachedLinuxVersion !== null) {
+        return cachedLinuxVersion;
+    }
+    try {
+        const raw = fs.readFileSync('/etc/os-release', 'utf8');
+        const match = raw.match(/^PRETTY_NAME=(.+)$/m);
+        if (match?.[1]) {
+            const cleaned = match[1]
+                .trim()
+                .replace(/^["']|["']$/g, '')
+                .slice(0, 40);
+            if (cleaned) {
+                cachedLinuxVersion = cleaned;
+                return cleaned;
+            }
+        }
+    } catch {
+        // Ignore missing /etc/os-release
+    }
+    cachedLinuxVersion = os.release().split('-')[0].slice(0, 40) || 'Linux';
+    return cachedLinuxVersion;
+}

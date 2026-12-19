@@ -17,6 +17,8 @@ const FullScreenVideoOverlay = lazy(() =>
 );
 import { AppRoute } from '/@/renderer/router/routes';
 import {
+    useAppStore,
+    useAppStoreActions,
     useCommandPaletteState,
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
@@ -281,6 +283,7 @@ const VideoFullScreenSync = ({ shell }: ResponsiveLayoutProps) => {
 const LayoutHotkeys = () => {
     const navigate = useNavigate();
     const zoomFactor = useZoomFactor();
+    const { setSideBar } = useAppStoreActions();
     const { setSettings } = useSettingsStoreActions();
     const bindings = useLayoutHotkeyBindings();
     const { close, open, opened, toggle } = useCommandPaletteState();
@@ -294,11 +297,15 @@ const LayoutHotkeys = () => {
         [close, open, toggle],
     );
 
+    const zoomFactorRef = useRef(zoomFactor);
+    zoomFactorRef.current = zoomFactor;
+
     const updateZoom = useCallback(
         (increase: number) => {
-            const newVal = zoomFactor + increase;
+            const newVal = zoomFactorRef.current + increase;
             if (newVal > 300 || newVal < 50 || !localSettings) return;
 
+            zoomFactorRef.current = newVal;
             setSettings({
                 general: {
                     zoomFactor: newVal,
@@ -306,7 +313,7 @@ const LayoutHotkeys = () => {
             });
             localSettings?.setZoomFactor(newVal);
         },
-        [setSettings, zoomFactor],
+        [setSettings],
     );
 
     useEffect(() => {
@@ -315,84 +322,55 @@ const LayoutHotkeys = () => {
         }
     }, [zoomFactor]);
 
-    const zoomFactorRef = useRef(zoomFactor);
-    zoomFactorRef.current = zoomFactor;
-
     useEffect(() => {
-        const handleHardcodedHotkeys = (event: KeyboardEvent) => {
-            if (event.ctrlKey && !event.altKey) {
-                const isZoomIn =
-                    event.key === '=' ||
-                    event.key === '+' ||
-                    event.code === 'Equal' ||
-                    event.code === 'NumpadAdd';
-                const isZoomOut =
-                    event.key === '-' || event.code === 'Minus' || event.code === 'NumpadSubtract';
-
-                if (isZoomIn || isZoomOut) {
-                    if (!localSettings) return;
-                    event.preventDefault();
-                    const nextZoom = zoomFactorRef.current + (isZoomIn ? 5 : -5);
-                    if (nextZoom > 300 || nextZoom < 50) return;
-                    setSettings({
-                        general: {
-                            zoomFactor: nextZoom,
-                        },
-                    });
-                    localSettings.setZoomFactor(nextZoom);
-                    return;
-                }
-            }
-
-            if (
-                event.repeat ||
-                event.ctrlKey ||
-                event.metaKey ||
-                event.altKey ||
-                (event.key !== 'f' && event.key !== 'F')
-            ) {
-                return;
-            }
-
-            const target = event.target;
-            if (
-                target instanceof HTMLElement &&
-                (target.isContentEditable ||
-                    target.closest('input, textarea, select, [contenteditable="true"]'))
-            ) {
-                return;
-            }
+        const handleNumpadZoom = (event: KeyboardEvent) => {
+            if (!event.ctrlKey || event.altKey || !localSettings) return;
+            const isZoomIn = event.code === 'NumpadAdd';
+            const isZoomOut = event.code === 'NumpadSubtract';
+            if (!isZoomIn && !isZoomOut) return;
 
             event.preventDefault();
-            const fullScreenState = useFullScreenPlayerStore.getState();
-            if (fullScreenState.expanded && fullScreenState.activeTab === 'lyrics') {
-                fullScreenState.actions.setStore({ expanded: false });
-            } else {
-                fullScreenState.actions.setStore({ activeTab: 'lyrics', expanded: true });
-            }
+            updateZoom(isZoomIn ? 5 : -5);
         };
 
-        window.addEventListener('keydown', handleHardcodedHotkeys);
+        window.addEventListener('keydown', handleNumpadZoom);
         return () => {
-            window.removeEventListener('keydown', handleHardcodedHotkeys);
+            window.removeEventListener('keydown', handleNumpadZoom);
         };
-    }, [setSettings]);
+    }, [updateZoom]);
 
-    const hotkeys = useMemo<HotkeyItem[]>(
-        () => [
-            [bindings.globalSearch.hotkey, open],
-            [bindings.browserBack.hotkey, () => navigate(-1)],
-            [bindings.browserForward.hotkey, () => navigate(1)],
-            [bindings.navigateHome.hotkey, () => navigate(AppRoute.HOME)],
-            ...(localSettings
-                ? ([
-                      [bindings.zoomIn.hotkey, () => updateZoom(5)],
-                      [bindings.zoomOut.hotkey, () => updateZoom(-5)],
-                  ] as HotkeyItem[])
-                : []),
-        ],
-        [bindings, navigate, open, updateZoom],
-    );
+    const toggleRightQueue = useCallback(() => {
+        const isExpanded = useAppStore.getState().sidebar.rightExpanded;
+        setSideBar({ rightExpanded: !isExpanded });
+    }, [setSideBar]);
+
+    const hotkeys = useMemo<HotkeyItem[]>(() => {
+        const items: HotkeyItem[] = [];
+        if (bindings.globalSearch.hotkey && !bindings.globalSearch.isGlobal) {
+            items.push([bindings.globalSearch.hotkey, open]);
+        }
+        if (bindings.toggleQueue.hotkey && !bindings.toggleQueue.isGlobal) {
+            items.push([bindings.toggleQueue.hotkey, toggleRightQueue]);
+        }
+        if (bindings.browserBack.hotkey && !bindings.browserBack.isGlobal) {
+            items.push([bindings.browserBack.hotkey, () => navigate(-1)]);
+        }
+        if (bindings.browserForward.hotkey && !bindings.browserForward.isGlobal) {
+            items.push([bindings.browserForward.hotkey, () => navigate(1)]);
+        }
+        if (bindings.navigateHome.hotkey && !bindings.navigateHome.isGlobal) {
+            items.push([bindings.navigateHome.hotkey, () => navigate(AppRoute.HOME)]);
+        }
+        if (localSettings) {
+            if (bindings.zoomIn.hotkey && !bindings.zoomIn.isGlobal) {
+                items.push([bindings.zoomIn.hotkey, () => updateZoom(5)]);
+            }
+            if (bindings.zoomOut.hotkey && !bindings.zoomOut.isGlobal) {
+                items.push([bindings.zoomOut.hotkey, () => updateZoom(-5)]);
+            }
+        }
+        return items;
+    }, [bindings, navigate, open, toggleRightQueue, updateZoom]);
 
     const modalProps = useMemo(
         () => ({

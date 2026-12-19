@@ -19,6 +19,7 @@ import {
     usePlayerShuffle,
     usePlayerStatus,
 } from '/@/renderer/store';
+import { useProfileStore } from '/@/renderer/store/profile.store';
 import { PlayerShuffle } from '/@/shared/types/types';
 
 const ipc = isElectron() ? window.api.ipc : null;
@@ -34,6 +35,7 @@ export const useNativeMenuSync = () => {
     const playerRepeat = usePlayerRepeat();
     const playerShuffle = usePlayerShuffle();
     const playerStatus = usePlayerStatus();
+    const profileDisplayName = useProfileStore((state) => state.displayName);
 
     useEffect(() => {
         if (!isElectron()) {
@@ -151,6 +153,14 @@ export const useNativeMenuSync = () => {
 
         ipc?.send('update-sidebar-collapsed', sidebar.collapsed);
     }, [sidebar.collapsed]);
+
+    useEffect(() => {
+        if (!isElectron()) {
+            return;
+        }
+
+        window.api.utils.setAnalyticsNickname?.(profileDisplayName);
+    }, [profileDisplayName]);
 
     useEffect(() => {
         if (!isElectron()) {

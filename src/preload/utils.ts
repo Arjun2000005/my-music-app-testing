@@ -1,5 +1,6 @@
 import { ipcRenderer, type IpcRendererEvent, webFrame } from 'electron';
 
+import type { FeedbackClientMeta } from '../shared/types/feedback';
 import type {
     ArtworkOp,
     BatchProgress,
@@ -161,6 +162,24 @@ const getSystemUsername = (): Promise<string> => {
     return ipcRenderer.invoke('get-system-username');
 };
 
+const getFeedbackClientMeta = (): Promise<FeedbackClientMeta> => {
+    return ipcRenderer.invoke('get-feedback-client-meta');
+};
+
+const getAnalyticsStatus = (): Promise<{ configured: boolean; enabled: boolean }> => {
+    return ipcRenderer.invoke('analytics-get-status');
+};
+
+const setAnalyticsEnabled = (
+    enabled: boolean,
+): Promise<{ configured: boolean; enabled: boolean }> => {
+    return ipcRenderer.invoke('analytics-set-enabled', enabled);
+};
+
+const setAnalyticsNickname = (nickname: string): void => {
+    ipcRenderer.send('analytics-set-nickname', nickname);
+};
+
 const installUpdate = (): Promise<boolean> => {
     return ipcRenderer.invoke('app-install-update');
 };
@@ -248,7 +267,9 @@ export const utils = {
     downloadUpdate,
     exportDiagnostics,
     forceGarbageCollection,
+    getAnalyticsStatus,
     getCustomCss,
+    getFeedbackClientMeta,
     getSystemUsername,
     getUpdateState,
     installUpdate,
@@ -281,6 +302,8 @@ export const utils = {
     rendererUpdateAvailable,
     saveCustomCss,
     separator: isWindows() ? '\\' : '/',
+    setAnalyticsEnabled,
+    setAnalyticsNickname,
     setInputFocused,
     startPowerSaveBlocker,
     stopPowerSaveBlocker,

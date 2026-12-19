@@ -3,7 +3,6 @@ import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { useDisclosure } from '@mantine/hooks';
 import clsx from 'clsx';
 import formatDuration from 'format-duration';
-import isElectron from 'is-electron';
 import {
     memo,
     startTransition,
@@ -92,7 +91,8 @@ import {
     createTimedMemoryCache,
 } from '/@/renderer/features/shared/utils/navigation-state';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useCurrentServer, usePlayerSongProperties, usePlayerStoreBase } from '/@/renderer/store';
+import { usePlayerSongProperties, usePlayerStoreBase } from '/@/renderer/store';
+import { useProfileStore } from '/@/renderer/store/profile.store';
 import {
     CoverVisuals,
     getCachedCoverVisuals,
@@ -102,7 +102,6 @@ import { Button } from '/@/shared/components/button/button';
 import { AppIcon, Icon } from '/@/shared/components/icon/icon';
 import { Modal } from '/@/shared/components/modal/modal';
 import { Spinner } from '/@/shared/components/spinner/spinner';
-import { TextInput } from '/@/shared/components/text-input/text-input';
 import {
     Album,
     ExplicitStatus,
@@ -115,9 +114,6 @@ import { Play, PlayerStatus } from '/@/shared/types/types';
 import { resolveSongVideoId } from '/@/shared/utils/youtube-video-id';
 
 const LANGUAGE_STORAGE_KEY = 'echo_home_languages';
-const USERNAME_STORAGE_KEY = 'echo_home_username';
-const CACHED_OS_USER_STORAGE_KEY = 'echo_home_cached_os_user';
-const MAX_USERNAME_LENGTH = 10;
 
 interface CachedEchoHomeEntry {
     data: EchoHomeState;
@@ -125,13 +121,6 @@ interface CachedEchoHomeEntry {
 }
 
 type EchoHomeState = EchoHomeSnapshotState;
-
-function formatDisplayName(raw?: null | string): string {
-    if (!raw) return '';
-    const cleaned = raw.trim().replace(/[._-]+/g, ' ');
-    if (!cleaned) return '';
-    return cleaned.replace(/\b\w/g, (ch) => ch.toUpperCase());
-}
 
 const ECHO_HOME_CACHE_TTL_MS = 1000 * 60 * 5;
 const echoHomeFeedCache = createTimedMemoryCache<CachedEchoHomeEntry>(ECHO_HOME_CACHE_TTL_MS);
@@ -644,21 +633,6 @@ function readStoredLanguages(): { hasSavedPreference: boolean; languages: string
         };
     } catch {
         return { hasSavedPreference: false, languages: ['all'] };
-    }
-}
-
-function readStoredUsername(): { hasSavedUsername: boolean; username: string } {
-    try {
-        const raw = localStorage.getItem(USERNAME_STORAGE_KEY);
-        if (raw === null) {
-            return { hasSavedUsername: false, username: '' };
-        }
-        return {
-            hasSavedUsername: true,
-            username: raw.trim().slice(0, MAX_USERNAME_LENGTH),
-        };
-    } catch {
-        return { hasSavedUsername: false, username: '' };
     }
 }
 
@@ -1724,40 +1698,7 @@ EchoHomeArtistCard.displayName = 'EchoHomeArtistCard';
 export const EchoHomeView = memo(() => {
     const navigate = useNavigate();
     const player = usePlayer();
-    const currentServer = useCurrentServer();
-
-    const [osUsername, setOsUsername] = useState<string>(() => {
-        try {
-            return localStorage.getItem(CACHED_OS_USER_STORAGE_KEY) || '';
-        } catch {
-            return '';
-        }
-    });
-
-    useEffect(() => {
-        if (!isElectron() || !window.api?.utils?.getSystemUsername) {
-            return;
-        }
-        window.api.utils
-            .getSystemUsername()
-            .then((name) => {
-                const formatted = formatDisplayName(name);
-                if (formatted) {
-                    setOsUsername(formatted);
-                    try {
-                        localStorage.setItem(CACHED_OS_USER_STORAGE_KEY, formatted);
-                    } catch {
-                        // ignore storage errors
-                    }
-                }
-            })
-            .catch(() => {});
-    }, []);
-
-    const initialUsername = useMemo(() => readStoredUsername(), []);
-    const [savedUsername, setSavedUsername] = useState<string>(initialUsername.username);
-    const [usernameDraft, setUsernameDraft] = useState<string>('');
-    const [nameModalOpened, nameModalHandlers] = useDisclosure(!initialUsername.hasSavedUsername);
+    const displayName = useProfileStore((state) => state.displayName);
 
     const initialStored = useMemo(() => readStoredLanguages(), []);
     const timeContext = useMemo(() => getTimeContext(), []);
@@ -3020,37 +2961,6 @@ export const EchoHomeView = memo(() => {
         languageModalHandlers.close();
     }, [languageModalHandlers, selectedLanguages]);
 
-    const handleSaveUsername = useCallback(() => {
-        const trimmed = usernameDraft.trim().slice(0, MAX_USERNAME_LENGTH);
-        if (!trimmed) {
-            return;
-        }
-        try {
-            localStorage.setItem(USERNAME_STORAGE_KEY, trimmed);
-        } catch {
-            // ignore storage errors
-        }
-        setSavedUsername(trimmed);
-        nameModalHandlers.close();
-    }, [nameModalHandlers, usernameDraft]);
-
-    const handleCloseNameModal = useCallback(() => {
-        try {
-            if (localStorage.getItem(USERNAME_STORAGE_KEY) === null) {
-                localStorage.setItem(USERNAME_STORAGE_KEY, '');
-            }
-        } catch {
-            // ignore storage errors
-        }
-        nameModalHandlers.close();
-    }, [nameModalHandlers]);
-
-    const serverUsername =
-        currentServer?.username && currentServer.username.toLowerCase() !== 'echo'
-            ? formatDisplayName(currentServer.username)
-            : '';
-    const displayName = savedUsername || serverUsername || osUsername || 'Listener';
-
     const fallbackCoverUrl =
         homeState.jumpBackIn[0]?.imageUrl ||
         homeState.albumsForYou[0]?.thumbnail ||
@@ -3162,67 +3072,11 @@ export const EchoHomeView = memo(() => {
 
             <Modal
                 handlers={{
-                    close: handleCloseNameModal,
-                    open: nameModalHandlers.open,
-                    toggle: nameModalHandlers.toggle,
-                }}
-                opened={nameModalOpened}
-                size="sm"
-                title="Welcome to Echo"
-            >
-                <form
-                    className={styles.languageModalBody}
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        handleSaveUsername();
-                    }}
-                >
-                    <p className={styles.languageModalDesc}>
-                        Enter your name (max {MAX_USERNAME_LENGTH} characters) to show on Echo Home.
-                    </p>
-                    <TextInput
-                        autoFocus
-                        label="Your name"
-                        maxLength={MAX_USERNAME_LENGTH}
-                        onChange={(e) =>
-                            setUsernameDraft(
-                                e.currentTarget.value
-                                    .replace(/[\r\n]/g, '')
-                                    .slice(0, MAX_USERNAME_LENGTH),
-                            )
-                        }
-                        placeholder="Enter name"
-                        rightSection={
-                            <span style={{ fontSize: 12, opacity: 0.65 }}>
-                                {usernameDraft.length}/{MAX_USERNAME_LENGTH}
-                            </span>
-                        }
-                        rightSectionWidth={52}
-                        size="md"
-                        value={usernameDraft}
-                    />
-                    <div className={styles.languageModalFooter}>
-                        <Button onClick={handleCloseNameModal} type="button" variant="subtle">
-                            Skip
-                        </Button>
-                        <Button
-                            disabled={usernameDraft.trim().length === 0}
-                            type="submit"
-                            variant="filled"
-                        >
-                            Continue
-                        </Button>
-                    </div>
-                </form>
-            </Modal>
-
-            <Modal
-                handlers={{
                     close: handleCloseLanguageModal,
                     open: languageModalHandlers.open,
                     toggle: languageModalHandlers.toggle,
                 }}
-                opened={languageModalOpened && !nameModalOpened}
+                opened={languageModalOpened}
                 size="lg"
                 title="Choose your music languages"
             >

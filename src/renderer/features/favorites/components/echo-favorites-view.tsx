@@ -129,6 +129,7 @@ export const EchoFavoritesView = () => {
                     </button>
                 </>
             }
+            coverColor="#ff003d"
             coverIcon="favoriteFilled"
             kicker={t('entity.playlist', { count: 1 })}
             subtitle={subtitleText}

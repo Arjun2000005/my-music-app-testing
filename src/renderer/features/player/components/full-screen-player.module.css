@@ -31,6 +31,125 @@
     }
 }
 
+.control-pill {
+    position: absolute;
+    left: 50%;
+    z-index: 4;
+    display: inline-flex;
+    gap: 16px;
+    align-items: center;
+    padding: 4px 8px;
+    pointer-events: none;
+    background: transparent;
+    border: none;
+    opacity: 0;
+    filter: drop-shadow(0 2px 8px rgb(0 0 0 / 45%));
+    transition:
+        opacity 0.24s ease,
+        transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+
+    &:focus-within {
+        pointer-events: auto;
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+    }
+}
+
+.minimize-handle {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    z-index: 4;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 18px;
+    color: rgb(255 255 255 / 32%);
+    pointer-events: none;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    opacity: 0;
+    filter: drop-shadow(0 2px 8px rgb(0 0 0 / 45%));
+    transform: translate(-50%, -130%);
+    transition:
+        opacity 0.24s ease,
+        color 0.18s ease,
+        transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+
+    &:hover {
+        color: rgb(255 255 255 / 72%);
+    }
+
+    &:focus-visible {
+        color: rgb(255 255 255 / 72%);
+        pointer-events: auto;
+        outline: none;
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
+}
+
+.minimize-handle-visible {
+    pointer-events: auto;
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+
+.minimize-chevron {
+    display: block;
+    width: 60px;
+    height: 18px;
+}
+
+.bottom-control-pill {
+    bottom: 8px;
+    transform: translateX(-50%) translateY(8px);
+}
+
+.control-pill-visible {
+    pointer-events: auto;
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+
+.control-pill-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    color: rgb(255 255 255 / 58%);
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    border-radius: 999px;
+    transition:
+        color 0.18s ease,
+        transform 0.16s ease;
+
+    &:hover {
+        color: rgb(255 255 255 / 95%);
+        transform: scale(1.08);
+    }
+
+    &:focus-visible {
+        color: rgb(255 255 255 / 95%);
+        outline: none;
+    }
+}
+
+.control-pill-button-alert:hover {
+    color: rgb(255 209 102 / 95%);
+}
+
+.pill-divider {
+    width: 1px;
+    height: 18px;
+    background: rgb(255 255 255 / 22%);
+}
+
 .container-full-window {
     top: 0;
     z-index: 600;

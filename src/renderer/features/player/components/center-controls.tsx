@@ -36,11 +36,21 @@ export const CenterControls = () => {
             <div className={styles.controlsContainer}>
                 <div className={styles.buttonsContainer}>
                     <ShuffleButton disabled={isRadioActive} />
+                    {skip?.enabled && (
+                        <SkipBackwardButton
+                            disabled={isRadioActive}
+                            seconds={skip.skipBackwardSeconds}
+                        />
+                    )}
                     <PreviousButton disabled={isRadioActive} />
-                    {skip?.enabled && <SkipBackwardButton disabled={isRadioActive} />}
                     <RadioCenterPlayButton />
-                    {skip?.enabled && <SkipForwardButton disabled={isRadioActive} />}
                     <NextButton disabled={isRadioActive} />
+                    {skip?.enabled && (
+                        <SkipForwardButton
+                            disabled={isRadioActive}
+                            seconds={skip.skipForwardSeconds}
+                        />
+                    )}
                     <RepeatButton disabled={isRadioActive} />
                 </div>
             </div>
@@ -52,11 +62,11 @@ export const CenterControls = () => {
             <div className={styles.controlsContainer}>
                 <div className={styles.buttonsContainer}>
                     <ShuffleButton />
+                    {skip?.enabled && <SkipBackwardButton seconds={skip.skipBackwardSeconds} />}
                     <PreviousButton />
-                    {skip?.enabled && <SkipBackwardButton />}
                     <CenterPlayButton />
-                    {skip?.enabled && <SkipForwardButton />}
                     <NextButton />
+                    {skip?.enabled && <SkipForwardButton seconds={skip.skipForwardSeconds} />}
                     <RepeatButton />
                 </div>
             </div>
@@ -169,16 +179,85 @@ const PreviousButton = ({ disabled }: { disabled?: boolean }) => {
     );
 };
 
-const SkipBackwardButton = ({ disabled }: { disabled?: boolean }) => {
+const SkipIcon = ({ direction, seconds }: { direction: 'back' | 'forward'; seconds: number }) => {
+    const text = String(Math.max(0, Math.round(seconds)));
+    const fontSize = text.length >= 3 ? 6.8 : text.length === 2 ? 7.8 : 9;
+
+    return (
+        <svg
+            aria-hidden="true"
+            className={styles.skipIcon}
+            fill="none"
+            height={21}
+            viewBox="0 0 24 24"
+            width={21}
+        >
+            {direction === 'back' ? (
+                <>
+                    <path
+                        d="M5.5 12a7.5 7.5 0 1 0 2.2-5.3L5.5 8.9"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.9"
+                    />
+                    <path
+                        d="M5.5 4.8v4.1h4.1"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.9"
+                    />
+                </>
+            ) : (
+                <>
+                    <path
+                        d="M18.5 12a7.5 7.5 0 1 1-2.2-5.3l2.2 2.2"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.9"
+                    />
+                    <path
+                        d="M18.5 4.8v4.1h-4.1"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="1.9"
+                    />
+                </>
+            )}
+            <text
+                dominantBaseline="central"
+                fill="currentColor"
+                fontSize={fontSize}
+                fontWeight="700"
+                textAnchor="middle"
+                x="12"
+                y="13"
+            >
+                {text}
+            </text>
+        </svg>
+    );
+};
+
+const SkipBackwardButton = ({
+    disabled,
+    seconds = 5,
+}: {
+    disabled?: boolean;
+    seconds?: number;
+}) => {
     const { t } = useTranslation();
     const { mediaSkipBackward } = usePlayer();
-    const label = t('player.skip', { context: 'back' });
+    const label = `${t('player.skip', { context: 'back' })} ${seconds}s`;
 
     return (
         <Tooltip label={label} openDelay={0}>
             <button
                 aria-label={label}
-                className={styles.controlButton}
+                className={clsx(styles.controlButton, styles.controlButtonSkip)}
                 disabled={disabled}
                 onClick={(e) => {
                     e.stopPropagation();
@@ -186,7 +265,7 @@ const SkipBackwardButton = ({ disabled }: { disabled?: boolean }) => {
                 }}
                 type="button"
             >
-                <Icon icon="mediaStepBackward" size={19} />
+                <SkipIcon direction="back" seconds={seconds} />
             </button>
         </Tooltip>
     );
@@ -224,16 +303,22 @@ const CenterPlayButton = ({ disabled }: { disabled?: boolean }) => {
     );
 };
 
-const SkipForwardButton = ({ disabled }: { disabled?: boolean }) => {
+const SkipForwardButton = ({
+    disabled,
+    seconds = 10,
+}: {
+    disabled?: boolean;
+    seconds?: number;
+}) => {
     const { t } = useTranslation();
     const { mediaSkipForward } = usePlayer();
-    const label = t('player.skip', { context: 'forward' });
+    const label = `${t('player.skip', { context: 'forward' })} ${seconds}s`;
 
     return (
         <Tooltip label={label} openDelay={0}>
             <button
                 aria-label={label}
-                className={styles.controlButton}
+                className={clsx(styles.controlButton, styles.controlButtonSkip)}
                 disabled={disabled}
                 onClick={(e) => {
                     e.stopPropagation();
@@ -241,7 +326,7 @@ const SkipForwardButton = ({ disabled }: { disabled?: boolean }) => {
                 }}
                 type="button"
             >
-                <Icon icon="mediaStepForward" size={19} />
+                <SkipIcon direction="forward" seconds={seconds} />
             </button>
         </Tooltip>
     );

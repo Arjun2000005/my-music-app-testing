@@ -16,8 +16,8 @@ const PADDING_Y_RATIO = 0.625;
 
 export const LYRICS_PREVIEW_FONT_SIZE = 20;
 export const COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 18;
-export const LINUX_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 28;
-export const WINDOWS_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 28;
+export const LINUX_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 27;
+export const WINDOWS_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 27;
 export const SIDEBAR_DEFAULT_FONT_SIZE = 21;
 export const WINDOWS_SIDEBAR_DEFAULT_FONT_SIZE = 32;
 export const FULLSCREEN_DEFAULT_FONT_SIZE = 32;
@@ -219,8 +219,8 @@ const GLOW_MIN_MS = 1200;
 const GLOW_RADIUS_REM = 0.8;
 
 // Progressive depth-of-field blur & dimming around active line(s)
-const LINE_BLUR_LEVELS = [0, 1.25, 2.4, 3.5, 4.5, 5.4] as const;
-const LINE_ALPHA_LEVELS = [0.42, 0.4, 0.3, 0.23, 0.17, 0.14] as const;
+const LINE_BLUR_LEVELS = [0, 0.6, 1.15, 1.7, 2.2, 2.6] as const;
+const LINE_ALPHA_LEVELS = [0.42, 0.4, 0.32, 0.25, 0.19, 0.15] as const;
 export const ACTIVE_BASE_ALPHA = LINE_ALPHA_LEVELS[0];
 export const BACKGROUND_ALPHA_RATIO = 0.78;
 

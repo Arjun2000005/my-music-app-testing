@@ -524,6 +524,8 @@
             "title": "$t(entity.favorite, {\"count\": 2})"
         },
         "windowBar": {
+            "feedbackButton": "Report",
+            "feedbackTooltip": "Send feedback or report an issue",
             "paused": "(Paused) ",
             "privateMode": "(Private mode)"
         },
@@ -1514,6 +1516,27 @@
         "error_oneFileOnly": "Please only select 1 file",
         "error_readingFile": "There has been an issue reading the file: {{errorMessage}}",
         "mainText": "Drop a file here"
+    },
+    "feedback": {
+        "attachmentChooseFile": "Browse",
+        "attachmentLabel": "Image (optional)",
+        "attachmentRemove": "Remove image",
+        "attachmentUpload": "Upload image",
+        "cancel": "Cancel",
+        "close": "Close",
+        "messageLabel": "Message",
+        "messagePlaceholderFeedback": "Share suggestions, ideas, or anything we can improve...",
+        "messagePlaceholderIssue": "Describe what happened and how to reproduce it...",
+        "submit": "Submit",
+        "submitAnother": "Send another",
+        "submitting": "Sending...",
+        "successSubtitleFeedback": "Your feedback has been sent. Thank you for helping make the app better!",
+        "successSubtitleIssue": "Your issue report has been sent. Thank you for letting us know!",
+        "successTitle": "Thank you!",
+        "title": "Send Feedback",
+        "typeFeedback": "Feedback",
+        "typeIssue": "Issue",
+        "typeLabel": "Submission type"
     },
     "visualizer": {
         "systemAudioConsentAllow": "Allow",

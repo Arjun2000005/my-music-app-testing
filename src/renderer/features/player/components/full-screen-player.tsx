@@ -1,28 +1,32 @@
 import clsx from 'clsx';
 import { motion, Variants } from 'motion/react';
 import { memo, ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 
 import styles from './full-screen-player.module.css';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
+import { openFeedbackModal } from '/@/renderer/features/feedback/components/feedback-modal';
 import { type LyricsAvailabilityStatus } from '/@/renderer/features/lyrics/lyrics';
 import { AppleMusicBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { FullScreenPlayerImage } from '/@/renderer/features/player/components/full-screen-player-image';
 import { FullScreenPlayerQueue } from '/@/renderer/features/player/components/full-screen-player-queue';
-import { SharedFullscreenPlayerSettings } from '/@/renderer/features/player/components/shared-full-screen-player-settings';
+import { openFullScreenPlayerSettingsModal } from '/@/renderer/features/player/utils/open-full-screen-player-settings-modal';
 import {
     useIsRadioActive,
     useRadioPlayer,
 } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { useFastAverageColor } from '/@/renderer/hooks';
+import { useHotkeys } from '/@/renderer/hooks/use-hotkeys';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
     usePlaybackSettings,
     usePlayerSong,
 } from '/@/renderer/store';
-import { Group } from '/@/shared/components/group/group';
+import { Icon } from '/@/shared/components/icon/icon';
+import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { LibraryItem } from '/@/shared/types/domain-types';
 
 const mainBackground = 'var(--theme-colors-background)';
@@ -130,6 +134,7 @@ export interface FullScreenPlayerProps {
 }
 
 export const FullScreenPlayer = ({ isExpanded = true, onExitComplete }: FullScreenPlayerProps) => {
+    const { t } = useTranslation();
     const activeTab = useFullScreenPlayerStore((state) => state.activeTab);
     const dynamicBackground = useFullScreenPlayerStore((state) => state.dynamicBackground);
     const opacity = useFullScreenPlayerStore((state) => state.opacity);
@@ -370,6 +375,34 @@ export const FullScreenPlayer = ({ isExpanded = true, onExitComplete }: FullScre
     const isContainerHiddenAtRest = !isExpanded && isHiddenAtRest;
     const isShaderPaused = !isExpanded || !isSlideSettled;
 
+    const handleMinimize = useCallback(() => {
+        if (!isExpanded) return;
+        setStore({
+            expanded: false,
+            visualizerExpanded: false,
+            visualizerReturnToPlayer: false,
+        });
+    }, [isExpanded, setStore]);
+
+    useHotkeys(isExpanded && !isCoverFocused ? [['Escape', handleMinimize]] : []);
+
+    const handleControlsMouseEnter = useCallback(() => {
+        controlsHoveredRef.current = true;
+        if (hideControlsTimerRef.current) {
+            clearTimeout(hideControlsTimerRef.current);
+            hideControlsTimerRef.current = null;
+        }
+        if (!controlsVisibleRef.current) {
+            controlsVisibleRef.current = true;
+            setControlsVisible(true);
+        }
+    }, []);
+
+    const handleControlsMouseLeave = useCallback(() => {
+        controlsHoveredRef.current = false;
+        scheduleControlsHide();
+    }, [scheduleControlsHide]);
+
     return (
         <PlayerContainer
             cursorHidden={!controlsVisible}
@@ -382,40 +415,92 @@ export const FullScreenPlayer = ({ isExpanded = true, onExitComplete }: FullScre
             opacity={opacity}
         >
             {!isCoverFocused && (
-                <Group
-                    className={clsx(
-                        'full-screen-player-controls-container',
-                        controlsVisible && 'full-screen-player-controls-container-visible',
-                    )}
-                    gap="sm"
-                    onMouseEnter={() => {
-                        controlsHoveredRef.current = true;
-                        if (hideControlsTimerRef.current) {
-                            clearTimeout(hideControlsTimerRef.current);
-                            hideControlsTimerRef.current = null;
-                        }
-                        if (!controlsVisibleRef.current) {
-                            controlsVisibleRef.current = true;
-                            setControlsVisible(true);
-                        }
-                    }}
-                    onMouseLeave={() => {
-                        controlsHoveredRef.current = false;
-                        scheduleControlsHide();
-                    }}
-                    p="0.5rem"
-                    pos="absolute"
-                    style={{
-                        background: `rgb(var(--theme-colors-background-transparent))`,
-                        left: 0,
-                        top: 0,
-                    }}
-                >
-                    <SharedFullscreenPlayerSettings
-                        hotkeyActive={isExpanded}
-                        showListConfig={false}
-                    />
-                </Group>
+                <>
+                    <Tooltip
+                        label={t('common.minimize')}
+                        openDelay={120}
+                        position="bottom"
+                        withinPortal
+                    >
+                        <button
+                            aria-label={t('common.minimize')}
+                            className={clsx(
+                                styles.minimizeHandle,
+                                controlsVisible && styles.minimizeHandleVisible,
+                            )}
+                            onClick={handleMinimize}
+                            onMouseEnter={handleControlsMouseEnter}
+                            onMouseLeave={handleControlsMouseLeave}
+                            type="button"
+                        >
+                            <svg
+                                aria-hidden="true"
+                                className={styles.minimizeChevron}
+                                fill="none"
+                                viewBox="0 0 64 20"
+                            >
+                                <path
+                                    d="M6 5L32 15L58 5"
+                                    stroke="currentColor"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    strokeWidth="4"
+                                />
+                            </svg>
+                        </button>
+                    </Tooltip>
+
+                    <div
+                        className={clsx(
+                            styles.controlPill,
+                            styles.bottomControlPill,
+                            controlsVisible && styles.controlPillVisible,
+                        )}
+                        onMouseEnter={handleControlsMouseEnter}
+                        onMouseLeave={handleControlsMouseLeave}
+                    >
+                        <Tooltip
+                            label={t('common.configure')}
+                            openDelay={120}
+                            position="top"
+                            withinPortal
+                        >
+                            <button
+                                aria-label={t('common.configure')}
+                                className={styles.controlPillButton}
+                                onClick={openFullScreenPlayerSettingsModal}
+                                type="button"
+                            >
+                                <Icon color="inherit" icon="settings2" size="lg" />
+                            </button>
+                        </Tooltip>
+                        <span aria-hidden="true" className={styles.pillDivider} />
+                        <Tooltip
+                            label={t(
+                                'page.windowBar.feedbackTooltip',
+                                'Send feedback or report an issue',
+                            )}
+                            openDelay={120}
+                            position="top"
+                            withinPortal
+                        >
+                            <button
+                                aria-label={t(
+                                    'page.windowBar.feedbackTooltip',
+                                    'Send feedback or report an issue',
+                                )}
+                                className={clsx(
+                                    styles.controlPillButton,
+                                    styles.controlPillButtonAlert,
+                                )}
+                                onClick={openFeedbackModal}
+                                type="button"
+                            >
+                                <Icon color="inherit" icon="warn" size="lg" />
+                            </button>
+                        </Tooltip>
+                    </div>
+                </>
             )}
             <div className={styles.responsiveContainer}>
                 <div

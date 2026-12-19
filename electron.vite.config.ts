@@ -1,5 +1,6 @@
 import { defineConfig, UserConfig } from 'electron-vite';
 import { resolve } from 'path';
+import { loadEnv } from 'vite';
 import conditionalImportPlugin from 'vite-plugin-conditional-import';
 import dynamicImportPlugin from 'vite-plugin-dynamic-import';
 import { ViteEjsPlugin } from 'vite-plugin-ejs';
@@ -11,129 +12,141 @@ const currentOSEnv = process.platform;
 const electronRendererTarget = 'chrome130';
 const isLiveRenderer = process.env.ELECTRON_LIVE_RENDERER === 'true';
 
-const createConfig = (isDevelopment: boolean): UserConfig => ({
-    main: {
-        build: {
-            rollupOptions: {
-                external: ['source-map-support'],
+const createConfig = (isDevelopment: boolean): UserConfig => {
+    const loadedEnv = loadEnv(isDevelopment ? 'development' : 'production', process.cwd(), '');
+    const feedbackWebhookUrl =
+        process.env.FEEDBACK_APPS_SCRIPT_URL || loadedEnv.FEEDBACK_APPS_SCRIPT_URL || '';
+    const feedbackWebhookSecret =
+        process.env.FEEDBACK_WEBHOOK_SECRET || loadedEnv.FEEDBACK_WEBHOOK_SECRET || '';
+    const oxAnalyticsUrl = process.env.OX_ANALYTICS_URL || loadedEnv.OX_ANALYTICS_URL || '';
+
+    return {
+        main: {
+            build: {
+                rollupOptions: {
+                    external: ['source-map-support'],
+                },
+                sourcemap: isDevelopment,
             },
-            sourcemap: isDevelopment,
-        },
-        define: {
-            'import.meta.env.IS_LINUX': JSON.stringify(currentOSEnv === 'linux'),
-            'import.meta.env.IS_MACOS': JSON.stringify(currentOSEnv === 'darwin'),
-            'import.meta.env.IS_WIN': JSON.stringify(currentOSEnv === 'win32'),
-        },
-        plugins: [
-            dynamicImportPlugin(),
-            conditionalImportPlugin({
-                currentEnv: currentOSEnv,
-                envs: ['win32', 'linux', 'darwin'],
-            }),
-        ],
-        resolve: {
-            alias: {
-                '/@/main': resolve('src/main'),
-                '/@/shared': resolve('src/shared'),
+            define: {
+                __FEEDBACK_APPS_SCRIPT_URL__: JSON.stringify(feedbackWebhookUrl),
+                __FEEDBACK_WEBHOOK_SECRET__: JSON.stringify(feedbackWebhookSecret),
+                __OX_ANALYTICS_URL__: JSON.stringify(oxAnalyticsUrl),
+                'import.meta.env.IS_LINUX': JSON.stringify(currentOSEnv === 'linux'),
+                'import.meta.env.IS_MACOS': JSON.stringify(currentOSEnv === 'darwin'),
+                'import.meta.env.IS_WIN': JSON.stringify(currentOSEnv === 'win32'),
             },
-        },
-    },
-    preload: {
-        build: {
-            sourcemap: isDevelopment,
-        },
-        resolve: {
-            alias: {
-                '/@/preload': resolve('src/preload'),
-                '/@/shared': resolve('src/shared'),
-            },
-        },
-    },
-    renderer: {
-        build: {
-            cssMinify: 'esbuild',
-            minify: 'esbuild',
-            modulePreload: {
-                polyfill: false,
-            },
-            rollupOptions: {
-                output: {
-                    manualChunks(id) {
-                        if (!id.includes('node_modules')) return undefined;
-                        if (
-                            id.includes('/react-dom/') ||
-                            id.includes('/react/') ||
-                            id.includes('/scheduler/') ||
-                            id.includes('/react-router/')
-                        ) {
-                            return 'vendor-react';
-                        }
-                        if (id.includes('/@mantine/')) {
-                            return 'vendor-mantine';
-                        }
-                        if (id.includes('/@tanstack/')) {
-                            return 'vendor-tanstack';
-                        }
-                        if (
-                            id.includes('/motion/') ||
-                            id.includes('/framer-motion/') ||
-                            id.includes('/motion-dom/')
-                        ) {
-                            return 'vendor-motion';
-                        }
-                        if (id.includes('/react-icons/')) {
-                            return 'vendor-icons';
-                        }
-                        if (id.includes('/i18next/') || id.includes('/react-i18next/')) {
-                            return 'vendor-i18n';
-                        }
-                        return undefined;
-                    },
+            plugins: [
+                dynamicImportPlugin(),
+                conditionalImportPlugin({
+                    currentEnv: currentOSEnv,
+                    envs: ['win32', 'linux', 'darwin'],
+                }),
+            ],
+            resolve: {
+                alias: {
+                    '/@/main': resolve('src/main'),
+                    '/@/shared': resolve('src/shared'),
                 },
             },
-            sourcemap: isDevelopment,
-            target: electronRendererTarget,
         },
-        css: {
-            modules: {
-                generateScopedName: 'fs-[name]-[local]',
-                localsConvention: 'camelCase',
+        preload: {
+            build: {
+                sourcemap: isDevelopment,
+            },
+            resolve: {
+                alias: {
+                    '/@/preload': resolve('src/preload'),
+                    '/@/shared': resolve('src/shared'),
+                },
             },
         },
-        plugins: [
-            createReactPlugin(),
-            ...(isDevelopment ? [kuromojiDictionaryPlugin({ emitDictionary: false })] : []),
-            ViteEjsPlugin({ web: false }),
-        ],
-        resolve: {
-            alias: {
-                '/@/i18n': resolve('src/i18n'),
-                '/@/lyrics-conversion-api': resolve(
-                    isDevelopment
-                        ? 'src/renderer/features/lyrics/api/development-lyrics-conversion-api.ts'
-                        : 'src/renderer/features/lyrics/api/electron-lyrics-conversion-api.ts',
-                ),
-                '/@/remote': resolve('src/remote'),
-                '/@/renderer': resolve('src/renderer'),
-                '/@/shared': resolve('src/shared'),
-                ...(isDevelopment ? { path: resolve('src/renderer/shims/path.ts') } : {}),
+        renderer: {
+            build: {
+                cssMinify: 'esbuild',
+                minify: 'esbuild',
+                modulePreload: {
+                    polyfill: false,
+                },
+                rollupOptions: {
+                    output: {
+                        manualChunks(id) {
+                            if (!id.includes('node_modules')) return undefined;
+                            if (
+                                id.includes('/react-dom/') ||
+                                id.includes('/react/') ||
+                                id.includes('/scheduler/') ||
+                                id.includes('/react-router/')
+                            ) {
+                                return 'vendor-react';
+                            }
+                            if (id.includes('/@mantine/')) {
+                                return 'vendor-mantine';
+                            }
+                            if (id.includes('/@tanstack/')) {
+                                return 'vendor-tanstack';
+                            }
+                            if (
+                                id.includes('/motion/') ||
+                                id.includes('/framer-motion/') ||
+                                id.includes('/motion-dom/')
+                            ) {
+                                return 'vendor-motion';
+                            }
+                            if (id.includes('/react-icons/')) {
+                                return 'vendor-icons';
+                            }
+                            if (id.includes('/i18next/') || id.includes('/react-i18next/')) {
+                                return 'vendor-i18n';
+                            }
+                            return undefined;
+                        },
+                    },
+                },
+                sourcemap: isDevelopment,
+                target: electronRendererTarget,
+            },
+            css: {
+                modules: {
+                    generateScopedName: 'fs-[name]-[local]',
+                    localsConvention: 'camelCase',
+                },
+            },
+            plugins: [
+                createReactPlugin(),
+                ...(isDevelopment ? [kuromojiDictionaryPlugin({ emitDictionary: false })] : []),
+                ViteEjsPlugin({ web: false }),
+            ],
+            resolve: {
+                alias: {
+                    '/@/i18n': resolve('src/i18n'),
+                    '/@/lyrics-conversion-api': resolve(
+                        isDevelopment
+                            ? 'src/renderer/features/lyrics/api/development-lyrics-conversion-api.ts'
+                            : 'src/renderer/features/lyrics/api/electron-lyrics-conversion-api.ts',
+                    ),
+                    '/@/remote': resolve('src/remote'),
+                    '/@/renderer': resolve('src/renderer'),
+                    '/@/shared': resolve('src/shared'),
+                    ...(isDevelopment ? { path: resolve('src/renderer/shims/path.ts') } : {}),
+                },
+            },
+            server: {
+                ...(isLiveRenderer
+                    ? {
+                          cors: true,
+                          hmr: {
+                              clientPort: 5174,
+                              protocol: 'ws',
+                          },
+                          host: '0.0.0.0',
+                      }
+                    : {}),
+                port: 5174,
+                strictPort: isLiveRenderer,
             },
         },
-        server: {
-            ...(isLiveRenderer
-                ? {
-                      cors: true,
-                      hmr: {
-                          clientPort: 5174,
-                          protocol: 'ws',
-                      },
-                      host: '0.0.0.0',
-                  }
-                : {}),
-            port: 5174,
-            strictPort: isLiveRenderer,
-        },
-    },
-});
+    };
+};
 
 export default defineConfig(({ command }) => createConfig(command === 'serve'));

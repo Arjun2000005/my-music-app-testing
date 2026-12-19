@@ -12,7 +12,11 @@ import {
 } from 'electron';
 import Store from 'electron-store';
 import { promises as fs, watch as fsWatch } from 'fs';
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import path from 'path';
+
+import packageJson from '../../../../../package.json';
 
 import {
     addLocalRoots,
@@ -21,6 +25,7 @@ import {
 } from '/@/main/backend/services/local-library.service';
 import { isLinux, isMacOS, isWindows } from '/@/main/env';
 import log, { setDiagnosticsSettingsGetter } from '/@/main/logger';
+import { type FeedbackClientMeta } from '/@/shared/types/feedback';
 import { Platform, type TitleTheme } from '/@/shared/types/types';
 
 const getFrame = () => {
@@ -197,6 +202,45 @@ setDiagnosticsSettingsGetter(() => ({
         releaseChannel: store.get('release_channel'),
     },
 }));
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function formatHostOsMetadata(): { os: string; osVersion: string } {
+    const platformLabel =
+        process.platform === 'win32'
+            ? 'Windows'
+            : process.platform === 'darwin'
+              ? 'macOS'
+              : process.platform === 'linux'
+                ? 'Linux'
+                : process.platform;
+    const osVersion =
+        typeof os.version === 'function' ? os.version() || os.release() : os.release();
+    return {
+        os: `${platformLabel} (${process.platform} ${process.arch})`,
+        osVersion: osVersion || os.release(),
+    };
+}
+
+export function getOrCreateAnonymousInstallId(): string {
+    const existing = store.get('anonymous_install_id');
+    if (typeof existing === 'string' && UUID_REGEX.test(existing)) {
+        return existing;
+    }
+    const created = randomUUID();
+    store.set('anonymous_install_id', created);
+    return created;
+}
+
+ipcMain.handle('get-feedback-client-meta', (): FeedbackClientMeta => {
+    const osMeta = formatHostOsMetadata();
+    return {
+        appVersion: app.isPackaged ? app.getVersion() : packageJson.version || app.getVersion(),
+        installId: getOrCreateAnonymousInstallId(),
+        os: osMeta.os,
+        osVersion: osMeta.osVersion,
+    };
+});
 
 ipcMain.handle('settings-get', (_event, data: { property: string }) => {
     return store.get(`${data.property}`);

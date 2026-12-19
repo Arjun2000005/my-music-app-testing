@@ -4,6 +4,8 @@ artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 electronVersion: 43.7.0
 directories:
     buildResources: assets
+electronLanguages:
+    - en-US
 files:
     - 'out/main/**/*'
     - 'out/preload/**/*'
@@ -57,10 +59,31 @@ files:
     - '!node_modules/md5{,/**}'
     - '!node_modules/clsx{,/**}'
     - '!node_modules/format-duration{,/**}'
+    # Exclude unused build-time/dev packages and non-runtime artifacts from node_modules
+    - '!node_modules/**/*.map'
+    - '!node_modules/**/*.d.ts'
+    - '!node_modules/**/*.d.cts'
+    - '!node_modules/**/*.d.mts'
+    - '!node_modules/**/*.md'
+    - '!node_modules/**/*.flow'
+    - '!node_modules/**/*.h'
+    - '!node_modules/sentry{,/**}'
+    - '!node_modules/@sentry/bundler-plugins{,/**}'
+    - '!node_modules/oxc-parser{,/**}'
+    - '!node_modules/@oxc-parser{,/**}'
+    - '!node_modules/electron-debug{,/**}'
+    - '!node_modules/fast-xml-parser{,/**}'
+    - '!node_modules/node-ssdp{,/**}'
     - '!node_modules/is-electron{,/**}'
 compression: maximum
 extraResources:
-    - assets/**
+    - from: assets
+      to: assets
+      filter:
+          - '**/*'
+          - '!fonts/**'
+          - '!assets.d.ts'
+          - '!entitlements.mac.plist'
 asarUnpack:
     - resources/**
 win:
@@ -72,6 +95,7 @@ win:
 
 nsis:
     allowToChangeInstallationDirectory: true
+    differentialPackage: true
     oneClick: false
     shortcutName: ${productName}
     uninstallDisplayName: ${productName}

@@ -93,6 +93,8 @@ jobs:
               if: matrix.os == 'windows-latest'
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  FEEDBACK_APPS_SCRIPT_URL: ${{ secrets.FEEDBACK_APPS_SCRIPT_URL }}
+                  OX_ANALYTICS_URL: https://ox-music-analytics.ox-music.workers.dev
               uses: nick-invision/retry@v3.0.2
               with:
                   timeout_minutes: 30
@@ -106,6 +108,8 @@ jobs:
               if: matrix.os == 'ubuntu-latest'
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  FEEDBACK_APPS_SCRIPT_URL: ${{ secrets.FEEDBACK_APPS_SCRIPT_URL }}
+                  OX_ANALYTICS_URL: https://ox-music-analytics.ox-music.workers.dev
               uses: nick-invision/retry@v3.0.2
               with:
                   timeout_minutes: 30

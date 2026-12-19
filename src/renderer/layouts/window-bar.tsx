@@ -13,6 +13,7 @@ import macMinHover from './assets/min-mac-hover.png';
 import macMin from './assets/min-mac.png';
 import styles from './window-bar.module.css';
 
+import { FeedbackBarButton } from '/@/renderer/features/feedback/components/feedback-bar-button';
 import { useRadioPlayer } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { TopSearchBar } from '/@/renderer/features/search/components/top-search-bar';
 import {
@@ -55,6 +56,7 @@ const WindowsControls = ({ controls, title }: WindowBarControlsProps) => {
             </div>
             <div className={styles.centerSearchContainer}>
                 <TopSearchBar />
+                <FeedbackBarButton />
             </div>
             <div className={styles.windowsRightSection}>
                 <div className={styles.windowsButtonGroup}>
@@ -137,6 +139,7 @@ const MacOsControls = ({ controls, title }: WindowBarControlsProps) => {
             </div>
             <div className={styles.centerSearchContainer}>
                 <TopSearchBar />
+                <FeedbackBarButton />
             </div>
             <div className={styles.rightSpacer} />
         </div>
@@ -241,6 +244,7 @@ export const WindowBar = ({ className }: { className?: string }) => {
                     </div>
                     <div className={styles.centerSearchContainer}>
                         <TopSearchBar />
+                        <FeedbackBarButton />
                     </div>
                     <div className={styles.rightSpacer} />
                 </div>

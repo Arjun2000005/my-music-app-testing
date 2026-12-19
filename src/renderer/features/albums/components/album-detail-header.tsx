@@ -95,7 +95,7 @@ export const AlbumDetailHeader = forwardRef<HTMLDivElement>((_props, ref) => {
 
         // 3. Time (total duration)
         const duration =
-            (album.duration && album.duration > 0)
+            album.duration && album.duration > 0
                 ? album.duration
                 : album.songs?.reduce((acc, s) => acc + (s.duration || 0), 0) || 0;
 
@@ -118,16 +118,13 @@ export const AlbumDetailHeader = forwardRef<HTMLDivElement>((_props, ref) => {
             ? normalizeReleaseTypes([album.releaseType], t)
             : null;
 
-        const releaseTypeText = releaseTypes?.length ? releaseTypes[0] : t('entity.album', { count: 1 });
+        const releaseTypeText = releaseTypes?.length
+            ? releaseTypes[0]
+            : t('entity.album', { count: 1 });
 
         return (
             <Group gap="sm">
-                <Text
-                    fw={600}
-                    size="md"
-                    style={{ letterSpacing: '0.05em' }}
-                    tt="uppercase"
-                >
+                <Text fw={600} size="md" style={{ letterSpacing: '0.05em' }} tt="uppercase">
                     {releaseTypeText}
                 </Text>
                 {album.version && (
@@ -177,7 +174,7 @@ export const AlbumDetailHeader = forwardRef<HTMLDivElement>((_props, ref) => {
                             linkProps={{
                                 fw: 700,
                                 size: 'xl',
-                                style: { color: '#fc3c44' },
+                                style: { color: 'var(--theme-colors-primary, #fc3c44)' },
                             }}
                             rootTextProps={{
                                 size: 'xl',

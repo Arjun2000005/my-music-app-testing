@@ -1,5 +1,6 @@
 import { Router } from 'express';
 
+import { feedbackRouter } from './feedback.routes';
 import { healthRouter } from './health.routes';
 import { localRouter } from './local.routes';
 import { lyricsRouter } from './lyrics.routes';
@@ -9,6 +10,7 @@ import { streamRouter } from './stream.routes';
 export const apiRouter = Router();
 
 apiRouter.use(healthRouter);
+apiRouter.use(feedbackRouter);
 apiRouter.use(musicRouter);
 apiRouter.use(localRouter);
 apiRouter.use(streamRouter);

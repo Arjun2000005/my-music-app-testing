@@ -605,7 +605,7 @@ describe('loadLyricsFonts', () => {
 
 describe('resolveCanvasLyricsFontSize', () => {
     it('keeps mini-lyrics, right-sidebar full lyrics, and full-screen lyrics unlinked', () => {
-        // Windows defaults: mini-lyrics = 28, right sidebar full = 32, full-screen = 42
+        // Windows defaults: mini-lyrics = 27, right sidebar full = 32, full-screen = 42
         expect(
             resolveCanvasLyricsFontSize({
                 compact: true,
@@ -613,7 +613,7 @@ describe('resolveCanvasLyricsFontSize', () => {
                 isWindows: true,
                 settingsKey: 'compact',
             }),
-        ).toBe(28);
+        ).toBe(27);
         expect(
             resolveCanvasLyricsFontSize({
                 compact: false,
@@ -631,7 +631,7 @@ describe('resolveCanvasLyricsFontSize', () => {
             }),
         ).toBe(42);
 
-        // Linux mini-lyrics increases to 28 while non-Linux/non-Windows defaults stay 18 / 21 / 32
+        // Linux mini-lyrics increases to 27 while non-Linux/non-Windows defaults stay 18 / 21 / 32
         expect(
             resolveCanvasLyricsFontSize({
                 compact: true,
@@ -639,7 +639,7 @@ describe('resolveCanvasLyricsFontSize', () => {
                 isLinux: true,
                 settingsKey: 'compact',
             }),
-        ).toBe(28);
+        ).toBe(27);
         expect(
             resolveCanvasLyricsFontSize({
                 compact: true,
@@ -682,5 +682,42 @@ describe('resolveCanvasLyricsFontSize', () => {
                 settingsKey: 'compact',
             }),
         ).toBe(22);
+    });
+
+    it('renders background vocal lines at main size when disableBackground is enabled', () => {
+        const lyrics = [
+            {
+                cueLines: [
+                    {
+                        agentId: 'bg',
+                        endMs: 2000,
+                        isBg: true,
+                        startMs: 1000,
+                        value: 'Woah- woah- woah',
+                        words: [
+                            { endMs: 1300, startMs: 1000, text: 'Woah-' },
+                            { endMs: 1600, startMs: 1300, text: 'woah-' },
+                            { endMs: 2000, startMs: 1600, text: 'woah' },
+                        ],
+                    },
+                ],
+                isBackground: true,
+                startMs: 1000,
+                text: 'Woah- woah- woah',
+            },
+        ];
+
+        const compactModel = buildFeishinLines({
+            disableBackground: true,
+            isRealWordSynced: true,
+            lyrics,
+        });
+        expect(compactModel.lines[0].tokens.every((token) => !token.background)).toBe(true);
+
+        const defaultModel = buildFeishinLines({
+            isRealWordSynced: true,
+            lyrics,
+        });
+        expect(defaultModel.lines[0].tokens.some((token) => token.background)).toBe(true);
     });
 });

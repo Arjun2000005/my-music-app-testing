@@ -8,6 +8,8 @@ import styles from './sidebar.module.css';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
+import { ProfileAvatar } from '/@/renderer/features/profile/components/profile-avatar';
+import { openProfileModal } from '/@/renderer/features/profile/components/profile-modal';
 import {
     useIsRadioActive,
     useRadioPlayer,
@@ -31,6 +33,7 @@ import {
     usePlayerSong,
     useSetFullScreenPlayerStore,
 } from '/@/renderer/store';
+import { useProfileStore } from '/@/renderer/store/profile.store';
 import {
     useSidebarImageEnabled,
     useSidebarPlaylistList,
@@ -63,6 +66,7 @@ export const Sidebar = () => {
 
     const sidebarPlaylistList = useSidebarPlaylistList();
     const { windowBarStyle } = useWindowSettings();
+    const profileDisplayName = useProfileStore((state) => state.displayName);
     const sidebarImageEnabled = useSidebarImageEnabled();
     const sidebarImageShown = useAppStore((state) => state.sidebar.image);
     const showImage = sidebarImageEnabled && sidebarImageShown;
@@ -171,10 +175,16 @@ export const Sidebar = () => {
             </ScrollArea>
 
             <div className={styles.bottomActions}>
-                <div className={styles.userBadge}>
-                    <div className={styles.userAvatar}>VK</div>
-                    <div className={styles.userName}>Vishnu Karthick</div>
-                </div>
+                <button
+                    aria-label={t('common.profile', 'Profile')}
+                    className={styles.userBadge}
+                    onClick={openProfileModal}
+                    style={{ width: '100%' }}
+                    type="button"
+                >
+                    <ProfileAvatar className={styles.userAvatar} />
+                    <div className={styles.userName}>{profileDisplayName}</div>
+                </button>
                 {isElectron() ? (
                     <button
                         aria-label={t('page.sidebar.monitor', 'Monitor')}

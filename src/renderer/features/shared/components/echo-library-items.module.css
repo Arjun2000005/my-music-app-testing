@@ -660,7 +660,7 @@
 }
 
 .song-row-fav-active {
-    color: var(--theme-colors-primary, #ff2957) !important;
+    color: #ff003d !important;
     opacity: 1 !important;
 }
 

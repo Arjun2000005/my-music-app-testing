@@ -26,6 +26,7 @@ export interface FeishinCanvasLyricsInput {
     agents?: LyricAgent[];
     alignment?: 'center' | 'left' | 'right';
     disableAgentAlignment?: boolean;
+    disableBackground?: boolean;
     extraOverlayLyrics?: SynchronizedLyrics[];
     isRealWordSynced: boolean;
     lyrics: (RuntimeLyricLine | SynchronizedLyricLine)[];
@@ -107,6 +108,7 @@ export function buildFeishinLines(input: FeishinCanvasLyricsInput): LyricsModel 
             trimmed,
             input.isRealWordSynced,
             bgAgentIds,
+            Boolean(input.disableBackground),
         );
         if (hasTimed) {
             anyTimedParts = true;
@@ -267,8 +269,9 @@ function partsFromCueLines(
     fallbackText: string,
     isRealWordSynced: boolean,
     bgAgentIds: Set<string>,
+    disableBackground = false,
 ): { hasTimed: boolean; parts: LyricPart[]; rawText: string } {
-    const lineBg = Boolean(line.background || line.isBackground);
+    const lineBg = !disableBackground && Boolean(line.background || line.isBackground);
     if (!isRealWordSynced || !line.cueLines?.length) {
         return {
             hasTimed: false,
@@ -281,9 +284,9 @@ function partsFromCueLines(
     let hasTimed = false;
 
     for (const cueLine of line.cueLines) {
-        const isBg = Boolean(
-            cueLine.isBg || lineBg || (cueLine.agentId && bgAgentIds.has(cueLine.agentId)),
-        );
+        const isBg =
+            !disableBackground &&
+            Boolean(cueLine.isBg || lineBg || (cueLine.agentId && bgAgentIds.has(cueLine.agentId)));
         if (cueLine.words.length > 0) {
             const rawCueValue = cueLine.value || fallbackText;
             let searchOffset = 0;

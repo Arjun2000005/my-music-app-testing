@@ -591,7 +591,8 @@ async function fetchUpstreamResponse(
 
 function isAndroidStreamUrl(url: string): boolean {
     try {
-        return new URL(url).searchParams.get('c')?.toUpperCase() === 'ANDROID';
+        const client = new URL(url).searchParams.get('c')?.toUpperCase() || '';
+        return client === 'ANDROID' || client.startsWith('ANDROID_');
     } catch {
         return false;
     }

@@ -1,0 +1,62 @@
+.feedback-bar-button {
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--theme-colors-foreground-muted, #b8bac4);
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    background: rgb(255 255 255 / 6%);
+    border: 1px solid rgb(255 255 255 / 11%);
+    border-radius: 999px;
+    transition:
+        background-color 140ms ease,
+        border-color 140ms ease,
+        color 140ms ease;
+    -webkit-app-region: no-drag;
+
+    &:hover {
+        color: var(--theme-colors-foreground, #fff);
+        background: rgb(255 255 255 / 13%);
+        border-color: rgb(255 255 255 / 22%);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--theme-colors-primary, #ff2957);
+        outline-offset: 2px;
+    }
+
+    @mixin light {
+        color: var(--theme-colors-foreground-muted, #4a4d57);
+        background: rgb(0 0 0 / 5%);
+        border-color: rgb(0 0 0 / 10%);
+
+        &:hover {
+            color: var(--theme-colors-foreground, #111);
+            background: rgb(0 0 0 / 10%);
+            border-color: rgb(0 0 0 / 18%);
+        }
+    }
+}
+
+.label {
+    letter-spacing: 0.01em;
+}
+
+@media only screen and (width < 880px) {
+    .feedback-bar-button {
+        width: 28px;
+        padding: 0;
+    }
+
+    .label {
+        display: none;
+    }
+}

@@ -88,6 +88,17 @@
     opacity: 0.48;
 }
 
+.control-button-skip {
+    width: 32px;
+    height: 32px;
+    opacity: 0.72;
+}
+
+.skip-icon {
+    display: block;
+    font-family: Poppins, Inter, system-ui, sans-serif;
+}
+
 .control-button-active {
     color: var(--theme-colors-primary-filled);
     opacity: 0.95;

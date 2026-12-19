@@ -52,7 +52,7 @@
     min-width: 0;
     height: 100%;
     min-height: 0;
-    padding: 1rem;
+    padding: 0 1rem;
     overflow: hidden;
     opacity: 1;
     transform: translateX(0%);

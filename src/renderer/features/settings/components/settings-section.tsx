@@ -21,12 +21,23 @@ interface SettingsSectionProps {
 }
 
 export const SettingsSection = ({ extra, options, title }: SettingsSectionProps) => {
-    const { search: keyword } = useSettingSearchStore();
+    const { search } = useSettingSearchStore();
+    const keyword = search.trim().toLocaleLowerCase();
     const hasKeyword = keyword !== '';
 
-    const values = options.filter(
-        (o) => !o.isHidden && (!hasKeyword || o.title.toLocaleLowerCase().includes(keyword)),
-    );
+    const values = options.filter((o) => {
+        if (o.isHidden) return false;
+        if (!hasKeyword) return true;
+        const descText = typeof o.description === 'string' ? o.description : '';
+        return (
+            o.title.toLocaleLowerCase().includes(keyword) ||
+            descText.toLocaleLowerCase().includes(keyword)
+        );
+    });
+
+    if (hasKeyword && values.length === 0 && !extra) {
+        return null;
+    }
 
     return (
         <>

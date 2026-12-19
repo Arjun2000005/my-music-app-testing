@@ -7,7 +7,7 @@
 
 .windows-container {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(200px, 552px) minmax(130px, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 640px) minmax(130px, 1fr);
     gap: 0.5rem;
     align-items: center;
     width: 100%;
@@ -25,6 +25,7 @@
     position: relative;
     z-index: 501;
     display: flex;
+    gap: 8px;
     align-items: center;
     justify-content: center;
     width: 100%;
@@ -35,6 +36,7 @@
 
 .windows-right-section {
     display: flex;
+    gap: 2px;
     align-items: center;
     justify-content: flex-end;
     min-width: 130px;
@@ -42,7 +44,12 @@
 }
 
 .right-spacer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
     min-width: 0;
+    height: 100%;
+    padding-right: 6px;
 }
 
 .windows-button-group {
@@ -126,7 +133,7 @@
     }
 
     .windows-right-section {
-        min-width: 108px;
+        min-width: auto;
     }
 
     .windows-button-group {
@@ -138,7 +145,7 @@
 .macos-container {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(80px, 1fr) minmax(200px, 552px) minmax(0, 1fr);
+    grid-template-columns: minmax(80px, 1fr) minmax(200px, 640px) minmax(0, 1fr);
     gap: 0.5rem;
     align-items: center;
     width: 100%;

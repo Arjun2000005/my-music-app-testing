@@ -2,8 +2,8 @@ import { useTranslation } from 'react-i18next';
 
 import styles from './action-bar.module.css';
 
+import { ProfilePopover } from '/@/renderer/features/profile/components/profile-popover';
 import { useScanStatus } from '/@/renderer/features/shared/hooks/use-scan-status';
-import { AppMenu } from '/@/renderer/features/titlebar/components/app-menu';
 import { useAppStoreActions } from '/@/renderer/store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Button } from '/@/shared/components/button/button';
@@ -39,7 +39,7 @@ export const ActionBar = () => {
                         </Tooltip>
                     </DropdownMenu.Target>
                     <DropdownMenu.Dropdown>
-                        <AppMenu />
+                        <ProfilePopover />
                     </DropdownMenu.Dropdown>
                 </DropdownMenu>
 
@@ -55,4 +55,3 @@ export const ActionBar = () => {
         </div>
     );
 };
-
