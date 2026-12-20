@@ -6,6 +6,7 @@ import styles from './default-layout.module.css';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
+import { OnboardingHost } from '/@/renderer/features/onboarding/components/onboarding-host';
 import { prewarmFullscreenKawarp } from '/@/renderer/features/player/components/apple-music-background';
 import { prefetchSquareSource } from '/@/renderer/features/player/components/kawarp-engine';
 import { prewarmFastAverageColor } from '/@/renderer/hooks/use-fast-average-color';
@@ -106,9 +107,12 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
                     shell={shell}
                 />
                 {!shell && (
-                    <Suspense fallback={null}>
-                        <FullScreenOverlay />
-                    </Suspense>
+                    <>
+                        <Suspense fallback={null}>
+                            <FullScreenOverlay />
+                        </Suspense>
+                        <OnboardingHost />
+                    </>
                 )}
             </div>
             <ContextMenuController.Root />

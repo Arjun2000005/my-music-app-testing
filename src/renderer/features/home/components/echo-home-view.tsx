@@ -1027,7 +1027,7 @@ const EchoHomeHeader = memo(
         return (
             <>
                 <StaticHeroBackdrop imageUrl={ambientCoverUrl} visuals={resolvedVisuals} />
-                <header className={styles.header}>
+                <header className={styles.header} data-tour="home-header">
                     <div className={styles.welcomeBlock}>
                         <p className={styles.welcomeLabel}>{greeting}</p>
                         <h1 className={styles.userName}>{displayName}</h1>
@@ -1775,9 +1775,18 @@ export const EchoHomeView = memo(() => {
 
     const [selectedLanguages, setSelectedLanguages] = useState<string[]>(initialStored.languages);
     const [draftLanguages, setDraftLanguages] = useState<string[]>(initialStored.languages);
-    const [languageModalOpened, languageModalHandlers] = useDisclosure(
-        !initialStored.hasSavedPreference,
-    );
+    const [languageModalOpened, languageModalHandlers] = useDisclosure(false);
+
+    useEffect(() => {
+        const handleLanguagesUpdated = (event: Event) => {
+            const detail = (event as CustomEvent<string[]>).detail;
+            if (!Array.isArray(detail) || detail.length === 0) return;
+            setSelectedLanguages(detail);
+            setDraftLanguages(detail);
+        };
+        window.addEventListener('echo:languages-updated', handleLanguagesUpdated);
+        return () => window.removeEventListener('echo:languages-updated', handleLanguagesUpdated);
+    }, []);
 
     const [homeState, setHomeState] = useState<EchoHomeState>(() => initialSetup.state);
     const [isLoading, setIsLoading] = useState(() => !initialSetup.hasImmediateContent);

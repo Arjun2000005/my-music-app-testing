@@ -506,7 +506,7 @@ export const CollapsedSidebar = () => {
                 </NavLink>
             </div>
 
-            <div className={styles.scrollSection}>
+            <div className={styles.scrollSection} data-tour="sidebar-nav">
                 <div className={styles.navGroup}>
                     <NavRailButton
                         icon={<TbSmartHome size={27} strokeWidth={1.85} />}
@@ -762,6 +762,7 @@ export const CollapsedSidebar = () => {
                     <button
                         aria-label={t('common.profile', 'Profile')}
                         className={styles.avatarButton}
+                        data-tour="profile-button"
                         onClick={openProfileModal}
                         type="button"
                     >
