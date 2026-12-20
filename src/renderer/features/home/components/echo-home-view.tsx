@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 
 import { useDisclosure } from '@mantine/hooks';
 import clsx from 'clsx';
@@ -1385,8 +1385,18 @@ const HomeSongListSection = memo(
 
         if (visibleSongs.length === 0) return null;
 
+        const estimatedHeight = 38 + Math.ceil(visibleSongs.length / Math.max(1, columns)) * 60;
+
         return (
-            <section className={styles.section} ref={sectionRef}>
+            <section
+                className={clsx(styles.section, styles.songListSection)}
+                ref={sectionRef}
+                style={
+                    {
+                        '--song-list-intrinsic-height': `${estimatedHeight}px`,
+                    } as CSSProperties
+                }
+            >
                 <div className={styles.sectionHeader}>
                     <h2 className={styles.sectionTitle}>{title}</h2>
                 </div>
@@ -2483,7 +2493,11 @@ export const EchoHomeView = memo(() => {
         let lastWidth = -1;
         const syncColumns = () => {
             resizeRafId = 0;
-            const nextWidth = el.clientWidth;
+            const computed = getComputedStyle(el);
+            const padX =
+                (Number.parseFloat(computed.paddingLeft) || 0) +
+                (Number.parseFloat(computed.paddingRight) || 0);
+            const nextWidth = Math.max(0, Math.round(el.clientWidth - padX));
             if (nextWidth === lastWidth) return;
             lastWidth = nextWidth;
             const nextCols = resolveSongListColumns(nextWidth);

@@ -47,19 +47,19 @@ export const Modal = ({ children, classNames, handlers, ...rest }: ModalProps) =
                 ...classNames,
             }}
             closeButtonProps={{
-                icon: <Icon icon="x" size="xl" />,
+                icon: <Icon icon="x" size="md" />,
             }}
             onClose={handlers.close}
             overlayProps={{
-                backgroundOpacity: 0.5,
-                blur: 1,
+                backgroundOpacity: 0.62,
+                blur: 6,
             }}
-            radius="md"
+            radius="xl"
             scrollAreaComponent={ScrollArea}
             transitionProps={{
-                duration: 300,
-                exitDuration: 300,
-                transition: 'fade' as const,
+                duration: 200,
+                exitDuration: 150,
+                transition: 'pop' as const,
             }}
             zIndex={rest.zIndex ?? 800}
         >
@@ -110,10 +110,10 @@ export const ConfirmModal = ({
     };
 
     return (
-        <Stack>
+        <Stack gap="md">
             <Flex>{children}</Flex>
-            <Group justify="flex-end">
-                <Button disabled={loading} onClick={handleCancel} variant="default">
+            <Group gap="sm" justify="flex-end">
+                <Button disabled={loading} onClick={handleCancel} radius="xl" variant="default">
                     {labels?.cancel ? labels.cancel : 'Cancel'}
                 </Button>
                 <Button
@@ -121,6 +121,7 @@ export const ConfirmModal = ({
                     disabled={disabled}
                     loading={loading}
                     onClick={onConfirm}
+                    radius="xl"
                     variant="filled"
                 >
                     {labels?.confirm ? labels.confirm : 'Confirm'}
@@ -148,18 +149,18 @@ export const ModalsProvider = ({ children, ...rest }: ModalsProviderProps) => {
                     title: styles.title,
                 },
                 closeButtonProps: {
-                    icon: <Icon icon="x" size="xl" />,
+                    icon: <Icon icon="x" size="md" />,
                 },
                 overlayProps: {
-                    backgroundOpacity: 0.5,
-                    blur: 1,
+                    backgroundOpacity: 0.62,
+                    blur: 6,
                 },
                 radius: 'xl',
                 scrollAreaComponent: ScrollArea,
                 transitionProps: {
-                    duration: 300,
-                    exitDuration: 300,
-                    transition: 'fade',
+                    duration: 200,
+                    exitDuration: 150,
+                    transition: 'pop',
                 },
                 zIndex: 800,
             }}

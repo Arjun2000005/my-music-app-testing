@@ -128,18 +128,6 @@ function buildSearchIndex(): SearchIndexEntry[] {
         ...(desktop
             ? [
                   {
-                      description:
-                          'Opt in to sharing anonymous usage stats with OX Music Analytics.',
-                      keywords: 'analytics telemetry privacy stats usage opt in anonymous',
-                      tab: 'general' as const,
-                      tabLabel: 'General',
-                      title: 'Share anonymous usage stats',
-                  },
-              ]
-            : []),
-        ...(desktop
-            ? [
-                  {
                       description: 'Choose headphones, speakers, or another output device.',
                       keywords: 'audio output device speaker headphone bluetooth sink sound',
                       tab: 'playback' as const,

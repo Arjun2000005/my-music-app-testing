@@ -7,7 +7,7 @@ export const openSettingsModal = () => {
         modal: 'settings',
         overlayProps: {
             backgroundOpacity: 0.65,
-            blur: 3,
+            blur: 6,
         },
         scrollAreaComponent: ({ children }) => <>{children}</>,
         size: 'min(1140px, calc(100vw - 32px))',
@@ -21,8 +21,8 @@ export const openSettingsModal = () => {
             },
             content: {
                 border: '1px solid color-mix(in srgb, var(--theme-colors-foreground) 12%, transparent)',
-                borderRadius: '16px',
-                boxShadow: '0 24px 64px rgb(0 0 0 / 55%)',
+                borderRadius: '22px',
+                boxShadow: '0 28px 72px rgb(0 0 0 / 58%)',
                 display: 'flex',
                 flexDirection: 'column',
                 height: 'min(820px, calc(100dvh - 40px))',

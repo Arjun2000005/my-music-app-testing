@@ -1,8 +1,7 @@
 import type { ClipboardEvent, FormEvent, KeyboardEvent } from 'react';
 
-import { type ContextModalProps, openContextModal } from '@mantine/modals';
+import { type ContextModalProps } from '@mantine/modals';
 import clsx from 'clsx';
-import i18next from 'i18next';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -55,41 +54,6 @@ function makeSubmissionKey(): string {
     }
     return `sub-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
-
-export const openFeedbackModal = () => {
-    openContextModal({
-        centered: true,
-        closeOnClickOutside: false,
-        innerProps: {},
-        modal: 'feedback',
-        size: '650px',
-        styles: {
-            body: {
-                padding: '6px 26px 24px',
-            },
-            content: {
-                border: '1px solid color-mix(in srgb, var(--theme-colors-foreground) 12%, transparent)',
-                borderRadius: '16px',
-                boxShadow: '0 24px 64px rgb(0 0 0 / 55%)',
-                maxWidth: 'min(650px, calc(100vw - 32px))',
-                width: '100%',
-            },
-            header: {
-                padding: '20px 26px 10px',
-            },
-            title: {
-                fontSize: '22px',
-                fontWeight: 700,
-                letterSpacing: '-0.015em',
-                textAlign: 'left',
-            },
-        },
-        title: i18next.t('feedback.title'),
-        transitionProps: {
-            transition: 'pop',
-        },
-    });
-};
 
 export const FeedbackContextModal = ({ context, id }: ContextModalProps<Record<string, never>>) => {
     const { t } = useTranslation();

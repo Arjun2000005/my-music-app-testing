@@ -5,7 +5,7 @@
     overflow: hidden;
     color: var(--theme-colors-foreground, #e4e5eb);
     background: var(--theme-colors-background, #0d0e11);
-    border-radius: 20px;
+    border-radius: 22px;
 
     @mixin light {
         color: var(--theme-colors-foreground, #1a1b1e);

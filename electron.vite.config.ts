@@ -18,6 +18,10 @@ const createConfig = (isDevelopment: boolean): UserConfig => {
         process.env.FEEDBACK_APPS_SCRIPT_URL || loadedEnv.FEEDBACK_APPS_SCRIPT_URL || '';
     const feedbackWebhookSecret =
         process.env.FEEDBACK_WEBHOOK_SECRET || loadedEnv.FEEDBACK_WEBHOOK_SECRET || '';
+    const lyricsReportWebhookUrl =
+        process.env.LYRICS_REPORT_APPS_SCRIPT_URL || loadedEnv.LYRICS_REPORT_APPS_SCRIPT_URL || '';
+    const lyricsReportWebhookSecret =
+        process.env.LYRICS_REPORT_WEBHOOK_SECRET || loadedEnv.LYRICS_REPORT_WEBHOOK_SECRET || '';
     const oxAnalyticsUrl = process.env.OX_ANALYTICS_URL || loadedEnv.OX_ANALYTICS_URL || '';
 
     return {
@@ -31,6 +35,8 @@ const createConfig = (isDevelopment: boolean): UserConfig => {
             define: {
                 __FEEDBACK_APPS_SCRIPT_URL__: JSON.stringify(feedbackWebhookUrl),
                 __FEEDBACK_WEBHOOK_SECRET__: JSON.stringify(feedbackWebhookSecret),
+                __LYRICS_REPORT_APPS_SCRIPT_URL__: JSON.stringify(lyricsReportWebhookUrl),
+                __LYRICS_REPORT_WEBHOOK_SECRET__: JSON.stringify(lyricsReportWebhookSecret),
                 __OX_ANALYTICS_URL__: JSON.stringify(oxAnalyticsUrl),
                 'import.meta.env.IS_LINUX': JSON.stringify(currentOSEnv === 'linux'),
                 'import.meta.env.IS_MACOS': JSON.stringify(currentOSEnv === 'darwin'),
@@ -98,6 +104,29 @@ const createConfig = (isDevelopment: boolean): UserConfig => {
                             }
                             if (id.includes('/i18next/') || id.includes('/react-i18next/')) {
                                 return 'vendor-i18n';
+                            }
+                            if (id.includes('/@sentry/')) {
+                                return 'vendor-sentry';
+                            }
+                            if (id.includes('/@atlaskit/')) {
+                                return 'vendor-dnd';
+                            }
+                            if (
+                                id.includes('/wavesurfer.js/') ||
+                                id.includes('/audiomotion-analyzer/') ||
+                                id.includes('/icecast-metadata-stats/')
+                            ) {
+                                return 'vendor-audio';
+                            }
+                            if (
+                                id.includes('/zod/') ||
+                                id.includes('/axios/') ||
+                                id.includes('/lodash/') ||
+                                id.includes('/qs/') ||
+                                id.includes('/dayjs/') ||
+                                id.includes('/immer/')
+                            ) {
+                                return 'vendor-data';
                             }
                             return undefined;
                         },

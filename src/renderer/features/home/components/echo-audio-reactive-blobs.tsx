@@ -74,7 +74,7 @@ function bakeRingSpriteCanvas(
             : RING_FALLBACK_WIDTHS[ringIndex] || 8;
     const blurPx = RING_GLOW_BLURS[ringIndex] || 12;
 
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     const spriteKey = `${diameter}|${ringWidth}|${dpr}|${colors[0]}|${colors[1]}`;
     if (canvas.dataset.spriteKey === spriteKey) return;
     canvas.dataset.spriteKey = spriteKey;

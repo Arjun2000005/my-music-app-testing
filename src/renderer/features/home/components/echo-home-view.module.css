@@ -85,6 +85,11 @@
     margin-top: clamp(10px, 1.4cqi, 18px);
 }
 
+.song-list-section {
+    contain-intrinsic-size: auto var(--song-list-intrinsic-height, 278px);
+    content-visibility: auto;
+}
+
 .section-header {
     display: flex;
     gap: 12px;

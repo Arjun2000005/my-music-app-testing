@@ -353,9 +353,13 @@ class LineBitmaps {
             };
         }
 
-        const blurKey = blurPx.toFixed(2);
+        // Quantize blur radius to 0.25px steps so animated fades reuse cached bitmaps without visible change
+        const quantizedBlur = Math.round(blurPx * 4) / 4;
+        const blurKey = quantizedBlur.toFixed(2);
         const cached = entry.blurred.get(blurKey);
         if (cached) {
+            entry.blurred.delete(blurKey);
+            entry.blurred.set(blurKey, cached);
             return {
                 canvas: cached,
                 cssHeight: sharpCssHeight,
@@ -396,7 +400,7 @@ class LineBitmaps {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, blurPixelWidth, blurPixelHeight);
         ctx.setTransform(blurDpr, 0, 0, blurDpr, 0, 0);
-        ctx.filter = `blur(${blurPx.toFixed(2)}px)`;
+        ctx.filter = `blur(${quantizedBlur.toFixed(2)}px)`;
         ctx.drawImage(
             entry.sharpCanvas,
             0,

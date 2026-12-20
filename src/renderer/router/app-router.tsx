@@ -183,6 +183,18 @@ const LazyFullScreenPlayerSettingsContextModal = lazy(() =>
     ),
 );
 
+const LazyLyricsReportContextModal = lazy(() =>
+    import('/@/renderer/features/lyrics/components/lyrics-report-modal').then((module) => ({
+        default: module.LyricsReportContextModal,
+    })),
+);
+
+const LyricsReportContextModal = (props: any) => (
+    <Suspense fallback={<ModalContentSkeleton />}>
+        <LazyLyricsReportContextModal {...props} />
+    </Suspense>
+);
+
 const LazyFeedbackContextModal = lazy(() =>
     import('/@/renderer/features/feedback/components/feedback-modal').then((module) => ({
         default: module.FeedbackContextModal,
@@ -220,6 +232,7 @@ const appRouterModals = {
     feedback: FeedbackContextModal,
     fullScreenPlayerSettings: FullScreenPlayerSettingsContextModal,
     listConfigSettings: ListConfigSettingsContextModal,
+    lyricsReport: LyricsReportContextModal,
     lyricsSettings: LyricsSettingsContextModal,
     profile: ProfileContextModal,
     saveAndReplace: SaveAndReplaceContextModal,

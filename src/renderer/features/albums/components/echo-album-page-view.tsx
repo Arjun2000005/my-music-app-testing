@@ -231,6 +231,14 @@ export const EchoAlbumPageView = ({
         );
     }
 
+    const albumTitle = album?.name || 'Album';
+    const heroTitleSizeClass =
+        albumTitle.length > 70
+            ? styles.heroTitleXLong
+            : albumTitle.length > 36
+              ? styles.heroTitleLong
+              : '';
+
     const coverHdUrl = (coverUrl && upgradeThumbnailUrl(coverUrl, 'artist')) || coverUrl;
     const releaseYear = album?.releaseYear || album?.originalYear || null;
     const genreName = album?.genres?.[0]?.name || albumMeta?.genre || null;
@@ -304,7 +312,12 @@ export const EchoAlbumPageView = ({
 
                             <div className={styles.heroInfo}>
                                 <div className={styles.heroTitleRow}>
-                                    <h1 className={styles.heroTitle}>{album?.name || 'Album'}</h1>
+                                    <h1
+                                        className={`${styles.heroTitle} ${heroTitleSizeClass}`}
+                                        title={albumTitle}
+                                    >
+                                        {albumTitle}
+                                    </h1>
                                     {albumExplicitStatus && (
                                         <ExplicitIndicator
                                             className={styles.heroExplicit}
@@ -478,7 +491,7 @@ export const EchoAlbumPageView = ({
                                     />
                                 )}
                                 <div className={styles.descriptionModalMeta}>
-                                    <h2 className={styles.descriptionModalTitle}>
+                                    <h2 className={styles.descriptionModalTitle} title={albumTitle}>
                                         {album?.name || 'About'}
                                     </h2>
                                     {album?.albumArtistName && (

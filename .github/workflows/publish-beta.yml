@@ -94,6 +94,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   FEEDBACK_APPS_SCRIPT_URL: ${{ secrets.FEEDBACK_APPS_SCRIPT_URL }}
+                  LYRICS_REPORT_APPS_SCRIPT_URL: ${{ secrets.LYRICS_REPORT_APPS_SCRIPT_URL }}
                   OX_ANALYTICS_URL: https://ox-music-analytics.ox-music.workers.dev
               uses: nick-invision/retry@v3.0.2
               with:
@@ -109,6 +110,7 @@ jobs:
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   FEEDBACK_APPS_SCRIPT_URL: ${{ secrets.FEEDBACK_APPS_SCRIPT_URL }}
+                  LYRICS_REPORT_APPS_SCRIPT_URL: ${{ secrets.LYRICS_REPORT_APPS_SCRIPT_URL }}
                   OX_ANALYTICS_URL: https://ox-music-analytics.ox-music.workers.dev
               uses: nick-invision/retry@v3.0.2
               with:

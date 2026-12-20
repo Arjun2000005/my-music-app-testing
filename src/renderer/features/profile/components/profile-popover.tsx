@@ -5,9 +5,9 @@ import { useTranslation } from 'react-i18next';
 
 import styles from './profile-popover.module.css';
 
-import { openFeedbackModal } from '/@/renderer/features/feedback/components/feedback-modal';
+import { openFeedbackModal } from '/@/renderer/features/feedback/utils/open-feedback-modal';
 import { ProfileAvatar } from '/@/renderer/features/profile/components/profile-avatar';
-import { openProfileModal } from '/@/renderer/features/profile/components/profile-modal';
+import { openProfileModal } from '/@/renderer/features/profile/utils/open-profile-modal';
 import { UpdateAvailableButton } from '/@/renderer/features/settings/components/update-available-button';
 import { openSettingsModal } from '/@/renderer/features/settings/utils/open-settings-modal';
 import { openSystemMonitorModal } from '/@/renderer/features/system-monitor/components/system-monitor-modal';

@@ -7,8 +7,8 @@ import { useLocation } from 'react-router';
 import styles from './full-screen-player.module.css';
 
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
-import { openFeedbackModal } from '/@/renderer/features/feedback/components/feedback-modal';
 import { type LyricsAvailabilityStatus } from '/@/renderer/features/lyrics/lyrics';
+import { openLyricsReportModal } from '/@/renderer/features/lyrics/utils/open-lyrics-report-modal';
 import { AppleMusicBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { FullScreenPlayerImage } from '/@/renderer/features/player/components/full-screen-player-image';
 import { FullScreenPlayerQueue } from '/@/renderer/features/player/components/full-screen-player-queue';
@@ -476,24 +476,18 @@ export const FullScreenPlayer = ({ isExpanded = true, onExitComplete }: FullScre
                         </Tooltip>
                         <span aria-hidden="true" className={styles.pillDivider} />
                         <Tooltip
-                            label={t(
-                                'page.windowBar.feedbackTooltip',
-                                'Send feedback or report an issue',
-                            )}
+                            label="Report lyrics issue"
                             openDelay={120}
                             position="top"
                             withinPortal
                         >
                             <button
-                                aria-label={t(
-                                    'page.windowBar.feedbackTooltip',
-                                    'Send feedback or report an issue',
-                                )}
+                                aria-label="Report lyrics issue"
                                 className={clsx(
                                     styles.controlPillButton,
                                     styles.controlPillButtonAlert,
                                 )}
-                                onClick={openFeedbackModal}
+                                onClick={openLyricsReportModal}
                                 type="button"
                             >
                                 <Icon color="inherit" icon="warn" size="lg" />

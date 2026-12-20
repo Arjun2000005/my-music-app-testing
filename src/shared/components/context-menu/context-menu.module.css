@@ -3,12 +3,27 @@
     width: 16rem;
     min-width: 16rem;
     max-width: 16rem;
-    padding: var(--theme-spacing-xs);
+    padding: 6px;
     color: var(--theme-colors-foreground);
-    background: var(--theme-colors-background);
-    border: 1px solid var(--theme-colors-border);
-    border-radius: var(--theme-radius-md);
-    filter: drop-shadow(0 0 5px rgb(0 0 0 / 50%));
+    background: linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--theme-colors-foreground) 4%, var(--theme-colors-background)) 0%,
+        var(--theme-colors-background) 100%
+    );
+    border: 1px solid color-mix(in srgb, var(--theme-colors-foreground) 12%, transparent);
+    border-radius: 16px;
+    box-shadow:
+        0 18px 44px rgb(0 0 0 / 52%),
+        0 4px 14px rgb(0 0 0 / 30%),
+        inset 0 1px 0 color-mix(in srgb, var(--theme-colors-foreground) 7%, transparent);
+
+    @mixin light {
+        background: var(--theme-colors-background);
+        border-color: rgb(0 0 0 / 10%);
+        box-shadow:
+            0 16px 38px rgb(0 0 0 / 15%),
+            0 4px 12px rgb(0 0 0 / 7%);
+    }
 }
 
 .inner-content {
@@ -30,6 +45,8 @@
     white-space: normal;
     cursor: pointer;
     user-select: none;
+    border-radius: 10px;
+    transition: background-color 140ms ease;
 
     &.has-left-icon {
         padding-left: calc(var(--theme-spacing-md) + 1.5rem);

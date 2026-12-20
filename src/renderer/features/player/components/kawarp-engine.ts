@@ -1,4 +1,4 @@
-const BLUR_SIZE = 160;
+const BLUR_SIZE = 128;
 const WARP_SCALE = 0.25;
 const MAX_FPS = 30;
 const FRAME_MS = 1000 / MAX_FPS;
@@ -256,7 +256,7 @@ export class KawarpEngine {
             antialias: false,
             depth: false,
             ...(alpha && { premultipliedAlpha: true }),
-            preserveDrawingBuffer: true,
+            preserveDrawingBuffer: false,
             stencil: false,
         });
         if (!gl) throw new Error('WebGL not supported');
@@ -718,6 +718,8 @@ export async function fetchSquareSource(
     const cacheKey = `${src}|${targetSize}`;
     const cached = squareSourceCache.get(cacheKey);
     if (cached) {
+        squareSourceCache.delete(cacheKey);
+        squareSourceCache.set(cacheKey, cached);
         return cached;
     }
 
@@ -738,30 +740,35 @@ export async function fetchSquareSource(
             });
 
         let source: HTMLImageElement | ImageBitmap | null = null;
-        try {
-            let res = await fetch(src, { mode: 'cors' });
-            if (!res.ok) {
-                res = await fetch(src, { cache: 'reload', mode: 'cors' });
-            }
-            if (res.ok) {
-                const blob = await res.blob();
-                source = await createImageBitmap(blob);
-            }
-        } catch {
-            // Retry bypassing non-CORS disk cache entries left by regular <img> tags
+        const isInlineUrl = src.startsWith('data:') || src.startsWith('blob:');
+        if (isInlineUrl) {
+            source = await loadImg(false);
+        } else {
             try {
-                const res = await fetch(src, { cache: 'reload', mode: 'cors' });
+                let res = await fetch(src, { mode: 'cors' });
+                if (!res.ok) {
+                    res = await fetch(src, { cache: 'reload', mode: 'cors' });
+                }
                 if (res.ok) {
                     const blob = await res.blob();
                     source = await createImageBitmap(blob);
                 }
             } catch {
-                // Fallback to CORS image element
+                // Retry bypassing non-CORS disk cache entries left by regular <img> tags
+                try {
+                    const res = await fetch(src, { cache: 'reload', mode: 'cors' });
+                    if (res.ok) {
+                        const blob = await res.blob();
+                        source = await createImageBitmap(blob);
+                    }
+                } catch {
+                    // Fallback to CORS image element
+                }
             }
-        }
 
-        if (!source) {
-            source = await loadImg(true);
+            if (!source) {
+                source = await loadImg(true);
+            }
         }
 
         const w = source instanceof ImageBitmap ? source.width : source.naturalWidth;

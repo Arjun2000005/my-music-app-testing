@@ -1,5 +1,5 @@
 import isElectron from 'is-electron';
-import { memo, useEffect, useState } from 'react';
+import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -11,35 +11,11 @@ import { NumberInput } from '/@/shared/components/number-input/number-input';
 import { Switch } from '/@/shared/components/switch/switch';
 
 const localSettings = isElectron() ? window.api.localSettings : null;
-const utilsApi = isElectron() ? window.api.utils : null;
 
 export const DisplaySettingsCard = memo(() => {
     const { t } = useTranslation();
     const settings = useGeneralSettings();
     const { setSettings } = useSettingsStoreActions();
-    const [analyticsState, setAnalyticsState] = useState<{
-        configured: boolean;
-        enabled: boolean;
-    }>({ configured: false, enabled: false });
-    const [analyticsBusy, setAnalyticsBusy] = useState(false);
-
-    useEffect(() => {
-        if (!utilsApi?.getAnalyticsStatus) {
-            return undefined;
-        }
-        let active = true;
-        void utilsApi
-            .getAnalyticsStatus()
-            .then((status) => {
-                if (active) {
-                    setAnalyticsState(status);
-                }
-            })
-            .catch(() => {});
-        return () => {
-            active = false;
-        };
-    }, []);
 
     const options: SettingOption[] = [
         {
@@ -98,38 +74,6 @@ export const DisplaySettingsCard = memo(() => {
             ),
             description: t('setting.confirmQueueChanges', { context: 'description' }),
             title: t('setting.confirmQueueChanges'),
-        },
-        {
-            control: (
-                <Switch
-                    aria-label="Share anonymous usage stats"
-                    checked={analyticsState.enabled}
-                    disabled={analyticsBusy || !analyticsState.configured}
-                    onChange={(e) => {
-                        const nextEnabled = e.currentTarget.checked;
-                        if (!utilsApi?.setAnalyticsEnabled) {
-                            return;
-                        }
-                        setAnalyticsBusy(true);
-                        setAnalyticsState((prev) => ({ ...prev, enabled: nextEnabled }));
-                        void utilsApi
-                            .setAnalyticsEnabled(nextEnabled)
-                            .then((status) => {
-                                setAnalyticsState(status);
-                            })
-                            .catch(() => {
-                                setAnalyticsState((prev) => ({ ...prev, enabled: !nextEnabled }));
-                            })
-                            .finally(() => {
-                                setAnalyticsBusy(false);
-                            });
-                    }}
-                />
-            ),
-            description:
-                'Optional and off by default. Shares an anonymous ID, app version, OS, approximate region, optional nickname, and play state (never songs or history). Turning this off deletes your analytics record.',
-            isHidden: !isElectron() || !analyticsState.configured,
-            title: 'Share anonymous usage stats',
         },
     ];
 

@@ -48,34 +48,7 @@
 .hero-glow {
     position: absolute;
     inset: -56px -36px 0;
-    background:
-        radial-gradient(
-            ellipse 92% 78% at 50% 10%,
-            color-mix(in srgb, var(--hero-color, transparent) 72%, transparent) 0%,
-            color-mix(in srgb, var(--hero-color, transparent) 38%, transparent) 48%,
-            transparent 84%
-        ),
-        linear-gradient(
-            180deg,
-            color-mix(in srgb, var(--hero-color, transparent) 58%, transparent) 0%,
-            color-mix(in srgb, var(--hero-color, transparent) 24%, transparent) 50%,
-            transparent 100%
-        );
-    filter: blur(44px);
-
-    @mixin light {
-        background:
-            radial-gradient(
-                ellipse 92% 78% at 50% 10%,
-                color-mix(in srgb, var(--hero-color, transparent) 42%, transparent) 0%,
-                color-mix(in srgb, var(--hero-color, transparent) 20%, transparent) 48%,
-                transparent 84%
-            ),
-            linear-gradient(
-                180deg,
-                color-mix(in srgb, var(--hero-color, transparent) 32%, transparent) 0%,
-                color-mix(in srgb, var(--hero-color, transparent) 14%, transparent) 50%,
-                transparent 100%
-            );
-    }
+    background-repeat: no-repeat;
+    background-position: center top;
+    background-size: 100% 100%;
 }

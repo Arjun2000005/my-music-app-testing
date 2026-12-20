@@ -31,7 +31,7 @@ import { ContextMenuController } from '/@/renderer/features/context-menu/context
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { openCreatePlaylistModal } from '/@/renderer/features/playlists/components/create-playlist-form';
 import { ProfileAvatar } from '/@/renderer/features/profile/components/profile-avatar';
-import { openProfileModal } from '/@/renderer/features/profile/components/profile-modal';
+import { openProfileModal } from '/@/renderer/features/profile/utils/open-profile-modal';
 import { openSettingsModal } from '/@/renderer/features/settings/utils/open-settings-modal';
 import { EchoPlaylistCollage } from '/@/renderer/features/shared/components/echo-library-items';
 import {

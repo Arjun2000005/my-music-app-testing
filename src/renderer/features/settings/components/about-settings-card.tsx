@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import styles from './about-settings-card.module.css';
 
 import echoLogoUrl from '/@/renderer/assets/echo-logo.png';
-import { openFeedbackModal } from '/@/renderer/features/feedback/components/feedback-modal';
+import { openFeedbackModal } from '/@/renderer/features/feedback/utils/open-feedback-modal';
 import {
     formatUpdateProgress,
     IS_BETA_BUILD,

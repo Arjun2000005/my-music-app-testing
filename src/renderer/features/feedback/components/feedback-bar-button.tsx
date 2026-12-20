@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 
 import styles from './feedback-bar-button.module.css';
 
-import { openFeedbackModal } from '/@/renderer/features/feedback/components/feedback-modal';
+import { openFeedbackModal } from '/@/renderer/features/feedback/utils/open-feedback-modal';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 

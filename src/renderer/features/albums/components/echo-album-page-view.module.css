@@ -92,23 +92,39 @@
 .hero-title-row {
     display: flex;
     gap: 8px;
-    align-items: baseline;
+    align-items: center;
     min-width: 0;
 }
 
 .hero-title {
+    display: -webkit-box;
+    min-width: 0;
     margin: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     font-family: Inter, var(--theme-content-font-family), system-ui, sans-serif;
-    font-size: clamp(1.55rem, 2.75cqi, 2.3rem);
+    font-size: clamp(1.55rem, 2.6cqi, 2.2rem);
     font-weight: 700;
     line-height: 1.15;
     color: #fff;
     letter-spacing: -0.025em;
-    overflow-wrap: anywhere;
+    text-wrap: balance;
+    overflow-wrap: break-word;
 
     @mixin light {
         color: #111;
     }
+}
+
+.hero-title-long {
+    font-size: clamp(1.3rem, 2cqi, 1.72rem);
+    line-height: 1.2;
+}
+
+.hero-title-x-long {
+    font-size: clamp(1.12rem, 1.6cqi, 1.44rem);
+    line-height: 1.22;
 }
 
 .hero-explicit {
@@ -178,8 +194,8 @@
 
 .hero-description-wrap {
     position: relative;
-    max-width: 560px;
-    margin-top: 14px;
+    max-width: 660px;
+    margin-top: 10px;
 }
 
 .hero-description {
@@ -187,13 +203,13 @@
     margin: 0;
     overflow: hidden;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+    -webkit-line-clamp: 2;
     font-size: 0.84rem;
-    line-height: 1.48;
-    color: rgb(255 255 255 / 68%);
+    line-height: 1.45;
+    color: rgb(255 255 255 / 72%);
 
     @mixin light {
-        color: rgb(0 0 0 / 68%);
+        color: rgb(0 0 0 / 70%);
     }
 }
 
@@ -203,8 +219,8 @@
 
 .hero-description-more-row {
     display: flex;
-    justify-content: flex-end;
-    margin-top: 2px;
+    justify-content: flex-start;
+    margin-top: 4px;
 }
 
 .hero-description-more {
@@ -231,7 +247,7 @@
     display: flex;
     gap: 12px;
     align-items: center;
-    margin-top: 16px;
+    margin-top: 14px;
 }
 
 .play-pill-btn {
@@ -814,7 +830,7 @@
     overflow: hidden;
     background: linear-gradient(180deg, rgb(30 30 34 / 96%) 0%, rgb(18 18 22 / 98%) 100%);
     border: 1px solid rgb(255 255 255 / 11%);
-    border-radius: 18px;
+    border-radius: 22px;
     box-shadow: 0 32px 84px rgb(0 0 0 / 70%);
 
     @mixin light {
@@ -871,15 +887,17 @@
 }
 
 .description-modal-title {
+    display: -webkit-box;
     margin: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    font-size: 1.2rem;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 1.15rem;
     font-weight: 700;
     line-height: 1.25;
     color: var(--theme-colors-foreground, #fff);
     letter-spacing: -0.02em;
-    white-space: nowrap;
+    overflow-wrap: break-word;
 }
 
 .description-modal-artist {

@@ -9,7 +9,7 @@ import styles from './sidebar.module.css';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { ProfileAvatar } from '/@/renderer/features/profile/components/profile-avatar';
-import { openProfileModal } from '/@/renderer/features/profile/components/profile-modal';
+import { openProfileModal } from '/@/renderer/features/profile/utils/open-profile-modal';
 import {
     useIsRadioActive,
     useRadioPlayer,
