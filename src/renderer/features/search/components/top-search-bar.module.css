@@ -155,11 +155,10 @@
     max-height: min(480px, calc(100dvh - 84px));
     padding: 6px;
     overflow-y: auto;
-    background: rgb(22 22 26 / 96%);
+    background: rgb(22 22 26 / 97%);
     border: 1px solid rgb(255 255 255 / 12%);
     border-radius: 14px;
     box-shadow: 0 16px 40px rgb(0 0 0 / 70%), 0 0 0 1px rgb(255 255 255 / 5%);
-    backdrop-filter: blur(28px) saturate(180%);
     transform: translateX(-50%);
 }
 

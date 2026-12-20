@@ -520,11 +520,11 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                                 className={styles.heroKawarp}
                                 dynamicBackground
                                 imageUrl={artistKawarpSrc}
-                                maxDimension={960}
+                                maxDimension={420}
                                 maxFps={20}
                                 paused={isFullScreenActive}
                                 pauseWhenOffscreen
-                                renderScale={0.75}
+                                renderScale={0.4}
                                 showFallback={false}
                             />
                         </div>
@@ -1079,6 +1079,7 @@ const SectionCarousel: FC<SectionCarouselProps> = memo(
                                         alt={alb.title}
                                         className={styles.mediaCardImage}
                                         containerClassName={styles.mediaCardImage}
+                                        loading="lazy"
                                         src={thumb}
                                         unloaderIcon="emptyAlbumImage"
                                     />
@@ -1155,6 +1156,7 @@ const VideoCarousel: FC<VideoCarouselProps> = memo(
                                         alt={song.title}
                                         className={styles.videoCardThumb}
                                         containerClassName={styles.videoCardThumb}
+                                        loading="lazy"
                                         src={thumb}
                                         unloaderIcon="emptyImage"
                                     />
@@ -1200,6 +1202,7 @@ const SimilarArtistCard: FC<{
                     alt={artist.title}
                     className={styles.artistCardAvatar}
                     containerClassName={styles.artistCardAvatar}
+                    loading="lazy"
                     src={thumb}
                     unloaderIcon="emptyArtistImage"
                 />
@@ -1654,6 +1657,7 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                                                         ? styles.videoCardThumb
                                                         : styles.mediaCardImage
                                                 }
+                                                loading="lazy"
                                                 src={thumb}
                                                 unloaderIcon={
                                                     isVideoSection

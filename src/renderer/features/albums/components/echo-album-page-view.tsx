@@ -427,14 +427,10 @@ export const EchoAlbumPageView = ({
                                                 isFavorite={favSongIds.has(song.id)}
                                                 isPlaybackPaused={isPlaybackPaused}
                                                 isPlaying={currentSong?.id === song.id}
-                                                onContextMenu={(e) =>
-                                                    handleSongContextMenu(e, song)
-                                                }
+                                                onContextMenu={handleSongContextMenu}
                                                 onOpenArtist={handleOpenArtist}
-                                                onPlay={() => handlePlayTrack(song)}
-                                                onToggleFavorite={() =>
-                                                    handleToggleSongFavorite(song)
-                                                }
+                                                onPlay={handlePlayTrack}
+                                                onToggleFavorite={handleToggleSongFavorite}
                                                 song={song}
                                                 subtitleArtists={subtitleArtists}
                                             />
@@ -564,10 +560,10 @@ interface AlbumTrackRowProps {
     isFavorite: boolean;
     isPlaybackPaused: boolean;
     isPlaying: boolean;
-    onContextMenu: (event: React.MouseEvent<HTMLElement>) => void;
+    onContextMenu: (event: React.MouseEvent<HTMLElement>, song: Song) => void;
     onOpenArtist: (artistId?: null | string, artistName?: string) => void;
-    onPlay: () => void;
-    onToggleFavorite: () => void;
+    onPlay: (song: Song) => void;
+    onToggleFavorite: (song: Song) => void;
     song: Song;
     subtitleArtists: null | RelatedArtist[];
 }
@@ -592,8 +588,8 @@ const AlbumTrackRow = memo(
         return (
             <div
                 className={`${styles.trackRow} ${isPlaying ? styles.trackRowActive : ''}`}
-                onClick={onPlay}
-                onContextMenu={onContextMenu}
+                onClick={() => onPlay(song)}
+                onContextMenu={(e) => onContextMenu(e, song)}
             >
                 <div className={styles.trackIndex}>
                     <span className={styles.trackIndexNumber}>
@@ -665,7 +661,7 @@ const AlbumTrackRow = memo(
                         }`}
                         onClick={(e) => {
                             e.stopPropagation();
-                            onToggleFavorite();
+                            onToggleFavorite(song);
                         }}
                         type="button"
                     >
@@ -677,7 +673,7 @@ const AlbumTrackRow = memo(
                         className={styles.trackActionBtn}
                         onClick={(e) => {
                             e.stopPropagation();
-                            onContextMenu(e);
+                            onContextMenu(e, song);
                         }}
                         type="button"
                     >
@@ -714,6 +710,7 @@ const EchoAlbumCarousel = memo(({ items, onSelectAlbum, title }: EchoAlbumCarous
                                 alt={item.name}
                                 className={styles.mediaCardImage}
                                 containerClassName={styles.mediaCardImage}
+                                loading="lazy"
                                 src={item.imageUrl || ''}
                                 unloaderIcon="emptyAlbumImage"
                             />

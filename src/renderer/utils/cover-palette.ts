@@ -94,20 +94,22 @@ async function computeCoverVisuals(url: string): Promise<CoverVisuals | null> {
     return null;
 }
 
+let paletteScratchCanvas: HTMLCanvasElement | null = null;
+let paletteScratchCtx: CanvasRenderingContext2D | null = null;
+
 function extractPixelsFromDrawable(
     drawable: HTMLCanvasElement | HTMLImageElement | ImageBitmap,
 ): null | Uint8ClampedArray {
-    if (drawable instanceof HTMLCanvasElement) {
-        return drawable.getContext('2d')?.getImageData(0, 0, 32, 32).data ?? null;
+    if (!paletteScratchCanvas || !paletteScratchCtx) {
+        paletteScratchCanvas = document.createElement('canvas');
+        paletteScratchCanvas.width = 32;
+        paletteScratchCanvas.height = 32;
+        paletteScratchCtx = paletteScratchCanvas.getContext('2d', { willReadFrequently: true });
     }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = 32;
-    canvas.height = 32;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.drawImage(drawable, 0, 0, 32, 32);
-    return ctx.getImageData(0, 0, 32, 32).data;
+    if (!paletteScratchCtx) return null;
+    paletteScratchCtx.clearRect(0, 0, 32, 32);
+    paletteScratchCtx.drawImage(drawable, 0, 0, 32, 32);
+    return paletteScratchCtx.getImageData(0, 0, 32, 32).data;
 }
 
 function storeCachedVisuals(url: string, visuals: CoverVisuals): void {

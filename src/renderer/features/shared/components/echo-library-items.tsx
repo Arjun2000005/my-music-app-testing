@@ -495,8 +495,16 @@ interface EchoCollectionHeroProps {
     title: string;
 }
 
+const MAX_BACKDROP_DATA_URL_CACHE = 32;
+const primaryBackdropDataUrlCache = new Map<string, string>();
+
 function createPrimaryBackdropDataUrl(primaryColor: string): string {
     if (typeof document === 'undefined') return '';
+    const resolved = primaryColor.trim() || '#fa2d48';
+    const cached = primaryBackdropDataUrlCache.get(resolved);
+    if (cached) {
+        return cached;
+    }
     try {
         const canvas = document.createElement('canvas');
         canvas.width = 48;
@@ -504,7 +512,6 @@ function createPrimaryBackdropDataUrl(primaryColor: string): string {
         const ctx = canvas.getContext('2d');
         if (!ctx) return '';
 
-        const resolved = primaryColor.trim() || '#fa2d48';
         ctx.fillStyle = resolved;
         ctx.fillRect(0, 0, 48, 48);
 
@@ -520,7 +527,15 @@ function createPrimaryBackdropDataUrl(primaryColor: string): string {
         ctx.fillStyle = shade;
         ctx.fillRect(0, 0, 48, 48);
 
-        return canvas.toDataURL('image/png');
+        const dataUrl = canvas.toDataURL('image/png');
+        if (primaryBackdropDataUrlCache.size >= MAX_BACKDROP_DATA_URL_CACHE) {
+            const oldestKey = primaryBackdropDataUrlCache.keys().next().value;
+            if (oldestKey !== undefined) {
+                primaryBackdropDataUrlCache.delete(oldestKey);
+            }
+        }
+        primaryBackdropDataUrlCache.set(resolved, dataUrl);
+        return dataUrl;
     } catch {
         return '';
     }
@@ -576,12 +591,12 @@ export const EchoCollectionHero = ({
                         className={styles.collectionHeroKawarp}
                         dynamicBackground
                         imageUrl={backdropImageUrl}
-                        maxDimension={720}
+                        maxDimension={360}
                         maxFps={16}
                         opacity={0.72}
                         paused={isFullScreenActive}
                         pauseWhenOffscreen
-                        renderScale={0.65}
+                        renderScale={0.35}
                         showFallback={false}
                     />
                 )}

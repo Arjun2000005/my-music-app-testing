@@ -29,9 +29,37 @@ export const ScrollArea = forwardRef((props: ScrollAreaProps, ref: Ref<HTMLDivEl
     } = props;
 
     const containerRef = useRef<HTMLDivElement | null>(null);
+    const autoScrollCleanupRef = useRef<(() => void) | null>(null);
+    const allowDragScrollRef = useRef(allowDragScroll);
+    allowDragScrollRef.current = allowDragScroll;
+
+    const attachAutoScroll = (target: HTMLElement | null) => {
+        autoScrollCleanupRef.current?.();
+        autoScrollCleanupRef.current = null;
+        if (!allowDragScrollRef.current || !target) return;
+        const cs = getComputedStyle(target);
+        const scrollableY = cs.overflowY === 'auto' || cs.overflowY === 'scroll';
+        const scrollableX = cs.overflowX === 'auto' || cs.overflowX === 'scroll';
+        if (!scrollableY && !scrollableX) return;
+        autoScrollCleanupRef.current = autoScrollForElements({
+            canScroll: (args) => {
+                const data = args.source.data as unknown as DragData<unknown>;
+                if (data.type === DragTarget.TABLE_COLUMN) return false;
+                return true;
+            },
+            element: target,
+            getAllowedAxis: () => 'vertical',
+            getConfiguration: () => ({ maxScrollSpeed: 'standard' }),
+        });
+    };
 
     const [initialize, osInstance] = useOverlayScrollbars({
         defer: false,
+        events: {
+            initialized: (instance) => {
+                attachAutoScroll(instance.elements().viewport);
+            },
+        },
         options: {
             overflow: { x: scrollX ? 'scroll' : 'hidden', y: scrollY ? 'scroll' : 'hidden' },
             scrollbars: {
@@ -47,32 +75,20 @@ export const ScrollArea = forwardRef((props: ScrollAreaProps, ref: Ref<HTMLDivEl
     useEffect(() => {
         const { current: root } = containerRef;
 
-        let autoScrollCleanup: (() => void) | null = null;
-
         if (root) {
             initialize({
                 elements: { viewport: root },
                 target: root,
             });
-
-            if (allowDragScroll) {
-                autoScrollCleanup = autoScrollForElements({
-                    canScroll: (args) => {
-                        const data = args.source.data as unknown as DragData<unknown>;
-                        if (data.type === DragTarget.TABLE_COLUMN) return false;
-                        return true;
-                    },
-                    element: root,
-                    getAllowedAxis: () => 'vertical',
-                    getConfiguration: () => ({ maxScrollSpeed: 'standard' }),
-                });
+            const viewport = osInstance()?.elements().viewport;
+            if (viewport) {
+                attachAutoScroll(viewport);
             }
         }
 
         return () => {
-            if (autoScrollCleanup) {
-                autoScrollCleanup();
-            }
+            autoScrollCleanupRef.current?.();
+            autoScrollCleanupRef.current = null;
 
             osInstance()?.destroy();
         };

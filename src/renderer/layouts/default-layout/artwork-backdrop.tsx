@@ -112,29 +112,40 @@ function tuneCell([r, g, b]: RGB): RGB {
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 
+let sampleScratchCanvas: HTMLCanvasElement | null = null;
+let sampleScratchCtx: CanvasRenderingContext2D | null = null;
+let meshFlatCanvas: HTMLCanvasElement | null = null;
+let meshFlatCtx: CanvasRenderingContext2D | null = null;
+
 async function extractMeshFromUrl(url: string): Promise<MeshGrid | null> {
     if (!url) return null;
     const cached = meshCache.get(url);
-    if (cached) return cached;
+    if (cached) {
+        meshCache.delete(url);
+        meshCache.set(url, cached);
+        return cached;
+    }
 
     try {
         const drawable = await fetchSquareSource(url, SAMPLE_SIZE);
-        let canvas: HTMLCanvasElement;
-        if (drawable instanceof HTMLCanvasElement) {
-            canvas = drawable;
-        } else {
-            canvas = document.createElement('canvas');
-            canvas.width = SAMPLE_SIZE;
-            canvas.height = SAMPLE_SIZE;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) return null;
-            ctx.drawImage(drawable, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
-            if (drawable instanceof ImageBitmap) drawable.close();
+        if (!sampleScratchCanvas || !sampleScratchCtx) {
+            sampleScratchCanvas = document.createElement('canvas');
+            sampleScratchCanvas.width = SAMPLE_SIZE;
+            sampleScratchCanvas.height = SAMPLE_SIZE;
+            sampleScratchCtx = sampleScratchCanvas.getContext('2d', { willReadFrequently: true });
+        }
+        if (!sampleScratchCtx) return null;
+
+        try {
+            sampleScratchCtx.clearRect(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+            sampleScratchCtx.drawImage(drawable, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+        } finally {
+            if (typeof ImageBitmap !== 'undefined' && drawable instanceof ImageBitmap) {
+                drawable.close();
+            }
         }
 
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return null;
-        const { data } = ctx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
+        const { data } = sampleScratchCtx.getImageData(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
         const cell = SAMPLE_SIZE / GRID_SIZE;
         const grid: MeshGrid = [];
 
@@ -182,28 +193,60 @@ function paintMeshCanvas(
     const w = Math.max(2, Math.round(width / scale));
     const h = Math.max(2, Math.round(height / scale));
     const cap: MeshGrid = [grid[0], grid[0]];
-    const flat = document.createElement('canvas');
-    flat.width = w;
-    flat.height = h;
-    const flatCtx = flat.getContext('2d');
-    if (!flatCtx) return;
+    if (!meshFlatCanvas || !meshFlatCtx) {
+        meshFlatCanvas = document.createElement('canvas');
+        meshFlatCtx = meshFlatCanvas.getContext('2d');
+    }
+    if (!meshFlatCtx) return;
+    if (meshFlatCanvas.width !== w) meshFlatCanvas.width = w;
+    if (meshFlatCanvas.height !== h) meshFlatCanvas.height = h;
 
-    const img = flatCtx.createImageData(w, h);
+    const img = meshFlatCtx.createImageData(w, h);
+    const out = img.data;
+    const gridRows = grid.length;
+    const gridCols = grid[0].length;
+    const maxRow = gridRows - 1;
+    const maxCol = gridCols - 1;
+    const capRow = cap[0];
+    const heightSpan = Math.max(1, height - seam);
+
     for (let y = 0; y < h; y++) {
         const cssY = (y + 0.5) * scale;
         const inCap = cssY < seam;
-        const v = inCap ? 0 : Math.min(1, (cssY - seam) / Math.max(1, height - seam));
+        const v = inCap ? 0 : Math.min(1, (cssY - seam) / heightSpan);
+        const gy = inCap ? 0 : v * maxRow;
+        const y0 = Math.floor(gy);
+        const y1 = y0 < maxRow ? y0 + 1 : maxRow;
+        const ty = inCap ? 0 : smooth(gy - y0);
+        const row0 = inCap ? capRow : grid[y0];
+        const row1 = inCap ? capRow : grid[y1];
+
         for (let x = 0; x < w; x++) {
             const u = w > 1 ? x / (w - 1) : 0;
-            const [r, g, b] = inCap ? sampleGrid(cap, u, 0) : sampleGrid(grid, u, v);
+            const gx = u * maxCol;
+            const x0 = Math.floor(gx);
+            const x1 = x0 < maxCol ? x0 + 1 : maxCol;
+            const tx = smooth(gx - x0);
+            const p00 = row0[x0];
+            const p01 = row0[x1];
+            const p10 = row1[x0];
+            const p11 = row1[x1];
+
+            const r0 = p00[0] + (p01[0] - p00[0]) * tx;
+            const r1 = p10[0] + (p11[0] - p10[0]) * tx;
+            const g0 = p00[1] + (p01[1] - p00[1]) * tx;
+            const g1 = p10[1] + (p11[1] - p10[1]) * tx;
+            const b0 = p00[2] + (p01[2] - p00[2]) * tx;
+            const b1 = p10[2] + (p11[2] - p10[2]) * tx;
+
             const i = (y * w + x) * 4;
-            img.data[i] = r;
-            img.data[i + 1] = g;
-            img.data[i + 2] = b;
-            img.data[i + 3] = 255;
+            out[i] = r0 + (r1 - r0) * ty;
+            out[i + 1] = g0 + (g1 - g0) * ty;
+            out[i + 2] = b0 + (b1 - b0) * ty;
+            out[i + 3] = 255;
         }
     }
-    flatCtx.putImageData(img, 0, 0);
+    meshFlatCtx.putImageData(img, 0, 0);
 
     canvas.width = w;
     canvas.height = h;
@@ -211,30 +254,8 @@ function paintMeshCanvas(
     if (!ctx) return;
     ctx.clearRect(0, 0, w, h);
     ctx.filter = `blur(${blur / scale}px)`;
-    ctx.drawImage(flat, 0, 0);
+    ctx.drawImage(meshFlatCanvas, 0, 0);
     ctx.filter = 'none';
-}
-
-function sampleGrid(grid: MeshGrid, u: number, v: number): RGB {
-    const rows = grid.length;
-    const cols = grid[0].length;
-    const x = u * (cols - 1);
-    const y = v * (rows - 1);
-    const x0 = Math.floor(x);
-    const y0 = Math.floor(y);
-    const x1 = Math.min(cols - 1, x0 + 1);
-    const y1 = Math.min(rows - 1, y0 + 1);
-    const tx = smooth(x - x0);
-    const ty = smooth(y - y0);
-    const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-
-    return [0, 1, 2].map((c) =>
-        mix(
-            mix(grid[y0][x0][c], grid[y0][x1][c], tx),
-            mix(grid[y1][x0][c], grid[y1][x1][c], tx),
-            ty,
-        ),
-    ) as RGB;
 }
 
 const MeshLayer = ({ blur, grid, seam, seed, size, visible }: MeshLayerProps) => {

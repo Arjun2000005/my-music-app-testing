@@ -140,14 +140,28 @@ export function createFeishinLyricsClock(options: {
     };
 }
 
+let cachedAudioEl: HTMLAudioElement | null = null;
+
 function findRunningAudio(): HTMLAudioElement | null {
     if (typeof document === 'undefined') return null;
+    if (
+        cachedAudioEl &&
+        cachedAudioEl.isConnected &&
+        !cachedAudioEl.paused &&
+        !cachedAudioEl.ended &&
+        cachedAudioEl.readyState > 2 &&
+        !Number.isNaN(cachedAudioEl.currentTime)
+    ) {
+        return cachedAudioEl;
+    }
     const audios = document.querySelectorAll('audio');
     for (let i = 0; i < audios.length; i += 1) {
         const a = audios[i];
         if (!a.paused && !a.ended && a.readyState > 2 && !Number.isNaN(a.currentTime)) {
+            cachedAudioEl = a;
             return a;
         }
     }
+    cachedAudioEl = null;
     return null;
 }
