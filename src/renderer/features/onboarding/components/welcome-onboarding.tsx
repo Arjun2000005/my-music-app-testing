@@ -135,9 +135,9 @@ export const WelcomeOnboarding = () => {
                     >
                         <div className={styles.hero}>
                             <div className={styles.logoBadge}>
-                                <img alt="Echo" className={styles.logoImg} src={echoLogoUrl} />
+                                <img alt="OX Music" className={styles.logoImg} src={echoLogoUrl} />
                             </div>
-                            <h1 className={styles.title}>Welcome to Echo</h1>
+                            <h1 className={styles.title}>Welcome to OX Music</h1>
                             <p className={styles.subtitle}>
                                 Let&apos;s personalize your music space, pick your languages, and
                                 take a quick tour.

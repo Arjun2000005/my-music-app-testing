@@ -8,17 +8,24 @@ export interface AnalyticsClientDeps {
     fetchImpl?: typeof fetch;
     logDebug?: (message: string, meta?: Record<string, unknown>) => void;
     now?: () => number;
+    onCredentialsChange?: (creds: AnalyticsUninstallCredentials | null) => void;
     osInfo?: () => { os: AnalyticsOs; osVersion: string };
     store: AnalyticsStoreAdapter;
 }
-export type AnalyticsOs = 'Linux' | 'macOS' | 'Other' | 'Windows';
 
+export type AnalyticsOs = 'Linux' | 'macOS' | 'Other' | 'Windows';
 export type AnalyticsPingEvent = 'heartbeat' | 'launch' | 'playback' | 'stop';
 
 export interface AnalyticsStoreAdapter {
     delete: (key: string) => void;
     get: (key: string) => unknown;
     set: (key: string, value: unknown) => void;
+}
+
+export interface AnalyticsUninstallCredentials {
+    baseUrl: string;
+    installId: string;
+    token: string;
 }
 
 export const ANALYTICS_STORE_KEYS = {
@@ -50,6 +57,17 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     const getNow = deps.now ?? (() => Date.now());
     const getOsInfo = deps.osInfo ?? resolveAnalyticsOsInfo;
     const logDebug = deps.logDebug ?? (() => {});
+    const onCredentialsChange = deps.onCredentialsChange ?? (() => {});
+
+    const syncUninstallMarker = () => {
+        const installId = getStoredInstallId();
+        const token = getStoredToken();
+        if (isEnabled() && installId && token) {
+            onCredentialsChange({ baseUrl, installId, token });
+        } else {
+            onCredentialsChange(null);
+        }
+    };
 
     let launchTimer: null | ReturnType<typeof setTimeout> = null;
     let playbackDebounceTimer: null | ReturnType<typeof setTimeout> = null;
@@ -105,6 +123,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
         deps.store.delete(ANALYTICS_STORE_KEYS.installId);
         deps.store.delete(ANALYTICS_STORE_KEYS.deviceToken);
         lastSent = null;
+        onCredentialsChange(null);
     };
 
     const recordFailure = () => {
@@ -207,6 +226,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
                 return false;
             }
             deps.store.set(ANALYTICS_STORE_KEYS.deviceToken, data.deviceToken);
+            syncUninstallMarker();
             const nextSec = clampHeartbeatSec(data.nextHeartbeatSec);
             if (nextSec !== null && nextSec !== heartbeatIntervalSec) {
                 heartbeatIntervalSec = nextSec;
@@ -333,7 +353,11 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
 
     const start = () => {
         if (!isEnabled()) {
+            onCredentialsChange(null);
             return;
+        }
+        if (getStoredInstallId() && getStoredToken()) {
+            syncUninstallMarker();
         }
         if (launchTimer) {
             clearTimeout(launchTimer);

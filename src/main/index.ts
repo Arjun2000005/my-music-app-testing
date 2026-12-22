@@ -395,7 +395,7 @@ const createTray = () => {
         });
     }
 
-    tray.setToolTip('Feishin');
+    tray.setToolTip('OX Music');
     tray.setContextMenu(contextMenu);
 };
 

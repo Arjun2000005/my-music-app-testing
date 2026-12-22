@@ -95,7 +95,7 @@ export const AboutSettingsCard = () => {
     let statusIcon: 'check' | 'download' | 'refresh' | 'spinner' | 'warn' = 'refresh';
     let statusAnimate: 'spin' | undefined;
     let statusText =
-        statusNote || `Running Echo v${currentVersion} on the ${channelLabel} channel.`;
+        statusNote || `Running OX Music v${currentVersion} on the ${channelLabel} channel.`;
     let buttonLabel = 'Check for updates';
     let buttonVariant: 'default' | 'filled' = 'filled';
 
@@ -139,11 +139,11 @@ export const AboutSettingsCard = () => {
 
     return (
         <div className={styles.wrapper}>
-            <section aria-label="About Echo" className={styles.identityCard}>
+            <section aria-label="About OX Music" className={styles.identityCard}>
                 <div className={styles.identityMain}>
                     <div className={styles.logoMedallion}>
                         <img
-                            alt="Echo"
+                            alt="OX Music"
                             className={styles.logoImg}
                             draggable={false}
                             src={echoLogoUrl}
@@ -151,7 +151,7 @@ export const AboutSettingsCard = () => {
                     </div>
                     <div className={styles.identityText}>
                         <div className={styles.wordmarkRow}>
-                            <h4 className={styles.wordmark}>Echo</h4>
+                            <h4 className={styles.wordmark}>OX Music</h4>
                             <span className={styles.channelChip}>{channelLabel}</span>
                         </div>
                         <p className={styles.tagline}>

@@ -89,10 +89,14 @@ describe('OX Music Analytics desktop client', () => {
             return new Response(JSON.stringify({ ok: true }), { status: 200 });
         });
 
+        const credEvents: Array<null | { baseUrl: string; installId: string; token: string }> = [];
         const client = createAnalyticsClient({
             appVersion: '1.17.1-beta.9',
             baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
             fetchImpl: fetchMock as unknown as typeof fetch,
+            onCredentialsChange: (creds) => {
+                credEvents.push(creds);
+            },
             osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
             store,
         });
@@ -127,6 +131,8 @@ describe('OX Music Analytics desktop client', () => {
         expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
         expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBeUndefined();
         expect(store.get('anonymous_install_id')).toBe('00000000-0000-4000-8000-000000000001');
+        expect(credEvents[0]?.token).toBe('a'.repeat(64));
+        expect(credEvents[credEvents.length - 1]).toBeNull();
     });
 
     it('never throws when network fails', async () => {

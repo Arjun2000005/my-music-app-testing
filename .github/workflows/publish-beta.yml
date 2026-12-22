@@ -60,7 +60,7 @@ jobs:
                     --draft \
                     --prerelease \
                     --target "$GITHUB_SHA" \
-                    --title "Feishin v${VERSION}" \
+                    --title "OX Music v${VERSION}" \
                     --notes "Building Windows x64 NSIS and Linux x64 AppImage installers..."
 
     publish:
@@ -151,5 +151,5 @@ jobs:
                   gh release edit "$TAG" \
                     --prerelease \
                     --draft=false \
-                    --title "Feishin ${TAG}" \
+                    --title "OX Music ${TAG}" \
                     --notes "$NOTES"

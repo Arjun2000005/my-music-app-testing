@@ -1,6 +1,6 @@
 appId: org.jeffvli.feishin
-productName: Feishin
-artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+productName: OX Music
+artifactName: OX-Music-${version}-${os}-${arch}.${ext}
 electronVersion: 43.7.0
 directories:
     buildResources: assets
@@ -8,7 +8,11 @@ files:
     - 'out/**/*'
     - 'package.json'
 extraResources:
-    - assets/**
+    - from: assets
+      to: assets
+      filter:
+          - '**/*'
+          - '!installer.nsh'
 asarUnpack:
     - resources/**
 win:
@@ -25,6 +29,7 @@ win:
 
 nsis:
     allowToChangeInstallationDirectory: true
+    include: assets/installer.nsh
     oneClick: false
     shortcutName: ${productName}
     uninstallDisplayName: ${productName}
@@ -62,7 +67,7 @@ linux:
         - tar.xz
     category: AudioVideo;Audio;Player
     icon: assets/icons/icon.png
-    artifactName: ${productName}-${os}-${arch}.${ext}
+    artifactName: OX-Music-${os}-${arch}.${ext}
 
 toolsets:
     appimage: '1.0.3'

@@ -1,6 +1,6 @@
 appId: org.jeffvli.feishin
-productName: Feishin
-artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+productName: OX Music
+artifactName: OX-Music-${version}-${os}-${arch}.${ext}
 electronVersion: 43.7.0
 directories:
     buildResources: assets
@@ -84,6 +84,7 @@ extraResources:
           - '!fonts/**'
           - '!assets.d.ts'
           - '!entitlements.mac.plist'
+          - '!installer.nsh'
 asarUnpack:
     - resources/**
 win:
@@ -96,6 +97,7 @@ win:
 nsis:
     allowToChangeInstallationDirectory: true
     differentialPackage: true
+    include: assets/installer.nsh
     oneClick: false
     shortcutName: ${productName}
     uninstallDisplayName: ${productName}

@@ -71,11 +71,9 @@
     height: 42px;
     user-select: none;
     object-fit: contain;
-    mix-blend-mode: lighten;
 
     @mixin light {
-        mix-blend-mode: multiply;
-        filter: invert(1);
+        filter: brightness(0.14);
     }
 }
 
