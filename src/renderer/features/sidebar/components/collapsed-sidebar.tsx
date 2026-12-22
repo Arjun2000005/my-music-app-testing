@@ -496,9 +496,9 @@ export const CollapsedSidebar = () => {
             })}
         >
             <div className={styles.brandSlot}>
-                <NavLink aria-label="Echo Home" className={styles.brandLink} to={AppRoute.HOME}>
+                <NavLink aria-label="OX Music Home" className={styles.brandLink} to={AppRoute.HOME}>
                     <img
-                        alt="Echo"
+                        alt="OX Music"
                         className={styles.brandLogo}
                         draggable={false}
                         src={echoLogoUrl}

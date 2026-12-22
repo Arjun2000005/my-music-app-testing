@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { RiCheckboxBlankLine, RiCloseLine, RiSubtractLine } from 'react-icons/ri';
 
-import appIcon from '../../../assets/icons/32x32.png';
 import macCloseHover from './assets/close-mac-hover.png';
 import macClose from './assets/close-mac.png';
 import macMaxHover from './assets/max-mac-hover.png';
@@ -23,7 +22,6 @@ import {
     useWindowBarTrackinfo,
     useWindowSettings,
 } from '/@/renderer/store';
-import { Text } from '/@/shared/components/text/text';
 import { Platform, PlayerStatus } from '/@/shared/types/types';
 
 const localSettings = isElectron() ? window.api.localSettings : null;
@@ -40,20 +38,14 @@ interface WindowBarControlsProps {
         handleMaximize: () => void;
         handleMinimize: () => void;
     };
-    title: string;
 }
 
-const WindowsControls = ({ controls, title }: WindowBarControlsProps) => {
+const WindowsControls = ({ controls }: WindowBarControlsProps) => {
     const { handleClose, handleMaximize, handleMinimize } = controls;
 
     return (
         <div className={styles.windowsContainer}>
-            <div className={styles.playerStatusContainer}>
-                <img alt="" height={16} src={appIcon} style={{ flexShrink: 0 }} width={16} />
-                <Text className={styles.playerStatusText} overflow="hidden" size="sm">
-                    {title}
-                </Text>
-            </div>
+            <div className={styles.playerStatusContainer} />
             <div className={styles.centerSearchContainer}>
                 <TopSearchBar />
                 <FeedbackBarButton />
@@ -79,7 +71,7 @@ const WindowsControls = ({ controls, title }: WindowBarControlsProps) => {
     );
 };
 
-const MacOsControls = ({ controls, title }: WindowBarControlsProps) => {
+const MacOsControls = ({ controls }: WindowBarControlsProps) => {
     const { handleClose, handleMaximize, handleMinimize } = controls;
 
     const [hoverMin, setHoverMin] = useState(false);
@@ -132,11 +124,7 @@ const MacOsControls = ({ controls, title }: WindowBarControlsProps) => {
                     />
                 </div>
             </div>
-            <div className={styles.playerStatusContainer}>
-                <Text className={styles.playerStatusText} overflow="hidden" size="sm">
-                    {title}
-                </Text>
-            </div>
+            <div className={styles.playerStatusContainer} />
             <div className={styles.centerSearchContainer}>
                 <TopSearchBar />
                 <FeedbackBarButton />
@@ -175,7 +163,7 @@ export const WindowBar = ({ className }: { className?: string }) => {
         const privateModeString = privateMode ? t('page.windowBar.privateMode') : '';
 
         if (!windowBarTrackinfo) {
-            return `Feishin${privateMode ? ` ${privateModeString}` : ''}`;
+            return `OX Music${privateMode ? ` ${privateModeString}` : ''}`;
         }
 
         // Show radio information if radio is active
@@ -195,7 +183,7 @@ export const WindowBar = ({ className }: { className?: string }) => {
                 }
             }
 
-            return `${radioStatusString}${radioTitle}${radioMetadata} — Feishin${privateMode ? ` ${privateModeString}` : ''}`;
+            return `${radioStatusString}${radioTitle}${radioMetadata} — OX Music${privateMode ? ` ${privateModeString}` : ''}`;
         }
 
         // Show regular song information
@@ -203,8 +191,8 @@ export const WindowBar = ({ className }: { className?: string }) => {
         const queueString = queueLength ? `(${index + 1} / ${queueLength}) ` : '';
         const title = `${
             queueLength
-                ? `${statusString}${queueString}${currentSong?.name}${currentSong?.artistName ? ` — ${currentSong?.artistName} — Feishin` : ''}`
-                : 'Feishin'
+                ? `${statusString}${queueString}${currentSong?.name}${currentSong?.artistName ? ` — ${currentSong?.artistName} — OX Music` : ''}`
+                : 'OX Music'
         }${privateMode ? ` ${privateModeString}` : ''}`;
         return title;
     }, [
@@ -230,18 +218,7 @@ export const WindowBar = ({ className }: { className?: string }) => {
         return (
             <div className={clsx(styles.windowBar, className)}>
                 <div className={styles.windowsContainer} style={{ padding: '0 1rem' }}>
-                    <div className={styles.playerStatusContainer}>
-                        <img
-                            alt=""
-                            height={16}
-                            src={appIcon}
-                            style={{ flexShrink: 0 }}
-                            width={16}
-                        />
-                        <Text className={styles.playerStatusText} overflow="hidden" size="sm">
-                            {title}
-                        </Text>
-                    </div>
+                    <div className={styles.playerStatusContainer} />
                     <div className={styles.centerSearchContainer}>
                         <TopSearchBar />
                         <FeedbackBarButton />
@@ -255,16 +232,10 @@ export const WindowBar = ({ className }: { className?: string }) => {
     return (
         <div className={clsx(styles.windowBar, className)}>
             {windowBarStyle === Platform.WINDOWS && (
-                <WindowsControls
-                    controls={{ handleClose, handleMaximize, handleMinimize }}
-                    title={title}
-                />
+                <WindowsControls controls={{ handleClose, handleMaximize, handleMinimize }} />
             )}
             {windowBarStyle === Platform.MACOS && (
-                <MacOsControls
-                    controls={{ handleClose, handleMaximize, handleMinimize }}
-                    title={title}
-                />
+                <MacOsControls controls={{ handleClose, handleMaximize, handleMinimize }} />
             )}
         </div>
     );

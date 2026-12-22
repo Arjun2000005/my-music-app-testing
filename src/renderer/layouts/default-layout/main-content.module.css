@@ -25,7 +25,9 @@
     --right-sidebar-width: clamp(302px, 25vw, 405px);
 
     position: relative;
+    display: flex;
     flex: 1;
+    flex-direction: column;
     grid-area: center;
     width: 100%;
     min-width: 0;
@@ -34,6 +36,27 @@
     container-name: main-stage;
     container-type: inline-size;
     overflow: hidden;
+    background: color-mix(in srgb, var(--theme-colors-background) 85%, black);
+
+    @mixin light {
+        background: color-mix(in srgb, var(--theme-colors-background) 97%, black);
+    }
+}
+
+.main-content-viewport {
+    --panel-gap: 8px;
+
+    position: relative;
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--theme-colors-background) 85%, black);
+
+    @mixin light {
+        background: color-mix(in srgb, var(--theme-colors-background) 97%, black);
+    }
 }
 
 .main-content-body {
@@ -44,11 +67,17 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
+    background: var(--theme-colors-background);
     will-change: opacity;
 }
 
+.main-content-container:not(.shell) .main-content-body {
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
+}
+
 .main-content-body.with-right-sidebar {
-    width: calc(100% - min(var(--right-sidebar-width, 420px), 100%));
+    width: calc(100% - min(var(--right-sidebar-width, 420px), 100%) - var(--panel-gap, 8px));
 }
 
 @container main-stage (width <= 1040px) {

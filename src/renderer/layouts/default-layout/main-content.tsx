@@ -13,7 +13,15 @@ import { LeftSidebar } from '/@/renderer/layouts/default-layout/left-sidebar';
 import { RightSidebar } from '/@/renderer/layouts/default-layout/right-sidebar';
 import { useGlobalExpanded, useSidebarRightExpanded } from '/@/renderer/store';
 
-export const MainContent = ({ playerBar, shell }: { playerBar?: ReactNode; shell?: boolean }) => {
+export const MainContent = ({
+    playerBar,
+    shell,
+    windowBar,
+}: {
+    playerBar?: ReactNode;
+    shell?: boolean;
+    windowBar?: ReactNode;
+}) => {
     const rightExpanded = useSidebarRightExpanded();
 
     const containerClassName = useMemo(
@@ -33,9 +41,12 @@ export const MainContent = ({ playerBar, shell }: { playerBar?: ReactNode; shell
                 </>
             )}
             <div className={styles.mainContentStage}>
-                <MainContentBody rightExpanded={!shell && rightExpanded} />
-                {!shell && <RightSidebar />}
-                {playerBar}
+                {windowBar}
+                <div className={styles.mainContentViewport}>
+                    <MainContentBody rightExpanded={!shell && rightExpanded} />
+                    {!shell && <RightSidebar />}
+                    {playerBar}
+                </div>
             </div>
         </motion.div>
     );

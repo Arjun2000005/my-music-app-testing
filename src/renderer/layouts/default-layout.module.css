@@ -3,11 +3,9 @@
 
     position: relative;
     display: grid;
-    grid-template-areas:
-        'window-bar'
-        'main-content';
-    grid-template-rows: 44px calc(100vh - 44px);
-    grid-template-rows: 44px calc(100dvh - 44px);
+    grid-template-areas: 'main-content';
+    grid-template-rows: 100vh;
+    grid-template-rows: 100dvh;
     grid-template-columns: 1fr;
     gap: 0;
     height: 100vh;
@@ -17,8 +15,8 @@
 
 .windows,
 .macos {
-    grid-template-rows: 44px calc(100vh - 44px);
-    grid-template-rows: 44px calc(100dvh - 44px);
+    grid-template-rows: 100vh;
+    grid-template-rows: 100dvh;
 }
 
 .layout.lyrics-fullscreen {

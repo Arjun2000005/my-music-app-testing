@@ -101,10 +101,10 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
                 })}
                 id="default-layout"
             >
-                <WindowBar className={chromeClassName} />
                 <MainContent
                     playerBar={<PlayerBar className={chromeClassName} floating />}
                     shell={shell}
+                    windowBar={<WindowBar className={chromeClassName} />}
                 />
                 {!shell && (
                     <>
