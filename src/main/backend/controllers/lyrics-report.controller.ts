@@ -3,12 +3,47 @@ import type { Request, Response } from 'express';
 import { lyricsReportSubmissionSchema } from '../../../shared/types/lyrics-report';
 import { FeedbackServiceError } from '../services/feedback.service';
 import { lyricsReportService } from '../services/lyrics-report.service';
+import { extractMultipartSubmission, parseValidatedAttachment } from './feedback.controller';
+
+const readStringField = (value: unknown): string | undefined =>
+    typeof value === 'string' ? value : undefined;
 
 export function createLyricsReportController(service = lyricsReportService) {
     return {
         async submit(req: Request, res: Response): Promise<void> {
             try {
-                const parsed = lyricsReportSubmissionSchema.safeParse(req.body ?? {});
+                const { attachmentFile, formData } = await extractMultipartSubmission(req);
+                const rawFields: Record<string, unknown> = formData
+                    ? {
+                          album: formData.get('album'),
+                          artist: formData.get('artist'),
+                          duration: formData.get('duration'),
+                          installId: formData.get('installId'),
+                          issueType: formData.get('issueType'),
+                          lyricsSource: formData.get('lyricsSource'),
+                          message: formData.get('message'),
+                          songTitle: formData.get('songTitle'),
+                          submissionKey: formData.get('submissionKey'),
+                          syncType: formData.get('syncType'),
+                          trackId: formData.get('trackId'),
+                          username: formData.get('username'),
+                      }
+                    : ((req.body ?? {}) as Record<string, unknown>);
+
+                const parsed = lyricsReportSubmissionSchema.safeParse({
+                    album: readStringField(rawFields.album),
+                    artist: readStringField(rawFields.artist) ?? '',
+                    duration: readStringField(rawFields.duration),
+                    installId: readStringField(rawFields.installId),
+                    issueType: rawFields.issueType,
+                    lyricsSource: readStringField(rawFields.lyricsSource),
+                    message: readStringField(rawFields.message),
+                    songTitle: readStringField(rawFields.songTitle) ?? '',
+                    submissionKey: readStringField(rawFields.submissionKey),
+                    syncType: readStringField(rawFields.syncType) ?? 'None',
+                    trackId: readStringField(rawFields.trackId),
+                    username: readStringField(rawFields.username),
+                });
                 if (!parsed.success) {
                     const firstIssue = parsed.error.issues[0];
                     res.status(400).json({
@@ -19,7 +54,15 @@ export function createLyricsReportController(service = lyricsReportService) {
                     return;
                 }
 
-                const result = await service.submitLyricsReport(parsed.data);
+                const attachment = await parseValidatedAttachment(attachmentFile, res);
+                if (attachment === null) {
+                    return;
+                }
+
+                const result = await service.submitLyricsReport({
+                    ...parsed.data,
+                    attachment,
+                });
                 res.status(201).json(result);
             } catch (err: unknown) {
                 if (err instanceof FeedbackServiceError) {

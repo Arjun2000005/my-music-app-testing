@@ -14,7 +14,7 @@ const ECHO_API_BASE =
 const LYRICS_REPORT_TIMEOUT_MS = 30_000;
 
 export async function submitLyricsReport(
-    payload: LyricsReportSubmissionInput,
+    payload: LyricsReportSubmissionInput & { attachment?: File | null },
 ): Promise<LyricsReportSuccessResponse> {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         throw new FeedbackSubmissionError(
@@ -23,15 +23,29 @@ export async function submitLyricsReport(
         );
     }
 
+    const formData = new FormData();
+    formData.append('artist', payload.artist);
+    formData.append('issueType', payload.issueType);
+    formData.append('songTitle', payload.songTitle);
+    formData.append('syncType', payload.syncType);
+    if (payload.album) formData.append('album', payload.album);
+    if (payload.duration) formData.append('duration', payload.duration);
+    if (payload.installId) formData.append('installId', payload.installId);
+    if (payload.lyricsSource) formData.append('lyricsSource', payload.lyricsSource);
+    if (payload.message) formData.append('message', payload.message);
+    if (payload.submissionKey) formData.append('submissionKey', payload.submissionKey);
+    if (payload.trackId) formData.append('trackId', payload.trackId);
+    if (payload.username) formData.append('username', payload.username);
+    if (payload.attachment) {
+        formData.append('attachment', payload.attachment, payload.attachment.name);
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), LYRICS_REPORT_TIMEOUT_MS);
 
     try {
         const res = await fetch(`${ECHO_API_BASE}/lyrics-report`, {
-            body: JSON.stringify(payload),
-            headers: {
-                'Content-Type': 'application/json',
-            },
+            body: formData,
             method: 'POST',
             signal: controller.signal,
         });

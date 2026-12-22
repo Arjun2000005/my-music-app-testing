@@ -123,4 +123,49 @@ describe('lyrics report service', () => {
             statusCode: 503,
         });
     });
+
+    it('forwards validated image attachment as base64 payload and hashes it in dedup', async () => {
+        let capturedBody: Record<string, unknown> = {};
+        const fetchMock = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+            capturedBody = JSON.parse(String(init?.body || '{}'));
+            return new Response(
+                JSON.stringify({
+                    ok: true,
+                    submissionId: String(capturedBody.submissionId),
+                    telegramNotified: true,
+                    when: '2026-12-22T12:00:00.000Z',
+                }),
+                { status: 200 },
+            );
+        });
+
+        const service = createLyricsReportService({
+            appsScriptUrl: 'https://script.google.com/macros/s/test/exec',
+            fetchImpl: fetchMock as unknown as typeof fetch,
+        });
+
+        const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        await service.submitLyricsReport({
+            artist: 'The Weeknd',
+            attachment: {
+                bytes: pngBytes,
+                filename: '../weird shot.png',
+                mimeType: 'image/png',
+            },
+            issueType: 'Wrong lyrics',
+            songTitle: 'Starboy',
+            syncType: 'Synced',
+        });
+
+        const attachment = capturedBody.attachment as {
+            contentBase64: string;
+            filename: string;
+            mimeType: string;
+            sizeBytes: number;
+        };
+        expect(attachment.filename).toBe('weird_shot.png');
+        expect(attachment.mimeType).toBe('image/png');
+        expect(attachment.sizeBytes).toBe(pngBytes.byteLength);
+        expect(attachment.contentBase64).toBe(Buffer.from(pngBytes).toString('base64'));
+    });
 });

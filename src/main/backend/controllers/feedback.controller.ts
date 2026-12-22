@@ -43,52 +43,9 @@ export function createFeedbackController(service = feedbackService) {
                     return;
                 }
 
-                let attachment: SubmitFeedbackInput['attachment'];
-                if (attachmentFile) {
-                    const safeFilename = sanitizeFeedbackFilename(
-                        attachmentFile.name || 'attachment',
-                    );
-                    const mimeType = attachmentFile.type || 'application/octet-stream';
-
-                    if (attachmentFile.size > FEEDBACK_MAX_ATTACHMENT_BYTES) {
-                        res.status(413).json({
-                            code: 'ATTACHMENT_TOO_LARGE',
-                            error: `Attachment exceeds the ${Math.round(FEEDBACK_MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB size limit.`,
-                            ok: false,
-                        });
-                        return;
-                    }
-
-                    const metaCheck = validateFeedbackAttachmentMeta({
-                        filename: safeFilename,
-                        mimeType,
-                        sizeBytes: attachmentFile.size,
-                    });
-                    if (!metaCheck.valid) {
-                        res.status(400).json({
-                            code: 'INVALID_ATTACHMENT',
-                            error: metaCheck.error || 'Unsupported attachment.',
-                            ok: false,
-                        });
-                        return;
-                    }
-
-                    const arrayBuf = await attachmentFile.arrayBuffer();
-                    const bytes = new Uint8Array(arrayBuf);
-                    if (!matchesAttachmentMagicBytes(bytes, safeFilename, mimeType)) {
-                        res.status(400).json({
-                            code: 'INVALID_ATTACHMENT',
-                            error: 'Attachment file contents do not match its file extension.',
-                            ok: false,
-                        });
-                        return;
-                    }
-
-                    attachment = {
-                        bytes,
-                        filename: safeFilename,
-                        mimeType,
-                    };
+                const attachment = await parseValidatedAttachment(attachmentFile, res);
+                if (attachment === null) {
+                    return;
                 }
 
                 const result = await service.submitFeedback({
@@ -125,55 +82,117 @@ export function createFeedbackController(service = feedbackService) {
     };
 }
 
+export async function extractMultipartSubmission(req: Request): Promise<{
+    attachmentFile?: File;
+    formData?: FormData;
+}> {
+    const contentType = req.headers['content-type'] || '';
+    if (!contentType.includes('multipart/form-data')) {
+        return {};
+    }
+    if (!Buffer.isBuffer(req.body)) {
+        throw new FeedbackServiceError(
+            400,
+            'INVALID_REQUEST',
+            'Malformed multipart upload payload.',
+        );
+    }
+
+    let formData: FormData;
+    try {
+        formData = await new Response(new Uint8Array(req.body), {
+            headers: { 'content-type': contentType },
+        }).formData();
+    } catch {
+        throw new FeedbackServiceError(
+            400,
+            'INVALID_REQUEST',
+            'Unable to parse multipart upload payload.',
+        );
+    }
+
+    const fileEntry = formData.get('attachment');
+    let attachmentFile: File | undefined;
+    if (
+        fileEntry &&
+        typeof fileEntry === 'object' &&
+        typeof fileEntry.arrayBuffer === 'function' &&
+        fileEntry.size > 0
+    ) {
+        attachmentFile = fileEntry;
+    }
+
+    return { attachmentFile, formData };
+}
+
+export async function parseValidatedAttachment(
+    attachmentFile: File | undefined,
+    res: Response,
+): Promise<null | SubmitFeedbackInput['attachment']> {
+    if (!attachmentFile) {
+        return undefined;
+    }
+
+    const safeFilename = sanitizeFeedbackFilename(attachmentFile.name || 'attachment');
+    const mimeType = attachmentFile.type || 'application/octet-stream';
+
+    if (attachmentFile.size > FEEDBACK_MAX_ATTACHMENT_BYTES) {
+        res.status(413).json({
+            code: 'ATTACHMENT_TOO_LARGE',
+            error: `Attachment exceeds the ${Math.round(FEEDBACK_MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB size limit.`,
+            ok: false,
+        });
+        return null;
+    }
+
+    const metaCheck = validateFeedbackAttachmentMeta({
+        filename: safeFilename,
+        mimeType,
+        sizeBytes: attachmentFile.size,
+    });
+    if (!metaCheck.valid) {
+        res.status(400).json({
+            code: 'INVALID_ATTACHMENT',
+            error: metaCheck.error || 'Unsupported attachment.',
+            ok: false,
+        });
+        return null;
+    }
+
+    const arrayBuf = await attachmentFile.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuf);
+    if (!matchesAttachmentMagicBytes(bytes, safeFilename, mimeType)) {
+        res.status(400).json({
+            code: 'INVALID_ATTACHMENT',
+            error: 'Attachment file contents do not match its file extension.',
+            ok: false,
+        });
+        return null;
+    }
+
+    return {
+        bytes,
+        filename: safeFilename,
+        mimeType,
+    };
+}
+
 async function extractSubmissionInput(req: Request): Promise<{
     attachmentFile?: File;
     rawFields: Record<string, unknown>;
 }> {
-    const contentType = req.headers['content-type'] || '';
-
-    if (contentType.includes('multipart/form-data')) {
-        if (!Buffer.isBuffer(req.body)) {
-            throw new FeedbackServiceError(
-                400,
-                'INVALID_REQUEST',
-                'Malformed multipart upload payload.',
-            );
-        }
-
-        let formData: FormData;
-        try {
-            formData = await new Response(new Uint8Array(req.body), {
-                headers: { 'content-type': contentType },
-            }).formData();
-        } catch {
-            throw new FeedbackServiceError(
-                400,
-                'INVALID_REQUEST',
-                'Unable to parse multipart feedback payload.',
-            );
-        }
-
-        const rawFields: Record<string, unknown> = {
-            installId: formData.get('installId'),
-            message: formData.get('message'),
-            submissionKey: formData.get('submissionKey'),
-            type: formData.get('type'),
-            username: formData.get('username'),
+    const { attachmentFile, formData } = await extractMultipartSubmission(req);
+    if (formData) {
+        return {
+            attachmentFile,
+            rawFields: {
+                installId: formData.get('installId'),
+                message: formData.get('message'),
+                submissionKey: formData.get('submissionKey'),
+                type: formData.get('type'),
+                username: formData.get('username'),
+            },
         };
-
-        const fileEntry = formData.get('attachment');
-        let attachmentFile: File | undefined;
-        if (
-            fileEntry &&
-            typeof fileEntry === 'object' &&
-            typeof fileEntry.arrayBuffer === 'function'
-        ) {
-            if (fileEntry.size > 0) {
-                attachmentFile = fileEntry;
-            }
-        }
-
-        return { attachmentFile, rawFields };
     }
 
     const body = (req.body || {}) as Record<string, unknown>;

@@ -1,7 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import packageJson from '../../../../package.json';
-import { sanitizeSpreadsheetCell } from '../../../shared/types/feedback';
+import {
+    type FeedbackAttachmentPayload,
+    sanitizeFeedbackFilename,
+    sanitizeSpreadsheetCell,
+} from '../../../shared/types/feedback';
 import {
     type LyricsReportIssueType,
     type LyricsReportSubmissionInput,
@@ -19,7 +23,9 @@ export interface LyricsReportRelayPayload {
     album: string;
     appVersion: string;
     artist: string;
+    attachment?: FeedbackAttachmentPayload;
     duration: string;
+    imageFile: string;
     issueType: LyricsReportIssueType;
     lyricsSource: string;
     message: string;
@@ -42,6 +48,14 @@ export interface LyricsReportServiceDeps {
     timeoutMs?: number;
     username?: string;
     webhookSecret?: string;
+}
+
+export interface SubmitLyricsReportInput extends LyricsReportSubmissionInput {
+    attachment?: {
+        bytes: Uint8Array;
+        filename: string;
+        mimeType: string;
+    };
 }
 
 const DEFAULT_DUPLICATE_TTL_MS = 60_000;
@@ -71,7 +85,7 @@ export function createLyricsReportService(deps: LyricsReportServiceDeps = {}) {
     };
 
     const submitLyricsReport = async (
-        input: LyricsReportSubmissionInput,
+        input: SubmitLyricsReportInput,
     ): Promise<LyricsReportSuccessResponse> => {
         const appsScriptUrl = (deps.appsScriptUrl ?? config.lyricsReport.appsScriptUrl).trim();
         const webhookSecret = (deps.webhookSecret ?? config.lyricsReport.webhookSecret).trim();
@@ -95,10 +109,13 @@ export function createLyricsReportService(deps: LyricsReportServiceDeps = {}) {
             resolveHostUsername().trim() ||
             rateLimitId;
         const message = input.message?.trim() || '';
+        const attachmentHash = input.attachment
+            ? createHash('sha256').update(input.attachment.bytes).digest('hex')
+            : 'none';
 
         const contentHash = createHash('sha256')
             .update(
-                `${rateLimitId}|${input.issueType}|${input.trackId || ''}|${input.songTitle}|${message}`,
+                `${rateLimitId}|${input.issueType}|${input.trackId || ''}|${input.songTitle}|${message}|${attachmentHash}`,
             )
             .digest('hex');
 
@@ -150,7 +167,18 @@ export function createLyricsReportService(deps: LyricsReportServiceDeps = {}) {
                 album: sanitizeSpreadsheetCell(input.album || ''),
                 appVersion,
                 artist: sanitizeSpreadsheetCell(input.artist),
+                ...(input.attachment
+                    ? {
+                          attachment: {
+                              contentBase64: Buffer.from(input.attachment.bytes).toString('base64'),
+                              filename: sanitizeFeedbackFilename(input.attachment.filename),
+                              mimeType: input.attachment.mimeType,
+                              sizeBytes: input.attachment.bytes.byteLength,
+                          },
+                      }
+                    : {}),
                 duration: sanitizeSpreadsheetCell(input.duration || ''),
+                imageFile: '',
                 issueType: input.issueType,
                 lyricsSource: sanitizeSpreadsheetCell(input.lyricsSource || 'Unknown'),
                 message: sanitizeSpreadsheetCell(message),

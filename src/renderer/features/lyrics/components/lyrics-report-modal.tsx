@@ -1,28 +1,44 @@
-import type { FormEvent } from 'react';
+import type { ClipboardEvent, FormEvent } from 'react';
 
 import { type ContextModalProps } from '@mantine/modals';
 import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import styles from './lyrics-report-modal.module.css';
 
 import { queryKeys } from '/@/renderer/api/query-keys';
-import { resolveFeedbackClientMeta } from '/@/renderer/features/feedback/api/feedback-api';
+import {
+    compressOversizedImageIfNeeded,
+    resolveFeedbackClientMeta,
+} from '/@/renderer/features/feedback/api/feedback-api';
 import { type LyricsQueryResult } from '/@/renderer/features/lyrics/api/lyrics-api';
 import { submitLyricsReport } from '/@/renderer/features/lyrics/api/lyrics-report-api';
 import { usePlayerSong } from '/@/renderer/store';
 import { useProfileStore } from '/@/renderer/store/profile.store';
 import { logger } from '/@/renderer/utils/logger';
+import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Button } from '/@/shared/components/button/button';
+import { DragDropZone } from '/@/shared/components/drag-drop-zone/drag-drop-zone';
+import { FileButton } from '/@/shared/components/file-button/file-button';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Textarea } from '/@/shared/components/textarea/textarea';
 import { toast } from '/@/shared/components/toast/toast';
+import {
+    FEEDBACK_EXTENSION_MIME_MAP,
+    FEEDBACK_IMAGE_MIME_TYPES,
+    formatFeedbackFileSize,
+    getFileExtension,
+    isFeedbackImageMimeType,
+    validateFeedbackAttachmentMeta,
+} from '/@/shared/types/feedback';
 import {
     LYRICS_REPORT_ISSUE_TYPES,
     LYRICS_REPORT_MAX_MESSAGE_LENGTH,
     type LyricsReportIssueType,
 } from '/@/shared/types/lyrics-report';
+
+const LYRICS_REPORT_IMAGE_ACCEPT = FEEDBACK_IMAGE_MIME_TYPES.join(',');
 
 function formatSongDuration(ms?: null | number): string {
     if (!ms || ms <= 0) return '';
@@ -30,6 +46,17 @@ function formatSongDuration(ms?: null | number): string {
     const min = Math.floor(totalSec / 60);
     const sec = totalSec % 60;
     return `${min}:${String(sec).padStart(2, '0')}`;
+}
+
+function isAllowedReportImage(file: File): boolean {
+    if (isFeedbackImageMimeType(file.type)) {
+        return true;
+    }
+    if (file.type) {
+        return false;
+    }
+    const extMimes = FEEDBACK_EXTENSION_MIME_MAP[getFileExtension(file.name)];
+    return Boolean(extMimes?.some((mime) => isFeedbackImageMimeType(mime)));
 }
 
 function makeSubmissionKey(): string {
@@ -48,6 +75,8 @@ export const LyricsReportContextModal = ({
 
     const [issueType, setIssueType] = useState<LyricsReportIssueType>('Wrong lyrics');
     const [message, setMessage] = useState('');
+    const [attachment, setAttachment] = useState<File | null>(null);
+    const [previewUrl, setPreviewUrl] = useState<null | string>(null);
     const [installId, setInstallId] = useState('');
     const [errorMessage, setErrorMessage] = useState<null | string>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -55,6 +84,82 @@ export const LyricsReportContextModal = ({
 
     const submitLockRef = useRef(false);
     const submissionKeyRef = useRef(makeSubmissionKey());
+    const resetFileButtonRef = useRef<() => void>(null);
+
+    useEffect(() => {
+        if (!attachment || !isAllowedReportImage(attachment)) {
+            setPreviewUrl(null);
+            return undefined;
+        }
+        const url = URL.createObjectURL(attachment);
+        setPreviewUrl(url);
+        return () => {
+            URL.revokeObjectURL(url);
+        };
+    }, [attachment]);
+
+    const handleClearAttachment = useCallback(() => {
+        setAttachment(null);
+        setErrorMessage(null);
+        submissionKeyRef.current = makeSubmissionKey();
+        resetFileButtonRef.current?.();
+    }, []);
+
+    const handleSelectFile = useCallback(async (file: File | null) => {
+        if (!file) return;
+        setErrorMessage(null);
+
+        try {
+            const processed = await compressOversizedImageIfNeeded(file);
+            if (!isAllowedReportImage(processed)) {
+                setErrorMessage('Please select a valid image file (PNG, JPG, WEBP, or GIF).');
+                resetFileButtonRef.current?.();
+                return;
+            }
+            const validation = validateFeedbackAttachmentMeta({
+                filename: processed.name,
+                mimeType: processed.type,
+                sizeBytes: processed.size,
+            });
+            if (!validation.valid) {
+                setErrorMessage(validation.error || 'Invalid image attachment.');
+                resetFileButtonRef.current?.();
+                return;
+            }
+            setAttachment(processed);
+            submissionKeyRef.current = makeSubmissionKey();
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Unable to attach image.';
+            setErrorMessage(msg);
+            resetFileButtonRef.current?.();
+        }
+    }, []);
+
+    const handlePaste = useCallback(
+        (event: ClipboardEvent<HTMLFormElement>) => {
+            if (isSubmitting || submittedId) return;
+            const items = event.clipboardData?.items;
+            if (!items) return;
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                if (item.kind === 'file' && item.type.startsWith('image/')) {
+                    const pasted = item.getAsFile();
+                    if (pasted) {
+                        event.preventDefault();
+                        const named =
+                            pasted.name && pasted.name !== 'image.png'
+                                ? pasted
+                                : new File([pasted], `lyrics-screenshot-${Date.now()}.png`, {
+                                      type: pasted.type || 'image/png',
+                                  });
+                        void handleSelectFile(named);
+                        break;
+                    }
+                }
+            }
+        },
+        [handleSelectFile, isSubmitting, submittedId],
+    );
 
     useEffect(() => {
         let active = true;
@@ -110,6 +215,7 @@ export const LyricsReportContextModal = ({
             const res = await submitLyricsReport({
                 album: currentSong.album || undefined,
                 artist: currentSong.artistName || 'Unknown',
+                attachment,
                 duration: formatSongDuration(currentSong.duration) || undefined,
                 installId: resolvedInstallId,
                 issueType,
@@ -175,7 +281,7 @@ export const LyricsReportContextModal = ({
             : `${lyricsMeta.source} · ${lyricsMeta.syncType}`;
 
     return (
-        <form className={styles.stack} onSubmit={(e) => void handleSubmit(e)}>
+        <form className={styles.stack} onPaste={handlePaste} onSubmit={(e) => void handleSubmit(e)}>
             <div className={styles.songCard}>
                 {currentSong.imageUrl && (
                     <img alt="" className={styles.songCover} src={currentSong.imageUrl} />
@@ -225,6 +331,77 @@ export const LyricsReportContextModal = ({
                     placeholder="e.g., chorus starts 4 seconds early, wrong song version..."
                     value={message}
                 />
+            </div>
+
+            <div className={styles.fieldGroup}>
+                <span className={styles.fieldLabel}>Screenshot (optional)</span>
+                {!attachment ? (
+                    <DragDropZone
+                        accept={LYRICS_REPORT_IMAGE_ACCEPT}
+                        className={styles.uploadRow}
+                        mode="file"
+                        onFileSelected={(file) => void handleSelectFile(file)}
+                    >
+                        <div className={styles.uploadInfo}>
+                            <div className={styles.uploadIconChip}>
+                                <Icon icon="image" size="md" />
+                            </div>
+                            <span className={styles.uploadTitle}>
+                                Drop, paste (Ctrl+V), or choose an image
+                            </span>
+                        </div>
+                        <FileButton
+                            accept={LYRICS_REPORT_IMAGE_ACCEPT}
+                            disabled={isSubmitting}
+                            onChange={(file) => void handleSelectFile(file)}
+                            resetRef={resetFileButtonRef}
+                        >
+                            {(props) => (
+                                <Button
+                                    {...props}
+                                    disabled={isSubmitting}
+                                    leftSection={<Icon icon="upload" size="xs" />}
+                                    size="sm"
+                                    type="button"
+                                    variant="default"
+                                >
+                                    Choose file
+                                </Button>
+                            )}
+                        </FileButton>
+                    </DragDropZone>
+                ) : (
+                    <div className={styles.previewCard}>
+                        {previewUrl ? (
+                            <img
+                                alt={attachment.name}
+                                className={styles.previewThumb}
+                                src={previewUrl}
+                            />
+                        ) : (
+                            <div className={styles.previewFileBadge}>
+                                <Icon icon="image" size="lg" />
+                            </div>
+                        )}
+                        <div className={styles.previewMeta}>
+                            <div className={styles.previewName} title={attachment.name}>
+                                {attachment.name}
+                            </div>
+                            <span className={styles.fieldHint}>
+                                {formatFeedbackFileSize(attachment.size)}
+                            </span>
+                        </div>
+                        <ActionIcon
+                            aria-label="Remove image"
+                            disabled={isSubmitting}
+                            icon="delete"
+                            onClick={handleClearAttachment}
+                            tooltip={{ label: 'Remove image' }}
+                            type="button"
+                            variant="subtle"
+                        />
+                    </div>
+                )}
             </div>
 
             {errorMessage && (
