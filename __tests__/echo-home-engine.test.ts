@@ -27,8 +27,13 @@ import {
     buildQuickPicksList,
     buildSongExcludeSet,
     buildUserTasteProfile,
+    countQualifyingPlays,
+    createDefaultHomeShelfMeta,
     extractArtistsFromSongs,
+    FREQUENT_REFRESH_PLAY_DELTA,
+    getLocalDayKey,
     getTimeContext,
+    HOME_SHELF_TTL_MS,
     isAllLanguagesSelection,
     isExcludedHomeArtist,
     isExcludedHomeSong,
@@ -45,6 +50,8 @@ import {
     selectKeepListening,
     selectPersonalizedAlbums,
     selectTasteSeeds,
+    shouldRefreshHomeShelf,
+    stabilizeShelfWithHysteresis,
     writeHomeSnapshot,
 } from '../src/renderer/features/home/utils/echo-home-engine';
 
@@ -1168,5 +1175,200 @@ describe('Echo Home Recommendation Engine', () => {
         expect(homeViewSource).not.toContain('getEchoAllPlaylistSongs');
         expect(homeViewSource).not.toContain('selectForgottenFavorites');
         expect(homeViewSource).not.toContain('echo:favorites-updated');
+    });
+
+    it('keeps shelves frozen within their cadence windows and refreshes only when due', () => {
+        const now = new Date(2026, 11, 22, 10, 0, 0).getTime();
+        const meta = {
+            ...createDefaultHomeShelfMeta(now, 'morning'),
+            albumsForYouDay: getLocalDayKey(now),
+            frequentSongsPlays: 10,
+        };
+
+        // Jump back in stays frozen until a newer qualifying play arrives
+        expect(
+            shouldRefreshHomeShelf({
+                hasItems: true,
+                latestContainerPlayAt: now,
+                meta,
+                now: now + 60_000,
+                shelf: 'jumpBackIn',
+                timeOfDay: 'morning',
+            }),
+        ).toBe(false);
+        expect(
+            shouldRefreshHomeShelf({
+                hasItems: true,
+                latestContainerPlayAt: now + 1000,
+                meta,
+                now: now + 60_000,
+                shelf: 'jumpBackIn',
+                timeOfDay: 'morning',
+            }),
+        ).toBe(true);
+
+        // Quick picks stays frozen within 4h & same daypart, refreshes on daypart shift or TTL
+        expect(
+            shouldRefreshHomeShelf({
+                hasItems: true,
+                meta,
+                now: now + 2 * 3_600_000,
+                shelf: 'quickPicks',
+                timeOfDay: 'morning',
+            }),
+        ).toBe(false);
+        expect(
+            shouldRefreshHomeShelf({
+                hasItems: true,
+                meta,
+                now: now + 2 * 3_600_000,
+                shelf: 'quickPicks',
+                timeOfDay: 'afternoon',
+            }),
+        ).toBe(true);
+        expect(
+            shouldRefreshHomeShelf({
+                hasItems: true,
+                meta,
+                now: now + HOME_SHELF_TTL_MS.quickPicks + 1,
+                shelf: 'quickPicks',
+                timeOfDay: 'morning',
+            }),
+        ).toBe(true);
+
+        // Frequent listening ignores 1-4 new plays, refreshes at >=5 new plays or 12h
+        expect(
+            shouldRefreshHomeShelf({
+                hasItems: true,
+                meta,
+                now: now + 3_600_000,
+                qualifyingPlays: 10 + FREQUENT_REFRESH_PLAY_DELTA - 1,
+                shelf: 'frequentSongs',
+                timeOfDay: 'morning',
+            }),
+        ).toBe(false);
+        expect(
+            shouldRefreshHomeShelf({
+                hasItems: true,
+                meta,
+                now: now + 3_600_000,
+                qualifyingPlays: 10 + FREQUENT_REFRESH_PLAY_DELTA,
+                shelf: 'frequentSongs',
+                timeOfDay: 'morning',
+            }),
+        ).toBe(true);
+
+        // Albums for you stays frozen on the same local day within 24h
+        expect(
+            shouldRefreshHomeShelf({
+                hasItems: true,
+                meta,
+                now: now + 5 * 3_600_000,
+                shelf: 'albumsForYou',
+                timeOfDay: 'afternoon',
+            }),
+        ).toBe(false);
+        expect(
+            shouldRefreshHomeShelf({
+                hasItems: true,
+                meta,
+                now: now + HOME_SHELF_TTL_MS.albumsForYou + 1,
+                shelf: 'albumsForYou',
+                timeOfDay: 'morning',
+            }),
+        ).toBe(true);
+    });
+
+    it('stabilizes refreshed shelf order with rank hysteresis and counts only qualifying plays', () => {
+        const previous = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
+        // Minor shuffle stays pinned in exact prior order
+        const slightShift = [{ id: 'b' }, { id: 'a' }, { id: 'd' }, { id: 'c' }, { id: 'e' }];
+        expect(
+            stabilizeShelfWithHysteresis({
+                candidates: slightShift,
+                getId: (x) => x.id,
+                limit: 4,
+                previous,
+                swapRankThreshold: 2,
+            }).map((x) => x.id),
+        ).toEqual(['a', 'b', 'c', 'd']);
+
+        // Incumbent still within threshold stays pinned; decisively outranked ones get replaced
+        const partialShift = [{ id: 'x' }, { id: 'y' }, { id: 'a' }, { id: 'z' }, { id: 'b' }];
+        expect(
+            stabilizeShelfWithHysteresis({
+                candidates: partialShift,
+                getId: (x) => x.id,
+                limit: 3,
+                previous,
+                swapRankThreshold: 2,
+            }).map((x) => x.id),
+        ).toEqual(['a', 'x', 'y']);
+
+        // When all incumbents drop past threshold, top newcomers cleanly take over
+        const majorShift = [
+            { id: 'x' },
+            { id: 'y' },
+            { id: 'z' },
+            { id: 'a' },
+            { id: 'b' },
+            { id: 'c' },
+        ];
+        expect(
+            stabilizeShelfWithHysteresis({
+                candidates: majorShift,
+                getId: (x) => x.id,
+                limit: 3,
+                previous,
+                swapRankThreshold: 2,
+            }).map((x) => x.id),
+        ).toEqual(['x', 'y', 'z']);
+
+        expect(
+            countQualifyingPlays([
+                {
+                    firstPlayedAt: 1,
+                    lastPlayedAt: 1,
+                    playCount: 1,
+                    song: makeSong('short', 'Skip'),
+                    totalPlayMs: 5_000,
+                },
+                {
+                    firstPlayedAt: 1,
+                    lastPlayedAt: 1,
+                    playCount: 3,
+                    song: makeSong('real', 'Real'),
+                    totalPlayMs: 120_000,
+                },
+            ]),
+        ).toBe(3);
+
+        // Snapshot round-trips shelf metadata safely
+        const now = 1_700_000_000_000;
+        const store = new Map<string, string>();
+        vi.stubGlobal('localStorage', {
+            getItem: (k: string) => store.get(k) ?? null,
+            removeItem: (k: string) => store.delete(k),
+            setItem: (k: string, v: string) => {
+                store.set(k, v);
+            },
+        });
+        const meta = createDefaultHomeShelfMeta(now, 'evening');
+        writeHomeSnapshot(
+            '__all__',
+            {
+                albumsForYou: [],
+                artists: [],
+                forgottenFavorites: [],
+                frequentSongs: [],
+                jumpBackIn: [],
+                madeForYou: [],
+                quickPicks: [],
+                stage: 'new',
+            },
+            now,
+            meta,
+        );
+        expect(readHomeSnapshot('__all__')?.meta).toEqual(meta);
     });
 });

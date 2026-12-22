@@ -35,8 +35,8 @@
     pointer-events: none;
 }
 
-.heroBackdrop .heroKawarp {
-    background-color: transparent;
+.heroBackdrop .heroStaticFill {
+    height: 100%;
 }
 
 /* 1. Apple Music-Inspired Cinematic Artist Hero Section */

@@ -12,6 +12,7 @@ import {
 interface StaticHeroBackdropProps {
     className?: string;
     imageUrl?: null | string;
+    variant?: 'ambient' | 'default';
     visuals?: CoverVisuals | null;
 }
 
@@ -27,10 +28,43 @@ let scratchSrcCtx: CanvasRenderingContext2D | null = null;
 let scratchOutCanvas: HTMLCanvasElement | null = null;
 let scratchOutCtx: CanvasRenderingContext2D | null = null;
 
-function getHeroGlowDataUrl(heroColor: string | undefined, isLight: boolean): null | string {
-    if (!heroColor || typeof document === 'undefined') return null;
+function drawRadialWash(
+    ctx: CanvasRenderingContext2D,
+    srcW: number,
+    srcH: number,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    rgb: [number, number, number],
+    startAlpha: number,
+    midAlpha: number,
+): void {
+    const [r, g, b] = rgb;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, ry / rx);
+    const rad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    rad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${startAlpha})`);
+    rad.addColorStop(0.48, `rgba(${r}, ${g}, ${b}, ${midAlpha})`);
+    rad.addColorStop(0.84, `rgba(${r}, ${g}, ${b}, 0)`);
+    rad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+    ctx.fillStyle = rad;
+    ctx.fillRect(-srcW, -srcH * (rx / ry), srcW * 2, srcH * 2 * (rx / ry));
+    ctx.restore();
+}
 
-    const cacheKey = `${isLight ? 'light' : 'dark'}|${heroColor}`;
+function getHeroGlowDataUrl(
+    colors: readonly (string | undefined)[],
+    isLight: boolean,
+    variant: 'ambient' | 'default',
+): null | string {
+    const primary = colors[0];
+    if (!primary || typeof document === 'undefined') return null;
+
+    const c1 = colors[1] ?? primary;
+    const c2 = colors[2] ?? c1;
+    const cacheKey = `${variant}|${isLight ? 'light' : 'dark'}|${primary}|${c1}|${c2}`;
     const existing = glowDataUrlCache.get(cacheKey);
     if (existing) {
         glowDataUrlCache.delete(cacheKey);
@@ -38,9 +72,11 @@ function getHeroGlowDataUrl(heroColor: string | undefined, isLight: boolean): nu
         return existing;
     }
 
-    const rgb = resolveRgbComponents(heroColor);
-    if (!rgb) return null;
-    const [r, g, b] = rgb;
+    const rgb0 = resolveRgbComponents(primary);
+    if (!rgb0) return null;
+    const rgb1 = (c1 === primary ? rgb0 : resolveRgbComponents(c1)) ?? rgb0;
+    const rgb2 = (c2 === primary ? rgb0 : c2 === c1 ? rgb1 : resolveRgbComponents(c2)) ?? rgb1;
+    const [r, g, b] = rgb0;
     const rgba = (alpha: number) => `rgba(${r}, ${g}, ${b}, ${alpha})`;
 
     const srcW = GLOW_CANVAS_WIDTH + GLOW_PAD_PX * 2;
@@ -61,8 +97,8 @@ function getHeroGlowDataUrl(heroColor: string | undefined, isLight: boolean): nu
 
     scratchSrcCtx.clearRect(0, 0, srcW, srcH);
 
-    const linearTopAlpha = isLight ? 0.32 : 0.58;
-    const linearMidAlpha = isLight ? 0.14 : 0.24;
+    const linearTopAlpha = variant === 'ambient' ? (isLight ? 0.24 : 0.44) : isLight ? 0.32 : 0.58;
+    const linearMidAlpha = variant === 'ambient' ? (isLight ? 0.1 : 0.18) : isLight ? 0.14 : 0.24;
     const lin = scratchSrcCtx.createLinearGradient(
         0,
         GLOW_PAD_PX,
@@ -75,23 +111,57 @@ function getHeroGlowDataUrl(heroColor: string | undefined, isLight: boolean): nu
     scratchSrcCtx.fillStyle = lin;
     scratchSrcCtx.fillRect(0, 0, srcW, srcH);
 
-    const radialStartAlpha = isLight ? 0.42 : 0.72;
-    const radialMidAlpha = isLight ? 0.2 : 0.38;
-    const cx = GLOW_PAD_PX + GLOW_CANVAS_WIDTH * 0.5;
-    const cy = GLOW_PAD_PX + GLOW_CANVAS_HEIGHT * 0.1;
-    const rx = GLOW_CANVAS_WIDTH * 0.92;
-    const ry = GLOW_CANVAS_HEIGHT * 0.78;
-    scratchSrcCtx.save();
-    scratchSrcCtx.translate(cx, cy);
-    scratchSrcCtx.scale(1, ry / rx);
-    const rad = scratchSrcCtx.createRadialGradient(0, 0, 0, 0, 0, rx);
-    rad.addColorStop(0, rgba(radialStartAlpha));
-    rad.addColorStop(0.48, rgba(radialMidAlpha));
-    rad.addColorStop(0.84, rgba(0));
-    rad.addColorStop(1, rgba(0));
-    scratchSrcCtx.fillStyle = rad;
-    scratchSrcCtx.fillRect(-srcW, -srcH * (rx / ry), srcW * 2, srcH * 2 * (rx / ry));
-    scratchSrcCtx.restore();
+    if (variant === 'ambient') {
+        drawRadialWash(
+            scratchSrcCtx,
+            srcW,
+            srcH,
+            GLOW_PAD_PX + GLOW_CANVAS_WIDTH * 0.22,
+            GLOW_PAD_PX + GLOW_CANVAS_HEIGHT * 0.2,
+            GLOW_CANVAS_WIDTH * 0.68,
+            GLOW_CANVAS_HEIGHT * 0.84,
+            rgb0,
+            isLight ? 0.4 : 0.78,
+            isLight ? 0.18 : 0.38,
+        );
+        drawRadialWash(
+            scratchSrcCtx,
+            srcW,
+            srcH,
+            GLOW_PAD_PX + GLOW_CANVAS_WIDTH * 0.82,
+            GLOW_PAD_PX + GLOW_CANVAS_HEIGHT * 0.28,
+            GLOW_CANVAS_WIDTH * 0.62,
+            GLOW_CANVAS_HEIGHT * 0.8,
+            rgb1,
+            isLight ? 0.34 : 0.68,
+            isLight ? 0.16 : 0.32,
+        );
+        drawRadialWash(
+            scratchSrcCtx,
+            srcW,
+            srcH,
+            GLOW_PAD_PX + GLOW_CANVAS_WIDTH * 0.52,
+            GLOW_PAD_PX + GLOW_CANVAS_HEIGHT * 0.08,
+            GLOW_CANVAS_WIDTH * 0.5,
+            GLOW_CANVAS_HEIGHT * 0.58,
+            rgb2,
+            isLight ? 0.22 : 0.46,
+            isLight ? 0.09 : 0.2,
+        );
+    } else {
+        drawRadialWash(
+            scratchSrcCtx,
+            srcW,
+            srcH,
+            GLOW_PAD_PX + GLOW_CANVAS_WIDTH * 0.5,
+            GLOW_PAD_PX + GLOW_CANVAS_HEIGHT * 0.1,
+            GLOW_CANVAS_WIDTH * 0.92,
+            GLOW_CANVAS_HEIGHT * 0.78,
+            rgb0,
+            isLight ? 0.42 : 0.72,
+            isLight ? 0.2 : 0.38,
+        );
+    }
 
     scratchOutCtx.save();
     scratchOutCtx.clearRect(0, 0, GLOW_CANVAS_WIDTH, GLOW_CANVAS_HEIGHT);
@@ -131,7 +201,7 @@ function resolveRgbComponents(color: string): [number, number, number] | null {
  * Static single-color header wash extracted from cover art pixels with smooth top-to-bottom feathering.
  */
 export const StaticHeroBackdrop = memo(
-    ({ className, imageUrl, visuals }: StaticHeroBackdropProps) => {
+    ({ className, imageUrl, variant = 'default', visuals }: StaticHeroBackdropProps) => {
         const [resolvedState, setResolvedState] = useState<{
             url: string;
             visuals: CoverVisuals | null;
@@ -195,9 +265,11 @@ export const StaticHeroBackdrop = memo(
                   : null;
 
         const heroColor = activeVisuals?.auraStops?.[0] ?? activeVisuals?.palette?.ring0[0];
+        const heroColor1 = activeVisuals?.auraStops?.[1] ?? activeVisuals?.palette?.ring1[0];
+        const heroColor2 = activeVisuals?.auraStops?.[2] ?? activeVisuals?.palette?.ring2[0];
         const glowDataUrl = useMemo(
-            () => getHeroGlowDataUrl(heroColor, isLightTheme),
-            [heroColor, isLightTheme],
+            () => getHeroGlowDataUrl([heroColor, heroColor1, heroColor2], isLightTheme, variant),
+            [heroColor, heroColor1, heroColor2, isLightTheme, variant],
         );
 
         return (

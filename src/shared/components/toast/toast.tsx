@@ -11,35 +11,37 @@ import clsx from 'clsx';
 
 import styles from './toast.module.css';
 
+import { Icon } from '/@/shared/components/icon/icon';
+
 interface NotificationProps extends Omit<NotificationData, 'message'> {
     message?: string;
     onClose?: () => void;
     type?: 'error' | 'info' | 'success' | 'warning';
 }
 
-const getTitle = (type: NotificationProps['type']) => {
-    if (type === 'success') return 'Success';
-    if (type === 'warning') return 'Warning';
-    if (type === 'error') return 'Error';
-    return 'Info';
+const getToastIcon = (type: NotificationProps['type']) => {
+    if (type === 'success') return <Icon icon="check" size={14} />;
+    if (type === 'warning') return <Icon icon="warn" size={14} />;
+    if (type === 'error') return <Icon icon="warn" size={14} />;
+    return <Icon icon="info" size={14} />;
+};
+
+const normalizeText = (value: any): string => {
+    if (value instanceof Error) {
+        return value.message || String(value);
+    }
+    if (typeof value === 'object' && value !== null && !('$$typeof' in value)) {
+        return (value as any).message || JSON.stringify(value);
+    }
+    return value ?? '';
 };
 
 const showToast = (rawProps: any) => {
     const { message, onClose, title, type, ...props } = rawProps || {};
 
-    let safeMessage: any = message;
-    if (safeMessage instanceof Error) {
-        safeMessage = safeMessage.message || String(safeMessage);
-    } else if (typeof safeMessage === 'object' && safeMessage !== null && !('$$typeof' in safeMessage)) {
-        safeMessage = (safeMessage as any).message || JSON.stringify(safeMessage);
-    }
-
-    let safeTitle: any = title || getTitle(type);
-    if (safeTitle instanceof Error) {
-        safeTitle = safeTitle.message || String(safeTitle);
-    } else if (typeof safeTitle === 'object' && safeTitle !== null && !('$$typeof' in safeTitle)) {
-        safeTitle = (safeTitle as any).message || String(safeTitle);
-    }
+    const safeMessage = normalizeText(message);
+    const safeTitle = normalizeText(title);
+    const singleMessage = safeMessage || safeTitle;
 
     return notifications.show({
         ...props,
@@ -47,20 +49,22 @@ const showToast = (rawProps: any) => {
             body: styles.body,
             closeButton: styles.closeButton,
             description: styles.description,
+            icon: styles.icon,
             loader: styles.loader,
             root: clsx(styles.root, {
                 [styles.error]: type === 'error',
-                [styles.info]: type === 'info',
+                [styles.info]: !type || type === 'info',
                 [styles.success]: type === 'success',
                 [styles.warning]: type === 'warning',
             }),
             title: styles.title,
         },
-        message: safeMessage ?? '',
+        icon: props.loading ? undefined : getToastIcon(type),
+        message: singleMessage,
         onClose,
-        title: safeTitle,
-        withBorder: true,
-        withCloseButton: true,
+        title: undefined,
+        withBorder: false,
+        withCloseButton: props.withCloseButton ?? true,
     });
 };
 

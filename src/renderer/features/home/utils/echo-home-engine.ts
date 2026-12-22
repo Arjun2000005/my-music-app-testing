@@ -143,6 +143,26 @@ export interface UserTasteProfile {
 const SEVEN_DAYS_MS = 7 * 86_400_000;
 const THREE_DAYS_MS = 3 * 86_400_000;
 const MIN_REWARD_PLAY_MS = 30_000;
+export interface HomeShelfMeta {
+    albumsForYouAt: number;
+    albumsForYouDay: string;
+    frequentSongsAt: number;
+    frequentSongsPlays: number;
+    jumpBackInAt: number;
+    quickPicksAt: number;
+    quickPicksDayPart: TimeOfDay;
+}
+
+export type ManagedHomeShelf = 'albumsForYou' | 'frequentSongs' | 'jumpBackIn' | 'quickPicks';
+
+export const HOME_SHELF_TTL_MS = {
+    albumsForYou: 24 * 3_600_000,
+    frequentSongs: 12 * 3_600_000,
+    quickPicks: 4 * 3_600_000,
+} as const;
+
+export const FREQUENT_REFRESH_PLAY_DELTA = 5;
+
 const SNAPSHOT_STORAGE_PREFIX = 'echo_home_snapshot_v3:';
 const SNAPSHOT_MAX_ITEMS = 12;
 
@@ -559,6 +579,29 @@ export function buildUserTasteProfile(args: {
     };
 }
 
+export function countQualifyingPlays(history: EchoPlayHistoryEntry[]): number {
+    let total = 0;
+    for (const entry of history) {
+        if (!entry?.song) continue;
+        if (entry.totalPlayMs >= MIN_REWARD_PLAY_MS || entry.playCount >= 2) {
+            total += Math.max(1, entry.playCount || 0);
+        }
+    }
+    return total;
+}
+
+export function createDefaultHomeShelfMeta(now = 0, dayPart: TimeOfDay = 'evening'): HomeShelfMeta {
+    return {
+        albumsForYouAt: now,
+        albumsForYouDay: now > 0 ? getLocalDayKey(now) : '',
+        frequentSongsAt: now,
+        frequentSongsPlays: 0,
+        jumpBackInAt: now,
+        quickPicksAt: now,
+        quickPicksDayPart: dayPart,
+    };
+}
+
 export function extractArtistsFromSongs(songs: Song[], limit = 12): EchoArtistItem[] {
     const seenIds = new Set<string>();
     const seenNames = new Set<string>();
@@ -599,6 +642,14 @@ export function extractArtistsFromSongs(songs: Song[], limit = 12): EchoArtistIt
     }
 
     return artists;
+}
+
+export function getLocalDayKey(now = Date.now()): string {
+    const d = new Date(now);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
 }
 
 export function getTimeContext(hour = new Date().getHours()): {
@@ -1048,6 +1099,7 @@ export function rankQuickPicksPersonalized(args: {
 
 export function readHomeSnapshot(cacheKey: string): null | {
     data: EchoHomeSnapshotState;
+    meta?: HomeShelfMeta;
     updatedAt: number;
 } {
     try {
@@ -1056,6 +1108,7 @@ export function readHomeSnapshot(cacheKey: string): null | {
         if (!raw) return null;
         const parsed = JSON.parse(raw) as {
             data?: Partial<EchoHomeSnapshotState>;
+            meta?: Partial<HomeShelfMeta>;
             updatedAt?: number;
         };
         if (!parsed || typeof parsed !== 'object' || !parsed.data) return null;
@@ -1070,6 +1123,34 @@ export function readHomeSnapshot(cacheKey: string): null | {
             entry?.kind === 'playlist'
                 ? !isExcludedHomePlaylist(entry.data)
                 : filterAlbumEntry(entry);
+
+        const rawMeta = parsed.meta;
+        const validDayPart = (v: unknown): v is TimeOfDay =>
+            v === 'morning' || v === 'afternoon' || v === 'evening' || v === 'night';
+        const meta: HomeShelfMeta | undefined =
+            rawMeta && typeof rawMeta === 'object'
+                ? {
+                      albumsForYouAt:
+                          typeof rawMeta.albumsForYouAt === 'number' ? rawMeta.albumsForYouAt : 0,
+                      albumsForYouDay:
+                          typeof rawMeta.albumsForYouDay === 'string'
+                              ? rawMeta.albumsForYouDay
+                              : '',
+                      frequentSongsAt:
+                          typeof rawMeta.frequentSongsAt === 'number' ? rawMeta.frequentSongsAt : 0,
+                      frequentSongsPlays:
+                          typeof rawMeta.frequentSongsPlays === 'number'
+                              ? rawMeta.frequentSongsPlays
+                              : 0,
+                      jumpBackInAt:
+                          typeof rawMeta.jumpBackInAt === 'number' ? rawMeta.jumpBackInAt : 0,
+                      quickPicksAt:
+                          typeof rawMeta.quickPicksAt === 'number' ? rawMeta.quickPicksAt : 0,
+                      quickPicksDayPart: validDayPart(rawMeta.quickPicksDayPart)
+                          ? rawMeta.quickPicksDayPart
+                          : 'evening',
+                  }
+                : undefined;
 
         return {
             data: {
@@ -1101,6 +1182,7 @@ export function readHomeSnapshot(cacheKey: string): null | {
                         ? parsed.data.stage
                         : 'new',
             },
+            meta,
             updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
         };
     } catch {
@@ -1318,19 +1400,24 @@ export function selectFrequentListeningSongs(args: {
         }
 
         const ageHours = Math.max(0, now - lastPlayedAt) / 3_600_000;
-        const recencyBoost = 0.65 + 0.55 * Math.exp(-ageHours / 168);
+        // 14-day habitual decay keeps long-term favorites stable instead of swinging on 1 new play
+        const recencyBoost = 0.85 + 0.25 * Math.exp(-ageHours / 336);
         const completionBonus =
             song.duration > 0
-                ? Math.min(2, playedMs / song.duration) * 2.4
+                ? Math.min(2, playedMs / song.duration) * 2.2
                 : playedMs >= MIN_REWARD_PLAY_MS
-                  ? 1.8
+                  ? 1.6
                   : 0;
         const favBonus = likedSet.has(key) || likedSet.has(song.id) ? 3.5 : 0;
+        const skipPenalty = Math.min(Math.log1p(plays) * 2.0, skips * 2.0);
 
         const score =
-            (plays * 1.8 + Math.log1p(playedMs / 60_000) * 2.2 + completionBonus + favBonus) *
+            (Math.log1p(plays) * 3.6 +
+                Math.log1p(playedMs / 60_000) * 2.1 +
+                completionBonus +
+                favBonus) *
                 recencyBoost -
-            skips * 4;
+            skipPenalty;
 
         seenKeys.add(key);
         scored.push({ key, score, song });
@@ -1907,10 +1994,118 @@ export function selectTasteSeeds(args: {
         .map((item) => item.song);
 }
 
+export function shouldRefreshHomeShelf(args: {
+    hasItems: boolean;
+    latestContainerPlayAt?: number;
+    meta?: HomeShelfMeta;
+    now?: number;
+    qualifyingPlays?: number;
+    shelf: ManagedHomeShelf;
+    timeOfDay: TimeOfDay;
+}): boolean {
+    const {
+        hasItems,
+        latestContainerPlayAt = 0,
+        meta,
+        now = Date.now(),
+        qualifyingPlays = 0,
+        shelf,
+        timeOfDay,
+    } = args;
+
+    if (!hasItems || !meta) {
+        return true;
+    }
+
+    if (shelf === 'jumpBackIn') {
+        return latestContainerPlayAt > meta.jumpBackInAt;
+    }
+
+    if (shelf === 'quickPicks') {
+        return (
+            meta.quickPicksAt <= 0 ||
+            meta.quickPicksDayPart !== timeOfDay ||
+            now - meta.quickPicksAt >= HOME_SHELF_TTL_MS.quickPicks
+        );
+    }
+
+    if (shelf === 'frequentSongs') {
+        return (
+            meta.frequentSongsAt <= 0 ||
+            now - meta.frequentSongsAt >= HOME_SHELF_TTL_MS.frequentSongs ||
+            qualifyingPlays - meta.frequentSongsPlays >= FREQUENT_REFRESH_PLAY_DELTA
+        );
+    }
+
+    return (
+        meta.albumsForYouAt <= 0 ||
+        meta.albumsForYouDay !== getLocalDayKey(now) ||
+        now - meta.albumsForYouAt >= HOME_SHELF_TTL_MS.albumsForYou
+    );
+}
+
+/**
+ * Applies rank hysteresis when refreshing a shelf so nearly tied items stay pinned in place
+ * instead of ping-ponging across sessions. Incumbents remain unless missing from candidates
+ * or decisively outranked by a challenger.
+ */
+export function stabilizeShelfWithHysteresis<T>(args: {
+    candidates: T[];
+    getId: (item: T) => string;
+    limit: number;
+    previous: T[];
+    swapRankThreshold?: number;
+}): T[] {
+    const { candidates, getId, limit, previous, swapRankThreshold = 2 } = args;
+    if (limit <= 0) return [];
+    if (candidates.length === 0) return previous.slice(0, limit);
+    if (previous.length === 0) return candidates.slice(0, limit);
+
+    const candidateById = new Map<string, T>();
+    const candidateRank = new Map<string, number>();
+    candidates.forEach((item, idx) => {
+        const id = getId(item);
+        if (!id || candidateById.has(id)) return;
+        candidateById.set(id, item);
+        candidateRank.set(id, idx);
+    });
+
+    const out: T[] = [];
+    const usedIds = new Set<string>();
+    const maxSlots = Math.min(limit, candidates.length);
+
+    // Keep incumbents in their exact prior slot if they did not drop past swapRankThreshold
+    for (let slot = 0; slot < Math.min(previous.length, maxSlots); slot += 1) {
+        const prevItem = previous[slot];
+        const prevId = getId(prevItem);
+        const freshRank = candidateRank.get(prevId);
+        if (
+            freshRank !== undefined &&
+            freshRank <= slot + swapRankThreshold &&
+            !usedIds.has(prevId)
+        ) {
+            out.push(candidateById.get(prevId) ?? prevItem);
+            usedIds.add(prevId);
+        }
+    }
+
+    // Fill open slots with highest-ranked remaining challengers
+    for (const candidate of candidates) {
+        if (out.length >= maxSlots) break;
+        const id = getId(candidate);
+        if (!id || usedIds.has(id)) continue;
+        out.push(candidate);
+        usedIds.add(id);
+    }
+
+    return out;
+}
+
 export function writeHomeSnapshot(
     cacheKey: string,
     data: EchoHomeSnapshotState,
     now = Date.now(),
+    meta?: HomeShelfMeta,
 ): void {
     try {
         if (typeof localStorage === 'undefined') return;
@@ -1926,7 +2121,7 @@ export function writeHomeSnapshot(
         };
         localStorage.setItem(
             `${SNAPSHOT_STORAGE_PREFIX}${cacheKey}`,
-            JSON.stringify({ data: compact, updatedAt: now }),
+            JSON.stringify({ data: compact, ...(meta ? { meta } : {}), updatedAt: now }),
         );
     } catch {
         // Ignore storage quota or serialization errors

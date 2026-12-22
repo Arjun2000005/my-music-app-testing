@@ -59,12 +59,16 @@ import { ContextMenuController } from '/@/renderer/features/context-menu/context
 import {
     buildSongExcludeSet,
     buildUserTasteProfile,
+    countQualifyingPlays,
+    createDefaultHomeShelfMeta,
     EchoHomeAlbumEntry,
     EchoHomeCollectionEntry,
     EchoHomeSnapshotState,
     extractArtistsFromSongs,
+    getLocalDayKey,
     getTimeContext,
     HOME_LANGUAGE_OPTIONS,
+    type HomeShelfMeta,
     interleaveLists,
     isAllLanguagesSelection,
     isExcludedHomeArtist,
@@ -78,6 +82,8 @@ import {
     selectFrequentListeningSongs,
     selectJumpBackInAlbums,
     selectPersonalizedAlbums,
+    shouldRefreshHomeShelf,
+    stabilizeShelfWithHysteresis,
     TimeOfDay,
     UserTasteProfile,
     writeHomeSnapshot,
@@ -118,12 +124,14 @@ const LANGUAGE_STORAGE_KEY = 'echo_home_languages';
 interface CachedEchoHomeEntry {
     data: EchoHomeState;
     jumpBackInContext: JumpBackInFilterContext;
+    meta?: HomeShelfMeta;
 }
 
 type EchoHomeState = EchoHomeSnapshotState;
 
-const ECHO_HOME_CACHE_TTL_MS = 1000 * 60 * 5;
+const ECHO_HOME_CACHE_TTL_MS = 1000 * 60 * 60 * 4;
 const echoHomeFeedCache = createTimedMemoryCache<CachedEchoHomeEntry>(ECHO_HOME_CACHE_TTL_MS);
+let latestHistoryDirtyAt = 0;
 const EMPTY_EXCLUDED_IDS = new Set<string>();
 const MAX_LOCAL_BASELINE_CACHE = 4;
 
@@ -712,6 +720,132 @@ const lastWrittenSnapshotState = new Map<string, EchoHomeState>();
 const pendingSnapshotTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingSnapshotIdleCancels = new Map<string, () => void>();
 
+function applyShelfStabilityPolicy(args: {
+    candidateState: EchoHomeState;
+    latestContainerPlayAt: number;
+    now: number;
+    prevData: EchoHomeState | null;
+    prevMeta: HomeShelfMeta | undefined;
+    qualifyingPlays: number;
+    timeOfDay: TimeOfDay;
+}): { meta: HomeShelfMeta; state: EchoHomeState } {
+    const {
+        candidateState,
+        latestContainerPlayAt,
+        now,
+        prevData,
+        prevMeta,
+        qualifyingPlays,
+        timeOfDay,
+    } = args;
+
+    const baseMeta = prevMeta ?? createDefaultHomeShelfMeta(0, timeOfDay);
+    const localDay = getLocalDayKey(now);
+
+    const refreshJumpBackIn = shouldRefreshHomeShelf({
+        hasItems: Boolean(prevData?.jumpBackIn.length),
+        latestContainerPlayAt,
+        meta: prevMeta,
+        now,
+        qualifyingPlays,
+        shelf: 'jumpBackIn',
+        timeOfDay,
+    });
+    const refreshFrequent = shouldRefreshHomeShelf({
+        hasItems: Boolean(prevData?.frequentSongs.length),
+        latestContainerPlayAt,
+        meta: prevMeta,
+        now,
+        qualifyingPlays,
+        shelf: 'frequentSongs',
+        timeOfDay,
+    });
+    const refreshAlbums = shouldRefreshHomeShelf({
+        hasItems: Boolean(prevData?.albumsForYou.length),
+        latestContainerPlayAt,
+        meta: prevMeta,
+        now,
+        qualifyingPlays,
+        shelf: 'albumsForYou',
+        timeOfDay,
+    });
+    const refreshQuickPicks = shouldRefreshHomeShelf({
+        hasItems: Boolean(prevData?.quickPicks.length),
+        latestContainerPlayAt,
+        meta: prevMeta,
+        now,
+        qualifyingPlays,
+        shelf: 'quickPicks',
+        timeOfDay,
+    });
+
+    const nextJumpBackIn =
+        refreshJumpBackIn || !prevData?.jumpBackIn.length
+            ? candidateState.jumpBackIn
+            : prevData.jumpBackIn;
+    const nextFrequent =
+        refreshFrequent || !prevData?.frequentSongs.length
+            ? stabilizeShelfWithHysteresis({
+                  candidates: candidateState.frequentSongs,
+                  getId: (item) => item.id,
+                  limit: 6,
+                  previous: prevData?.frequentSongs ?? [],
+              })
+            : prevData.frequentSongs;
+    const nextAlbums =
+        refreshAlbums || !prevData?.albumsForYou.length
+            ? stabilizeShelfWithHysteresis({
+                  candidates: candidateState.albumsForYou,
+                  getId: (item) => item.id,
+                  limit: 8,
+                  previous: prevData?.albumsForYou ?? [],
+              })
+            : prevData.albumsForYou;
+    const nextQuickPicks =
+        refreshQuickPicks || !prevData?.quickPicks.length
+            ? stabilizeShelfWithHysteresis({
+                  candidates: candidateState.quickPicks,
+                  getId: (item) => item.id,
+                  limit: 12,
+                  previous: prevData?.quickPicks ?? [],
+              })
+            : prevData.quickPicks;
+
+    const nextMeta: HomeShelfMeta = {
+        albumsForYouAt:
+            refreshAlbums || !prevData?.albumsForYou.length ? now : baseMeta.albumsForYouAt,
+        albumsForYouDay:
+            refreshAlbums || !prevData?.albumsForYou.length ? localDay : baseMeta.albumsForYouDay,
+        frequentSongsAt:
+            refreshFrequent || !prevData?.frequentSongs.length ? now : baseMeta.frequentSongsAt,
+        frequentSongsPlays:
+            refreshFrequent || !prevData?.frequentSongs.length
+                ? qualifyingPlays
+                : baseMeta.frequentSongsPlays,
+        jumpBackInAt:
+            refreshJumpBackIn || !prevData?.jumpBackIn.length
+                ? Math.max(now, latestContainerPlayAt)
+                : baseMeta.jumpBackInAt,
+        quickPicksAt:
+            refreshQuickPicks || !prevData?.quickPicks.length ? now : baseMeta.quickPicksAt,
+        quickPicksDayPart:
+            refreshQuickPicks || !prevData?.quickPicks.length
+                ? timeOfDay
+                : baseMeta.quickPicksDayPart,
+    };
+
+    return {
+        meta: nextMeta,
+        state: {
+            ...candidateState,
+            albumsForYou: nextAlbums,
+            frequentSongs: nextFrequent,
+            jumpBackIn: nextJumpBackIn,
+            quickPicks: nextQuickPicks,
+        },
+    };
+}
+
 function mergeChangedHomeSections(prev: EchoHomeState, next: EchoHomeState): EchoHomeState {
     const albumsForYou = areCollectionEntriesEquivalent(prev.albumsForYou, next.albumsForYou)
         ? prev.albumsForYou
@@ -764,9 +898,29 @@ function mergeChangedHomeSections(prev: EchoHomeState, next: EchoHomeState): Ech
     };
 }
 
-function scheduleWriteHomeSnapshot(cacheKey: string, nextState: EchoHomeState): void {
+function resolveLatestIntentPlayAt(
+    albumHistory: ReturnType<typeof getEchoAlbumHistory>,
+    history: ReturnType<typeof getEchoPlayHistory>,
+): number {
+    let latest = latestHistoryDirtyAt;
+    for (const entry of albumHistory) {
+        if (entry.lastPlayedAt > latest) latest = entry.lastPlayedAt;
+    }
+    for (const entry of history) {
+        if ((entry.totalPlayMs >= 30_000 || entry.playCount >= 2) && entry.lastPlayedAt > latest) {
+            latest = entry.lastPlayedAt;
+        }
+    }
+    return latest;
+}
+
+function scheduleWriteHomeSnapshot(
+    cacheKey: string,
+    nextState: EchoHomeState,
+    meta?: HomeShelfMeta,
+): void {
     const prevWritten = lastWrittenSnapshotState.get(cacheKey);
-    if (prevWritten && areHomeStatesEquivalent(prevWritten, nextState)) {
+    if (!meta && prevWritten && areHomeStatesEquivalent(prevWritten, nextState)) {
         return;
     }
 
@@ -785,11 +939,11 @@ function scheduleWriteHomeSnapshot(cacheKey: string, nextState: EchoHomeState): 
         const cancelIdle = scheduleIdleBaselineWork(() => {
             pendingSnapshotIdleCancels.delete(cacheKey);
             const currentWritten = lastWrittenSnapshotState.get(cacheKey);
-            if (currentWritten && areHomeStatesEquivalent(currentWritten, nextState)) {
+            if (!meta && currentWritten && areHomeStatesEquivalent(currentWritten, nextState)) {
                 return;
             }
             lastWrittenSnapshotState.set(cacheKey, nextState);
-            writeHomeSnapshot(cacheKey, nextState);
+            writeHomeSnapshot(cacheKey, nextState, Date.now(), meta);
         });
         pendingSnapshotIdleCancels.set(cacheKey, cancelIdle);
     }, SNAPSHOT_WRITE_DEBOUNCE_MS);
@@ -1880,6 +2034,75 @@ export const EchoHomeView = memo(() => {
             });
             const cachedStage0 = localBaselineCache.get(stage0Key);
 
+            const prevData = memEntry?.value.data ?? persisted?.data ?? null;
+            const prevMeta = memEntry?.value.meta ?? persisted?.meta;
+            const visitNow = Date.now();
+            const visitHistory = getEchoPlayHistory().filter(
+                (entry) => !isExcludedHomeSong(entry.song),
+            );
+            const visitAlbumHistory = getEchoAlbumHistory();
+            const visitQualifyingPlays = countQualifyingPlays(visitHistory);
+            const visitLatestPlayAt = resolveLatestIntentPlayAt(visitAlbumHistory, visitHistory);
+
+            const hasCompleteFreshSnapshot =
+                Boolean(prevData && prevMeta) &&
+                !shouldRefreshHomeShelf({
+                    hasItems: Boolean(prevData?.albumsForYou.length),
+                    meta: prevMeta,
+                    now: visitNow,
+                    qualifyingPlays: visitQualifyingPlays,
+                    shelf: 'albumsForYou',
+                    timeOfDay: timeContext.timeOfDay,
+                }) &&
+                !shouldRefreshHomeShelf({
+                    hasItems: Boolean(prevData?.quickPicks.length),
+                    meta: prevMeta,
+                    now: visitNow,
+                    qualifyingPlays: visitQualifyingPlays,
+                    shelf: 'quickPicks',
+                    timeOfDay: timeContext.timeOfDay,
+                }) &&
+                !shouldRefreshHomeShelf({
+                    hasItems: Boolean(prevData?.frequentSongs.length),
+                    meta: prevMeta,
+                    now: visitNow,
+                    qualifyingPlays: visitQualifyingPlays,
+                    shelf: 'frequentSongs',
+                    timeOfDay: timeContext.timeOfDay,
+                });
+
+            if (hasCompleteFreshSnapshot && prevData && prevMeta) {
+                const needsJumpRefresh = shouldRefreshHomeShelf({
+                    hasItems: Boolean(prevData.jumpBackIn.length),
+                    latestContainerPlayAt: visitLatestPlayAt,
+                    meta: prevMeta,
+                    now: visitNow,
+                    qualifyingPlays: visitQualifyingPlays,
+                    shelf: 'jumpBackIn',
+                    timeOfDay: timeContext.timeOfDay,
+                });
+                const nextData = needsJumpRefresh
+                    ? {
+                          ...prevData,
+                          jumpBackIn: resolveJumpBackInAlbumsForContext(activeContext),
+                      }
+                    : prevData;
+                const nextMeta: HomeShelfMeta = needsJumpRefresh
+                    ? { ...prevMeta, jumpBackInAt: Math.max(visitNow, visitLatestPlayAt) }
+                    : prevMeta;
+                setHomeState((prev) => (areHomeStatesEquivalent(prev, nextData) ? prev : nextData));
+                setIsLoading((prev) => (prev ? false : prev));
+                if (needsJumpRefresh) {
+                    echoHomeFeedCache.set(cacheKey, {
+                        data: nextData,
+                        jumpBackInContext: activeContext,
+                        meta: nextMeta,
+                    });
+                    scheduleWriteHomeSnapshot(cacheKey, nextData, nextMeta);
+                }
+                return;
+            }
+
             if (cachedStage0) {
                 setHomeState((prev) =>
                     areHomeStatesEquivalent(prev, cachedStage0.state) ? prev : cachedStage0.state,
@@ -1889,17 +2112,9 @@ export const EchoHomeView = memo(() => {
                         ? prev
                         : !cachedStage0.hasAnyLocalOrCachedContent,
                 );
-                if (memEntry && echoHomeFeedCache.isFresh(memEntry)) {
-                    return;
-                }
-            } else {
-                const snapshotData = memEntry?.value.data ?? persisted?.data ?? null;
-                if (snapshotData) {
-                    setHomeState((prev) =>
-                        areHomeStatesEquivalent(prev, snapshotData) ? prev : snapshotData,
-                    );
-                    setIsLoading((prev) => (prev ? false : prev));
-                }
+            } else if (prevData) {
+                setHomeState((prev) => (areHomeStatesEquivalent(prev, prevData) ? prev : prevData));
+                setIsLoading((prev) => (prev ? false : prev));
             }
 
             const stage0 = cachedStage0
@@ -1948,9 +2163,6 @@ export const EchoHomeView = memo(() => {
                   });
 
             if (signal.aborted || generation !== loadGenerationRef.current) {
-                return;
-            }
-            if (memEntry && echoHomeFeedCache.isFresh(memEntry)) {
                 return;
             }
 
@@ -2101,16 +2313,61 @@ export const EchoHomeView = memo(() => {
                             setHomeState((prev) =>
                                 mergeChangedHomeSections(prev, {
                                     albumsForYou:
-                                        stage1Albums.length > 0 ? stage1Albums : prev.albumsForYou,
+                                        prevData?.albumsForYou.length &&
+                                        !shouldRefreshHomeShelf({
+                                            hasItems: true,
+                                            meta: prevMeta,
+                                            now: visitNow,
+                                            qualifyingPlays: visitQualifyingPlays,
+                                            shelf: 'albumsForYou',
+                                            timeOfDay: timeContext.timeOfDay,
+                                        })
+                                            ? prevData.albumsForYou
+                                            : stage1Albums.length > 0
+                                              ? stage1Albums
+                                              : prev.albumsForYou,
                                     artists: nextStage1Artists ?? prev.artists,
                                     forgottenFavorites: stage1Forgotten,
-                                    frequentSongs: stage1Frequent,
-                                    jumpBackIn: stage1JumpBackIn,
+                                    frequentSongs:
+                                        prevData?.frequentSongs.length &&
+                                        !shouldRefreshHomeShelf({
+                                            hasItems: true,
+                                            meta: prevMeta,
+                                            now: visitNow,
+                                            qualifyingPlays: visitQualifyingPlays,
+                                            shelf: 'frequentSongs',
+                                            timeOfDay: timeContext.timeOfDay,
+                                        })
+                                            ? prevData.frequentSongs
+                                            : stage1Frequent,
+                                    jumpBackIn:
+                                        prevData?.jumpBackIn.length &&
+                                        !shouldRefreshHomeShelf({
+                                            hasItems: true,
+                                            latestContainerPlayAt: visitLatestPlayAt,
+                                            meta: prevMeta,
+                                            now: visitNow,
+                                            qualifyingPlays: visitQualifyingPlays,
+                                            shelf: 'jumpBackIn',
+                                            timeOfDay: timeContext.timeOfDay,
+                                        })
+                                            ? prevData.jumpBackIn
+                                            : stage1JumpBackIn,
                                     madeForYou: prev.madeForYou,
                                     quickPicks:
-                                        stage1QuickPicks.length > 0
-                                            ? stage1QuickPicks
-                                            : prev.quickPicks,
+                                        prevData?.quickPicks.length &&
+                                        !shouldRefreshHomeShelf({
+                                            hasItems: true,
+                                            meta: prevMeta,
+                                            now: visitNow,
+                                            qualifyingPlays: visitQualifyingPlays,
+                                            shelf: 'quickPicks',
+                                            timeOfDay: timeContext.timeOfDay,
+                                        })
+                                            ? prevData.quickPicks
+                                            : stage1QuickPicks.length > 0
+                                              ? stage1QuickPicks
+                                              : prev.quickPicks,
                                     stage: prev.stage,
                                 }),
                             );
@@ -2238,7 +2495,7 @@ export const EchoHomeView = memo(() => {
                                   12,
                               );
 
-                    const nextHomeState: EchoHomeState = {
+                    const rawHomeState: EchoHomeState = {
                         albumsForYou,
                         artists,
                         forgottenFavorites,
@@ -2248,14 +2505,24 @@ export const EchoHomeView = memo(() => {
                         quickPicks,
                         stage: tasteProfile.stage,
                     };
+                    const stabilized = applyShelfStabilityPolicy({
+                        candidateState: rawHomeState,
+                        latestContainerPlayAt: visitLatestPlayAt,
+                        now: Date.now(),
+                        prevData,
+                        prevMeta,
+                        qualifyingPlays: visitQualifyingPlays,
+                        timeOfDay: timeContext.timeOfDay,
+                    });
 
                     echoHomeFeedCache.set(cacheKey, {
-                        data: nextHomeState,
+                        data: stabilized.state,
                         jumpBackInContext: jumpBackInContextRef.current,
+                        meta: stabilized.meta,
                     });
-                    scheduleWriteHomeSnapshot(cacheKey, nextHomeState);
+                    scheduleWriteHomeSnapshot(cacheKey, stabilized.state, stabilized.meta);
                     startTransition(() => {
-                        setHomeState((prev) => mergeChangedHomeSections(prev, nextHomeState));
+                        setHomeState((prev) => mergeChangedHomeSections(prev, stabilized.state));
                     });
                     return;
                 }
@@ -2417,7 +2684,7 @@ export const EchoHomeView = memo(() => {
                     12,
                 );
 
-                const nextHomeState: EchoHomeState = {
+                const rawHomeState: EchoHomeState = {
                     albumsForYou,
                     artists,
                     forgottenFavorites,
@@ -2427,13 +2694,23 @@ export const EchoHomeView = memo(() => {
                     quickPicks,
                     stage: tasteProfile.stage,
                 };
-                echoHomeFeedCache.set(cacheKey, {
-                    data: nextHomeState,
-                    jumpBackInContext: jumpBackInContextRef.current,
+                const stabilized = applyShelfStabilityPolicy({
+                    candidateState: rawHomeState,
+                    latestContainerPlayAt: visitLatestPlayAt,
+                    now: Date.now(),
+                    prevData,
+                    prevMeta,
+                    qualifyingPlays: visitQualifyingPlays,
+                    timeOfDay: timeContext.timeOfDay,
                 });
-                scheduleWriteHomeSnapshot(cacheKey, nextHomeState);
+                echoHomeFeedCache.set(cacheKey, {
+                    data: stabilized.state,
+                    jumpBackInContext: jumpBackInContextRef.current,
+                    meta: stabilized.meta,
+                });
+                scheduleWriteHomeSnapshot(cacheKey, stabilized.state, stabilized.meta);
                 startTransition(() => {
-                    setHomeState((prev) => mergeChangedHomeSections(prev, nextHomeState));
+                    setHomeState((prev) => mergeChangedHomeSections(prev, stabilized.state));
                 });
             } finally {
                 if (activeFeedAbortRef.current === controller) {
@@ -2457,41 +2734,17 @@ export const EchoHomeView = memo(() => {
     }, [loadHomeFeed, selectedLanguages]);
 
     useEffect(() => {
-        const refreshLocalShelves = () => {
-            const activeKey = buildHomeLanguageCacheKey(selectedLanguagesRef.current);
-            startTransition(() => {
-                setHomeState((prev) => {
-                    const baseline = computeLocalHomeBaseline({
-                        allMode: jumpBackInContextRef.current.allMode,
-                        jumpBackInContext: jumpBackInContextRef.current,
-                        snapshotData: prev,
-                        timeOfDay: timeContext.timeOfDay,
-                    });
-                    const nextState: EchoHomeState = {
-                        ...prev,
-                        forgottenFavorites: baseline.state.forgottenFavorites,
-                        frequentSongs: baseline.state.frequentSongs,
-                        jumpBackIn: resolveJumpBackInAlbumsForContext(jumpBackInContextRef.current),
-                        stage: baseline.state.stage,
-                    };
-                    if (areHomeStatesEquivalent(prev, nextState)) {
-                        return prev;
-                    }
-                    echoHomeFeedCache.patch(activeKey, (existing) => ({
-                        ...existing,
-                        data: nextState,
-                    }));
-                    scheduleWriteHomeSnapshot(activeKey, nextState);
-                    return nextState;
-                });
-            });
+        // Record history changes silently so active shelves never jump while the user is looking at Home;
+        // Jump back in refreshes cleanly on the next Home visit.
+        const markHistoryDirty = () => {
+            latestHistoryDirtyAt = Date.now();
         };
 
-        window.addEventListener('echo:history-updated', refreshLocalShelves);
+        window.addEventListener('echo:history-updated', markHistoryDirty);
         return () => {
-            window.removeEventListener('echo:history-updated', refreshLocalShelves);
+            window.removeEventListener('echo:history-updated', markHistoryDirty);
         };
-    }, [timeContext.timeOfDay]);
+    }, []);
 
     // Keep multi-column song rows balanced & track active vertical scroll with rAF throttling
     useEffect(() => {

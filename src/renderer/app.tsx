@@ -83,7 +83,7 @@ const AppShell = memo(function AppShell() {
     const notificationStyles = useMemo(
         () => ({
             root: {
-                marginBottom: 90,
+                marginBottom: 96,
             },
         }),
         [],
@@ -93,7 +93,7 @@ const AppShell = memo(function AppShell() {
         <>
             <AppEffects />
             <Notifications
-                containerWidth="300px"
+                containerWidth="440px"
                 position="bottom-center"
                 styles={notificationStyles}
                 zIndex={50000}

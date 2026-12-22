@@ -33,15 +33,15 @@ import {
     upgradeThumbnailUrl,
 } from '/@/renderer/api/echo/echo-data-adapter';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
-import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
 import { FramedCoverArt } from '/@/renderer/features/player/components/full-screen-player-image';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
     DetailLoadFallback,
     PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
+import { StaticHeroBackdrop } from '/@/renderer/features/shared/components/static-hero-backdrop';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useFullScreenPlayerStore, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
@@ -100,9 +100,6 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
     const currentSong = usePlayerSong();
     const playerStatus = usePlayerStatus();
     const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
-    const isFullScreenActive = useFullScreenPlayerStore(
-        (state) => state.expanded || state.visualizerExpanded || state.videoExpanded,
-    );
 
     const cleanArtistId = artistId.startsWith('artist_')
         ? artistId.replace(/^artist_/, '')
@@ -157,7 +154,7 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         pageData?.artist?.portraitThumbnail ||
         resolvedPortrait?.portraitThumbnail ||
         '';
-    const artistKawarpSrc =
+    const artistBackdropSrc =
         pageData?.artist?.kawarpThumbnail || resolvedPortrait?.kawarpThumbnail || artistPortraitSrc;
     const artistFallbackSrcs = useMemo(() => {
         const allowYouTubeFallback = !isWeekndArtist(artistName, portraitChannelId);
@@ -512,20 +509,12 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         <PageLoadTransition isLoading={isPageLoading} variant="page">
             {isPageLoading ? null : (
                 <div className={styles.container}>
-                    {artistKawarpSrc && (
+                    {artistBackdropSrc && (
                         <div aria-hidden="true" className={styles.heroBackdrop}>
-                            <KawarpBackground
-                                animationSpeed={0.55}
-                                bottomFade
-                                className={styles.heroKawarp}
-                                dynamicBackground
-                                imageUrl={artistKawarpSrc}
-                                maxDimension={420}
-                                maxFps={20}
-                                paused={isFullScreenActive}
-                                pauseWhenOffscreen
-                                renderScale={0.4}
-                                showFallback={false}
+                            <StaticHeroBackdrop
+                                className={styles.heroStaticFill}
+                                imageUrl={artistBackdropSrc}
+                                variant="ambient"
                             />
                         </div>
                     )}
