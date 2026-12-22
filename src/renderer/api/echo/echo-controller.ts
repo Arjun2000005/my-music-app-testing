@@ -861,8 +861,9 @@ export function toggleEchoFavoriteArtist(artist: AlbumArtist): boolean {
     const favorites = getStoredFavoriteArtists();
     const isFav = favorites.some((a) => a.id === artist.id);
     if (isFav) {
-        if (cachedArtists.has(artist.id)) {
-            cachedArtists.get(artist.id)!.userFavorite = false;
+        const cachedArtist = cachedArtists.get(artist.id);
+        if (cachedArtist) {
+            cachedArtists.set(artist.id, { ...cachedArtist, userFavorite: false });
         }
         saveStoredFavoriteArtists(favorites.filter((a) => a.id !== artist.id));
         eventEmitter.emit('USER_FAVORITE', {
@@ -1312,8 +1313,8 @@ function syncCachedAlbumFavorite(ids: string[], favorite: boolean): void {
 
     for (const id of idSet) {
         const cachedAlbum = cachedAlbums.get(id);
-        if (cachedAlbum) {
-            cachedAlbum.userFavorite = favorite;
+        if (cachedAlbum && cachedAlbum.userFavorite !== favorite) {
+            cachedAlbums.set(id, { ...cachedAlbum, userFavorite: favorite });
         }
         const detailEntry = albumDetailCache.get(id);
         if (detailEntry?.data) {
@@ -1331,17 +1332,23 @@ function syncCachedSongFavorite(ids: string[], favorite: boolean): void {
 
     for (const id of idSet) {
         const cachedSong = cachedSongs.get(id);
-        if (cachedSong) {
-            cachedSong.userFavorite = favorite;
+        if (cachedSong && cachedSong.userFavorite !== favorite) {
+            cachedSongs.set(id, { ...cachedSong, userFavorite: favorite });
         }
     }
 
-    for (const album of cachedAlbums.values()) {
+    for (const [albumId, album] of cachedAlbums.entries()) {
         if (!album.songs?.length) continue;
-        for (const song of album.songs) {
-            if (idSet.has(song.id)) {
-                song.userFavorite = favorite;
+        let changed = false;
+        const nextSongs = album.songs.map((song) => {
+            if (!idSet.has(song.id) || song.userFavorite === favorite) {
+                return song;
             }
+            changed = true;
+            return { ...song, userFavorite: favorite };
+        });
+        if (changed) {
+            cachedAlbums.set(albumId, { ...album, songs: nextSongs });
         }
     }
 
@@ -1361,11 +1368,17 @@ function syncCachedSongFavorite(ids: string[], favorite: boolean): void {
         }
     }
 
-    for (const songs of artistTopSongsCache.values()) {
-        for (const song of songs) {
-            if (idSet.has(song.id)) {
-                song.userFavorite = favorite;
+    for (const [artistKey, songs] of artistTopSongsCache.entries()) {
+        let changed = false;
+        const nextSongs = songs.map((song) => {
+            if (!idSet.has(song.id) || song.userFavorite === favorite) {
+                return song;
             }
+            changed = true;
+            return { ...song, userFavorite: favorite };
+        });
+        if (changed) {
+            artistTopSongsCache.set(artistKey, nextSongs);
         }
     }
 }
@@ -2728,7 +2741,7 @@ export const EchoController: InternalControllerEndpoint = {
                     }
                 }
                 if (album) {
-                    album.userFavorite = true;
+                    album = { ...album, userFavorite: true };
                     cachedAlbums.set(album.id, album);
                 }
                 if (!storedAlbums.some((a) => a.id === id)) {
@@ -2770,7 +2783,7 @@ export const EchoController: InternalControllerEndpoint = {
                     }
                 }
                 if (artist) {
-                    artist.userFavorite = true;
+                    artist = { ...artist, userFavorite: true };
                     rememberEchoArtist(artist);
                 }
                 if (!storedArtists.some((a) => a.id === id)) {
@@ -2803,7 +2816,7 @@ export const EchoController: InternalControllerEndpoint = {
                 }
             }
             if (song) {
-                song.userFavorite = true;
+                song = { ...song, userFavorite: true };
                 cachedSongs.set(song.id, song);
             }
             if (!storedFavorites.some((f) => f.id === id)) {
@@ -2867,8 +2880,9 @@ export const EchoController: InternalControllerEndpoint = {
         if (query.type === LibraryItem.ALBUM) {
             let storedAlbums = getStoredFavoriteAlbums();
             for (const id of ids) {
-                if (cachedAlbums.has(id)) {
-                    cachedAlbums.get(id)!.userFavorite = false;
+                const cachedAlbum = cachedAlbums.get(id);
+                if (cachedAlbum) {
+                    cachedAlbums.set(id, { ...cachedAlbum, userFavorite: false });
                 }
                 storedAlbums = storedAlbums.filter((a) => a.id !== id);
             }
@@ -2880,8 +2894,9 @@ export const EchoController: InternalControllerEndpoint = {
         if (query.type === LibraryItem.ALBUM_ARTIST || query.type === LibraryItem.ARTIST) {
             let storedArtists = getStoredFavoriteArtists();
             for (const id of ids) {
-                if (cachedArtists.has(id)) {
-                    cachedArtists.get(id)!.userFavorite = false;
+                const cachedArtist = cachedArtists.get(id);
+                if (cachedArtist) {
+                    cachedArtists.set(id, { ...cachedArtist, userFavorite: false });
                 }
                 storedArtists = storedArtists.filter((a) => a.id !== id);
             }
@@ -2891,8 +2906,11 @@ export const EchoController: InternalControllerEndpoint = {
 
         let storedFavorites = getStoredFavorites();
         for (const id of ids) {
-            if (id && cachedSongs.has(id)) {
-                cachedSongs.get(id)!.userFavorite = false;
+            if (id) {
+                const cachedSong = cachedSongs.get(id);
+                if (cachedSong) {
+                    cachedSongs.set(id, { ...cachedSong, userFavorite: false });
+                }
             }
             storedFavorites = storedFavorites.filter((f) => f.id !== id);
         }

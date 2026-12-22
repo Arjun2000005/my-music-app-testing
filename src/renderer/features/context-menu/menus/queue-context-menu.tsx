@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 
+import { isEchoSongFavorite } from '/@/renderer/api/echo/echo-controller';
+import { SERVER_ID_ECHO } from '/@/renderer/api/echo/echo-data-adapter';
 import { AddToPlaylistAction } from '/@/renderer/features/context-menu/actions/add-to-playlist-action';
 import { DownloadAction } from '/@/renderer/features/context-menu/actions/download-action';
 import { GetInfoAction } from '/@/renderer/features/context-menu/actions/get-info-action';
@@ -9,6 +11,7 @@ import { PlayAction } from '/@/renderer/features/context-menu/actions/play-actio
 import { RemoveFromQueueAction } from '/@/renderer/features/context-menu/actions/remove-from-queue-action';
 import { SetFavoriteAction } from '/@/renderer/features/context-menu/actions/set-favorite-action';
 import { ShuffleItemsAction } from '/@/renderer/features/context-menu/actions/shuffle-items-action';
+import { useCurrentServerId } from '/@/renderer/store';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { LibraryItem, QueueSong } from '/@/shared/types/domain-types';
 
@@ -17,10 +20,18 @@ interface QueueContextMenuProps {
 }
 
 export const QueueContextMenu = ({ items }: QueueContextMenuProps) => {
-    const { ids } = useMemo(() => {
+    const serverId = useCurrentServerId();
+    const isEcho = !serverId || serverId === SERVER_ID_ECHO;
+
+    const { ids, isFavorite } = useMemo(() => {
         const ids = items.map((item) => item.id);
-        return { ids };
-    }, [items]);
+        const isFavorite =
+            items.length > 0 &&
+            items.every((item) =>
+                isEcho ? isEchoSongFavorite(item.id) : Boolean(item.userFavorite),
+            );
+        return { ids, isFavorite };
+    }, [isEcho, items]);
 
     return (
         <ContextMenu.Content>
@@ -32,7 +43,7 @@ export const QueueContextMenu = ({ items }: QueueContextMenuProps) => {
             <ContextMenu.Divider />
             <AddToPlaylistAction items={ids} itemType={LibraryItem.SONG} />
             <ContextMenu.Divider />
-            <SetFavoriteAction ids={ids} itemType={LibraryItem.SONG} />
+            <SetFavoriteAction ids={ids} isFavorite={isFavorite} itemType={LibraryItem.SONG} />
             <ContextMenu.Divider />
             <DownloadAction ids={ids} />
             <ContextMenu.Divider />
