@@ -275,7 +275,7 @@ export async function fetchLocalLyrics(params: {
 }): Promise<FullLyricsMetadata | null | StructuredLyric[]> {
     const { serverId, signal, song } = params;
 
-    if (isInstrumentalTitle(song.name, song.album)) {
+    if (isInstrumentalTitle(song.name)) {
         return null;
     }
 
@@ -554,11 +554,8 @@ export function isBetterLyricsMetadata(
     return false;
 }
 
-export function isInstrumentalTitle(title?: null | string, album?: null | string): boolean {
-    return Boolean(
-        (title && /instrument|\bbgm\b|\bbackground\s+score\b|\boriginal\s+score\b/i.test(title)) ||
-        (album && /\b(?:original\s+(?:background\s+)?score|background\s+score)\b/i.test(album)),
-    );
+export function isInstrumentalTitle(title?: null | string): boolean {
+    return Boolean(title && /instrument|\bbgm\b/i.test(title));
 }
 
 export function mergeUpgradedRemoteAuto(
@@ -827,7 +824,7 @@ export const lyricsQueries = {
                 };
 
                 const prev = queryClient.getQueryData<LyricsQueryResult>(lyricsKey);
-                const instrumentalTitle = isInstrumentalTitle(song.name, song.album);
+                const instrumentalTitle = isInstrumentalTitle(song.name);
                 const overrideSelection = instrumentalTitle
                     ? null
                     : (prev?.overrideSelection ?? null);
@@ -938,7 +935,7 @@ export const lyricsQueries = {
                 const selected = query.state.data?.selected;
                 if (!selected) return 15_000;
                 if (
-                    isInstrumentalTitle(song?.name, song?.album) &&
+                    isInstrumentalTitle(song?.name) &&
                     !('isInstrumental' in selected && selected.isInstrumental)
                 ) {
                     return 0;

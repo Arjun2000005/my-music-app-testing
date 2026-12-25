@@ -145,7 +145,7 @@ export class LyricsOrchestrator {
 
     public async getAllLyrics(query: TrackQuery): Promise<Candidate[]> {
         const nq = normalizeTrackQuery(query);
-        if (isInstrumentalTitle(nq.title, nq.album)) return [];
+        if (isInstrumentalTitle(nq.title)) return [];
         const planned = this.registry.planForQuery(nq, {
             health: this.health,
             now: Date.now(),
@@ -340,7 +340,7 @@ export class LyricsOrchestrator {
               ? canonicalProviderId(prefs.preferredProvider)
               : null;
 
-        if (isInstrumentalTitle(nq.title, nq.album)) {
+        if (isInstrumentalTitle(nq.title)) {
             return {
                 alternates: [],
                 attempts: { Title: 'Instrumental track' },

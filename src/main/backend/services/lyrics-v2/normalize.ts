@@ -14,8 +14,7 @@ const DASH_SUFFIX_RE =
     /\s+-\s+(?:remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s+remaster(?:ed)?|live(?:\s+at\s+.+)?|acoustic(?:\s+version)?|radio\s+edit|single\s+version|album\s+version|deluxe(?:\s+edition)?|explicit|clean|bonus\s+track|mono|stereo|from\s+["'“].+["'”])\s*$/i;
 const TOPIC_SUFFIX_RE = /\s*-\s*topic\s*$/i;
 const BRACKET_JUNK_RE = /\s*[([](?:official|lyrics?|audio|video|hd|4k|explicit|clean)[)\]]/gi;
-const INSTRUMENTAL_TITLE_RE = /instrument|\bbgm\b|\bbackground\s+score\b|\boriginal\s+score\b/i;
-const INSTRUMENTAL_ALBUM_RE = /\b(?:original\s+(?:background\s+)?score|background\s+score)\b/i;
+const INSTRUMENTAL_TITLE_RE = /instrument|\bbgm\b/i;
 
 export function cleanArtistName(rawArtist: string): string {
     let artist = collapseSpaces(rawArtist || '');
@@ -80,13 +79,9 @@ export function computeTrackKey(params: {
     return `hash:${digest}`;
 }
 
-export function isInstrumentalTitle(rawTitle?: null | string, rawAlbum?: null | string): boolean {
+export function isInstrumentalTitle(rawTitle?: null | string): boolean {
     const title = collapseSpaces(rawTitle || '');
-    const album = collapseSpaces(rawAlbum || '');
-    return (
-        (Boolean(title) && INSTRUMENTAL_TITLE_RE.test(title)) ||
-        (Boolean(album) && INSTRUMENTAL_ALBUM_RE.test(album))
-    );
+    return Boolean(title) && INSTRUMENTAL_TITLE_RE.test(title);
 }
 
 export function normalizeCompareString(value: string): string {

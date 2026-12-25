@@ -459,32 +459,40 @@ describe('orchestrator behavior', () => {
         expect(p.calls).toBe(0);
     });
 
-    it('blocks original score, background score, and BGM tracks while preserving soundtrack songs and Tamil normalization', async () => {
+    it('blocks BGM titles while allowing vocal songs from Original Score albums and preserving Tamil normalization', async () => {
+        expect(isInstrumentalTitle('Entry BGM')).toBe(true);
+        expect(isInstrumentalTitle('My Only Vice (feat. The Weeknd)')).toBe(false);
         expect(
             isInstrumentalTitle(
-                'Verappa Thandavam Interval',
-                'Karuppu - Side B (God Mode Begins) (Original Score)',
+                'Flower In A Hurricane (feat. Tame Impala, SZA) [From GTAVI: Original Score]',
             ),
-        ).toBe(true);
-        expect(isInstrumentalTitle('Entry BGM', 'Some Movie')).toBe(true);
-        expect(isInstrumentalTitle('Interval Theme', 'Movie (Background Score)')).toBe(true);
-        expect(
-            isInstrumentalTitle('God Mode', 'Karuppu (Original Motion Picture Soundtrack)'),
         ).toBe(false);
+        expect(isInstrumentalTitle('God Mode')).toBe(false);
         expect(normalizeCompareString('சிங்கம்')).toBe('சிங்கம்');
         expect(isPlaceholderText('此歌曲为没有填词的纯音乐，请您欣赏')).toBe(true);
 
         const p = makeFakeProvider({ delayMs: 20, id: 'A', outcome: 'found', rawLyrics: LINE });
         const orch = makeOrch([p], { staggerMs: 0 });
-        const scoreRes = await orch.getLyricsState({
-            album: 'Karuppu - Side B (God Mode Begins) (Original Score)',
-            artist: 'Sai Abhyankkar',
+        const vocalScorePromise = orch.getLyricsState({
+            album: 'Grand Theft Auto VI: Original Score',
+            artist: 'Justice, The Weeknd',
+            durationSec: 300,
+            id: 'score-vocal-1',
+            title: 'My Only Vice (feat. The Weeknd)',
+        });
+        await vi.advanceTimersByTimeAsync(100);
+        const vocalScoreRes = await vocalScorePromise;
+        const bgmRes = await orch.getLyricsState({
+            album: 'Some Movie',
+            artist: 'Composer',
             durationSec: 186,
-            id: 'score-1',
-            title: 'Verappa Thandavam Interval',
+            id: 'bgm-1',
+            title: 'Entry BGM',
         });
 
-        expect(scoreRes.kind).toBe('instrumental');
-        expect(p.calls).toBe(0);
+        expect(vocalScoreRes.kind).toBe('ready');
+        expect(p.calls).toBe(1);
+        expect(bgmRes.kind).toBe('instrumental');
+        expect(p.calls).toBe(1);
     });
 });

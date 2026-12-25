@@ -207,7 +207,7 @@ export const Lyrics = ({
         if (isLyricsDisabled || !lyrics) return null;
         const instrumental =
             ('isInstrumental' in lyrics && Boolean(lyrics.isInstrumental)) ||
-            isInstrumentalTitle(currentSong?.name, currentSong?.album);
+            isInstrumentalTitle(currentSong?.name);
         if (!synced || instrumental) return null;
         let activeLyrics = lyrics;
         // Echo-Music architecture: Every synced lyric line is word-by-word syncable
@@ -221,7 +221,7 @@ export const Lyrics = ({
             };
         }
         return activeLyrics;
-    }, [currentSong?.album, currentSong?.name, isLyricsDisabled, lyrics, synced]);
+    }, [currentSong?.name, isLyricsDisabled, lyrics, synced]);
 
     const rawSyncedLyrics = useMemo(() => {
         if (
@@ -430,10 +430,10 @@ export const Lyrics = ({
 
     const isInstrumental = useMemo(() => {
         return Boolean(
-            isInstrumentalTitle(currentSong?.name, currentSong?.album) ||
+            isInstrumentalTitle(currentSong?.name) ||
             (lyrics && 'isInstrumental' in lyrics && lyrics.isInstrumental),
         );
-    }, [currentSong?.album, currentSong?.name, lyrics]);
+    }, [currentSong?.name, lyrics]);
 
     const sourceMeta = displayLyrics ?? (isInstrumental ? lyrics : null);
 
