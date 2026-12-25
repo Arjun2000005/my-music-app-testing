@@ -8,7 +8,7 @@
 
     <Identity
         Name="OXMusic.OXMusic"
-        Publisher="CN=0F9BA30C-2ECC-4F45-807B-A03DA04CAF6C"
+        Publisher="CN=0F9BA30C-2ECC-4F45-807B-A03DA40CFA6C"
         Version="{{VERSION}}"
         ProcessorArchitecture="{{ARCH}}" />
 

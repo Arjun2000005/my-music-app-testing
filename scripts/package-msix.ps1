@@ -8,6 +8,7 @@ param(
     [string]$UnpackedDir = '',
     [string]$OutDir = 'dist/store',
     [string]$Executable = 'OX Music.exe',
+    [string]$ExpectedPackageFamilyName = 'OXMusic.OXMusic_7f0hxzhn0h7d4',
     [string]$SelfSignPfx = '',
     [string]$SelfSignPassword = ''
 )
@@ -106,6 +107,39 @@ try {
     $ManifestOut = Join-Path $StagingDir 'AppxManifest.xml'
     $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($ManifestOut, $Manifest, $Utf8NoBom)
+
+    function Get-PackageFamilyName([string]$IdentityName, [string]$Publisher) {
+        $Alphabet = '0123456789abcdefghjkmnpqrstvwxyz'
+        $Bytes = [System.Text.Encoding]::Unicode.GetBytes($Publisher)
+        $Sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $Hash = $Sha.ComputeHash($Bytes)
+        } finally {
+            $Sha.Dispose()
+        }
+        $Bits = (($Hash[0..7] | ForEach-Object { [Convert]::ToString([int]$_, 2).PadLeft(8, '0') }) -join '') + '0'
+        $PublisherId = ''
+        for ($i = 0; $i -lt 65; $i += 5) {
+            $Chunk = [Convert]::ToInt32($Bits.Substring($i, 5), 2)
+            $PublisherId += $Alphabet[$Chunk]
+        }
+        return "${IdentityName}_${PublisherId}"
+    }
+
+    [xml]$ManifestXml = $Manifest
+    $IdentityName = $ManifestXml.Package.Identity.Name
+    $IdentityPublisher = $ManifestXml.Package.Identity.Publisher
+    $PublisherDisplayName = $ManifestXml.Package.Properties.PublisherDisplayName
+    $ComputedPfn = Get-PackageFamilyName -IdentityName $IdentityName -Publisher $IdentityPublisher
+
+    Write-Host "Manifest Identity Name:         $IdentityName"
+    Write-Host "Manifest Publisher:             $IdentityPublisher"
+    Write-Host "Manifest PublisherDisplayName:  $PublisherDisplayName"
+    Write-Host "Computed Package Family Name:   $ComputedPfn"
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedPackageFamilyName) -and $ComputedPfn -cne $ExpectedPackageFamilyName) {
+        throw "Package Family Name mismatch! Computed '$ComputedPfn' from Publisher '$IdentityPublisher', expected '$ExpectedPackageFamilyName'. Update store/AppxManifest.xml.template with the exact Publisher string from Partner Center Product Identity."
+    }
 
     # Index only Assets\ so targetsize/unplated icon qualifiers resolve cleanly without scanning Electron binaries.
     $PriAssets = Join-Path $PriTempDir 'Assets'
