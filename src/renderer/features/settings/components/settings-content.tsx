@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import styles from './settings-content.module.css';
 
 import { AboutSettingsCard } from '/@/renderer/features/settings/components/about-settings-card';
+import { AnalyticsSettings } from '/@/renderer/features/settings/components/advanced/analytics-settings';
 import { DisplaySettingsCard } from '/@/renderer/features/settings/components/display-settings-card';
 import { ThemeSettings } from '/@/renderer/features/settings/components/general/theme-settings';
 import { HotkeyManagerSettings } from '/@/renderer/features/settings/components/hotkeys/hotkey-manager-settings';
@@ -62,7 +63,7 @@ const CATEGORY_META: Array<{
         icon: 'appWindow',
         id: 'system',
         label: 'System',
-        subtitle: 'Window behavior, tray, automatic updates, cache, and diagnostics.',
+        subtitle: 'Window behavior, tray, automatic updates, analytics, cache, and diagnostics.',
         title: 'App & System',
     },
     {
@@ -244,6 +245,15 @@ function buildSearchIndex(): SearchIndexEntry[] {
                   },
               ]
             : []),
+        {
+            description:
+                'Opt in or out of anonymous usage analytics (OX Music Analytics and Umami). Off by default.',
+            keywords:
+                'analytics privacy telemetry opt in opt out usage stats umami tracking consent',
+            tab: 'system',
+            tabLabel: 'System',
+            title: 'Analytics & privacy',
+        },
         {
             description: 'Clear cached query data or full browser/application cache.',
             keywords: 'clear cache query storage reset data cleanup',
@@ -535,6 +545,10 @@ export const SettingsContent = ({ onClose }: SettingsContentProps) => {
                                             <UpdateSettings />
                                         </div>
                                     )}
+
+                                    <div className={styles.card}>
+                                        <AnalyticsSettings />
+                                    </div>
 
                                     <div className={styles.card}>
                                         <CacheSettings />

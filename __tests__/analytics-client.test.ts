@@ -37,6 +37,33 @@ describe('OX Music Analytics desktop client', () => {
         expect(sanitizeAnalyticsNickname('  The Weeknd\n')).toBe('The Weeknd');
     });
 
+    it('defaults to disabled when analytics_enabled is unset and stays completely silent', async () => {
+        const store = createMemoryStore();
+        const fetchMock = vi.fn();
+        const credEvents: Array<null | { baseUrl: string; installId: string; token: string }> = [];
+        const client = createAnalyticsClient({
+            appVersion: '1.17.2-beta.4',
+            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
+            fetchImpl: fetchMock as unknown as typeof fetch,
+            onCredentialsChange: (creds) => {
+                credEvents.push(creds);
+            },
+            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
+            store,
+        });
+
+        expect(client.getStatus()).toEqual({ configured: true, enabled: false });
+        client.start();
+        client.setPlaying(true);
+        client.setNickname('The Weeknd');
+        await vi.advanceTimersByTimeAsync(15 * 60_000);
+        client.stop();
+
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
+        expect(credEvents).toEqual([null]);
+    });
+
     it('stays completely silent when explicitly opted out', async () => {
         const store = createMemoryStore({ [ANALYTICS_STORE_KEYS.enabled]: false });
         const fetchMock = vi.fn();
@@ -59,7 +86,7 @@ describe('OX Music Analytics desktop client', () => {
         expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
     });
 
-    it('enables by default, registers with a separate UUID, and wipes credentials on opt-out', async () => {
+    it('registers with a separate UUID only after opt-in and wipes credentials on opt-out', async () => {
         const store = createMemoryStore({
             anonymous_install_id: '00000000-0000-4000-8000-000000000001',
         });
@@ -101,19 +128,36 @@ describe('OX Music Analytics desktop client', () => {
             store,
         });
 
-        expect(client.getStatus()).toEqual({ configured: true, enabled: true });
+        expect(client.getStatus()).toEqual({ configured: true, enabled: false });
         client.start();
+        await vi.advanceTimersByTimeAsync(15_000);
         expect(fetchMock).not.toHaveBeenCalled();
 
-        await vi.advanceTimersByTimeAsync(8_100);
+        await expect(client.setEnabled(true)).resolves.toBe(true);
         expect(calls[0].url).toBe('https://ox-music-analytics.ox-music.workers.dev/v1/register');
         expect(calls[0].body.installId).not.toBe('00000000-0000-4000-8000-000000000001');
+        expect(Object.keys(calls[0].body).sort()).toEqual([
+            'appVersion',
+            'installId',
+            'nickname',
+            'os',
+            'osVersion',
+        ]);
 
         client.setNickname('The Weeknd');
         await vi.advanceTimersByTimeAsync(0);
-        expect(
-            calls.some((c) => c.url.endsWith('/v1/ping') && c.body.nickname === 'The Weeknd'),
-        ).toBe(true);
+        const nicknamePing = calls.find(
+            (c) => c.url.endsWith('/v1/ping') && c.body.nickname === 'The Weeknd',
+        );
+        expect(nicknamePing).toBeDefined();
+        expect(Object.keys(nicknamePing!.body).sort()).toEqual([
+            'appVersion',
+            'event',
+            'isPlaying',
+            'nickname',
+            'os',
+            'osVersion',
+        ]);
 
         // Start playback -> debounced 5s ping
         client.setPlaying(true);
@@ -124,6 +168,7 @@ describe('OX Music Analytics desktop client', () => {
 
         // Opt-out calls /v1/opt-out and wipes local analytics ID & token (keeps feedback ID intact)
         await client.setEnabled(false);
+        const countAfterOptOut = calls.length;
         expect(store.get(ANALYTICS_STORE_KEYS.enabled)).toBe(false);
         expect(calls[calls.length - 1].url).toBe(
             'https://ox-music-analytics.ox-music.workers.dev/v1/opt-out',
@@ -131,8 +176,15 @@ describe('OX Music Analytics desktop client', () => {
         expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
         expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBeUndefined();
         expect(store.get('anonymous_install_id')).toBe('00000000-0000-4000-8000-000000000001');
-        expect(credEvents[0]?.token).toBe('a'.repeat(64));
+        expect(credEvents.some((evt) => evt?.token === 'a'.repeat(64))).toBe(true);
         expect(credEvents[credEvents.length - 1]).toBeNull();
+
+        // No further pings after opt-out
+        client.setPlaying(false);
+        client.setNickname('After Opt Out');
+        await vi.advanceTimersByTimeAsync(15 * 60_000);
+        client.stop();
+        expect(calls.length).toBe(countAfterOptOut);
     });
 
     it('never throws when network fails', async () => {
@@ -155,7 +207,7 @@ describe('OX Music Analytics desktop client', () => {
     });
 
     it('flushes a nickname update after an in-flight ping finishes', async () => {
-        const store = createMemoryStore();
+        const store = createMemoryStore({ [ANALYTICS_STORE_KEYS.enabled]: true });
         store.set(ANALYTICS_STORE_KEYS.installId, '00000000-0000-4000-8000-000000000002');
         store.set(ANALYTICS_STORE_KEYS.deviceToken, 'b'.repeat(64));
 

@@ -89,8 +89,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     } = null;
 
     const isConfigured = () => baseUrl.length > 0;
-    const isEnabled = () =>
-        isConfigured() && deps.store.get(ANALYTICS_STORE_KEYS.enabled) !== false;
+    const isEnabled = () => isConfigured() && deps.store.get(ANALYTICS_STORE_KEYS.enabled) === true;
 
     const getStoredInstallId = (): null | string => {
         const raw = deps.store.get(ANALYTICS_STORE_KEYS.installId);

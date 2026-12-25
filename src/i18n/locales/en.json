@@ -877,7 +877,7 @@
         "analyticsDisable": "Opt-out of usage based analytics",
         "analyticsDisable_description": "Anonymized usage data is sent to the developer to help improve the application",
         "analyticsEnable": "Send usage-based analytics",
-        "analyticsEnable_description": "Anonymized usage data is sent to the developer to help improve the application",
+        "analyticsEnable_description": "Optional (off by default). Shares anonymous app usage, version, OS, optional display name, and play/pause state to help improve OX Music. Never sends filenames, paths, song titles, or playlists.",
         "applicationHotkeys_description": "Configure application hotkeys. Toggle the checkbox to set as a global hotkey (desktop only)",
         "applicationHotkeys": "Application hotkeys",
         "artistBackground": "Artist background image",

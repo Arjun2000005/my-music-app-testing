@@ -1,8 +1,19 @@
+import { ANALYTICS_CONSENT_KEY, UMAMI_DISABLED_KEY } from '../utils/analytics-consent';
+
 export const isAnalyticsDisabled = () => {
-    const isSettingOptOut = localStorage.getItem('umami.disabled') === '1';
+    let hasOptedIn = false;
+    try {
+        hasOptedIn =
+            localStorage.getItem(ANALYTICS_CONSENT_KEY) === '1' &&
+            localStorage.getItem(UMAMI_DISABLED_KEY) !== '1';
+    } catch {
+        hasOptedIn = false;
+    }
+
     const isDevMode = process.env.NODE_ENV === 'development';
     const isEnvOptOut =
-        window && (window.ANALYTICS_DISABLED === true || window.ANALYTICS_DISABLED === 'true');
+        typeof window !== 'undefined' &&
+        (window.ANALYTICS_DISABLED === true || window.ANALYTICS_DISABLED === 'true');
 
-    return isSettingOptOut || isDevMode || isEnvOptOut;
+    return !hasOptedIn || isDevMode || isEnvOptOut;
 };

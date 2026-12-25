@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import styles from './welcome-onboarding.module.css';
 
 import echoLogoUrl from '/@/renderer/assets/echo-logo.png';
+import { setAnalyticsConsent } from '/@/renderer/features/analytics/utils/analytics-consent';
 import { HOME_LANGUAGE_OPTIONS } from '/@/renderer/features/home/utils/echo-home-engine';
 import {
     playDefaultStarboySong,
@@ -39,6 +40,7 @@ export const WelcomeOnboarding = () => {
     const [nameError, setNameError] = useState<null | string>(null);
     const [draftLanguages, setDraftLanguages] = useState<string[]>([]);
     const [languageError, setLanguageError] = useState<null | string>(null);
+    const [analyticsOptIn, setAnalyticsOptIn] = useState(false);
 
     useEffect(() => {
         if (step === 'languages') {
@@ -99,8 +101,13 @@ export const WelcomeOnboarding = () => {
         const nextLanguages = draftLanguages;
 
         setDisplayName(fullName);
-        if (typeof window !== 'undefined') {
-            window.api?.utils?.setAnalyticsNickname?.(fullName);
+        if (analyticsOptIn) {
+            if (typeof window !== 'undefined') {
+                window.api?.utils?.setAnalyticsNickname?.(fullName);
+            }
+            void setAnalyticsConsent(true);
+        } else {
+            void setAnalyticsConsent(false);
         }
 
         try {
@@ -117,6 +124,7 @@ export const WelcomeOnboarding = () => {
             void playDefaultStarboySong(player.addToQueueByData);
         }
     }, [
+        analyticsOptIn,
         completeWelcome,
         draftLanguages,
         draftName,
@@ -235,6 +243,25 @@ export const WelcomeOnboarding = () => {
                                 {languageError}
                             </p>
                         )}
+
+                        <label className={styles.consentRow}>
+                            <input
+                                checked={analyticsOptIn}
+                                className={styles.consentCheckbox}
+                                onChange={(e) => setAnalyticsOptIn(e.currentTarget.checked)}
+                                type="checkbox"
+                            />
+                            <span className={styles.consentText}>
+                                <span className={styles.consentTitle}>
+                                    Help improve OX Music (optional)
+                                </span>
+                                <span className={styles.consentDesc}>
+                                    Share anonymous app usage, version, OS, optional display name,
+                                    and play/pause state. Never sends filenames, paths, song titles,
+                                    or playlists. You can change this anytime in Settings.
+                                </span>
+                            </span>
+                        </label>
 
                         <div className={clsx(styles.footer, styles.footerBetween)}>
                             <button

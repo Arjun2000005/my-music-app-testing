@@ -23,9 +23,17 @@
                 var isLocalDevHost =
                     location.protocol === 'http:' &&
                     (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+                var hasOptedIn = false;
+                try {
+                    hasOptedIn =
+                        localStorage.getItem('ox_analytics_enabled') === '1' &&
+                        localStorage.getItem('umami.disabled') !== '1';
+                } catch (_e) {
+                    hasOptedIn = false;
+                }
                 if (
                     isLocalDevHost ||
-                    localStorage.getItem('umami.disabled') === '1' ||
+                    !hasOptedIn ||
                     window.ANALYTICS_DISABLED === true ||
                     window.ANALYTICS_DISABLED === 'true'
                 ) {
@@ -38,6 +46,7 @@
                         var s = document.createElement('script');
                         s.async = true;
                         s.src = 'https://umami.jeffvli.org/script.js';
+                        s.setAttribute('data-ox-umami', 'true');
                         s.setAttribute('data-website-id', '5120fc56-cffa-4d42-8b6c-9afb6f459251');
                         s.setAttribute('data-exclude-search', 'true');
                         s.setAttribute('data-exclude-hash', 'true');

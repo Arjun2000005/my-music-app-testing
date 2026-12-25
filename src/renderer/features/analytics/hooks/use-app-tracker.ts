@@ -10,6 +10,10 @@ import packageJson from '../../../../../package.json';
 
 import { isAnalyticsDisabled } from '/@/renderer/features/analytics/hooks/use-analytics-disabled';
 import {
+    ANALYTICS_CONSENT_EVENT,
+    getAnalyticsConsent,
+} from '/@/renderer/features/analytics/utils/analytics-consent';
+import {
     PlayerbarSliderType,
     SideQueueType,
     useAuthStore,
@@ -228,20 +232,26 @@ export const useAppTracker = () => {
     const hasRunOnMountRef = useRef(false);
 
     useEffect(() => {
-        if (!window.umami || isAnalyticsDisabled()) {
-            return;
-        }
+        let cancelled = false;
+        let interval: null | ReturnType<typeof setInterval> = null;
+        let scriptListenerTarget: HTMLScriptElement | null = null;
 
-        const waitForServer = async (): Promise<void> => {
+        const waitForServer = async (): Promise<boolean> => {
             if (useAuthStore.getState().currentServer) {
-                return;
+                return true;
             }
 
             const pollInterval = 1000 * 60;
 
-            while (!useAuthStore.getState().currentServer) {
+            while (!cancelled && !isAnalyticsDisabled() && !useAuthStore.getState().currentServer) {
                 await new Promise((resolve) => setTimeout(resolve, pollInterval));
             }
+
+            return (
+                !cancelled &&
+                !isAnalyticsDisabled() &&
+                Boolean(useAuthStore.getState().currentServer)
+            );
         };
 
         const getProperties = () => {
@@ -263,8 +273,8 @@ export const useAppTracker = () => {
         };
 
         const checkAndTrack = () => {
-            // Prevent multiple simultaneous requests
-            if (appTrackerInFlight) {
+            // Prevent multiple simultaneous requests or tracking after opt-out
+            if (cancelled || !window.umami || isAnalyticsDisabled() || appTrackerInFlight) {
                 return;
             }
 
@@ -299,17 +309,78 @@ export const useAppTracker = () => {
             }
         };
 
-        // Check immediately on mount
-        if (!hasRunOnMountRef.current) {
-            waitForServer().then(() => {
-                checkAndTrack();
-            });
-            hasRunOnMountRef.current = true;
+        const stopTracking = () => {
+            if (interval) {
+                clearInterval(interval);
+                interval = null;
+            }
+            if (scriptListenerTarget) {
+                scriptListenerTarget.removeEventListener('load', tryStartTracking);
+                scriptListenerTarget = null;
+            }
+        };
+
+        function tryStartTracking() {
+            if (cancelled || isAnalyticsDisabled()) {
+                stopTracking();
+                return;
+            }
+
+            if (!window.umami) {
+                const script = document.querySelector<HTMLScriptElement>(
+                    'script[data-ox-umami="true"], script[src^="https://umami.jeffvli.org/"]',
+                );
+                if (script && script !== scriptListenerTarget) {
+                    scriptListenerTarget?.removeEventListener('load', tryStartTracking);
+                    scriptListenerTarget = script;
+                    script.addEventListener('load', tryStartTracking, { once: true });
+                }
+                return;
+            }
+
+            // Check immediately on mount / opt-in
+            if (!hasRunOnMountRef.current) {
+                hasRunOnMountRef.current = true;
+                void waitForServer().then((ready) => {
+                    if (ready) {
+                        checkAndTrack();
+                    }
+                });
+            }
+
+            if (!interval) {
+                interval = setInterval(checkAndTrack, 1000 * 60 * 60);
+            }
         }
 
-        const interval = setInterval(checkAndTrack, 1000 * 60 * 60);
+        const handleConsentChange = (event: Event) => {
+            const enabled = (event as CustomEvent<{ enabled?: boolean }>).detail?.enabled;
+            if (enabled) {
+                tryStartTracking();
+            } else {
+                stopTracking();
+                hasRunOnMountRef.current = false;
+            }
+        };
 
-        return () => clearInterval(interval);
+        window.addEventListener(ANALYTICS_CONSENT_EVENT, handleConsentChange);
+
+        void getAnalyticsConsent().then((status) => {
+            if (cancelled) {
+                return;
+            }
+            if (status.enabled) {
+                tryStartTracking();
+            } else {
+                stopTracking();
+            }
+        });
+
+        return () => {
+            cancelled = true;
+            stopTracking();
+            window.removeEventListener(ANALYTICS_CONSENT_EVENT, handleConsentChange);
+        };
     }, [trackAppMutation, trackAppViewMutation]);
 };
 
