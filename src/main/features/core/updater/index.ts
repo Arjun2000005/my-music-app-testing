@@ -5,7 +5,7 @@ import { app, ipcMain } from 'electron';
 import { AppImageUpdater, autoUpdater, MacUpdater, NsisUpdater } from 'electron-updater';
 import semver from 'semver';
 
-import { disableAutoUpdates, isLinux, isMacOS } from '/@/main/env';
+import { disableAutoUpdates, isLinux, isMacOS, isWindowsStore } from '/@/main/env';
 import { store } from '/@/main/features/core/settings';
 import log, { autoUpdaterLogInterface } from '/@/main/logger';
 import {
@@ -475,7 +475,13 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
 
     const downloadUpdate = async (): Promise<AppUpdateDownloadResult> => {
         if (disableAutoUpdates()) {
-            return { error: 'Updates are disabled', started: false, state };
+            return {
+                error: isWindowsStore()
+                    ? 'Updates are managed by the Microsoft Store'
+                    : 'Updates are disabled',
+                started: false,
+                state,
+            };
         }
 
         if (state.status === 'downloaded' && state.downloadedVersion) {
@@ -577,6 +583,11 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
     };
 
     const startOnLaunch = () => {
+        if (isWindowsStore()) {
+            log.info('Skipping auto-updater in Microsoft Store build');
+            return;
+        }
+
         if (disableAutoUpdates() || store.get('disable_auto_updates') === true) {
             return;
         }

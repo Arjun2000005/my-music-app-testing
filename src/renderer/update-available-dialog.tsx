@@ -71,7 +71,8 @@ export const UpdateAvailableDialog = () => {
     const [snoozeTick, setSnoozeTick] = useState(0);
     const { t } = useTranslation();
 
-    const isBetaElectron = IS_BETA_BUILD && isElectron();
+    const isWindowsStoreBuild = isElectron() && Boolean(window.api.utils?.isWindowsStore?.());
+    const isBetaElectron = !isWindowsStoreBuild && IS_BETA_BUILD && isElectron();
     const { checkForUpdates, downloadUpdate, installUpdate, state } = useAppUpdater();
     const remindTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
 
@@ -113,7 +114,7 @@ export const UpdateAvailableDialog = () => {
     }, []);
 
     useEffect(() => {
-        if (!isElectron() || isBetaElectron) return undefined;
+        if (!isElectron() || isBetaElectron || isWindowsStoreBuild) return undefined;
 
         const handleUpdateAvailable = (newVersion: string) => {
             setVersion(newVersion);
@@ -121,7 +122,7 @@ export const UpdateAvailableDialog = () => {
         };
 
         return window.api.utils.rendererUpdateAvailable(handleUpdateAvailable);
-    }, [isBetaElectron, schedulePrompt]);
+    }, [isBetaElectron, isWindowsStoreBuild, schedulePrompt]);
 
     useEffect(() => {
         if (!isBetaElectron) return undefined;
@@ -137,12 +138,19 @@ export const UpdateAvailableDialog = () => {
     }, [isBetaElectron]);
 
     useEffect(() => {
-        if (!hasPromptableUpdate || !targetVersion || opened) {
+        if (isWindowsStoreBuild || !hasPromptableUpdate || !targetVersion || opened) {
             return;
         }
 
         schedulePrompt(targetVersion);
-    }, [hasPromptableUpdate, opened, schedulePrompt, snoozeTick, targetVersion]);
+    }, [
+        hasPromptableUpdate,
+        isWindowsStoreBuild,
+        opened,
+        schedulePrompt,
+        snoozeTick,
+        targetVersion,
+    ]);
 
     const handleLater = () => {
         if (state.status === 'installing') {
@@ -207,6 +215,10 @@ export const UpdateAvailableDialog = () => {
         open: () => setOpened(true),
         toggle: () => (opened ? handleLater() : setOpened(true)),
     };
+
+    if (isWindowsStoreBuild) {
+        return null;
+    }
 
     return (
         <Modal

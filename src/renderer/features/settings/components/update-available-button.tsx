@@ -10,6 +10,12 @@ export const UpdateAvailableButton = () => {
     const { currentVersion, isUpdateAvailable, latestVersion } = useLatestVersion();
     const { openUpdateDialog, state } = useAppUpdater();
 
+    const isWindowsStoreBuild = isElectron() && Boolean(window.api.utils?.isWindowsStore?.());
+
+    if (isWindowsStoreBuild) {
+        return null;
+    }
+
     if (IS_BETA_BUILD && isElectron()) {
         const version = state.downloadedVersion ?? state.availableVersion;
         const hasVisibleBetaUpdate =

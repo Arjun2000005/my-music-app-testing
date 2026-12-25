@@ -49,7 +49,7 @@ import MenuBuilder, { MenuPlaybackState } from './menu';
 import './features';
 import { hotkeyToElectronAccelerator } from './utils';
 
-import { isLinux, isMacOS, isWindows } from '/@/main/env';
+import { isLinux, isMacOS, isWindows, isWindowsStore } from '/@/main/env';
 import { resolveRendererTarget } from '/@/main/utils/live-url';
 import {
     clampWindowBoundsToDisplay,
@@ -111,7 +111,11 @@ const updaterController = createUpdaterController({
     },
 });
 
-if (typeof electronAutoUpdater?.on === 'function') {
+ipcMain.on('is-windows-store', (event) => {
+    event.returnValue = isWindowsStore();
+});
+
+if (!isWindowsStore() && typeof electronAutoUpdater?.on === 'function') {
     electronAutoUpdater.on('before-quit-for-update', () => {
         isInstallingUpdate = true;
         forceQuit = true;

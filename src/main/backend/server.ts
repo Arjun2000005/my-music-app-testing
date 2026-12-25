@@ -19,8 +19,9 @@ export const startBackendServer = (port = config.port): Promise<Server> => {
             return;
         }
 
-        const server = app.listen(port, '0.0.0.0', () => {
-            console.log(`[EchoBackend] Server running on http://0.0.0.0:${port}/api`);
+        const host = process.env.ECHO_HOST || (process.windowsStore ? '127.0.0.1' : '0.0.0.0');
+        const server = app.listen(port, host, () => {
+            console.log(`[EchoBackend] Server running on http://${host}:${port}/api`);
             serverInstance = server;
             resolve(server);
         });

@@ -1,5 +1,9 @@
+export const isWindowsStore = () => {
+    return Boolean(process.windowsStore);
+};
+
 export const disableAutoUpdates = () => {
-    return process.env['DISABLE_AUTO_UPDATES'];
+    return Boolean(process.env['DISABLE_AUTO_UPDATES'] || isWindowsStore());
 };
 
 export const isMacOS = () => {

@@ -20,6 +20,7 @@ import { Progress } from '/@/shared/components/progress/progress';
 import { toast } from '/@/shared/components/toast/toast';
 
 const GITHUB_REPO_URL = 'https://github.com/Arjun2000005/my-music-app-testing';
+const MICROSOFT_STORE_URL = 'ms-windows-store://pdp/?ProductId=9NBJ9DC7269L';
 
 function getPlatformLabel(): string {
     if (isElectron()) {
@@ -36,9 +37,14 @@ export const AboutSettingsCard = () => {
     const { checkForUpdates, downloadUpdate, installUpdate, state } = useAppUpdater();
     const [statusNote, setStatusNote] = useState<null | string>(null);
 
+    const isWindowsStoreBuild = isElectron() && Boolean(window.api.utils?.isWindowsStore?.());
     const platformLabel = getPlatformLabel();
-    const runtimeLabel = isElectron() ? 'Desktop (Electron)' : 'Web Client';
-    const channelLabel = IS_BETA_BUILD ? 'Beta' : 'Stable';
+    const runtimeLabel = isElectron()
+        ? isWindowsStoreBuild
+            ? 'Desktop (Microsoft Store)'
+            : 'Desktop (Electron)'
+        : 'Web Client';
+    const channelLabel = isWindowsStoreBuild ? 'Store' : IS_BETA_BUILD ? 'Beta' : 'Stable';
     const isBusy =
         state.status === 'checking' ||
         state.status === 'downloading' ||
@@ -170,37 +176,57 @@ export const AboutSettingsCard = () => {
                 <div className={styles.updateLeft}>
                     <span
                         className={clsx(styles.updateIconBox, {
-                            [styles.updateIconError]: state.status === 'error',
+                            [styles.updateIconError]:
+                                !isWindowsStoreBuild && state.status === 'error',
                             [styles.updateIconOk]:
-                                state.status === 'downloaded' || state.status === 'not-available',
+                                isWindowsStoreBuild ||
+                                state.status === 'downloaded' ||
+                                state.status === 'not-available',
                         })}
                     >
-                        <Icon animate={statusAnimate} color="inherit" icon={statusIcon} size="sm" />
+                        <Icon
+                            animate={isWindowsStoreBuild ? undefined : statusAnimate}
+                            color="inherit"
+                            icon={isWindowsStoreBuild ? 'check' : statusIcon}
+                            size="sm"
+                        />
                     </span>
                     <div className={styles.updateCopy}>
                         <p className={styles.updateTitle}>Software Updates</p>
-                        <p className={styles.updateDesc}>{statusText}</p>
-                        {state.status === 'downloading' && state.progress && (
-                            <div className={styles.progressWrap}>
-                                <Progress
-                                    size="xs"
-                                    value={Math.min(100, Math.max(0, state.progress.percent))}
-                                    w="100%"
-                                />
-                            </div>
-                        )}
+                        <p className={styles.updateDesc}>
+                            {isWindowsStoreBuild
+                                ? 'Updates are managed automatically by the Microsoft Store.'
+                                : statusText}
+                        </p>
+                        {!isWindowsStoreBuild &&
+                            state.status === 'downloading' &&
+                            state.progress && (
+                                <div className={styles.progressWrap}>
+                                    <Progress
+                                        size="xs"
+                                        value={Math.min(100, Math.max(0, state.progress.percent))}
+                                        w="100%"
+                                    />
+                                </div>
+                            )}
                     </div>
                 </div>
 
-                <Button
-                    disabled={isBusy}
-                    loading={isBusy}
-                    onClick={() => void handleUpdateAction()}
-                    size="sm"
-                    variant={buttonVariant}
-                >
-                    {buttonLabel}
-                </Button>
+                {isWindowsStoreBuild ? (
+                    <Button component="a" href={MICROSOFT_STORE_URL} size="sm" variant="default">
+                        Open Store
+                    </Button>
+                ) : (
+                    <Button
+                        disabled={isBusy}
+                        loading={isBusy}
+                        onClick={() => void handleUpdateAction()}
+                        size="sm"
+                        variant={buttonVariant}
+                    >
+                        {buttonLabel}
+                    </Button>
+                )}
             </section>
 
             <div className={styles.actionGrid}>

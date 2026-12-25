@@ -1,0 +1,100 @@
+name: Build Microsoft Store MSIX (Manual)
+
+permissions:
+    contents: read
+
+on:
+    workflow_dispatch:
+        inputs:
+            version:
+                description: 'Store version (X.Y.Z or X.Y.Z.0) - defaults to package.json base X.Y.Z.0'
+                required: false
+                type: string
+            arch:
+                description: 'Target Windows architecture'
+                required: false
+                type: choice
+                default: x64
+                options:
+                    - x64
+                    - arm64
+
+jobs:
+    build-msix:
+        runs-on: windows-latest
+        steps:
+            - name: Checkout git repo
+              uses: actions/checkout@v6
+
+            - name: Install Node and PNPM
+              uses: pnpm/action-setup@v4
+
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Resolve Store version
+              id: version
+              shell: pwsh
+              env:
+                  INPUT_VERSION: ${{ github.event.inputs.version }}
+              run: |
+                  $ErrorActionPreference = 'Stop'
+                  if ([string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
+                      $pkg = Get-Content 'package.json' -Raw | ConvertFrom-Json
+                      $base = ($pkg.version -replace '-.*$', '')
+                      $msixVersion = "$base.0"
+                      $pkgVersion = $base
+                  } elseif ($env:INPUT_VERSION -match '^(\d+\.\d+\.\d+)$') {
+                      $pkgVersion = $Matches[1]
+                      $msixVersion = "$pkgVersion.0"
+                  } elseif ($env:INPUT_VERSION -match '^(\d+\.\d+\.\d+)\.(\d+)$') {
+                      $pkgVersion = $Matches[1]
+                      $msixVersion = $env:INPUT_VERSION
+                  } else {
+                      throw "Invalid version '$($env:INPUT_VERSION)'. Expected X.Y.Z or X.Y.Z.0"
+                  }
+
+                  Write-Host "App version:  $pkgVersion"
+                  Write-Host "MSIX version: $msixVersion"
+                  "pkg_version=$pkgVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+                  "msix_version=$msixVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+            - name: Set non-prerelease version in package.json
+              shell: pwsh
+              env:
+                  PKG_VERSION: ${{ steps.version.outputs.pkg_version }}
+              run: |
+                  $p = Get-Content 'package.json' -Raw | ConvertFrom-Json
+                  $p.version = $env:PKG_VERSION
+                  $json = $p | ConvertTo-Json -Depth 100
+                  [System.IO.File]::WriteAllText((Join-Path $PWD 'package.json'), "$json`n", (New-Object System.Text.UTF8Encoding($false)))
+
+            - name: Build unpacked Electron app (Store config)
+              shell: pwsh
+              env:
+                  FEEDBACK_APPS_SCRIPT_URL: ${{ secrets.FEEDBACK_APPS_SCRIPT_URL }}
+                  LYRICS_REPORT_APPS_SCRIPT_URL: ${{ secrets.LYRICS_REPORT_APPS_SCRIPT_URL }}
+                  OX_ANALYTICS_URL: https://ox-music-analytics.ox-music.workers.dev
+                  TARGET_ARCH: ${{ github.event.inputs.arch || 'x64' }}
+              run: |
+                  pnpm run build
+                  if ($env:TARGET_ARCH -eq 'arm64') {
+                      pnpm exec electron-builder --config electron-builder-store.yml --win dir --arm64 --publish never
+                  } else {
+                      pnpm exec electron-builder --config electron-builder-store.yml --win dir --x64 --publish never
+                  }
+
+            - name: Pack unsigned MSIX via MakeAppx.exe
+              shell: pwsh
+              env:
+                  MSIX_VERSION: ${{ steps.version.outputs.msix_version }}
+                  TARGET_ARCH: ${{ github.event.inputs.arch || 'x64' }}
+              run: |
+                  ./scripts/package-msix.ps1 -Version $env:MSIX_VERSION -Arch $env:TARGET_ARCH -OutDir dist/store
+
+            - name: Upload MSIX artifact for Partner Center
+              uses: actions/upload-artifact@v4
+              with:
+                  name: ox-music-msix-${{ github.event.inputs.arch || 'x64' }}-${{ steps.version.outputs.msix_version }}
+                  path: dist/store/*.msix
+                  if-no-files-found: error

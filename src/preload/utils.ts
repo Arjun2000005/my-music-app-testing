@@ -15,7 +15,30 @@ import type {
     AppUpdateState,
 } from '../shared/types/types';
 
-import { disableAutoUpdates, isLinux, isMacOS, isWindows } from '../main/env';
+import {
+    disableAutoUpdates as envDisableAutoUpdates,
+    isLinux,
+    isMacOS,
+    isWindows,
+} from '../main/env';
+
+let cachedWindowsStore: boolean | null = null;
+
+const isWindowsStore = (): boolean => {
+    if (cachedWindowsStore !== null) {
+        return cachedWindowsStore;
+    }
+    if (typeof process !== 'undefined' && typeof process.windowsStore === 'boolean') {
+        cachedWindowsStore = process.windowsStore;
+        return cachedWindowsStore;
+    }
+    cachedWindowsStore = Boolean(ipcRenderer.sendSync('is-windows-store'));
+    return cachedWindowsStore;
+};
+
+const disableAutoUpdates = (): boolean => {
+    return Boolean(envDisableAutoUpdates() || isWindowsStore());
+};
 
 const openItem = async (path: string) => {
     return ipcRenderer.invoke('open-item', path);
@@ -284,6 +307,7 @@ export const utils = {
     isLinux,
     isMacOS,
     isWindows,
+    isWindowsStore,
     localAddDefaultMusic,
     localClearAll,
     localGetSources,

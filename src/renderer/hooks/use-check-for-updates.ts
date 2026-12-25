@@ -12,21 +12,22 @@ export const useCheckForUpdates = () => {
     const setLatestVersion = useAppStore((state) => state.actions.setLatestVersion);
     const { disableAutoUpdate } = useWindowSettings();
     const { checkForUpdates } = useAppUpdater();
+    const isWindowsStoreBuild = isElectron() && Boolean(window.api.utils?.isWindowsStore?.());
 
     const query = useGithubLatestRelease({
-        enabled: !IS_BETA_BUILD,
+        enabled: !IS_BETA_BUILD && !isWindowsStoreBuild,
         refetchInterval: CHECK_FOR_UPDATES_INTERVAL_MS,
         refetchIntervalInBackground: true,
     });
 
     useEffect(() => {
-        if (!IS_BETA_BUILD && query.data) {
+        if (!IS_BETA_BUILD && !isWindowsStoreBuild && query.data) {
             setLatestVersion(parseVersionFromTag(query.data.tag_name));
         }
-    }, [query.data, setLatestVersion]);
+    }, [isWindowsStoreBuild, query.data, setLatestVersion]);
 
     useEffect(() => {
-        if (!IS_BETA_BUILD || !isElectron() || disableAutoUpdate) {
+        if (!IS_BETA_BUILD || !isElectron() || disableAutoUpdate || isWindowsStoreBuild) {
             return;
         }
 
@@ -35,7 +36,7 @@ export const useCheckForUpdates = () => {
         }, CHECK_FOR_UPDATES_INTERVAL_MS);
 
         return () => clearInterval(interval);
-    }, [checkForUpdates, disableAutoUpdate]);
+    }, [checkForUpdates, disableAutoUpdate, isWindowsStoreBuild]);
 
     return query;
 };

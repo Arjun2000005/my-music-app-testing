@@ -10,6 +10,7 @@ const {
     mockSend,
     mockStoreData,
     MockUpdater,
+    mockWindowsStore,
 } = await vi.hoisted(async () => {
     const { EventEmitter } = await import('node:events');
 
@@ -37,6 +38,7 @@ const {
         mockSend: vi.fn(),
         mockStoreData: new Map<string, unknown>(),
         MockUpdater: HoistedMockUpdater,
+        mockWindowsStore: { value: false },
     };
 });
 
@@ -61,9 +63,10 @@ vi.mock('electron-updater', () => ({
 }));
 
 vi.mock('/@/main/env', () => ({
-    disableAutoUpdates: () => false,
+    disableAutoUpdates: () => mockWindowsStore.value,
     isLinux: () => false,
     isMacOS: () => false,
+    isWindowsStore: () => mockWindowsStore.value,
 }));
 
 vi.mock('/@/main/features/core/settings', () => ({
@@ -308,6 +311,31 @@ describe('GitHub beta auto-updater architecture', () => {
         expect(mockAutoUpdater.channel).toBe('latest');
         expect(mockAutoUpdater.autoDownload).toBe(true);
         expect(mockAutoUpdater.checkForUpdatesAndNotify).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips electron-updater completely in Microsoft Store builds', async () => {
+        mockWindowsStore.value = true;
+        try {
+            const controller = createUpdaterController({
+                currentVersion: '1.17.2',
+                getMainWindow: () => null,
+                onBeforeInstall: vi.fn(),
+            });
+
+            controller.startOnLaunch();
+            const checkResult = await controller.checkForUpdates();
+            const downloadResult = await controller.downloadUpdate();
+            const installed = controller.installUpdate();
+
+            expect(mockAutoUpdater.checkForUpdatesAndNotify).not.toHaveBeenCalled();
+            expect(mockAutoUpdater.checkForUpdates).not.toHaveBeenCalled();
+            expect(checkResult.updateAvailable).toBe(false);
+            expect(downloadResult.started).toBe(false);
+            expect(downloadResult.error).toContain('Microsoft Store');
+            expect(installed).toBe(false);
+        } finally {
+            mockWindowsStore.value = false;
+        }
     });
 });
 

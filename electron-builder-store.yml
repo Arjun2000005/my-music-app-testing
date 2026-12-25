@@ -1,0 +1,96 @@
+appId: org.jeffvli.feishin
+productName: OX Music
+artifactName: OX-Music-Store-${version}-${arch}.${ext}
+electronVersion: 43.7.0
+directories:
+    buildResources: assets
+electronLanguages:
+    - en-US
+files:
+    - 'out/main/**/*'
+    - 'out/preload/**/*'
+    - 'out/renderer/**/*'
+    - 'out/remote/**/*'
+    - '!out/**/*.map'
+    - 'package.json'
+    # Vite bundles all renderer UI libraries into out/renderer; skip duplicate frontend modules in ASAR
+    - '!node_modules/react-icons{,/**}'
+    - '!node_modules/lottie-web{,/**}'
+    - '!node_modules/butterchurn{,/**}'
+    - '!node_modules/butterchurn-presets{,/**}'
+    - '!node_modules/@mantine{,/**}'
+    - '!node_modules/framer-motion{,/**}'
+    - '!node_modules/motion{,/**}'
+    - '!node_modules/motion-dom{,/**}'
+    - '!node_modules/motion-utils{,/**}'
+    - '!node_modules/react{,/**}'
+    - '!node_modules/react-dom{,/**}'
+    - '!node_modules/react-router{,/**}'
+    - '!node_modules/react-window{,/**}'
+    - '!node_modules/react-window-v2{,/**}'
+    - '!node_modules/react-player{,/**}'
+    - '!node_modules/react-i18next{,/**}'
+    - '!node_modules/react-virtualized-auto-sizer{,/**}'
+    - '!node_modules/react-split-pane{,/**}'
+    - '!node_modules/react-error-boundary{,/**}'
+    - '!node_modules/react-call{,/**}'
+    - '!node_modules/@tanstack{,/**}'
+    - '!node_modules/@radix-ui{,/**}'
+    - '!node_modules/@atlaskit{,/**}'
+    - '!node_modules/audiomotion-analyzer{,/**}'
+    - '!node_modules/wavesurfer.js{,/**}'
+    - '!node_modules/@wavesurfer{,/**}'
+    - '!node_modules/overlayscrollbars{,/**}'
+    - '!node_modules/overlayscrollbars-react{,/**}'
+    - '!node_modules/cmdk{,/**}'
+    - '!node_modules/chroma-js{,/**}'
+    - '!node_modules/idb-keyval{,/**}'
+    - '!node_modules/zustand{,/**}'
+    - '!node_modules/immer{,/**}'
+    - '!node_modules/dompurify{,/**}'
+    - '!node_modules/string-to-color{,/**}'
+    - '!node_modules/dayjs{,/**}'
+    - '!node_modules/@floating-ui{,/**}'
+    - '!node_modules/@sentry/react{,/**}'
+    - '!node_modules/@ts-rest{,/**}'
+    - '!node_modules/icecast-metadata-stats{,/**}'
+    - '!node_modules/fast-average-color{,/**}'
+    - '!node_modules/nanoid{,/**}'
+    - '!node_modules/md5{,/**}'
+    - '!node_modules/clsx{,/**}'
+    - '!node_modules/format-duration{,/**}'
+    # Exclude unused build-time/dev packages and non-runtime artifacts from node_modules
+    - '!node_modules/**/*.map'
+    - '!node_modules/**/*.d.ts'
+    - '!node_modules/**/*.d.cts'
+    - '!node_modules/**/*.d.mts'
+    - '!node_modules/**/*.md'
+    - '!node_modules/**/*.flow'
+    - '!node_modules/**/*.h'
+    - '!node_modules/sentry{,/**}'
+    - '!node_modules/@sentry/bundler-plugins{,/**}'
+    - '!node_modules/oxc-parser{,/**}'
+    - '!node_modules/@oxc-parser{,/**}'
+    - '!node_modules/electron-debug{,/**}'
+    - '!node_modules/fast-xml-parser{,/**}'
+    - '!node_modules/node-ssdp{,/**}'
+    - '!node_modules/is-electron{,/**}'
+compression: maximum
+extraResources:
+    - from: assets
+      to: assets
+      filter:
+          - '**/*'
+          - '!fonts/**'
+          - '!assets.d.ts'
+          - '!entitlements.mac.plist'
+          - '!installer.nsh'
+          - '!msix/**'
+asarUnpack:
+    - resources/**
+win:
+    target:
+        - dir
+    icon: assets/icons/icon.ico
+npmRebuild: false
+publish: null
