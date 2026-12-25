@@ -36,6 +36,21 @@ const triggerBrowserDownload = (downloadUrl: string) => {
     window.open(downloadUrl, '_blank', 'noopener,noreferrer');
 };
 
+export const startItemDownloads = (ids: string[], serverId?: string) => {
+    for (const id of ids) {
+        const downloadUrl = api.controller.getDownloadUrl({
+            apiClientProps: { serverId: serverId || SERVER_ID_ECHO },
+            query: { id },
+        });
+
+        if (isElectron()) {
+            utils?.download(downloadUrl);
+        } else {
+            triggerBrowserDownload(downloadUrl);
+        }
+    }
+};
+
 export const DownloadAction = ({ ids }: DownloadActionProps) => {
     const { t } = useTranslation();
     const server = useCurrentServer();
@@ -46,18 +61,7 @@ export const DownloadAction = ({ ids }: DownloadActionProps) => {
         }
 
         try {
-            for (const id of ids) {
-                const downloadUrl = api.controller.getDownloadUrl({
-                    apiClientProps: { serverId: server?.id || SERVER_ID_ECHO },
-                    query: { id },
-                });
-
-                if (isElectron()) {
-                    utils?.download(downloadUrl);
-                } else {
-                    triggerBrowserDownload(downloadUrl);
-                }
-            }
+            startItemDownloads(ids, server?.id);
 
             toast[isElectron() ? 'info' : 'success']({
                 message: t('action.downloadStarted', {

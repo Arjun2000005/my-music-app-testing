@@ -15,6 +15,7 @@ import {
 import { type LyricsQueryResult } from '/@/renderer/features/lyrics/api/lyrics-api';
 import { submitLyricsReport } from '/@/renderer/features/lyrics/api/lyrics-report-api';
 import { usePlayerSong } from '/@/renderer/store';
+import { useIsOnline } from '/@/renderer/store/network.store';
 import { useProfileStore } from '/@/renderer/store/profile.store';
 import { logger } from '/@/renderer/utils/logger';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
@@ -80,6 +81,7 @@ export const LyricsReportContextModal = ({
     const [installId, setInstallId] = useState('');
     const [errorMessage, setErrorMessage] = useState<null | string>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const isOnline = useIsOnline();
     const [submittedId, setSubmittedId] = useState<null | string>(null);
 
     const submitLockRef = useRef(false);
@@ -404,6 +406,13 @@ export const LyricsReportContextModal = ({
                 )}
             </div>
 
+            {!isOnline && (
+                <div className={styles.errorBox} role="status">
+                    <Icon icon="wifiOff" size={16} />
+                    <span>You&apos;re offline - connect to send a report.</span>
+                </div>
+            )}
+
             {errorMessage && (
                 <div className={styles.errorBox} role="alert">
                     <Icon icon="warn" size={16} />
@@ -415,7 +424,12 @@ export const LyricsReportContextModal = ({
                 <Button disabled={isSubmitting} onClick={handleClose} variant="subtle">
                     Cancel
                 </Button>
-                <Button loading={isSubmitting} type="submit" variant="filled">
+                <Button
+                    disabled={!isOnline || isSubmitting}
+                    loading={isSubmitting}
+                    type="submit"
+                    variant="filled"
+                >
                     Send Report
                 </Button>
             </div>

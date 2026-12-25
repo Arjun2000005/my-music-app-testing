@@ -1,6 +1,4 @@
-import { ipcRenderer, OpenDialogOptions, webFrame } from 'electron';
-
-import { isLinux } from '../main/env';
+import { ipcRenderer, OpenDialogOptions } from 'electron';
 
 import { TitleTheme } from '/@/shared/types/types';
 
@@ -46,12 +44,8 @@ const passwordSet = async (password: string, server: string): Promise<boolean> =
     return ipcRenderer.invoke('password-set', password, server);
 };
 
-// Calibrate Linux default zoom so old 95% renders as the new 100% baseline.
-const LINUX_ZOOM_BASELINE = 0.95;
-
 const setZoomFactor = (zoomFactor: number) => {
-    const baseline = isLinux() ? LINUX_ZOOM_BASELINE : 1;
-    webFrame.setZoomFactor((zoomFactor / 100) * baseline);
+    ipcRenderer.send('window-zoom-set', zoomFactor);
 };
 
 const fontError = (cb: (file: string) => void) => {

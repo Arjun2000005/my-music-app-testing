@@ -2,6 +2,7 @@ import { ipcRenderer } from 'electron';
 
 export interface MotionCoverQuery {
     album?: null | string;
+    albumId?: null | string;
     artist?: null | string;
     title?: null | string;
 }

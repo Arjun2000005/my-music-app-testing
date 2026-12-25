@@ -168,6 +168,10 @@ vi.mock('/@/renderer/features/playlists/api/playlists-api', () => ({
     },
 }));
 
+vi.mock('/@/renderer/features/playlists/components/confirm-duplicate-tracks', () => ({
+    openDuplicatePlaylistConfirmModal: vi.fn(),
+}));
+
 vi.mock('/@/renderer/features/playlists/hooks/use-recent-playlists', () => ({
     useRecentPlaylists: () => ({
         addRecentPlaylist: vi.fn(),

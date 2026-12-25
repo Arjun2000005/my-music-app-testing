@@ -275,6 +275,10 @@ export async function fetchLocalLyrics(params: {
 }): Promise<FullLyricsMetadata | null | StructuredLyric[]> {
     const { serverId, signal, song } = params;
 
+    if (isInstrumentalTitle(song.name, song.album)) {
+        return null;
+    }
+
     const server = getServerById(serverId);
     // Echo has no local embedded library lyrics; in Electron it runs through IPC lyrics-v2.
     // Treating its HTTP /api/lyrics proxy as local causes preferLocalLyrics to lock out upgrades.
@@ -550,6 +554,13 @@ export function isBetterLyricsMetadata(
     return false;
 }
 
+export function isInstrumentalTitle(title?: null | string, album?: null | string): boolean {
+    return Boolean(
+        (title && /instrument|\bbgm\b|\bbackground\s+score\b|\boriginal\s+score\b/i.test(title)) ||
+        (album && /\b(?:original\s+(?:background\s+)?score|background\s+score)\b/i.test(album)),
+    );
+}
+
 export function mergeUpgradedRemoteAuto(
     current: FullLyricsMetadata | null | undefined,
     upgraded: FullLyricsMetadata,
@@ -816,8 +827,13 @@ export const lyricsQueries = {
                 };
 
                 const prev = queryClient.getQueryData<LyricsQueryResult>(lyricsKey);
-                const overrideSelection = prev?.overrideSelection ?? null;
-                const suppressRemoteAuto = prev?.suppressRemoteAuto ?? false;
+                const instrumentalTitle = isInstrumentalTitle(song.name, song.album);
+                const overrideSelection = instrumentalTitle
+                    ? null
+                    : (prev?.overrideSelection ?? null);
+                const suppressRemoteAuto = instrumentalTitle
+                    ? false
+                    : (prev?.suppressRemoteAuto ?? false);
                 let selectedOffsetMs = prev?.selectedOffsetMs ?? null;
                 const preferLocalLyrics = useSettingsStore.getState().lyrics.preferLocalLyrics;
 
@@ -918,7 +934,17 @@ export const lyricsQueries = {
                 };
             },
             queryKey: lyricsKey,
-            staleTime: (query) => (query.state.data?.selected ? Infinity : 15_000),
+            staleTime: (query) => {
+                const selected = query.state.data?.selected;
+                if (!selected) return 15_000;
+                if (
+                    isInstrumentalTitle(song?.name, song?.album) &&
+                    !('isInstrumental' in selected && selected.isInstrumental)
+                ) {
+                    return 0;
+                }
+                return Infinity;
+            },
             ...args.options,
         });
     },

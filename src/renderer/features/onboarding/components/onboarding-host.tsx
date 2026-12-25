@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 
 import { shouldAutoOpenWelcome, useOnboardingStore } from '/@/renderer/store/onboarding.store';
+import { useProfileStore } from '/@/renderer/store/profile.store';
 
 const LazyWelcomeOnboarding = lazy(() =>
     import('/@/renderer/features/onboarding/components/welcome-onboarding').then((module) => ({
@@ -18,17 +19,15 @@ export const OnboardingHost = () => {
     const welcomeOpen = useOnboardingStore((state) => state.welcomeOpen);
     const tourActive = useOnboardingStore((state) => state.tourActive);
     const openWelcome = useOnboardingStore((state) => state.actions.openWelcome);
+    const displayName = useProfileStore((state) => state.displayName);
 
     useEffect(() => {
         if (!shouldAutoOpenWelcome()) {
             return undefined;
         }
-        // Delay slightly past initial layout paint so first-frame startup stays snappy
-        const timer = window.setTimeout(() => {
-            openWelcome();
-        }, 120);
-        return () => window.clearTimeout(timer);
-    }, [openWelcome]);
+        openWelcome();
+        return undefined;
+    }, [displayName, openWelcome]);
 
     if (!welcomeOpen && !tourActive) {
         return null;

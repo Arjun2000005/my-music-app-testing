@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
     getMotionCoversEnabled,
+    isSingleReleaseAlbum,
     resetMotionCoversForTests,
     setMotionCoversEnabledState,
     shouldKeepMotionCoverOnTrackChange,
+    shouldSkipMotionCover,
 } from '../src/renderer/components/motion-cover/motion-cover-state';
 
 describe('Motion cover default & album scope state', () => {
@@ -133,5 +135,21 @@ describe('Motion cover default & album scope state', () => {
 
         expect(shouldKeepMotionCoverOnTrackChange(artistATrack, artistATrackTwo)).toBe(true);
         expect(shouldKeepMotionCoverOnTrackChange(artistATrack, artistBTrack)).toBe(false);
+    });
+
+    it('skips animated covers for singles and standalone tracks while allowing full albums and title tracks', () => {
+        expect(isSingleReleaseAlbum('Single')).toBe(true);
+        expect(isSingleReleaseAlbum('Timeless - Single')).toBe(true);
+        expect(isSingleReleaseAlbum('Wake Me Up (Single Version)')).toBe(true);
+        expect(isSingleReleaseAlbum('Track [Single]')).toBe(true);
+        expect(isSingleReleaseAlbum('Single Ladies')).toBe(false);
+
+        expect(shouldSkipMotionCover({ album: 'Timeless - Single', albumId: 'MPREb_1' })).toBe(
+            true,
+        );
+        expect(shouldSkipMotionCover({ album: null, albumId: 'album_abc' })).toBe(true);
+        expect(shouldSkipMotionCover({ album: 'Starboy', albumId: 'album_abc' })).toBe(true);
+        expect(shouldSkipMotionCover({ album: 'Starboy', albumId: 'MPREb_starboy' })).toBe(false);
+        expect(shouldSkipMotionCover({ album: 'After Hours', albumId: null })).toBe(false);
     });
 });

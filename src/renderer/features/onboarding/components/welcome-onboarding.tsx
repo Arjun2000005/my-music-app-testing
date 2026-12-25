@@ -6,41 +6,39 @@ import { useCallback, useEffect, useState } from 'react';
 import styles from './welcome-onboarding.module.css';
 
 import echoLogoUrl from '/@/renderer/assets/echo-logo.png';
-import {
-    HOME_LANGUAGE_OPTIONS,
-    isAllLanguagesSelection,
-} from '/@/renderer/features/home/utils/echo-home-engine';
+import { HOME_LANGUAGE_OPTIONS } from '/@/renderer/features/home/utils/echo-home-engine';
 import {
     playDefaultStarboySong,
     prefetchDefaultStarboySong,
 } from '/@/renderer/features/onboarding/utils/play-default-starboy';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
 import {
-    extractFirstName,
     HOME_LANGUAGE_STORAGE_KEY,
+    isValidOnboardingName,
+    needsNameOnlyPrompt,
     sanitizeOnboardingName,
     useOnboardingStore,
 } from '/@/renderer/store/onboarding.store';
-import {
-    getProfileInitials,
-    PROFILE_AVATAR_PRESETS,
-    useProfileStore,
-} from '/@/renderer/store/profile.store';
+import { useProfileStore } from '/@/renderer/store/profile.store';
 import { Icon } from '/@/shared/components/icon/icon';
 
 export const WelcomeOnboarding = () => {
     const player = usePlayer();
-    const { completeWelcome, markStarboyPlayed } = useOnboardingStore((state) => state.actions);
+    const { completeNameOnly, completeWelcome, markStarboyPlayed } = useOnboardingStore(
+        (state) => state.actions,
+    );
     const starboyPlayed = useOnboardingStore((state) => state.starboyPlayed);
     const currentDisplayName = useProfileStore((state) => state.displayName);
     const setDisplayName = useProfileStore((state) => state.actions.setDisplayName);
 
+    const [nameOnly] = useState(() => needsNameOnlyPrompt());
     const [step, setStep] = useState<'languages' | 'name'>('name');
     const [draftName, setDraftName] = useState(() =>
-        currentDisplayName && currentDisplayName !== 'Music Listener' ? currentDisplayName : '',
+        isValidOnboardingName(currentDisplayName) ? currentDisplayName : '',
     );
     const [nameError, setNameError] = useState<null | string>(null);
-    const [draftLanguages, setDraftLanguages] = useState<string[]>(['all']);
+    const [draftLanguages, setDraftLanguages] = useState<string[]>([]);
+    const [languageError, setLanguageError] = useState<null | string>(null);
 
     useEffect(() => {
         if (step === 'languages') {
@@ -52,40 +50,57 @@ export const WelcomeOnboarding = () => {
     const handleNameSubmit = useCallback(
         (event: FormEvent) => {
             event.preventDefault();
-            const cleaned = extractFirstName(draftName);
-            if (!cleaned) {
-                setNameError('Please enter your first name to continue.');
+            const cleaned = sanitizeOnboardingName(draftName);
+            if (!isValidOnboardingName(cleaned)) {
+                setNameError('Please enter your name to continue.');
                 return;
             }
             setNameError(null);
-            setDraftName(sanitizeOnboardingName(draftName));
+            setDraftName(cleaned);
+            if (nameOnly) {
+                setDisplayName(cleaned);
+                if (typeof window !== 'undefined') {
+                    window.api?.utils?.setAnalyticsNickname?.(cleaned);
+                }
+                completeNameOnly();
+                return;
+            }
             setStep('languages');
         },
-        [draftName],
+        [completeNameOnly, draftName, nameOnly, setDisplayName],
     );
 
     const handleToggleLanguage = useCallback((langId: string) => {
+        setLanguageError(null);
         if (langId === 'all') {
-            setDraftLanguages(['all']);
+            setDraftLanguages((prev) => (prev.includes('all') ? [] : ['all']));
             return;
         }
         setDraftLanguages((prev) => {
             const withoutAll = prev.filter((id) => id !== 'all');
             if (withoutAll.includes(langId)) {
-                const next = withoutAll.filter((id) => id !== langId);
-                return next.length > 0 ? next : ['all'];
+                return withoutAll.filter((id) => id !== langId);
             }
             return [...withoutAll, langId];
         });
     }, []);
 
     const handleFinishWelcome = useCallback(() => {
-        const firstName = extractFirstName(draftName) || 'Music Listener';
-        const nextLanguages = draftLanguages.length > 0 ? draftLanguages : ['all'];
+        const fullName = sanitizeOnboardingName(draftName);
+        if (!isValidOnboardingName(fullName)) {
+            setNameError('Please enter your name to continue.');
+            setStep('name');
+            return;
+        }
+        if (draftLanguages.length === 0) {
+            setLanguageError('Please select at least one language to continue.');
+            return;
+        }
+        const nextLanguages = draftLanguages;
 
-        setDisplayName(firstName);
+        setDisplayName(fullName);
         if (typeof window !== 'undefined') {
-            window.api?.utils?.setAnalyticsNickname?.(firstName);
+            window.api?.utils?.setAnalyticsNickname?.(fullName);
         }
 
         try {
@@ -111,25 +126,24 @@ export const WelcomeOnboarding = () => {
         starboyPlayed,
     ]);
 
-    const previewInitial = getProfileInitials(draftName || 'M');
-    const friendlyFirstName = extractFirstName(draftName) || 'there';
+    const friendlyName = sanitizeOnboardingName(draftName) || 'there';
+    const hasValidName = isValidOnboardingName(draftName);
+    const hasSelectedLanguages = draftLanguages.length > 0;
+    const allLanguagesSelected = draftLanguages.includes('all');
 
     return (
         <div aria-modal="true" className={styles.backdrop} role="dialog">
-            <div className={styles.card}>
-                <div aria-hidden="true" className={styles.stepBar}>
-                    <span className={clsx(styles.stepDot, styles.stepDotActive)} />
-                    <span
-                        className={clsx(
-                            styles.stepDot,
-                            step === 'languages' && styles.stepDotActive,
-                        )}
-                    />
-                </div>
+            <div className={clsx(styles.card, step === 'name' && styles.cardCompact)}>
+                {!nameOnly && step === 'languages' && (
+                    <div aria-hidden="true" className={styles.stepBar}>
+                        <span className={styles.stepDot} />
+                        <span className={clsx(styles.stepDot, styles.stepDotActive)} />
+                    </div>
+                )}
 
                 {step === 'name' ? (
                     <form
-                        className={styles.stepContent}
+                        className={clsx(styles.stepContent, styles.nameStepContent)}
                         key="step-name"
                         onSubmit={handleNameSubmit}
                     >
@@ -137,40 +151,35 @@ export const WelcomeOnboarding = () => {
                             <div className={styles.logoBadge}>
                                 <img alt="OX Music" className={styles.logoImg} src={echoLogoUrl} />
                             </div>
-                            <h1 className={styles.title}>Welcome to OX Music</h1>
-                            <p className={styles.subtitle}>
-                                Let&apos;s personalize your music space, pick your languages, and
-                                take a quick tour.
-                            </p>
+                            <h1 className={styles.title}>
+                                {nameOnly ? 'One quick thing' : 'Welcome to OX Music'}
+                            </h1>
                         </div>
 
-                        <div className={styles.nameCard}>
-                            <div
-                                aria-hidden="true"
-                                className={styles.avatarPreview}
-                                style={{ background: PROFILE_AVATAR_PRESETS[0].value }}
+                        <div className={styles.nameRow}>
+                            <input
+                                aria-label="Your name"
+                                autoComplete="name"
+                                autoFocus
+                                className={styles.nameInput}
+                                id="onboarding-full-name"
+                                maxLength={40}
+                                onChange={(e) => {
+                                    setDraftName(e.currentTarget.value);
+                                    if (nameError) setNameError(null);
+                                }}
+                                placeholder="Enter your name"
+                                type="text"
+                                value={draftName}
+                            />
+                            <button
+                                aria-label="Continue"
+                                className={styles.arrowSubmitBtn}
+                                disabled={!hasValidName}
+                                type="submit"
                             >
-                                {previewInitial}
-                            </div>
-                            <div className={styles.nameField}>
-                                <label className={styles.nameLabel} htmlFor="onboarding-first-name">
-                                    Your first name
-                                </label>
-                                <input
-                                    autoComplete="given-name"
-                                    autoFocus
-                                    className={styles.nameInput}
-                                    id="onboarding-first-name"
-                                    maxLength={40}
-                                    onChange={(e) => {
-                                        setDraftName(e.currentTarget.value);
-                                        if (nameError) setNameError(null);
-                                    }}
-                                    placeholder="e.g. Arjun"
-                                    type="text"
-                                    value={draftName}
-                                />
-                            </div>
+                                <Icon icon="arrowRight" size={18} />
+                            </button>
                         </div>
 
                         {nameError && (
@@ -178,23 +187,11 @@ export const WelcomeOnboarding = () => {
                                 {nameError}
                             </p>
                         )}
-
-                        <p className={styles.privacyNote}>
-                            Used for your Home greeting, profile avatar, anonymous usage stats, and
-                            feedback reports.
-                        </p>
-
-                        <div className={styles.footer}>
-                            <button className={styles.primaryBtn} type="submit">
-                                <span>Continue</span>
-                                <Icon icon="arrowRight" size={16} />
-                            </button>
-                        </div>
                     </form>
                 ) : (
                     <div className={styles.stepContent} key="step-languages">
                         <div className={styles.hero}>
-                            <h1 className={styles.title}>Hi {friendlyFirstName}, pick your vibe</h1>
+                            <h1 className={styles.title}>Hi {friendlyName}, pick your vibe</h1>
                             <p className={styles.subtitle}>
                                 Choose the music languages you want featured on Home and in your
                                 mixes.
@@ -205,21 +202,17 @@ export const WelcomeOnboarding = () => {
                             <button
                                 className={clsx(
                                     styles.langChip,
-                                    isAllLanguagesSelection(draftLanguages) &&
-                                        styles.langChipActive,
+                                    allLanguagesSelected && styles.langChipActive,
                                 )}
                                 onClick={() => handleToggleLanguage('all')}
                                 type="button"
                             >
                                 <span>All languages</span>
-                                {isAllLanguagesSelection(draftLanguages) && (
-                                    <Icon icon="check" size={14} />
-                                )}
+                                {allLanguagesSelected && <Icon icon="check" size={14} />}
                             </button>
                             {HOME_LANGUAGE_OPTIONS.map((option) => {
                                 const selected =
-                                    !isAllLanguagesSelection(draftLanguages) &&
-                                    draftLanguages.includes(option.id);
+                                    !allLanguagesSelected && draftLanguages.includes(option.id);
                                 return (
                                     <button
                                         className={clsx(
@@ -237,12 +230,11 @@ export const WelcomeOnboarding = () => {
                             })}
                         </div>
 
-                        <div className={styles.launchHint}>
-                            <Icon icon="mediaPlay" size={13} />
-                            <span>
-                                Starts playing Starboy by The Weeknd, followed by a quick UI tour
-                            </span>
-                        </div>
+                        {languageError && (
+                            <p className={styles.errorText} role="alert">
+                                {languageError}
+                            </p>
+                        )}
 
                         <div className={clsx(styles.footer, styles.footerBetween)}>
                             <button
@@ -255,10 +247,11 @@ export const WelcomeOnboarding = () => {
                             </button>
                             <button
                                 className={styles.primaryBtn}
+                                disabled={!hasSelectedLanguages}
                                 onClick={handleFinishWelcome}
                                 type="button"
                             >
-                                <span>Start Tour &amp; Play</span>
+                                <span>Get Started</span>
                                 <Icon icon="arrowRight" size={16} />
                             </button>
                         </div>

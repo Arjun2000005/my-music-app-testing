@@ -40,7 +40,7 @@ const EchoAlbumDetailRouteContent = ({ albumId }: { albumId: string }) => {
 
     return (
         <AnimatedPage key={`album-detail-${albumId}`}>
-            <NativeScrollArea noHeader ref={scrollAreaRef}>
+            <NativeScrollArea hideScrollbars noHeader ref={scrollAreaRef}>
                 <EchoAlbumPageView
                     album={detailQuery.data}
                     albumId={albumId}
@@ -85,7 +85,7 @@ const StandardAlbumDetailRoute = () => {
 
     return (
         <AnimatedPage key={`album-detail-${albumId}`}>
-            <NativeScrollArea noHeader ref={scrollAreaRef}>
+            <NativeScrollArea hideScrollbars noHeader ref={scrollAreaRef}>
                 {showBlurredImage ? (
                     <LibraryBackgroundImage
                         blur={albumBackgroundBlur || 2.5}

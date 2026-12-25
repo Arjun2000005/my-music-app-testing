@@ -47,6 +47,10 @@ describe('StreamController Innertube client fallback and playability errors', ()
         vi.restoreAllMocks();
         cache.delete('stream_info:vidFallback1');
         cache.delete('stream_info:vidAndroidVr1');
+        cache.delete('stream_info:vidChunkRefresh1');
+        cache.delete('stream_info:vidSingleResume1');
+        cache.delete('stream_info:vidRotate403');
+        cache.delete('stream_info:vidAll403');
         cache.delete('stream_info:vidDownload1');
         cache.delete('stream_info:vidHead1');
         cache.delete('stream_info:2h8M185Yoeo');
@@ -414,5 +418,311 @@ describe('StreamController Innertube client fallback and playability errors', ()
         expect(res.headersMap['content-range']).toBe('bytes 0-699999/700000');
         expect(res.headersMap['content-length']).toBe('700000');
         expect(res.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('refreshes URL on mid-stream 403 in chunked mode instead of returning truncated 206', async () => {
+        const playerSpy = vi
+            .spyOn(innertubeService, 'player')
+            .mockResolvedValueOnce({
+                playabilityStatus: { status: 'OK' },
+                streamingData: {
+                    adaptiveFormats: [
+                        {
+                            bitrate: 131371,
+                            contentLength: '700000',
+                            itag: 140,
+                            mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                            url: 'https://rr1.googlevideo.com/videoplayback?c=ANDROID_VR&itag=140&v=1',
+                        },
+                    ],
+                },
+                videoDetails: { author: 'Artist', lengthSeconds: '180', title: 'Track' },
+            })
+            .mockResolvedValueOnce({
+                playabilityStatus: { status: 'OK' },
+                streamingData: {
+                    adaptiveFormats: [
+                        {
+                            bitrate: 131371,
+                            contentLength: '700000',
+                            itag: 140,
+                            mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                            url: 'https://rr2.googlevideo.com/videoplayback?c=VISIONOS&itag=140&v=2',
+                        },
+                    ],
+                },
+                videoDetails: { author: 'Artist', lengthSeconds: '180', title: 'Track' },
+            });
+
+        const fetchSpy = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(524288), {
+                    headers: {
+                        'content-range': 'bytes 0-524287/700000',
+                        'content-type': 'audio/mp4',
+                    },
+                    status: 206,
+                }),
+            )
+            .mockResolvedValueOnce(new globalThis.Response('', { status: 403 }))
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(175712), {
+                    headers: {
+                        'content-range': 'bytes 524288-699999/700000',
+                        'content-type': 'audio/mp4',
+                    },
+                    status: 206,
+                }),
+            );
+
+        const req = {
+            headers: { range: 'bytes=0-' },
+            method: 'GET',
+            on: vi.fn(),
+            params: { id: 'vidChunkRefresh1' },
+            query: {},
+        } as unknown as Request;
+        const res = createMockRes();
+
+        await StreamController.proxyStream(req, res);
+
+        expect(playerSpy).toHaveBeenCalledTimes(2);
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
+        expect(String(fetchSpy.mock.calls[2][0])).toContain('c=VISIONOS');
+        expect((fetchSpy.mock.calls[2][1]?.headers as Record<string, string>)['Range']).toBe(
+            'bytes=524288-699999',
+        );
+        expect(res.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('resumes single-response stream transparently when upstream ends early', async () => {
+        vi.spyOn(innertubeService, 'player').mockResolvedValueOnce({
+            playabilityStatus: { status: 'OK' },
+            streamingData: {
+                adaptiveFormats: [
+                    {
+                        bitrate: 131371,
+                        contentLength: '100',
+                        itag: 251,
+                        mimeType: 'audio/webm; codecs="opus"',
+                        url: 'https://rr1.googlevideo.com/videoplayback?c=VISIONOS&itag=251',
+                    },
+                ],
+            },
+            videoDetails: { author: 'Artist', lengthSeconds: '180', title: 'Track' },
+        });
+
+        const fetchSpy = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(40), {
+                    headers: {
+                        'content-length': '100',
+                        'content-range': 'bytes 0-99/100',
+                        'content-type': 'audio/webm',
+                    },
+                    status: 206,
+                }),
+            )
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(60), {
+                    headers: {
+                        'content-length': '60',
+                        'content-range': 'bytes 40-99/100',
+                        'content-type': 'audio/webm',
+                    },
+                    status: 206,
+                }),
+            );
+
+        const req = {
+            headers: { range: 'bytes=0-' },
+            method: 'GET',
+            on: vi.fn(),
+            params: { id: 'vidSingleResume1' },
+            query: {},
+        } as unknown as Request;
+        const res = createMockRes();
+
+        await StreamController.proxyStream(req, res);
+
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect((fetchSpy.mock.calls[1][1]?.headers as Record<string, string>)['Range']).toBe(
+            'bytes=40-99',
+        );
+        expect(res.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a 200 full-file response during mid-stream Range resume instead of splicing byte 0', async () => {
+        vi.spyOn(innertubeService, 'player').mockResolvedValueOnce({
+            playabilityStatus: { status: 'OK' },
+            streamingData: {
+                adaptiveFormats: [
+                    {
+                        bitrate: 131371,
+                        contentLength: '100',
+                        itag: 251,
+                        mimeType: 'audio/webm; codecs="opus"',
+                        url: 'https://rr1.googlevideo.com/videoplayback?c=VISIONOS&itag=251',
+                    },
+                ],
+            },
+            videoDetails: { author: 'Artist', lengthSeconds: '180', title: 'Track' },
+        });
+
+        vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(40), {
+                    headers: {
+                        'content-length': '100',
+                        'content-range': 'bytes 0-99/100',
+                        'content-type': 'audio/webm',
+                    },
+                    status: 206,
+                }),
+            )
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(100), {
+                    headers: {
+                        'content-length': '100',
+                        'content-type': 'audio/webm',
+                    },
+                    status: 200,
+                }),
+            );
+
+        const req = {
+            headers: { range: 'bytes=0-' },
+            method: 'GET',
+            on: vi.fn(),
+            params: { id: 'vidSingleResume1' },
+            query: {},
+        } as unknown as Request;
+        const destroy = vi.fn();
+        const res = createMockRes();
+        (res as unknown as { destroy: typeof destroy }).destroy = destroy;
+
+        await StreamController.proxyStream(req, res);
+
+        expect(destroy).toHaveBeenCalledTimes(1);
+        expect(res.end).not.toHaveBeenCalled();
+    });
+
+    it('rotates past a fresh 403-rejected client to the next Innertube client instead of re-requesting it', async () => {
+        const futureExpire = Math.floor(Date.now() / 1000) + 3600;
+        const playerSpy = vi
+            .spyOn(innertubeService, 'player')
+            .mockResolvedValueOnce({
+                playabilityStatus: { status: 'OK' },
+                streamingData: {
+                    adaptiveFormats: [
+                        {
+                            bitrate: 131371,
+                            contentLength: '600000',
+                            itag: 251,
+                            mimeType: 'audio/webm; codecs="opus"',
+                            url: `https://rr2.googlevideo.com/videoplayback?c=VISIONOS&itag=251&expire=${futureExpire}`,
+                        },
+                    ],
+                },
+                videoDetails: { author: 'Artist', lengthSeconds: '180', title: 'Track' },
+            })
+            .mockResolvedValueOnce({
+                playabilityStatus: { status: 'OK' },
+                streamingData: {
+                    adaptiveFormats: [
+                        {
+                            bitrate: 131371,
+                            contentLength: '600000',
+                            itag: 140,
+                            mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                            url: `https://rr3.googlevideo.com/videoplayback?c=ANDROID_VR&itag=140&expire=${futureExpire}`,
+                        },
+                    ],
+                },
+                videoDetails: { author: 'Artist', lengthSeconds: '180', title: 'Track' },
+            });
+
+        const fetchSpy = vi
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(new globalThis.Response('', { status: 403 }))
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(524288), {
+                    headers: {
+                        'content-range': 'bytes 0-524287/600000',
+                        'content-type': 'audio/mp4',
+                    },
+                    status: 206,
+                }),
+            )
+            .mockResolvedValueOnce(
+                new globalThis.Response(new Uint8Array(75712), {
+                    headers: {
+                        'content-range': 'bytes 524288-599999/600000',
+                        'content-type': 'audio/mp4',
+                    },
+                    status: 206,
+                }),
+            );
+
+        const req = {
+            headers: { range: 'bytes=0-' },
+            method: 'GET',
+            on: vi.fn(),
+            params: { id: 'vidRotate403' },
+            query: { itag: '251' },
+        } as unknown as Request;
+        const res = createMockRes();
+
+        await StreamController.proxyStream(req, res);
+
+        expect(playerSpy).toHaveBeenCalledTimes(2);
+        expect(playerSpy.mock.calls[0][1]).toBe(CLIENTS.VISIONOS);
+        expect(playerSpy.mock.calls[1][1]).toBe(CLIENTS.ANDROID_VR_1_65_10);
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
+        expect(String(fetchSpy.mock.calls[1][0])).toContain('c=ANDROID_VR');
+        expect(res.statusCodeSent).toBe(206);
+        expect(res.end).toHaveBeenCalledTimes(1);
+    });
+
+    it('evicts poisoned cache entry when every client returns 403', async () => {
+        const futureExpire = Math.floor(Date.now() / 1000) + 3600;
+        const playerSpy = vi
+            .spyOn(innertubeService, 'player')
+            .mockImplementation(async (_id, client) => ({
+                playabilityStatus: { status: 'OK' },
+                streamingData: {
+                    adaptiveFormats: [
+                        {
+                            bitrate: 131371,
+                            contentLength: '600000',
+                            itag: 251,
+                            mimeType: 'audio/webm; codecs="opus"',
+                            url: `https://rr2.googlevideo.com/videoplayback?c=${client?.clientName}&itag=251&expire=${futureExpire}`,
+                        },
+                    ],
+                },
+                videoDetails: { author: 'Artist', lengthSeconds: '180', title: 'Track' },
+            }));
+
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            new globalThis.Response('', { status: 403 }),
+        );
+
+        const req = {
+            headers: {},
+            method: 'GET',
+            on: vi.fn(),
+            params: { id: 'vidAll403' },
+            query: {},
+        } as unknown as Request;
+        const res = createMockRes();
+
+        await StreamController.proxyStream(req, res);
+
+        expect(playerSpy).toHaveBeenCalledTimes(3);
+        expect(res.statusCodeSent).toBe(403);
+        expect(cache.get('stream_info:vidAll403')).toBeNull();
     });
 });

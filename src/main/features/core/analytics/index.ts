@@ -76,6 +76,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     let isPlaying = false;
     let isSuspended = false;
     let inFlight = false;
+    let pendingNicknameFlush = false;
     let heartbeatIntervalSec = DEFAULT_HEARTBEAT_SEC;
     let backoffLevel = 0;
     let nextAllowedAtMs = 0;
@@ -348,6 +349,10 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
             }
         } finally {
             inFlight = false;
+            if (pendingNicknameFlush && isEnabled() && !isSuspended) {
+                pendingNicknameFlush = false;
+                void sendPing(isPlaying ? 'playback' : 'launch', { force: true });
+            }
         }
     };
 
@@ -437,6 +442,10 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
             deps.store.delete(ANALYTICS_STORE_KEYS.nickname);
         }
         if (isEnabled() && !isSuspended) {
+            if (inFlight) {
+                pendingNicknameFlush = true;
+                return;
+            }
             void sendPing(isPlaying ? 'playback' : 'launch', { force: true });
         }
     };

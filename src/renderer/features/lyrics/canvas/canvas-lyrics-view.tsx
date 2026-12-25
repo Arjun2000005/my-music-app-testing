@@ -115,7 +115,9 @@ export const CanvasLyricsView = ({
     pausedRef.current = paused;
     const suspendedRef = useRef<boolean>(suspended);
     suspendedRef.current = suspended;
-    const syncSizeRef = useRef<(() => void) | null>(null);
+    const syncSizeRef = useRef<
+        ((skipSnap?: boolean, allowWhenSuspended?: boolean) => boolean) | null
+    >(null);
     const appliedLyricsInputRef = useRef<null | Parameters<LyricsCanvasRenderer['setLyrics']>[0]>(
         null,
     );
@@ -258,15 +260,16 @@ export const CanvasLyricsView = ({
 
         let currentSize = '';
         let resizeFrameId: null | number = null;
-        const updateSize = () => {
-            if (suspendedRef.current) return;
+        const updateSize = (skipSnap = false, allowWhenSuspended = false): boolean => {
+            if (suspendedRef.current && !allowWhenSuspended) return false;
             const { dpr, height, width } = snapStage(host, stage);
+            if (width <= 0 || height <= 0) return false;
             const next = `${width}x${height}@${dpr}`;
-            if (next === currentSize) return;
-            currentSize = next;
-            if (width > 0 && height > 0) {
-                renderer.resize(width, height, dpr);
+            if (next !== currentSize) {
+                currentSize = next;
+                renderer.resize(width, height, dpr, skipSnap);
             }
+            return true;
         };
         const scheduleSizeUpdate = () => {
             if (suspendedRef.current || resizeFrameId !== null) return;
@@ -308,7 +311,7 @@ export const CanvasLyricsView = ({
     useLayoutEffect(() => {
         const renderer = rendererRef.current;
         if (!renderer || suspended) return;
-        syncSizeRef.current?.();
+        syncSizeRef.current?.(true);
         const prev = appliedTypographyRef.current;
         if (
             prev &&
@@ -360,29 +363,60 @@ export const CanvasLyricsView = ({
         clearPinTimer();
 
         if (suspended) {
-            if (
-                appliedLyricsInputRef.current !== null &&
-                appliedLyricsInputRef.current !== lyricsInput
-            ) {
+            if (appliedLyricsInputRef.current === lyricsInput) {
+                return undefined;
+            }
+            if (appliedLyricsInputRef.current !== null) {
                 renderer.clear();
             }
-            return undefined;
+            // Pre-layout and blur visible lyric lines while closed and idle so opening does ~0ms Canvas2D work.
+            let idleId: null | number = null;
+            const timerId = window.setTimeout(() => {
+                const runPrewarm = () => {
+                    idleId = null;
+                    if (!suspendedRef.current || appliedLyricsInputRef.current === lyricsInput) {
+                        return;
+                    }
+                    if (!syncSizeRef.current?.(true, true)) {
+                        return;
+                    }
+                    const prevTypography = appliedTypographyRef.current;
+                    if (
+                        !prevTypography ||
+                        prevTypography.typography !== typography ||
+                        prevTypography.paddingLeft !== paddingLeft ||
+                        prevTypography.paddingRight !== paddingRight
+                    ) {
+                        appliedTypographyRef.current = { paddingLeft, paddingRight, typography };
+                        renderer.setTypography(typography, true);
+                        renderer.setPadding(paddingLeft, paddingRight, true);
+                    }
+                    clockRef.current?.syncFromStore();
+                    appliedLyricsInputRef.current = lyricsInput;
+                    renderer.prewarmLyrics(lyricsInput);
+                };
+                if (typeof window.requestIdleCallback === 'function') {
+                    idleId = window.requestIdleCallback(runPrewarm, { timeout: 1500 });
+                } else {
+                    runPrewarm();
+                }
+            }, 400);
+            return () => {
+                window.clearTimeout(timerId);
+                if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+                    window.cancelIdleCallback(idleId);
+                }
+            };
         }
 
-        syncSizeRef.current?.();
+        syncSizeRef.current?.(true);
         clockRef.current?.syncFromStore();
-
-        if (appliedLyricsInputRef.current !== lyricsInput) {
-            appliedLyricsInputRef.current = lyricsInput;
-            renderer.setLyrics(lyricsInput, true);
-        } else {
-            renderer.syncStaticFrame(true);
-        }
 
         let unsubscribePinProgress: (() => void) | undefined;
         const initialTimeMs = useTimestampStoreBase.getState().timestamp * 1000;
         const shouldPinTop = !preview && initialTimeMs < FRESH_TRACK_MS;
 
+        // Set pin state before painting so followScroll uses it and poke() cannot cancel a queued frame.
         if (shouldPinTop) {
             renderer.setPinnedTop(true);
             pinTimerRef.current = window.setTimeout(() => {
@@ -399,10 +433,27 @@ export const CanvasLyricsView = ({
             renderer.setPinnedTop(false);
         }
 
+        if (appliedLyricsInputRef.current !== lyricsInput) {
+            appliedLyricsInputRef.current = lyricsInput;
+            renderer.setLyrics(lyricsInput, true);
+        } else {
+            renderer.syncStaticFrame(true);
+        }
+
         return () => {
             unsubscribePinProgress?.();
         };
-    }, [clearFreeTimer, clearPinTimer, lyricsInput, preview, releasePin, suspended]);
+    }, [
+        clearFreeTimer,
+        clearPinTimer,
+        lyricsInput,
+        paddingLeft,
+        paddingRight,
+        preview,
+        releasePin,
+        suspended,
+        typography,
+    ]);
 
     useEffect(() => {
         const canvas = canvasRef.current;

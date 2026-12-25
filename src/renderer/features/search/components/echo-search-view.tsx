@@ -18,7 +18,10 @@ import styles from './echo-search-view.module.css';
 
 import {
     cacheEchoSongs,
+    fetchEchoLocalLibrary,
     getEchoFavoriteSongsList,
+    getEchoUserPlaylistsList,
+    getStoredPlaylistSongs,
     prefetchEchoAlbumPage,
     prefetchEchoArtistPage,
     prefetchEchoPlaylistPage,
@@ -49,12 +52,17 @@ import {
     SearchSummaryShelf,
 } from '/@/renderer/features/search/utils/echo-search-utils';
 import {
+    EchoEmptyState,
+    EchoSongRow,
+} from '/@/renderer/features/shared/components/echo-library-items';
+import {
     CenteredLoader,
     PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
 import { deriveSearchFilteredState } from '/@/renderer/features/shared/utils/navigation-state';
 import { AppRoute } from '/@/renderer/router/routes';
-import { usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { useIsOnline, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { isLocalSongId } from '/@/renderer/store/network.store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
 import { ExplicitStatus, LibraryItem } from '/@/shared/types/domain-types';
@@ -149,6 +157,7 @@ export const EchoSearchView = () => {
     const player = usePlayer();
     const currentSong = usePlayerSong();
     const playerStatus = usePlayerStatus();
+    const isOnline = useIsOnline();
     const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
     const containerRef = useRef<HTMLDivElement>(null);
 
@@ -208,7 +217,8 @@ export const EchoSearchView = () => {
         (song: any) => {
             if (!song?.id) return;
             if (currentSong?.id === song.id) {
-                player.mediaTogglePlayPause();
+                player.mediaSeekToTimestamp(0);
+                player.mediaPlay();
                 return;
             }
             const feishinSong = mapEchoSongToFeishinSong(song as EchoSongItem, 0);
@@ -233,28 +243,32 @@ export const EchoSearchView = () => {
 
     const openArtist = useCallback(
         (artist: ArtistRef, thumbnail?: null | string) => {
-            if (artist.id && !artist.id.startsWith('artist_')) {
-                prefetchEchoArtistPage(artist.id, artist.name);
-                navigate(
-                    generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
-                        albumArtistId: artist.id,
-                    }),
-                    {
-                        state: {
-                            item: mapEchoArtistToFeishinAlbumArtist({
-                                id: artist.id,
-                                thumbnail: thumbnail || null,
-                                title: artist.name,
-                                type: 'artist',
-                            } as EchoArtistItem),
-                        },
-                    },
-                );
+            const targetId = artist.id || (artist.name ? `artist_${artist.name}` : '');
+            if (!targetId) return;
+            const normalizedName = artist.name?.trim().toLowerCase() || '';
+            if (
+                !targetId.startsWith('UC') &&
+                (!normalizedName ||
+                    /^(?:unknown artist|various artists|album|artist)$/.test(normalizedName))
+            ) {
                 return;
             }
-            if (artist.name) {
-                navigate(`/search?query=${encodeURIComponent(artist.name)}&filter=artists`);
-            }
+            prefetchEchoArtistPage(targetId, artist.name);
+            navigate(
+                generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
+                    albumArtistId: targetId,
+                }),
+                {
+                    state: {
+                        item: mapEchoArtistToFeishinAlbumArtist({
+                            id: targetId,
+                            thumbnail: thumbnail || null,
+                            title: artist.name,
+                            type: 'artist',
+                        } as EchoArtistItem),
+                    },
+                },
+            );
         },
         [navigate],
     );
@@ -401,7 +415,7 @@ export const EchoSearchView = () => {
 
     // Query 1: All Results (Summary)
     const summaryQuery = useQuery<SearchSummaryResponse>({
-        enabled: Boolean(trimmedQuery && activeFilter === 'all'),
+        enabled: isOnline && Boolean(trimmedQuery && activeFilter === 'all'),
         queryFn: async ({ signal }) => {
             const res = await axios.get<SearchSummaryResponse>(`${ECHO_API_BASE}/search/summary`, {
                 params: { q: trimmedQuery },
@@ -423,7 +437,7 @@ export const EchoSearchView = () => {
     const [isLoadingMore, setIsLoadingMore] = useState(false);
 
     const filteredQuery = useQuery<SearchFilteredResponse>({
-        enabled: Boolean(trimmedQuery && activeFilter !== 'all'),
+        enabled: isOnline && Boolean(trimmedQuery && activeFilter !== 'all'),
         queryFn: async ({ signal }) => {
             const res = await axios.get<SearchFilteredResponse>(`${ECHO_API_BASE}/search`, {
                 params: { filter: activeFilter, q: trimmedQuery },
@@ -522,6 +536,38 @@ export const EchoSearchView = () => {
         }
     };
 
+    const localLibraryQuery = useQuery({
+        enabled: !isOnline && Boolean(trimmedQuery),
+        networkMode: 'always',
+        queryFn: fetchEchoLocalLibrary,
+        queryKey: ['echo-local-library'],
+        refetchOnWindowFocus: false,
+        staleTime: 1000 * 30,
+    });
+
+    const offlineMatchedSongs = useMemo(() => {
+        if (isOnline || !trimmedQuery) return [];
+        const needle = trimmedQuery.toLowerCase();
+        const seen = new Set<string>();
+        const matches: any[] = [];
+        const candidates = [
+            ...(localLibraryQuery.data?.entries || []).map((entry) => entry.song),
+            ...getEchoFavoriteSongsList(),
+            ...getEchoUserPlaylistsList().flatMap((pl) => getStoredPlaylistSongs(pl.id)),
+        ];
+        for (const song of candidates) {
+            if (!song?.id || seen.has(song.id)) continue;
+            const hay =
+                `${song.name || ''} ${song.artistName || ''} ${song.album || ''}`.toLowerCase();
+            if (!hay.includes(needle)) continue;
+            seen.add(song.id);
+            matches.push(song);
+        }
+        // Keep playable local tracks above online-only cached matches
+        matches.sort((a, b) => Number(isLocalSongId(b.id)) - Number(isLocalSongId(a.id)));
+        return matches;
+    }, [isOnline, localLibraryQuery.data?.entries, trimmedQuery]);
+
     const isLoading = activeFilter === 'all' ? summaryQuery.isLoading : filteredQuery.isLoading;
 
     if (!trimmedQuery) {
@@ -533,12 +579,80 @@ export const EchoSearchView = () => {
                         {t('page.search.emptyTitle', { defaultValue: 'Search' })}
                     </h2>
                     <p className={styles.emptyStateSubtitle}>
-                        {t('page.search.emptyPromptNoVideos', {
-                            defaultValue:
-                                'Use the search bar above to find songs, albums, artists, and playlists.',
-                        })}
+                        {isOnline
+                            ? t('page.search.emptyPromptNoVideos', {
+                                  defaultValue:
+                                      'Use the search bar above to find songs, albums, artists, and playlists.',
+                              })
+                            : 'Offline - search plays from your local library, favorites, and playlists.'}
                     </p>
                 </div>
+            </div>
+        );
+    }
+
+    const hasLoadedOnlineResults =
+        activeFilter === 'all' ? Boolean(summaryQuery.data) : Boolean(filteredQuery.data);
+
+    if (!isOnline && !hasLoadedOnlineResults) {
+        return (
+            <div className={styles.container} ref={containerRef}>
+                <div className={styles.filterBar}>
+                    <span className={`${styles.filterTab} ${styles.filterTabActive}`}>
+                        <Icon icon="wifiOff" size={13} /> Offline - showing local results only
+                    </span>
+                </div>
+                {offlineMatchedSongs.length === 0 ? (
+                    <EchoEmptyState
+                        description="Connect to search online music."
+                        icon="wifiOff"
+                        title="No local matches"
+                    />
+                ) : (
+                    <div>
+                        {offlineMatchedSongs.map((song, idx) => (
+                            <EchoSongRow
+                                isFavorite={favIds.has(song.id)}
+                                isPaused={isPlaybackPaused}
+                                isPlaying={currentSong?.id === song.id}
+                                key={`${song.id}_${idx}`}
+                                onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    ContextMenuController.call({
+                                        cmd: { items: [song], type: LibraryItem.SONG },
+                                        event: e,
+                                    });
+                                }}
+                                onOpenAlbum={openSongAlbum}
+                                onOpenArtist={(artistId, artistName) => {
+                                    if (!artistName) return;
+                                    openArtist({ id: artistId, name: artistName });
+                                }}
+                                onPlay={() => {
+                                    if (currentSong?.id === song.id) {
+                                        player.mediaSeekToTimestamp(0);
+                                        player.mediaPlay();
+                                        return;
+                                    }
+                                    player.addToQueueByData(
+                                        offlineMatchedSongs,
+                                        Play.NOW,
+                                        song.id,
+                                        undefined,
+                                        undefined,
+                                        {
+                                            contextId: `offline-search:${trimmedQuery}`,
+                                            contextName: `Search: ${trimmedQuery}`,
+                                            type: 'collection',
+                                        },
+                                    );
+                                }}
+                                onToggleFavorite={() => toggleEchoFavoriteSong(song)}
+                                song={song}
+                            />
+                        ))}
+                    </div>
+                )}
             </div>
         );
     }
@@ -547,6 +661,11 @@ export const EchoSearchView = () => {
         <div className={styles.container} ref={containerRef}>
             {/* Filter Tabs Row (Videos intentionally excluded from Search) */}
             <div className={styles.filterBar} role="tablist">
+                {!isOnline && (
+                    <span className={`${styles.filterTab} ${styles.filterTabActive}`}>
+                        <Icon icon="wifiOff" size={13} /> Offline - showing cached results
+                    </span>
+                )}
                 {SEARCH_FILTER_OPTIONS.map((opt) => (
                     <button
                         aria-selected={activeFilter === opt.id}

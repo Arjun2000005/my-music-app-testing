@@ -315,6 +315,7 @@ export const ApplicationSettings = memo(() => {
         {
             control: (
                 <NumberInput
+                    clampBehavior="none"
                     max={300}
                     min={50}
                     onBlur={(e) => {
@@ -322,6 +323,7 @@ export const ApplicationSettings = memo(() => {
                         const newVal = e.currentTarget.value
                             ? Math.min(Math.max(Number(e.currentTarget.value), 50), 300)
                             : settings.zoomFactor;
+                        if (!Number.isFinite(newVal) || newVal === settings.zoomFactor) return;
                         setSettings({
                             general: {
                                 ...settings,
@@ -329,6 +331,11 @@ export const ApplicationSettings = memo(() => {
                             },
                         });
                         localSettings!.setZoomFactor(newVal);
+                    }}
+                    onKeyDown={(e) => {
+                        if (e.key !== 'Enter') return;
+                        e.preventDefault();
+                        e.currentTarget.blur();
                     }}
                     value={settings.zoomFactor}
                 />

@@ -567,9 +567,14 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                         routeHash: typeof window !== 'undefined' ? window.location.hash : undefined,
                     });
 
-                    // Find the target song's uniqueId if playSongId is provided
+                    // Find the target song's uniqueId if playSongId is provided (prefer unique playlist row ID)
                     const targetSongUniqueId = playSongId
-                        ? newItems.find((item) => item.id === playSongId)?._uniqueId
+                        ? (
+                              newItems.find(
+                                  (item) =>
+                                      item.playlistItemId && item.playlistItemId === playSongId,
+                              ) || newItems.find((item) => item.id === playSongId)
+                          )?._uniqueId
                         : undefined;
 
                     if (
@@ -890,9 +895,14 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                     const newItems = items.map(toQueueSong);
                     const newUniqueIds = newItems.map((item) => item._uniqueId);
 
-                    // Find the target song's uniqueId if playSongId is provided
+                    // Find the target song's uniqueId if playSongId is provided (prefer unique playlist row ID)
                     const targetSongUniqueId = playSongId
-                        ? newItems.find((item) => item.id === playSongId)?._uniqueId
+                        ? (
+                              newItems.find(
+                                  (item) =>
+                                      item.playlistItemId && item.playlistItemId === playSongId,
+                              ) || newItems.find((item) => item.id === playSongId)
+                          )?._uniqueId
                         : undefined;
                     const currentSongUniqueId = get().getCurrentSong()?._uniqueId;
 
@@ -1252,10 +1262,18 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                         });
                     }
 
+                    const isOwnedCreatedPlaylist =
+                        stateSnapshot.playbackContext.type === 'playlist' &&
+                        Boolean(stateSnapshot.playbackContext.contextId?.startsWith('pl_'));
+                    const effectiveRepeat =
+                        repeat === PlayerRepeat.NONE && isOwnedCreatedPlaylist
+                            ? PlayerRepeat.ALL
+                            : repeat;
+
                     const { nextIndex: nextPlaybackIndex, shouldStop } = calculateNextIndex(
                         currentIndex,
                         playbackLength,
-                        repeat,
+                        effectiveRepeat,
                     );
 
                     const canFallbackAutoplay =
@@ -1264,7 +1282,7 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                         canFallbackResolveOnEnd({
                             context: stateSnapshot.playbackContext,
                             pauseOnNextSongEnd: player.pauseOnNextSongEnd,
-                            repeat,
+                            repeat: effectiveRepeat,
                         });
 
                     const isRepeatOneSameTrack =
@@ -1337,12 +1355,16 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                         if (nextShuffledIndex < stateSnapshot.queue.shuffled.length) {
                             const nextQueueIndex = stateSnapshot.queue.shuffled[nextShuffledIndex];
                             nextSong = queue.items[nextQueueIndex];
-                        } else if (repeat === PlayerRepeat.ALL) {
+                        } else if (effectiveRepeat === PlayerRepeat.ALL) {
                             const firstQueueIndex = stateSnapshot.queue.shuffled[0];
                             nextSong = queue.items[firstQueueIndex];
                         }
                     } else {
-                        nextSong = calculateNextSong(currentQueueIndex, queue.items, repeat);
+                        nextSong = calculateNextSong(
+                            currentQueueIndex,
+                            queue.items,
+                            effectiveRepeat,
+                        );
                     }
 
                     let previousSong: QueueSong | undefined;
@@ -1351,7 +1373,7 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                         if (prevShuffledIndex >= 0) {
                             const prevQueueIndex = stateSnapshot.queue.shuffled[prevShuffledIndex];
                             previousSong = queue.items[prevQueueIndex];
-                        } else if (repeat === PlayerRepeat.ALL) {
+                        } else if (effectiveRepeat === PlayerRepeat.ALL) {
                             const lastShuffledIndex = stateSnapshot.queue.shuffled.length - 1;
                             const lastQueueIndex = stateSnapshot.queue.shuffled[lastShuffledIndex];
                             previousSong = queue.items[lastQueueIndex];
@@ -1365,7 +1387,7 @@ export const usePlayerStoreBase = createWithEqualityFn<PlayerState>()(
                         shouldSwapPlayer ? newPlayerNum : player.playerNum,
                         currentSong,
                         nextSong,
-                        repeat,
+                        effectiveRepeat,
                     );
 
                     return {

@@ -33,6 +33,7 @@ export const EchoLocalView = () => {
     const [isMutatingSources, setIsMutatingSources] = useState(false);
 
     const { data, isFetching, isLoading, refetch } = useQuery({
+        networkMode: 'always',
         queryFn: fetchEchoLocalLibrary,
         queryKey: ['echo-local-library'],
         refetchOnWindowFocus: false,
@@ -109,12 +110,50 @@ export const EchoLocalView = () => {
         }
     }, [refreshLibrary]);
 
+    const handleRemoveTrack = useCallback(
+        async (song: Song) => {
+            if (!window.api?.utils?.localRemoveTrack) {
+                toast.error({ message: 'Remove is only available in the desktop app.' });
+                return;
+            }
+            setIsMutatingSources(true);
+            try {
+                await window.api.utils.localRemoveTrack(song.id);
+                toast.success({ message: 'Removed from Local' });
+                await refreshLibrary();
+            } catch (err: any) {
+                toast.error({ message: err?.message || 'Could not remove song' });
+            } finally {
+                setIsMutatingSources(false);
+            }
+        },
+        [refreshLibrary],
+    );
+
+    const handleRemoveAll = useCallback(async () => {
+        if (!window.api?.utils?.localClearAll) {
+            toast.error({ message: 'Remove all is only available in the desktop app.' });
+            return;
+        }
+        setIsMutatingSources(true);
+        try {
+            await window.api.utils.localClearAll();
+            toast.success({ message: 'Removed all local songs' });
+            await refreshLibrary();
+        } catch (err: any) {
+            toast.error({ message: err?.message || 'Could not clear local library' });
+        } finally {
+            setIsMutatingSources(false);
+        }
+    }, [refreshLibrary]);
+
     const handlePlaySongs = useCallback(
         (playMode: Play, startSong?: Song) => {
             if (!songs.length) return;
             const target = startSong || songs[0];
             if (startSong && currentSong?.id === startSong.id) {
-                player.mediaTogglePlayPause();
+                player.mediaSeekToTimestamp(0);
+                player.mediaPlay();
                 return;
             }
             player.addToQueueByData(songs, playMode, target.id, undefined, undefined, {
@@ -187,6 +226,17 @@ export const EchoLocalView = () => {
                     >
                         <Icon icon="refresh" size={14} />
                         <span>{isFetching ? 'Scanning...' : 'Rescan'}</span>
+                    </button>
+                    <button
+                        aria-label="Remove all local songs"
+                        className={styles.heroSecondaryPillBtn}
+                        disabled={isMutatingSources || (roots.length === 0 && songs.length === 0)}
+                        onClick={() => void handleRemoveAll()}
+                        title="Remove all songs from Local (files stay on disk)"
+                        type="button"
+                    >
+                        <Icon icon="delete" size={14} />
+                        <span>Remove all</span>
                     </button>
                 </>
             }
@@ -276,7 +326,12 @@ export const EchoLocalView = () => {
                             onContextMenu={(e) => {
                                 e.preventDefault();
                                 ContextMenuController.call({
-                                    cmd: { items: [song], type: LibraryItem.SONG },
+                                    cmd: {
+                                        context: 'local',
+                                        items: [song],
+                                        onRemove: (target) => void handleRemoveTrack(target),
+                                        type: LibraryItem.SONG,
+                                    },
                                     event: e,
                                 });
                             }}

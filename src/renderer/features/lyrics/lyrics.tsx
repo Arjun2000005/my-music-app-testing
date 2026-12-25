@@ -17,6 +17,7 @@ import {
     ensureBackgroundUpgradeListener,
     fetchLyricsFromSource,
     getDisplayOffset,
+    isInstrumentalTitle,
     lyricsQueries,
     type LyricsQueryResult,
     prefetchQueueLyrics,
@@ -53,6 +54,7 @@ import { useIsRadioActive } from '/@/renderer/features/radio/hooks/use-radio-pla
 import { ComponentErrorBoundary } from '/@/renderer/features/shared/components/component-error-boundary';
 import { queryClient } from '/@/renderer/lib/react-query';
 import { useLyricsSettings, usePlayerSong, usePlayerStore } from '/@/renderer/store';
+import { useIsOnline } from '/@/renderer/store/network.store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Center } from '/@/shared/components/center/center';
 import { Group } from '/@/shared/components/group/group';
@@ -97,6 +99,7 @@ export const Lyrics = ({
         translationTargetLanguage,
     } = useLyricsSettings();
     const { t } = useTranslation();
+    const isOnline = useIsOnline();
     const [index, setIndexState] = useState(0);
     const [translatedLyrics, setTranslatedLyrics] = useState<null | string>(null);
     const [showTranslation, setShowTranslation] = useState(false);
@@ -202,7 +205,9 @@ export const Lyrics = ({
 
     const displayLyrics = useMemo(() => {
         if (isLyricsDisabled || !lyrics) return null;
-        const instrumental = 'isInstrumental' in lyrics && Boolean(lyrics.isInstrumental);
+        const instrumental =
+            ('isInstrumental' in lyrics && Boolean(lyrics.isInstrumental)) ||
+            isInstrumentalTitle(currentSong?.name, currentSong?.album);
         if (!synced || instrumental) return null;
         let activeLyrics = lyrics;
         // Echo-Music architecture: Every synced lyric line is word-by-word syncable
@@ -216,7 +221,7 @@ export const Lyrics = ({
             };
         }
         return activeLyrics;
-    }, [isLyricsDisabled, lyrics, synced]);
+    }, [currentSong?.album, currentSong?.name, isLyricsDisabled, lyrics, synced]);
 
     const rawSyncedLyrics = useMemo(() => {
         if (
@@ -424,8 +429,11 @@ export const Lyrics = ({
     );
 
     const isInstrumental = useMemo(() => {
-        return Boolean(lyrics && 'isInstrumental' in lyrics && lyrics.isInstrumental);
-    }, [lyrics]);
+        return Boolean(
+            isInstrumentalTitle(currentSong?.name, currentSong?.album) ||
+            (lyrics && 'isInstrumental' in lyrics && lyrics.isInstrumental),
+        );
+    }, [currentSong?.album, currentSong?.name, lyrics]);
 
     const sourceMeta = displayLyrics ?? (isInstrumental ? lyrics : null);
 
@@ -874,19 +882,25 @@ export const Lyrics = ({
                                             className={styles.compactEmptyLottie}
                                             paused={paused}
                                         />
-                                        <Text
-                                            className={styles.compactEmptyLabel}
-                                            fw={500}
-                                            isNoSelect
-                                            size="xs"
-                                        >
-                                            {t('page.fullscreenPlayer.noLyrics')}
-                                        </Text>
+                                        {!isInstrumental && (
+                                            <Text
+                                                className={styles.compactEmptyLabel}
+                                                fw={500}
+                                                isNoSelect
+                                                size="xs"
+                                            >
+                                                {isOnline
+                                                    ? t('page.fullscreenPlayer.noLyrics')
+                                                    : 'Lyrics unavailable offline'}
+                                            </Text>
+                                        )}
                                     </Stack>
                                 ) : (
                                     <Group>
                                         <Text fw={500} isMuted isNoSelect>
-                                            {t('page.fullscreenPlayer.noLyrics')}
+                                            {isOnline
+                                                ? t('page.fullscreenPlayer.noLyrics')
+                                                : 'Lyrics unavailable offline'}
                                         </Text>
                                     </Group>
                                 )}

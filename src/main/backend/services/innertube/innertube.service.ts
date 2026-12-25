@@ -14,11 +14,12 @@ import {
     createClientContext,
     ORIGIN_YOUTUBE_MUSIC,
     REFERER_YOUTUBE_MUSIC,
+    USER_AGENT_WEB,
     type YouTubeClientConfig,
 } from './clients';
 
 const INNERTUBE_TIMEOUT_MS = 12_000;
-const VISITOR_DATA_TIMEOUT_MS = 2500;
+const VISITOR_DATA_TIMEOUT_MS = 3500;
 const COLD_VISITOR_WAIT_MS = 900;
 
 // Force IPv4 + persistent TLS keep-alive sockets across all InnerTube endpoints to eliminate
@@ -161,10 +162,15 @@ export class InnerTubeService {
         signal?: AbortSignal,
     ): Promise<any> {
         if (!this.visitorData) {
-            await Promise.race([
-                this.refreshVisitorData(),
-                new Promise<void>((resolve) => setTimeout(resolve, COLD_VISITOR_WAIT_MS)),
-            ]);
+            if (client === CLIENTS.VISIONOS) {
+                // VISIONOS requires visitorData to avoid YouTube bot-gate fallbacks onto 1MB-capped Android clients.
+                await this.refreshVisitorData();
+            } else {
+                await Promise.race([
+                    this.refreshVisitorData(),
+                    new Promise<void>((resolve) => setTimeout(resolve, COLD_VISITOR_WAIT_MS)),
+                ]);
+            }
         }
 
         const body: Record<string, any> = {
@@ -174,12 +180,50 @@ export class InnerTubeService {
         };
         if (playlistId) body.playlistId = playlistId;
 
-        return this.request('player', client, body, {}, signal);
+        let response: any;
+        try {
+            response = await this.request('player', client, body, {}, signal);
+        } catch (err) {
+            if (
+                client === CLIENTS.VISIONOS &&
+                err instanceof InnerTubeHttpError &&
+                (err.status === 400 || err.status === 403)
+            ) {
+                const prevVisitorData = this.visitorData;
+                this.visitorData = null;
+                const freshVisitorData = await this.refreshVisitorData(
+                    true,
+                    prevVisitorData,
+                    videoId,
+                );
+                if (freshVisitorData) {
+                    return this.request('player', client, body, {}, signal);
+                }
+            }
+            throw err;
+        }
+        const needsVisitorRefresh = isBotVisitorRejection(response) || !response?.playabilityStatus;
+        if (client === CLIENTS.VISIONOS && needsVisitorRefresh) {
+            const prevVisitorData = this.visitorData;
+            this.visitorData = null;
+            const freshVisitorData = await this.refreshVisitorData(true, prevVisitorData, videoId);
+            if (freshVisitorData) {
+                return this.request('player', client, body, {}, signal);
+            }
+        }
+        return response;
     }
 
-    async refreshVisitorData(): Promise<null | string> {
-        if (this.visitorDataPromise) {
+    async refreshVisitorData(
+        force = false,
+        excludeToken?: null | string,
+        fallbackVideoId?: string,
+    ): Promise<null | string> {
+        if (!force && this.visitorDataPromise) {
             return this.visitorDataPromise;
+        }
+        if (force && this.visitorDataPromise) {
+            await this.visitorDataPromise;
         }
 
         this.visitorDataPromise = (async () => {
@@ -188,19 +232,45 @@ export class InnerTubeService {
                     'https://music.youtube.com/sw.js_data',
                     VISITOR_DATA_TIMEOUT_MS,
                 );
-                const regex = /Cg[a-zA-Z0-9_-]{18,}/;
-                const match = text.match(regex);
-                if (match && match[0]) {
+                const match = text.match(/Cg[a-zA-Z0-9_-]{18,}/);
+                if (match?.[0] && match[0] !== excludeToken) {
                     this.visitorData = match[0];
                     return this.visitorData;
                 }
-            } catch {
-                // Fallback: visitorData can be updated from any responseContext
-            } finally {
-                this.visitorDataPromise = null;
+                console.warn(
+                    `[InnerTube] sw.js_data visitorData unusable (matched=${Boolean(match?.[0])}, unchanged=${match?.[0] === excludeToken})`,
+                );
+            } catch (err) {
+                console.warn(
+                    '[InnerTube] Failed to fetch visitorData from sw.js_data:',
+                    err instanceof Error ? err.message : err,
+                );
             }
+
+            // Fallback: obtain fresh visitorData from a clean WEB_REMIX player responseContext.
+            if (fallbackVideoId && !isVitestFetchMock()) {
+                try {
+                    const fallbackVd = await fetchVisitorDataViaWebRemix(
+                        fallbackVideoId,
+                        this.locale,
+                    );
+                    if (fallbackVd && fallbackVd !== excludeToken) {
+                        this.visitorData = fallbackVd;
+                        return this.visitorData;
+                    }
+                } catch (err) {
+                    console.warn(
+                        '[InnerTube] Failed to fetch fallback visitorData via WEB_REMIX:',
+                        err instanceof Error ? err.message : err,
+                    );
+                }
+            }
+
+            this.visitorDataPromise = null;
             return this.visitorData;
-        })();
+        })().finally(() => {
+            this.visitorDataPromise = null;
+        });
 
         return this.visitorDataPromise;
     }
@@ -277,7 +347,7 @@ export class InnerTubeService {
                     );
                 }
                 const data = await response.json();
-                this.updateVisitorDataFromResponse(data);
+                this.updateVisitorDataFromResponse(data, client);
                 return data as T;
             }
 
@@ -357,7 +427,7 @@ export class InnerTubeService {
                 req.end();
             });
 
-            this.updateVisitorDataFromResponse(data);
+            this.updateVisitorDataFromResponse(data, client);
             return data;
         };
 
@@ -386,7 +456,14 @@ export class InnerTubeService {
         return this.request('search', CLIENTS.WEB_REMIX, body, queryParams);
     }
 
-    private updateVisitorDataFromResponse(data: any): void {
+    private updateVisitorDataFromResponse(data: any, client?: YouTubeClientConfig): void {
+        // Never let Android/iOS client responses or bot/signed-out rejections poison visitorData.
+        if (client && client !== CLIENTS.WEB_REMIX && client !== CLIENTS.VISIONOS) {
+            return;
+        }
+        if (isBotVisitorRejection(data) || isYouTubeMusicSignedOut(data)) {
+            return;
+        }
         const vd = data?.responseContext?.visitorData;
         if (vd && typeof vd === 'string') {
             this.visitorData = vd;
@@ -408,6 +485,76 @@ function decodeBodyBuffer(buffer: Buffer, contentEncoding?: string): Buffer {
     return buffer;
 }
 
+function fetchVisitorDataViaWebRemix(
+    videoId: string,
+    locale: { gl: string; hl: string },
+): Promise<null | string> {
+    const payload = JSON.stringify({
+        context: createClientContext(CLIENTS.WEB_REMIX, null, locale),
+        videoId,
+    });
+    return new Promise((resolve, reject) => {
+        const req = https.request(
+            `${API_URL_YOUTUBE_MUSIC}/player?prettyPrint=false`,
+            {
+                agent: innertubeHttpsAgent,
+                headers: {
+                    Accept: 'application/json',
+                    'Accept-Encoding': 'gzip, deflate, br',
+                    'Content-Length': String(Buffer.byteLength(payload, 'utf8')),
+                    'Content-Type': 'application/json',
+                    Origin: ORIGIN_YOUTUBE_MUSIC,
+                    Referer: REFERER_YOUTUBE_MUSIC,
+                    'User-Agent': USER_AGENT_WEB,
+                    'X-Goog-Api-Format-Version': '1',
+                    'X-YouTube-Client-Name': CLIENTS.WEB_REMIX.clientId,
+                    'X-YouTube-Client-Version': CLIENTS.WEB_REMIX.clientVersion,
+                },
+                method: 'POST',
+                timeout: VISITOR_DATA_TIMEOUT_MS,
+            },
+            (res) => {
+                const status = res.statusCode ?? 0;
+                const chunks: Buffer[] = [];
+                res.on('data', (chunk: Buffer | string) => {
+                    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+                });
+                res.on('end', () => {
+                    try {
+                        if (status < 200 || status >= 300) {
+                            reject(
+                                new InnerTubeHttpError(
+                                    `WEB_REMIX player failed (${status})`,
+                                    status,
+                                ),
+                            );
+                            return;
+                        }
+                        const raw = decodeBodyBuffer(
+                            Buffer.concat(chunks),
+                            res.headers['content-encoding'],
+                        );
+                        const data = JSON.parse(raw.toString('utf8'));
+                        const vd = data?.responseContext?.visitorData;
+                        resolve(typeof vd === 'string' && vd.startsWith('Cg') ? vd : null);
+                    } catch (err) {
+                        reject(err);
+                    }
+                });
+                res.on('error', reject);
+            },
+        );
+        req.on('timeout', () =>
+            req.destroy(
+                new Error(`WEB_REMIX visitorData timed out after ${VISITOR_DATA_TIMEOUT_MS}ms`),
+            ),
+        );
+        req.on('error', reject);
+        req.write(payload);
+        req.end();
+    });
+}
+
 function httpsGetTextIpv4(url: string, timeoutMs: number): Promise<string> {
     if (isVitestFetchMock()) {
         return fetch(url, { signal: AbortSignal.timeout(timeoutMs) }).then((r) => r.text());
@@ -418,16 +565,24 @@ function httpsGetTextIpv4(url: string, timeoutMs: number): Promise<string> {
             url,
             {
                 agent: innertubeHttpsAgent,
-                headers: { 'Accept-Encoding': 'gzip, deflate, br' },
+                headers: {
+                    'Accept-Encoding': 'gzip, deflate, br',
+                    'User-Agent': USER_AGENT_WEB,
+                },
                 timeout: timeoutMs,
             },
             (res) => {
+                const status = res.statusCode ?? 0;
                 const chunks: Buffer[] = [];
                 res.on('data', (chunk: Buffer | string) => {
                     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
                 });
                 res.on('end', () => {
                     try {
+                        if (status < 200 || status >= 300) {
+                            reject(new InnerTubeHttpError(`GET ${url} failed (${status})`, status));
+                            return;
+                        }
                         const raw = decodeBodyBuffer(
                             Buffer.concat(chunks),
                             res.headers['content-encoding'],
@@ -443,6 +598,15 @@ function httpsGetTextIpv4(url: string, timeoutMs: number): Promise<string> {
         req.on('timeout', () => req.destroy(new Error(`Request timed out after ${timeoutMs}ms`)));
         req.on('error', reject);
     });
+}
+
+function isBotVisitorRejection(response: any): boolean {
+    const status = response?.playabilityStatus?.status;
+    if (status !== 'UNPLAYABLE' && status !== 'LOGIN_REQUIRED') {
+        return false;
+    }
+    const reason = String(response?.playabilityStatus?.reason || '').toLowerCase();
+    return reason.includes('bot') || reason.includes('sign in');
 }
 
 function isVitestFetchMock(): boolean {

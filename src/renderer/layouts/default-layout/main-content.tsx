@@ -12,6 +12,7 @@ import { FullScreenVisualizerOverlay } from '/@/renderer/layouts/default-layout/
 import { LeftSidebar } from '/@/renderer/layouts/default-layout/left-sidebar';
 import { RightSidebar } from '/@/renderer/layouts/default-layout/right-sidebar';
 import { useGlobalExpanded, useSidebarRightExpanded } from '/@/renderer/store';
+import { useRightPanelCurveStyle } from '/@/renderer/store/settings.store';
 
 export const MainContent = ({
     playerBar,
@@ -23,13 +24,15 @@ export const MainContent = ({
     windowBar?: ReactNode;
 }) => {
     const rightExpanded = useSidebarRightExpanded();
+    const rightPanelCurveStyle = useRightPanelCurveStyle();
 
     const containerClassName = useMemo(
         () =>
             clsx(styles.mainContentContainer, styles.sidebarCollapsed, {
+                [styles.rightPanelJoined]: rightPanelCurveStyle === 'joined',
                 [styles.shell]: shell,
             }),
-        [shell],
+        [rightPanelCurveStyle, shell],
     );
 
     return (

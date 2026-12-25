@@ -12,7 +12,7 @@ import {
     useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LuListMusic, LuPlus } from 'react-icons/lu';
+import { LuListMusic, LuPlus, LuSlidersVertical } from 'react-icons/lu';
 import { RiSettings3Fill } from 'react-icons/ri';
 import { TbSmartHome } from 'react-icons/tb';
 import { generatePath, NavLink, useLocation } from 'react-router';
@@ -28,6 +28,7 @@ import echoLogoUrl from '/@/renderer/assets/echo-logo.png';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
 import { artistsQueries } from '/@/renderer/features/artists/api/artists-api';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
+import { openEqualizerModal } from '/@/renderer/features/equalizer/components/equalizer-modal';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
 import { openCreatePlaylistModal } from '/@/renderer/features/playlists/components/create-playlist-form';
 import { ProfileAvatar } from '/@/renderer/features/profile/components/profile-avatar';
@@ -44,7 +45,7 @@ import {
 } from '/@/renderer/features/sidebar/utils/playlist-rail-order';
 import { openSystemMonitorModal } from '/@/renderer/features/system-monitor/components/system-monitor-modal';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useCurrentServer, useWindowSettings } from '/@/renderer/store';
+import { useCurrentServer, usePlaybackSettings, useWindowSettings } from '/@/renderer/store';
 import { useProfileStore } from '/@/renderer/store/profile.store';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
@@ -73,6 +74,7 @@ interface DragState {
 }
 
 interface NavRailButtonProps {
+    dataTour?: string;
     icon: ReactNode;
     isActive: boolean;
     label: string;
@@ -100,7 +102,7 @@ const PlaylistTileIcon = ({ size = 25 }: { size?: number }) => (
     </svg>
 );
 
-const LibraryTileButton = ({ icon, isActive, label, to }: NavRailButtonProps) => (
+const LibraryTileButton = ({ dataTour, icon, isActive, label, to }: NavRailButtonProps) => (
     <div
         className={clsx(styles.libraryTileSlot, {
             [styles.libraryTileSlotActive]: isActive,
@@ -112,6 +114,7 @@ const LibraryTileButton = ({ icon, isActive, label, to }: NavRailButtonProps) =>
                 className={clsx(styles.libraryTile, {
                     [styles.libraryTileActive]: isActive,
                 })}
+                data-tour={dataTour}
                 to={to}
             >
                 {icon}
@@ -120,13 +123,14 @@ const LibraryTileButton = ({ icon, isActive, label, to }: NavRailButtonProps) =>
     </div>
 );
 
-const NavRailButton = ({ icon, isActive, label, to }: NavRailButtonProps) => (
+const NavRailButton = ({ dataTour, icon, isActive, label, to }: NavRailButtonProps) => (
     <Tooltip label={label} openDelay={0} position="right" withinPortal>
         <NavLink
             aria-label={label}
             className={clsx(styles.navButton, {
                 [styles.navButtonActive]: isActive,
             })}
+            data-tour={dataTour}
             to={to}
         >
             {icon}
@@ -190,6 +194,8 @@ export const CollapsedSidebar = () => {
     const { t } = useTranslation();
     const { pathname } = useLocation();
     const server = useCurrentServer();
+    const playbackSettings = usePlaybackSettings();
+    const equalizerEnabled = Boolean(playbackSettings?.equalizer?.enabled);
     const { windowBarStyle } = useWindowSettings();
 
     const playlistScrollRef = useRef<HTMLDivElement>(null);
@@ -509,6 +515,7 @@ export const CollapsedSidebar = () => {
             <div className={styles.scrollSection} data-tour="sidebar-nav">
                 <div className={styles.navGroup}>
                     <NavRailButton
+                        dataTour="sidebar-home"
                         icon={<TbSmartHome size={27} strokeWidth={1.85} />}
                         isActive={isHomeActive}
                         label={t('page.sidebar.home')}
@@ -520,18 +527,21 @@ export const CollapsedSidebar = () => {
 
                 <div className={styles.tileGroup}>
                     <LibraryTileButton
+                        dataTour="sidebar-likes"
                         icon={<SolidHeartTileIcon size={25} />}
                         isActive={isFavoritesActive}
                         label={t('page.sidebar.favorites')}
                         to={AppRoute.FAVORITES}
                     />
                     <LibraryTileButton
+                        dataTour="sidebar-local"
                         icon={<SolidFolderTileIcon size={25} />}
                         isActive={isFoldersActive}
                         label={t('page.sidebar.folders', 'Local')}
                         to={AppRoute.LIBRARY_FOLDERS}
                     />
                     <LibraryTileButton
+                        dataTour="sidebar-playlists"
                         icon={<PlaylistTileIcon size={25} />}
                         isActive={isPlaylistsActive}
                         label={t('page.sidebar.playlists')}
@@ -541,177 +551,203 @@ export const CollapsedSidebar = () => {
 
                 <div aria-hidden="true" className={styles.divider} />
 
-                <div className={styles.playlistScrollWrapper}>
-                    <div
-                        aria-hidden="true"
-                        className={clsx(styles.playlistScrollEdgeTop, {
-                            [styles.playlistScrollEdgeVisible]: scrollEdges.top,
-                        })}
-                    />
-                    <div
-                        className={clsx(styles.playlistScrollSection, {
-                            [styles.playlistScrollFadeBottom]: scrollEdges.bottom,
-                            [styles.playlistScrollFadeTop]: scrollEdges.top,
-                        })}
-                        onScroll={updateScrollEdges}
-                        ref={playlistScrollRef}
+                <div className={styles.playlistArea} data-tour="sidebar-playlist-area">
+                    <Tooltip
+                        label={t('action.createPlaylist')}
+                        openDelay={0}
+                        position="right"
+                        withinPortal
                     >
-                        <div className={styles.playlistGroup} ref={playlistGroupRef}>
-                            {orderedPlaylists.map((entry, index) => {
-                                const isItemDragging = dragState?.startIndex === index;
-                                const siblingOffsetY =
-                                    dragState && !isItemDragging
-                                        ? computeSiblingOffsetY(
-                                              index,
-                                              dragState.startIndex,
-                                              dragState.targetIndex,
-                                              dragState.pitch,
-                                          )
-                                        : 0;
+                        <button
+                            aria-label={t('action.createPlaylist')}
+                            className={styles.addPlaylistButton}
+                            onClick={(e) => openCreatePlaylistModal(server ?? undefined, e)}
+                            type="button"
+                        >
+                            <LuPlus size={24} strokeWidth={2} />
+                        </button>
+                    </Tooltip>
 
-                                const itemTransform = isItemDragging
-                                    ? `translateY(${dragState.offsetY}px) scale(1.06)`
-                                    : siblingOffsetY !== 0
-                                      ? `translateY(${siblingOffsetY}px)`
-                                      : undefined;
-
-                                const normalizedPathname = pathname.replace(/\/+$/, '');
-                                let itemPath: string;
-                                let itemName: string;
-                                let isItemActive: boolean;
-                                let tooltipLabel: ReactNode;
-                                let linkState: { item: AlbumArtist | Playlist };
-
-                                if (entry.kind === 'artist') {
-                                    const { artist } = entry;
-                                    itemPath = generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
-                                        albumArtistId: artist.id,
-                                    });
-                                    const altPath = generatePath(AppRoute.LIBRARY_ARTISTS_DETAIL, {
-                                        artistId: artist.id,
-                                    }).replace(/\/+$/, '');
-                                    const normalizedArtistPath = itemPath.replace(/\/+$/, '');
-                                    isItemActive =
-                                        normalizedPathname === normalizedArtistPath ||
-                                        normalizedPathname.startsWith(`${normalizedArtistPath}/`) ||
-                                        normalizedPathname === altPath ||
-                                        normalizedPathname.startsWith(`${altPath}/`);
-                                    itemName = artist.name;
-                                    tooltipLabel = (
-                                        <div className={styles.playlistTooltip}>
-                                            <span className={styles.playlistTooltipName}>
-                                                {artist.name}
-                                            </span>
-                                            <span className={styles.playlistTooltipDescription}>
-                                                {t('entity.artist_one', 'Artist')}
-                                            </span>
-                                        </div>
-                                    );
-                                    linkState = { item: artist };
-                                } else {
-                                    const { playlist } = entry;
-                                    itemPath = generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
-                                        playlistId: playlist.id,
-                                    });
-                                    const normalizedPlaylistPath = itemPath.replace(/\/+$/, '');
-                                    isItemActive =
-                                        normalizedPathname === normalizedPlaylistPath ||
-                                        normalizedPathname.startsWith(`${normalizedPlaylistPath}/`);
-                                    itemName = playlist.name;
-                                    const description = playlist.description?.trim();
-                                    tooltipLabel = description ? (
-                                        <div className={styles.playlistTooltip}>
-                                            <span className={styles.playlistTooltipName}>
-                                                {playlist.name}
-                                            </span>
-                                            <span className={styles.playlistTooltipDescription}>
-                                                {description}
-                                            </span>
-                                        </div>
-                                    ) : (
-                                        playlist.name
-                                    );
-                                    linkState = { item: playlist };
-                                }
-
-                                return (
-                                    <div
-                                        className={clsx(styles.playlistItem, {
-                                            [styles.playlistItemActive]: isItemActive,
-                                            [styles.playlistItemAnimating]:
-                                                isDraggingAny && !isItemDragging,
-                                            [styles.playlistItemDragging]: isItemDragging,
-                                        })}
-                                        data-playlist-slot="true"
-                                        key={entry.id}
-                                        onPointerDown={(e) => handlePlaylistPointerDown(e, index)}
-                                        style={
-                                            itemTransform ? { transform: itemTransform } : undefined
-                                        }
-                                    >
-                                        <Tooltip
-                                            disabled={isDraggingAny}
-                                            label={tooltipLabel}
-                                            openDelay={0}
-                                            position="right"
-                                            withinPortal
-                                        >
-                                            <NavLink
-                                                aria-label={itemName}
-                                                className={clsx(styles.tile, styles.playlistTile, {
-                                                    [styles.artistTile]: entry.kind === 'artist',
-                                                    [styles.playlistTileActive]: isItemActive,
-                                                    [styles.playlistTileDragging]: isItemDragging,
-                                                })}
-                                                draggable={false}
-                                                onClickCapture={handlePlaylistClickCapture}
-                                                onContextMenu={(e) =>
-                                                    handleRailContextMenu(e, entry)
-                                                }
-                                                state={linkState}
-                                                to={itemPath}
-                                            >
-                                                {entry.kind === 'artist' ? (
-                                                    <ArtistRailTileCover artist={entry.artist} />
-                                                ) : (
-                                                    <PlaylistRailTileCover
-                                                        collageUrls={
-                                                            entry.playlist.uploadedImage
-                                                                ? undefined
-                                                                : entry.playlist.coverCollageUrls
-                                                        }
-                                                        imageUrl={entry.playlist.imageUrl}
-                                                    />
-                                                )}
-                                            </NavLink>
-                                        </Tooltip>
-                                    </div>
-                                );
+                    <div className={styles.playlistScrollWrapper}>
+                        <div
+                            aria-hidden="true"
+                            className={clsx(styles.playlistScrollEdgeTop, {
+                                [styles.playlistScrollEdgeVisible]: scrollEdges.top,
                             })}
+                        />
+                        <div
+                            className={clsx(styles.playlistScrollSection, {
+                                [styles.playlistScrollFadeBottom]: scrollEdges.bottom,
+                                [styles.playlistScrollFadeTop]: scrollEdges.top,
+                            })}
+                            onScroll={updateScrollEdges}
+                            ref={playlistScrollRef}
+                        >
+                            <div className={styles.playlistGroup} ref={playlistGroupRef}>
+                                {orderedPlaylists.map((entry, index) => {
+                                    const isItemDragging = dragState?.startIndex === index;
+                                    const siblingOffsetY =
+                                        dragState && !isItemDragging
+                                            ? computeSiblingOffsetY(
+                                                  index,
+                                                  dragState.startIndex,
+                                                  dragState.targetIndex,
+                                                  dragState.pitch,
+                                              )
+                                            : 0;
 
-                            <Tooltip
-                                label={t('action.createPlaylist')}
-                                openDelay={0}
-                                position="right"
-                                withinPortal
-                            >
-                                <button
-                                    aria-label={t('action.createPlaylist')}
-                                    className={styles.addPlaylistButton}
-                                    onClick={(e) => openCreatePlaylistModal(server ?? undefined, e)}
-                                    type="button"
-                                >
-                                    <LuPlus size={24} strokeWidth={2} />
-                                </button>
-                            </Tooltip>
+                                    const itemTransform = isItemDragging
+                                        ? `translateY(${dragState.offsetY}px) scale(1.06)`
+                                        : siblingOffsetY !== 0
+                                          ? `translateY(${siblingOffsetY}px)`
+                                          : undefined;
+
+                                    const normalizedPathname = pathname.replace(/\/+$/, '');
+                                    let itemPath: string;
+                                    let itemName: string;
+                                    let isItemActive: boolean;
+                                    let tooltipLabel: ReactNode;
+                                    let linkState: { item: AlbumArtist | Playlist };
+
+                                    if (entry.kind === 'artist') {
+                                        const { artist } = entry;
+                                        itemPath = generatePath(
+                                            AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL,
+                                            {
+                                                albumArtistId: artist.id,
+                                            },
+                                        );
+                                        const altPath = generatePath(
+                                            AppRoute.LIBRARY_ARTISTS_DETAIL,
+                                            {
+                                                artistId: artist.id,
+                                            },
+                                        ).replace(/\/+$/, '');
+                                        const normalizedArtistPath = itemPath.replace(/\/+$/, '');
+                                        isItemActive =
+                                            normalizedPathname === normalizedArtistPath ||
+                                            normalizedPathname.startsWith(
+                                                `${normalizedArtistPath}/`,
+                                            ) ||
+                                            normalizedPathname === altPath ||
+                                            normalizedPathname.startsWith(`${altPath}/`);
+                                        itemName = artist.name;
+                                        tooltipLabel = (
+                                            <div className={styles.playlistTooltip}>
+                                                <span className={styles.playlistTooltipName}>
+                                                    {artist.name}
+                                                </span>
+                                                <span className={styles.playlistTooltipDescription}>
+                                                    {t('entity.artist_one', 'Artist')}
+                                                </span>
+                                            </div>
+                                        );
+                                        linkState = { item: artist };
+                                    } else {
+                                        const { playlist } = entry;
+                                        itemPath = generatePath(AppRoute.PLAYLISTS_DETAIL_SONGS, {
+                                            playlistId: playlist.id,
+                                        });
+                                        const normalizedPlaylistPath = itemPath.replace(/\/+$/, '');
+                                        isItemActive =
+                                            normalizedPathname === normalizedPlaylistPath ||
+                                            normalizedPathname.startsWith(
+                                                `${normalizedPlaylistPath}/`,
+                                            );
+                                        itemName = playlist.name;
+                                        const description = playlist.description?.trim();
+                                        tooltipLabel = description ? (
+                                            <div className={styles.playlistTooltip}>
+                                                <span className={styles.playlistTooltipName}>
+                                                    {playlist.name}
+                                                </span>
+                                                <span className={styles.playlistTooltipDescription}>
+                                                    {description}
+                                                </span>
+                                            </div>
+                                        ) : (
+                                            playlist.name
+                                        );
+                                        linkState = { item: playlist };
+                                    }
+
+                                    return (
+                                        <div
+                                            className={clsx(styles.playlistItem, {
+                                                [styles.playlistItemActive]: isItemActive,
+                                                [styles.playlistItemAnimating]:
+                                                    isDraggingAny && !isItemDragging,
+                                                [styles.playlistItemDragging]: isItemDragging,
+                                            })}
+                                            data-playlist-slot="true"
+                                            key={entry.id}
+                                            onPointerDown={(e) =>
+                                                handlePlaylistPointerDown(e, index)
+                                            }
+                                            style={
+                                                itemTransform
+                                                    ? { transform: itemTransform }
+                                                    : undefined
+                                            }
+                                        >
+                                            <Tooltip
+                                                disabled={isDraggingAny}
+                                                label={tooltipLabel}
+                                                openDelay={0}
+                                                position="right"
+                                                withinPortal
+                                            >
+                                                <NavLink
+                                                    aria-label={itemName}
+                                                    className={clsx(
+                                                        styles.tile,
+                                                        styles.playlistTile,
+                                                        {
+                                                            [styles.artistTile]:
+                                                                entry.kind === 'artist',
+                                                            [styles.playlistTileActive]:
+                                                                isItemActive,
+                                                            [styles.playlistTileDragging]:
+                                                                isItemDragging,
+                                                        },
+                                                    )}
+                                                    draggable={false}
+                                                    onClickCapture={handlePlaylistClickCapture}
+                                                    onContextMenu={(e) =>
+                                                        handleRailContextMenu(e, entry)
+                                                    }
+                                                    state={linkState}
+                                                    to={itemPath}
+                                                >
+                                                    {entry.kind === 'artist' ? (
+                                                        <ArtistRailTileCover
+                                                            artist={entry.artist}
+                                                        />
+                                                    ) : (
+                                                        <PlaylistRailTileCover
+                                                            collageUrls={
+                                                                entry.playlist.uploadedImage
+                                                                    ? undefined
+                                                                    : entry.playlist
+                                                                          .coverCollageUrls
+                                                            }
+                                                            imageUrl={entry.playlist.imageUrl}
+                                                        />
+                                                    )}
+                                                </NavLink>
+                                            </Tooltip>
+                                        </div>
+                                    );
+                                })}
+                            </div>
                         </div>
+                        <div
+                            aria-hidden="true"
+                            className={clsx(styles.playlistScrollEdgeBottom, {
+                                [styles.playlistScrollEdgeVisible]: scrollEdges.bottom,
+                            })}
+                        />
                     </div>
-                    <div
-                        aria-hidden="true"
-                        className={clsx(styles.playlistScrollEdgeBottom, {
-                            [styles.playlistScrollEdgeVisible]: scrollEdges.bottom,
-                        })}
-                    />
                 </div>
             </div>
 
@@ -740,6 +776,28 @@ export const CollapsedSidebar = () => {
                     {isElectron() ? (
                         <div aria-hidden="true" className={styles.utilityDivider} />
                     ) : null}
+
+                    <Tooltip
+                        label={equalizerEnabled ? 'Equalizer (On)' : 'Equalizer'}
+                        openDelay={0}
+                        position="right"
+                        withinPortal
+                    >
+                        <button
+                            aria-label="Equalizer"
+                            aria-pressed={equalizerEnabled}
+                            className={clsx(
+                                styles.equalizerButton,
+                                equalizerEnabled && styles.equalizerButtonActive,
+                            )}
+                            onClick={openEqualizerModal}
+                            type="button"
+                        >
+                            <LuSlidersVertical size={19} />
+                        </button>
+                    </Tooltip>
+
+                    <div aria-hidden="true" className={styles.utilityDivider} />
 
                     <Tooltip
                         label={t('page.sidebar.settings', 'Settings')}

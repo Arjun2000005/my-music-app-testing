@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import styles from './player-bar.module.css';
 
 import { Playerbar } from '/@/renderer/features/player/components/playerbar';
-import { usePlayerbarOpenDrawer } from '/@/renderer/store';
+import { usePlayerbarOpenDrawer, useVisualEffects } from '/@/renderer/store';
 
 interface PlayerBarProps {
     className?: string;
@@ -12,6 +12,7 @@ interface PlayerBarProps {
 
 export const PlayerBar = ({ className, floating }: PlayerBarProps) => {
     const playerbarOpenDrawer = usePlayerbarOpenDrawer();
+    const visualEffects = useVisualEffects();
 
     return (
         <div
@@ -19,6 +20,7 @@ export const PlayerBar = ({ className, floating }: PlayerBarProps) => {
                 {
                     [styles.container]: true,
                     [styles.floating]: floating,
+                    [styles.noBlur]: floating && !visualEffects,
                     [styles.openDrawer]: playerbarOpenDrawer,
                 },
                 className,

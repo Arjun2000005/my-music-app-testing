@@ -13,6 +13,7 @@ import { Platform } from '/@/shared/types/types';
 interface NativeScrollAreaProps {
     children: ReactNode;
     debugScrollPosition?: boolean;
+    hideScrollbars?: boolean;
     noHeader?: boolean;
     pageHeaderProps?: PageHeaderProps & { offset: number; target?: any };
     scrollBarOffset?: string;
@@ -22,7 +23,14 @@ interface NativeScrollAreaProps {
 
 const BaseNativeScrollArea = forwardRef(
     (
-        { children, noHeader, pageHeaderProps, scrollHideDelay, ...props }: NativeScrollAreaProps,
+        {
+            children,
+            hideScrollbars = false,
+            noHeader,
+            pageHeaderProps,
+            scrollHideDelay,
+            ...props
+        }: NativeScrollAreaProps,
         ref: Ref<HTMLDivElement>,
     ) => {
         const { windowBarStyle } = useWindowSettings();
@@ -65,7 +73,7 @@ const BaseNativeScrollArea = forwardRef(
                     autoHideDelay: scrollHideDelay || 500,
                     pointers: ['mouse', 'pen', 'touch'],
                     theme: 'feishin-os-scrollbar',
-                    visibility: 'visible',
+                    visibility: hideScrollbars ? 'hidden' : 'visible',
                 },
             },
         });

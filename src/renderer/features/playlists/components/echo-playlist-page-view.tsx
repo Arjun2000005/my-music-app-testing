@@ -23,6 +23,7 @@ import {
     EchoPlaylistCollage,
     useEchoFavoriteSongIds,
 } from '/@/renderer/features/shared/components/echo-library-items';
+import { OfflineState } from '/@/renderer/features/shared/components/offline-state';
 import {
     DetailLoadFallback,
     PageLoadTransition,
@@ -31,7 +32,7 @@ import { StaticHeroBackdrop } from '/@/renderer/features/shared/components/stati
 import { useCreateFavorite } from '/@/renderer/features/shared/mutations/create-favorite-mutation';
 import { useDeleteFavorite } from '/@/renderer/features/shared/mutations/delete-favorite-mutation';
 import { AppRoute } from '/@/renderer/router/routes';
-import { useCurrentServerId, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { useCurrentServerId, useIsOnline, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { FileButton } from '/@/shared/components/file-button/file-button';
 import { Icon } from '/@/shared/components/icon/icon';
@@ -67,6 +68,7 @@ export const EchoPlaylistPageView = ({
     const player = usePlayer();
     const currentSong = usePlayerSong();
     const playerStatus = usePlayerStatus();
+    const isOnline = useIsOnline();
     const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
     const serverId = useCurrentServerId() || SERVER_ID_ECHO;
 
@@ -216,19 +218,27 @@ export const EchoPlaylistPageView = ({
     );
 
     const handlePlayTrack = useCallback(
-        (song: Song) => {
-            if (currentSong?.id === song.id) {
-                player.mediaTogglePlayPause();
+        (song: Song, isRowActive: boolean) => {
+            if (isRowActive) {
+                player.mediaSeekToTimestamp(0);
+                player.mediaPlay();
                 return;
             }
             if (!songs.length) return;
-            player.addToQueueByData(songs, Play.NOW, song.id, playlistId, undefined, {
-                contextId: playlistId,
-                contextName: title,
-                type: 'playlist',
-            });
+            player.addToQueueByData(
+                songs,
+                Play.NOW,
+                song.playlistItemId || song.id,
+                playlistId,
+                undefined,
+                {
+                    contextId: playlistId,
+                    contextName: title,
+                    type: 'playlist',
+                },
+            );
         },
-        [currentSong?.id, player, playlistId, songs, title],
+        [player, playlistId, songs, title],
     );
 
     const handleToggleFavorite = useCallback(
@@ -355,17 +365,24 @@ export const EchoPlaylistPageView = ({
         (event: React.MouseEvent<HTMLElement>, song: Song) => {
             event.preventDefault();
             ContextMenuController.call({
-                cmd: { items: [song], type: LibraryItem.PLAYLIST_SONG },
+                cmd: {
+                    hideAddToPlaylist: isOwnedPlaylist,
+                    items: [song],
+                    type: LibraryItem.PLAYLIST_SONG,
+                },
                 event,
             });
         },
-        [],
+        [isOwnedPlaylist],
     );
 
     const isPageLoading =
         (!playlist && Boolean(isLoading)) || (Boolean(isLoadingTracks) && songs.length === 0);
 
     if (!isPageLoading && !playlist) {
+        if (!isOnline) {
+            return <OfflineState onBack={() => navigate(-1)} onRetry={onRetry} />;
+        }
         return (
             <DetailLoadFallback
                 backLabel={t('common.back', { defaultValue: 'Back' })}
@@ -617,61 +634,83 @@ export const EchoPlaylistPageView = ({
 
                         {filteredSongs.length > 0 ? (
                             <div className={styles.trackList}>
-                                {filteredSongs.map((song, idx) => (
-                                    <PlaylistTrackRow
-                                        canReorder={canReorder}
-                                        displayNumber={idx + 1}
-                                        dragOverPos={
-                                            dragTarget?.index === idx ? dragTarget.pos : undefined
-                                        }
-                                        isFavorite={favSongIds.has(song.id)}
-                                        isOwnedPlaylist={isOwnedPlaylist}
-                                        isPlaybackPaused={isPlaybackPaused}
-                                        isPlaying={currentSong?.id === song.id}
-                                        key={song.playlistItemId || `${song.id}_${idx}`}
-                                        onContextMenu={(e) => handleSongContextMenu(e, song)}
-                                        onDragEnd={() => {
-                                            setDragSourceIdx(null);
-                                            setDragTarget(null);
-                                        }}
-                                        onDragOver={(e) => {
-                                            if (!canReorder || dragSourceIdx === null) return;
-                                            e.preventDefault();
-                                            const rect = e.currentTarget.getBoundingClientRect();
-                                            const pos =
-                                                e.clientY - rect.top < rect.height / 2
-                                                    ? 'above'
-                                                    : 'below';
-                                            if (
-                                                dragTarget?.index !== idx ||
-                                                dragTarget?.pos !== pos
-                                            ) {
-                                                setDragTarget({ index: idx, pos });
+                                {filteredSongs.map((song, idx) => {
+                                    const hasExactMatch = Boolean(
+                                        currentSong?.playlistItemId &&
+                                        songs.some(
+                                            (entry) =>
+                                                entry.playlistItemId === currentSong.playlistItemId,
+                                        ),
+                                    );
+                                    const firstMatchingIdx = currentSong?.id
+                                        ? songs.findIndex((entry) => entry.id === currentSong.id)
+                                        : -1;
+                                    const isRowPlaying = hasExactMatch
+                                        ? song.playlistItemId === currentSong?.playlistItemId
+                                        : Boolean(
+                                              currentSong?.id === song.id &&
+                                              songs.indexOf(song) === firstMatchingIdx,
+                                          );
+                                    return (
+                                        <PlaylistTrackRow
+                                            canReorder={canReorder}
+                                            displayNumber={idx + 1}
+                                            dragOverPos={
+                                                dragTarget?.index === idx
+                                                    ? dragTarget.pos
+                                                    : undefined
                                             }
-                                        }}
-                                        onDragStart={(e) => {
-                                            if (!canReorder) return;
-                                            setDragSourceIdx(idx);
-                                            e.dataTransfer.effectAllowed = 'move';
-                                            e.dataTransfer.setData('text/plain', String(idx));
-                                        }}
-                                        onDrop={(e) => {
-                                            e.preventDefault();
-                                            const rect = e.currentTarget.getBoundingClientRect();
-                                            const pos =
-                                                e.clientY - rect.top < rect.height / 2
-                                                    ? 'above'
-                                                    : 'below';
-                                            handleReorderDrop(idx, pos);
-                                        }}
-                                        onOpenAlbum={handleOpenAlbum}
-                                        onOpenArtist={handleOpenArtist}
-                                        onPlay={() => handlePlayTrack(song)}
-                                        onRemove={() => void handleRemoveTrack(song)}
-                                        onToggleFavorite={() => handleToggleFavorite(song)}
-                                        song={song}
-                                    />
-                                ))}
+                                            isFavorite={favSongIds.has(song.id)}
+                                            isOwnedPlaylist={isOwnedPlaylist}
+                                            isPlaybackPaused={isPlaybackPaused}
+                                            isPlaying={isRowPlaying}
+                                            key={song.playlistItemId || `${song.id}_${idx}`}
+                                            onContextMenu={(e) => handleSongContextMenu(e, song)}
+                                            onDragEnd={() => {
+                                                setDragSourceIdx(null);
+                                                setDragTarget(null);
+                                            }}
+                                            onDragOver={(e) => {
+                                                if (!canReorder || dragSourceIdx === null) return;
+                                                e.preventDefault();
+                                                const rect =
+                                                    e.currentTarget.getBoundingClientRect();
+                                                const pos =
+                                                    e.clientY - rect.top < rect.height / 2
+                                                        ? 'above'
+                                                        : 'below';
+                                                if (
+                                                    dragTarget?.index !== idx ||
+                                                    dragTarget?.pos !== pos
+                                                ) {
+                                                    setDragTarget({ index: idx, pos });
+                                                }
+                                            }}
+                                            onDragStart={(e) => {
+                                                if (!canReorder) return;
+                                                setDragSourceIdx(idx);
+                                                e.dataTransfer.effectAllowed = 'move';
+                                                e.dataTransfer.setData('text/plain', String(idx));
+                                            }}
+                                            onDrop={(e) => {
+                                                e.preventDefault();
+                                                const rect =
+                                                    e.currentTarget.getBoundingClientRect();
+                                                const pos =
+                                                    e.clientY - rect.top < rect.height / 2
+                                                        ? 'above'
+                                                        : 'below';
+                                                handleReorderDrop(idx, pos);
+                                            }}
+                                            onOpenAlbum={handleOpenAlbum}
+                                            onOpenArtist={handleOpenArtist}
+                                            onPlay={() => handlePlayTrack(song, isRowPlaying)}
+                                            onRemove={() => void handleRemoveTrack(song)}
+                                            onToggleFavorite={() => handleToggleFavorite(song)}
+                                            song={song}
+                                        />
+                                    );
+                                })}
                             </div>
                         ) : normalizedSearch ? (
                             <div className={styles.emptyState}>

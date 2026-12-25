@@ -42,3 +42,8 @@
     font-size: 0.8em;
     font-weight: 600;
 }
+
+:global(:root[data-visual-effects='off']) .lyric-line {
+    filter: none !important;
+    will-change: opacity, transform;
+}

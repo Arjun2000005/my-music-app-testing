@@ -11,11 +11,16 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    background: var(--theme-colors-background-alternate);
-    border-left: 1px solid alpha(var(--theme-colors-border), 0.6);
-    border-top-left-radius: 16px;
+    background: rgb(13 13 13);
+    border-left: var(--right-sidebar-border-left-width, 0) solid
+        alpha(var(--theme-colors-border), 0.6);
+    border-top-left-radius: var(--right-sidebar-top-left-radius, 16px);
     box-shadow: -12px 0 32px rgb(0 0 0 / 35%);
     will-change: transform, opacity;
+
+    @mixin light {
+        background: var(--theme-colors-background-alternate);
+    }
 }
 
 @container main-stage (width <= 1040px) {
@@ -39,7 +44,11 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    background: var(--theme-colors-background-alternate);
+    background: rgb(13 13 13);
+
+    @mixin light {
+        background: var(--theme-colors-background-alternate);
+    }
 }
 
 .details-backdrop {
@@ -48,7 +57,11 @@
     z-index: 0;
     overflow: hidden;
     pointer-events: none;
-    background-color: #121212;
+    background-color: rgb(13 13 13);
+
+    @mixin light {
+        background-color: var(--theme-colors-background-alternate);
+    }
 }
 
 .backdrop-bleed {
@@ -669,16 +682,20 @@
     contain: layout style paint;
     overflow: hidden;
     pointer-events: none;
-    background: color-mix(
-        in srgb,
-        var(--theme-colors-background) 80%,
-        var(--theme-colors-background-alternate)
-    );
+    background: rgb(13 13 13);
     transform: translate3d(0, 100%, 0);
     transition:
         transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
         visibility 0s linear 0.3s;
     will-change: transform;
+
+    @mixin light {
+        background: color-mix(
+            in srgb,
+            var(--theme-colors-background) 80%,
+            var(--theme-colors-background-alternate)
+        );
+    }
 }
 
 .lyrics-section-open {
@@ -745,4 +762,36 @@
 
 .lyrics-section :global(.synchronized-lyrics .lyric-line) {
     padding-block: 0.25rem;
+}
+
+:global(:root[data-visual-effects='off']) .right-sidebar-container {
+    will-change: auto;
+}
+
+:global(:root[data-visual-effects='off']) .backdrop-fallback-img {
+    display: none;
+}
+
+:global(:root[data-visual-effects='off']) .details-backdrop-shade {
+    background: none;
+}
+
+:global(:root[data-visual-effects='off']) .details-hero {
+    width: calc(100% - 32px);
+    margin: 16px 16px 0;
+    border-radius: 12px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 32%);
+    mask-image: none;
+
+    @mixin light {
+        box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+    }
+}
+
+:global(:root[data-visual-effects='off']) .details-content {
+    margin-top: 14px;
+}
+
+:global(:root[data-visual-effects='off']) .details-title {
+    text-shadow: none;
 }

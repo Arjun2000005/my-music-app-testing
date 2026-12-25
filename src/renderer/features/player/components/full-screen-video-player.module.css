@@ -514,3 +514,17 @@
 .quality-option-check {
     color: var(--theme-colors-primary, #4c83f3);
 }
+
+:global(:root[data-visual-effects='off']) .poster-blur {
+    display: none;
+}
+
+:global(:root[data-visual-effects='off']) :is(.buffer-pill, .icon-circle-btn, .quality-pill) {
+    background: rgb(16 18 24 / 92%);
+    backdrop-filter: none;
+}
+
+:global(:root[data-visual-effects='off']) .quality-menu {
+    background: rgb(16 18 24 / 98%);
+    backdrop-filter: none;
+}

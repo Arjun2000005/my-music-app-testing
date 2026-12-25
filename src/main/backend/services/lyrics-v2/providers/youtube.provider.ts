@@ -291,7 +291,8 @@ export const YouTubeSubtitleProvider: LyricsProvider = {
             }
 
             const selected = selectBestCaptionTrack(captionTracks);
-            if (!selected) {
+            // Skip auto-generated speech captions (asr): they hallucinate wrong words/languages on music & BGM.
+            if (!selected || selected.trackType === 'asr') {
                 return { kind: 'not_found' };
             }
 

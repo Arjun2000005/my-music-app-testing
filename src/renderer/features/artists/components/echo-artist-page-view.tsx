@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import { useQuery } from '@tanstack/react-query';
-import React, { FC, memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { FC, Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { generatePath, useLocation, useNavigate } from 'react-router';
 
 import styles from './echo-artist-page-view.module.css';
@@ -35,13 +35,14 @@ import {
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { FramedCoverArt } from '/@/renderer/features/player/components/full-screen-player-image';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import { OfflineState } from '/@/renderer/features/shared/components/offline-state';
 import {
     DetailLoadFallback,
     PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
 import { StaticHeroBackdrop } from '/@/renderer/features/shared/components/static-hero-backdrop';
 import { AppRoute } from '/@/renderer/router/routes';
-import { usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { useIsOnline, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
@@ -99,6 +100,7 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
     const player = usePlayer();
     const currentSong = usePlayerSong();
     const playerStatus = usePlayerStatus();
+    const isOnline = useIsOnline();
     const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
 
     const cleanArtistId = artistId.startsWith('artist_')
@@ -373,18 +375,18 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
 
     const handlePlaySongAtIndex = useCallback(
         (index: number) => {
-            if (topFeishinSongs.length > 0 && topFeishinSongs[index]) {
-                player.addToQueueByData(
-                    topFeishinSongs,
-                    Play.NOW,
-                    topFeishinSongs[index].id,
-                    undefined,
-                    undefined,
-                    { type: 'artist' },
-                );
+            const target = topFeishinSongs[index];
+            if (!target) return;
+            if (currentSong?.id === target.id) {
+                player.mediaSeekToTimestamp(0);
+                player.mediaPlay();
+                return;
             }
+            player.addToQueueByData(topFeishinSongs, Play.NOW, target.id, undefined, undefined, {
+                type: 'artist',
+            });
         },
-        [player, topFeishinSongs],
+        [currentSong?.id, player, topFeishinSongs],
     );
 
     const handleOpenAlbum = useCallback(
@@ -450,6 +452,31 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
         [],
     );
 
+    const handleOpenArtistRef = useCallback(
+        (targetArtistId?: null | string, targetArtistName?: string) => {
+            if (!targetArtistId && !targetArtistName) return;
+            const resolvedId = targetArtistId || `artist_${targetArtistName}`;
+            if (
+                !resolvedId.startsWith('UC') &&
+                (!targetArtistName?.trim() ||
+                    PLACEHOLDER_ARTIST_NAME_RE.test(targetArtistName.trim()))
+            ) {
+                return;
+            }
+            navigate(
+                location.pathname.startsWith('/library/artists/')
+                    ? generatePath(AppRoute.LIBRARY_ARTISTS_DETAIL, { artistId: resolvedId })
+                    : generatePath(AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL, {
+                          albumArtistId: resolvedId,
+                      }),
+                targetArtistName
+                    ? { state: { item: { id: resolvedId, name: targetArtistName } } }
+                    : undefined,
+            );
+        },
+        [location.pathname, navigate],
+    );
+
     const openMorePage = useCallback(
         (section: {
             browseId?: null | string;
@@ -480,6 +507,9 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
     const isPageLoading = !pageData && isLoading;
 
     if (!isPageLoading && !pageData) {
+        if (!isOnline) {
+            return <OfflineState onBack={() => navigate(-1)} onRetry={() => void refetch()} />;
+        }
         return (
             <DetailLoadFallback
                 message="Unable to load artist details."
@@ -703,6 +733,7 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                     {videosSection && videosSection.items.length > 0 && (
                         <VideoCarousel
                             items={videosSection.items}
+                            onOpenArtist={handleOpenArtistRef}
                             onOpenMore={() =>
                                 openMorePage({
                                     browseId: videosSection.moreBrowseId,
@@ -742,6 +773,7 @@ export const EchoArtistPageView: FC<EchoArtistPageViewProps> = ({
                     {liveSection && liveSection.items.length > 0 && (
                         <VideoCarousel
                             items={liveSection.items}
+                            onOpenArtist={handleOpenArtistRef}
                             onOpenMore={() =>
                                 openMorePage({
                                     browseId: liveSection.moreBrowseId,
@@ -1099,15 +1131,18 @@ const SectionCarousel: FC<SectionCarouselProps> = memo(
 SectionCarousel.displayName = 'SectionCarousel';
 
 // 16:9 Video Carousel
+const PLACEHOLDER_ARTIST_NAME_RE = /^(?:album|artist|unknown artist|various artists)$/i;
+
 interface VideoCarouselProps {
     items: EchoYTItem[];
+    onOpenArtist: (artistId?: null | string, artistName?: string) => void;
     onOpenMore?: () => void;
     onSelectVideo: (item: EchoYTItem) => void;
     title: string;
 }
 
 const VideoCarousel: FC<VideoCarouselProps> = memo(
-    ({ items, onOpenMore, onSelectVideo, title }) => {
+    ({ items, onOpenArtist, onOpenMore, onSelectVideo, title }) => {
         return (
             <section className={styles.sectionBlock}>
                 <div className={styles.sectionHeader}>
@@ -1133,6 +1168,11 @@ const VideoCarousel: FC<VideoCarouselProps> = memo(
                         const thumb =
                             upgradeThumbnailUrl(song.thumbnail) ||
                             (song.id ? `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg` : '');
+                        const clickableArtists = (song.artists || []).filter(
+                            (a) =>
+                                Boolean(a?.name?.trim()) &&
+                                !PLACEHOLDER_ARTIST_NAME_RE.test(a.name.trim()),
+                        );
                         return (
                             <div
                                 className={styles.videoCard}
@@ -1160,7 +1200,37 @@ const VideoCarousel: FC<VideoCarouselProps> = memo(
                                         {song.title}
                                     </div>
                                     <div className={styles.mediaCardSubtitle}>
-                                        {song.artists?.map((a) => a.name).join(', ') || 'Video'}
+                                        {clickableArtists.length > 0
+                                            ? clickableArtists.map((artist, idx) => {
+                                                  const targetId =
+                                                      artist.id || `artist_${artist.name}`;
+                                                  return (
+                                                      <Fragment key={`${targetId}_${idx}`}>
+                                                          {idx > 0 && ', '}
+                                                          <button
+                                                              className={styles.mediaCardArtistLink}
+                                                              onClick={(e) => {
+                                                                  e.stopPropagation();
+                                                                  onOpenArtist(
+                                                                      artist.id,
+                                                                      artist.name,
+                                                                  );
+                                                              }}
+                                                              onMouseEnter={() =>
+                                                                  prefetchEchoArtistPage(
+                                                                      targetId,
+                                                                      artist.name,
+                                                                  )
+                                                              }
+                                                              type="button"
+                                                          >
+                                                              {artist.name}
+                                                          </button>
+                                                      </Fragment>
+                                                  );
+                                              })
+                                            : song.artists?.map((a) => a.name).join(', ') ||
+                                              'Video'}
                                     </div>
                                 </div>
                             </div>
@@ -1672,9 +1742,64 @@ export const EchoArtistSectionPage: FC<EchoArtistSectionPageProps> = ({
                                                     ? (item as any).songCountText || 'Playlist'
                                                     : (item as any).year
                                                       ? String((item as any).year)
-                                                      : (item as any).artists
-                                                            ?.map((a: any) => a.name)
-                                                            .join(', ') || 'Release'}
+                                                      : (() => {
+                                                            const rawArtists = Array.isArray(
+                                                                (item as any).artists,
+                                                            )
+                                                                ? ((item as any).artists as Array<{
+                                                                      id?: null | string;
+                                                                      name: string;
+                                                                  }>)
+                                                                : [];
+                                                            const clickable = rawArtists.filter(
+                                                                (a) =>
+                                                                    Boolean(a?.name?.trim()) &&
+                                                                    !PLACEHOLDER_ARTIST_NAME_RE.test(
+                                                                        a.name.trim(),
+                                                                    ),
+                                                            );
+                                                            if (clickable.length === 0) {
+                                                                return (
+                                                                    rawArtists
+                                                                        .map((a) => a.name)
+                                                                        .join(', ') || 'Release'
+                                                                );
+                                                            }
+                                                            return clickable.map((artist, aIdx) => {
+                                                                const targetId =
+                                                                    artist.id ||
+                                                                    `artist_${artist.name}`;
+                                                                return (
+                                                                    <Fragment
+                                                                        key={`${targetId}_${aIdx}`}
+                                                                    >
+                                                                        {aIdx > 0 && ', '}
+                                                                        <button
+                                                                            className={
+                                                                                styles.mediaCardArtistLink
+                                                                            }
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                handleOpenArtist({
+                                                                                    id: targetId,
+                                                                                    title: artist.name,
+                                                                                    type: 'artist',
+                                                                                } as EchoArtistItem);
+                                                                            }}
+                                                                            onMouseEnter={() =>
+                                                                                prefetchEchoArtistPage(
+                                                                                    targetId,
+                                                                                    artist.name,
+                                                                                )
+                                                                            }
+                                                                            type="button"
+                                                                        >
+                                                                            {artist.name}
+                                                                        </button>
+                                                                    </Fragment>
+                                                                );
+                                                            });
+                                                        })()}
                                             </div>
                                             {!isVideoSection && editorialDesc && (
                                                 <div

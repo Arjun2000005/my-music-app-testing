@@ -19,7 +19,7 @@ export const defaultTheme: AppThemeConfiguration = {
         'scrollbar-track-hover-background': 'transparent',
     },
     colors: {
-        background: 'rgb(11, 11, 13)',
+        background: 'rgb(13, 13, 13)',
         'background-alternate': 'rgb(16, 16, 19)',
         black: 'rgb(0, 0, 0)',
         foreground: 'rgb(245, 245, 247)',

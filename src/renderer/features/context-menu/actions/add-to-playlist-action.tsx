@@ -15,6 +15,7 @@ import {
     getSongsByFolder,
 } from '/@/renderer/features/player/utils';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
+import { openDuplicatePlaylistConfirmModal } from '/@/renderer/features/playlists/components/confirm-duplicate-tracks';
 import { useRecentPlaylists } from '/@/renderer/features/playlists/hooks/use-recent-playlists';
 import { useAddToPlaylist } from '/@/renderer/features/playlists/mutations/add-to-playlist-mutation';
 import { useCurrentServer, useCurrentServerId } from '/@/renderer/store';
@@ -249,6 +250,33 @@ export const AddToPlaylistAction = ({ items, itemType }: AddToPlaylistActionProp
                 }
 
                 if (songsToAdd.length === 0) {
+                    if (skipDuplicates) {
+                        openDuplicatePlaylistConfirmModal({
+                            isSingleTrack: allSongIds.length === 1,
+                            onAddAnyway: async () => {
+                                try {
+                                    await addToPlaylistMutation.mutateAsync({
+                                        apiClientProps: { serverId },
+                                        body: { songId: allSongIds },
+                                        query: { id: playlistId },
+                                    });
+                                    toast.success({
+                                        message: t('form.addToPlaylist.success', {
+                                            message: allSongIds.length,
+                                            numOfPlaylists: 1,
+                                        }),
+                                    });
+                                } catch (error) {
+                                    toast.error({
+                                        message: (error as Error).message,
+                                        title: t('error.genericError'),
+                                    });
+                                }
+                            },
+                            playlistName,
+                        });
+                        return;
+                    }
                     toast.info({
                         message: t('form.addToPlaylist.noneAdded', { playlist: playlistName }),
                     });

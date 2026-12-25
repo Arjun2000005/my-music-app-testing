@@ -105,6 +105,14 @@ const localRemoveSource = async (sourcePath: string): Promise<{ roots: string[] 
     return ipcRenderer.invoke('local-remove-source', sourcePath);
 };
 
+const localRemoveTrack = async (pathOrId: string): Promise<{ removed: boolean }> => {
+    return ipcRenderer.invoke('local-remove-track', pathOrId);
+};
+
+const localClearAll = async (): Promise<{ roots: string[] }> => {
+    return ipcRenderer.invoke('local-clear-all');
+};
+
 const exportDiagnostics = async (payload?: {
     logLevel?: null | string;
     rendererSettings?: null | Record<string, unknown>;
@@ -277,8 +285,10 @@ export const utils = {
     isMacOS,
     isWindows,
     localAddDefaultMusic,
+    localClearAll,
     localGetSources,
     localRemoveSource,
+    localRemoveTrack,
     localSelectFiles,
     localSelectFolders,
     mainMessageListener,

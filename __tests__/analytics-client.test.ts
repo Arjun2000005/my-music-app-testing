@@ -153,4 +153,44 @@ describe('OX Music Analytics desktop client', () => {
         await expect(vi.advanceTimersByTimeAsync(6_000)).resolves.toBeDefined();
         expect(() => client.stop()).not.toThrow();
     });
+
+    it('flushes a nickname update after an in-flight ping finishes', async () => {
+        const store = createMemoryStore();
+        store.set(ANALYTICS_STORE_KEYS.installId, '00000000-0000-4000-8000-000000000002');
+        store.set(ANALYTICS_STORE_KEYS.deviceToken, 'b'.repeat(64));
+
+        const sentNicknames: Array<null | string> = [];
+        let releaseFirstPing!: () => void;
+        let pingCount = 0;
+
+        const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+            pingCount += 1;
+            const body = JSON.parse(String(init?.body || '{}')) as { nickname?: null | string };
+            sentNicknames.push(body.nickname ?? null);
+            if (pingCount === 1) {
+                await new Promise<void>((resolve) => {
+                    releaseFirstPing = resolve;
+                });
+            }
+            return new Response(null, { status: 204 });
+        });
+
+        const client = createAnalyticsClient({
+            appVersion: '1.17.2-beta.2',
+            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
+            fetchImpl: fetchMock as unknown as typeof fetch,
+            osInfo: () => ({ os: 'Windows', osVersion: 'Windows 11' }),
+            store,
+        });
+
+        client.start();
+        await vi.advanceTimersByTimeAsync(8_100);
+        expect(pingCount).toBe(1);
+
+        client.setNickname('Arjun Kumar');
+        releaseFirstPing();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(sentNicknames).toEqual([null, 'Arjun Kumar']);
+    });
 });

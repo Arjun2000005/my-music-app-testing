@@ -153,7 +153,9 @@ describe('Sidebar Playlist Rail Ordering', () => {
         expect(sidebarCss).toContain('backdrop-filter: blur(');
         expect(leftSidebarCss).toContain('height: 100%;');
         expect(leftSidebarCss).toContain('min-height: 0;');
-        expect(sidebarTsx).toContain("[styles.artistTile]: entry.kind === 'artist'");
+        expect(sidebarTsx.replace(/\s+/g, ' ')).toContain(
+            "[styles.artistTile]: entry.kind === 'artist'",
+        );
         expect(sidebarTsx).toContain('echo:favorites-updated');
     });
 });

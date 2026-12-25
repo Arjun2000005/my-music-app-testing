@@ -50,6 +50,25 @@
     }
 }
 
+.floating.no-blur {
+    backdrop-filter: none;
+    transform: none;
+
+    @mixin dark {
+        background: color-mix(in srgb, var(--theme-colors-background, #111115) 96%, black);
+        box-shadow:
+            0 10px 24px rgb(0 0 0 / 42%),
+            inset 0 1px 0 rgb(255 255 255 / 6%);
+    }
+
+    @mixin light {
+        background: var(--theme-colors-background, #fff);
+        box-shadow:
+            0 8px 20px rgb(0 0 0 / 12%),
+            inset 0 1px 0 rgb(255 255 255 / 45%);
+    }
+}
+
 .floating.open-drawer {
     @mixin dark {
         &:hover {

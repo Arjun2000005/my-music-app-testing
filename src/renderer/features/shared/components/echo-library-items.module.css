@@ -405,6 +405,15 @@
     }
 }
 
+.song-row-offline {
+    opacity: 0.5;
+}
+
+.song-offline-icon {
+    flex-shrink: 0;
+    color: var(--theme-colors-foreground-muted, #8e8e98);
+}
+
 .song-thumb-container {
     position: relative;
     width: 44px;

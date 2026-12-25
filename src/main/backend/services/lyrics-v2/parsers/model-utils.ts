@@ -13,14 +13,14 @@ const PLACEHOLDER_PATTERNS: RegExp[] = [
     /^this\s+is\s+an?\s+instrumental\.?$/i,
     /^instrumental\s+track(?:\s+without\s+lyrics)?\.?$/i,
     /^暂无歌词$/,
-    /^纯音乐[，,]?\s*请欣赏$/,
+    /纯音乐[，,]?\s*请(?:您)?欣赏/,
     /^невозможно\s+нагуглить\s+слова\s+этого\s+трека\.?$/i,
 ];
 
 const INSTRUMENTAL_PATTERNS: RegExp[] = [
     /^instrumental\b/i,
     /^\[?instrumental\]?$/i,
-    /^纯音乐[，,]?\s*请欣赏$/,
+    /纯音乐[，,]?\s*请(?:您)?欣赏/,
     /^this\s+song\s+is\s+an\s+instrumental\.?$/i,
 ];
 

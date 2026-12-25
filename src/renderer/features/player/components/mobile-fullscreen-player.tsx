@@ -1,12 +1,15 @@
+import clsx from 'clsx';
 import { AnimatePresence, motion } from 'motion/react';
 import { Variants } from 'motion/react';
-import { memo, MouseEvent, ReactNode, useCallback, useState } from 'react';
+import { memo, MouseEvent, ReactNode, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import styles from './mobile-fullscreen-player.module.css';
 
+import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
+import { toCalmBackdropColor } from '/@/renderer/features/home/components/audio-reactive-blobs-math';
 import { Lyrics } from '/@/renderer/features/lyrics/lyrics';
 import { PlayQueue } from '/@/renderer/features/now-playing/components/play-queue';
 import { AppleMusicBackground } from '/@/renderer/features/player/components/apple-music-background';
@@ -32,7 +35,9 @@ import {
     useSetFullScreenPlayerStore,
     useShowFavorites,
     useShowRatings,
+    useVisualEffects,
 } from '/@/renderer/store';
+import { getCachedCoverVisuals, resolveCoverVisuals } from '/@/renderer/utils/cover-palette';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
@@ -49,7 +54,7 @@ interface MobilePlayerContainerProps {
 }
 
 const MobilePlayerContainer = memo(
-    ({ children, dynamicBackground, dynamicIsImage, opacity }: MobilePlayerContainerProps) => {
+    ({ children, dynamicBackground, opacity }: MobilePlayerContainerProps) => {
         const currentSong = usePlayerSong();
         const isRadioActive = useIsRadioActive();
         const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
@@ -63,32 +68,49 @@ const MobilePlayerContainer = memo(
             id: imageId || undefined,
             imageUrl: currentImageUrl,
             itemType: LibraryItem.SONG,
+            serverId: currentSong?._serverId,
             type: 'itemCard',
         });
+        const ambientImageUrl = imageUrl
+            ? upgradeThumbnailUrl(imageUrl, 'thumb') || imageUrl
+            : undefined;
+        const [coverMoodColor, setCoverMoodColor] = useState<string | undefined>(
+            () => getCachedCoverVisuals(ambientImageUrl)?.auraStops?.[0],
+        );
+
+        useEffect(() => {
+            if (!ambientImageUrl) {
+                setCoverMoodColor(undefined);
+                return undefined;
+            }
+            const cached = getCachedCoverVisuals(ambientImageUrl)?.auraStops?.[0];
+            if (cached) {
+                setCoverMoodColor(cached);
+                return undefined;
+            }
+            let cancelled = false;
+            void resolveCoverVisuals(ambientImageUrl).then((visuals) => {
+                if (!cancelled) {
+                    setCoverMoodColor(visuals?.auraStops?.[0]);
+                }
+            });
+            return () => {
+                cancelled = true;
+            };
+        }, [ambientImageUrl]);
+
         const { background } = useFastAverageColor({
             algorithm: 'dominant',
             src: imageUrl,
             srcLoaded: true,
         });
 
-        let backgroundColor = mainBackground;
-        if (dynamicBackground) {
-            if (dynamicIsImage && background) {
-                const rgbMatch = background.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-                if (rgbMatch) {
-                    backgroundColor = `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, 0.3)`;
-                } else {
-                    backgroundColor = background;
-                }
-            } else {
-                backgroundColor = background || mainBackground;
-            }
-        }
+        const backgroundColor = toCalmBackdropColor(coverMoodColor || background) || mainBackground;
 
         return (
             <motion.div
                 animate="open"
-                className={styles.container}
+                className={clsx(styles.container, !dynamicBackground && styles.containerStatic)}
                 exit="closed"
                 initial="closed"
                 style={{
@@ -133,7 +155,8 @@ export const MobileFullscreenPlayer = () => {
     const { metadata: radioMetadata, stationName } = useRadioPlayer();
     const server = useCurrentServer();
 
-    const effectiveDynamicBackground = dynamicBackground;
+    const visualEffects = useVisualEffects();
+    const effectiveDynamicBackground = dynamicBackground && visualEffects;
 
     const setFavorite = useSetFavorite();
     const showRatingsSetting = useShowRatings();

@@ -36,6 +36,8 @@ vi.mock('/@/main/logger', () => ({
     default: mockLog,
 }));
 
+import { cache } from '../src/main/backend/services/cache/cache.service';
+import { innertubeService } from '../src/main/backend/services/innertube/innertube.service';
 import {
     chooseHlsVariant,
     coalesceFmp4Chunks,
@@ -503,6 +505,137 @@ describe('motion-cover Windows HLS & fallback support', () => {
             expect(result).not.toBeNull();
             expect(result?.source).toBe('community');
             expect(result?.tall).toBe(true);
+        });
+
+        it('returns null immediately without calling providers for single releases', async () => {
+            const provider = vi.fn(async () => ({
+                kind: 'mp4' as const,
+                source: 'tidal',
+                tall: false,
+                url: `${baseUrl}/fallback.mp4`,
+            }));
+
+            expect(
+                await resolveMotionCover(
+                    { album: 'Timeless - Single', artist: 'The Weeknd', title: 'Timeless' },
+                    [provider],
+                ),
+            ).toBeNull();
+            expect(
+                await resolveMotionCover(
+                    { album: 'Wake Me Up (Single)', artist: 'The Weeknd', title: 'Wake Me Up' },
+                    [provider],
+                ),
+            ).toBeNull();
+            expect(provider).not.toHaveBeenCalled();
+        });
+
+        it('blocks MPREb singles via YouTube Music releaseType even without "- Single" in title and evicts stale cache hits', async () => {
+            stubMissingFfmpeg();
+            const singleId = 'MPREb_single_test_1';
+            const albumId = 'MPREb_album_test_1';
+            cache.delete(`motion-single:${singleId}`);
+            cache.delete(`motion-single:${albumId}`);
+            cache.delete(`album:${singleId}`);
+            cache.delete(`album:${albumId}`);
+            cache.delete(`album-summary-meta:${singleId}`);
+            cache.delete(`album-summary-meta:${albumId}`);
+
+            const cacheDir = path.join(mockState.userDataDir, 'motion-covers');
+            await fsp.mkdir(cacheDir, { recursive: true });
+            await fsp.writeFile(
+                path.join(cacheDir, 'index.json'),
+                JSON.stringify({
+                    'dancing in the flames|the weeknd|dancing in the flames': {
+                        at: Date.now(),
+                        found: {
+                            kind: 'mp4',
+                            source: 'apple',
+                            tall: false,
+                            url: `${baseUrl}/fallback.mp4`,
+                        },
+                    },
+                }),
+                'utf8',
+            );
+
+            vi.spyOn(innertubeService, 'browse').mockImplementation(async (browseId) => {
+                if (browseId === singleId) {
+                    return {
+                        header: {
+                            musicResponsiveHeaderRenderer: {
+                                subtitle: {
+                                    runs: [{ text: 'Single' }, { text: ' • ' }, { text: '2024' }],
+                                },
+                                title: { runs: [{ text: 'Dancing In The Flames' }] },
+                            },
+                        },
+                    };
+                }
+                return {
+                    contents: {
+                        twoColumnBrowseResultsRenderer: {
+                            secondaryContents: {
+                                sectionListRenderer: {
+                                    contents: [
+                                        {
+                                            musicShelfRenderer: {
+                                                contents: Array.from({ length: 2 }, (_, idx) => ({
+                                                    musicResponsiveListItemRenderer: {
+                                                        flexColumns: [],
+                                                        playlistItemData: {
+                                                            videoId: `vid_${idx}`,
+                                                        },
+                                                    },
+                                                })),
+                                            },
+                                        },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                    header: {
+                        musicResponsiveHeaderRenderer: {
+                            subtitle: {
+                                runs: [{ text: 'Album' }, { text: ' • ' }, { text: '2016' }],
+                            },
+                            title: { runs: [{ text: 'Starboy' }] },
+                        },
+                    },
+                };
+            });
+
+            const provider = vi.fn(async () => ({
+                kind: 'mp4' as const,
+                source: 'tidal',
+                tall: false,
+                url: `${baseUrl}/fallback.mp4`,
+            }));
+
+            const singleRes = await resolveMotionCover(
+                {
+                    album: 'Dancing In The Flames',
+                    albumId: singleId,
+                    artist: 'The Weeknd',
+                    title: 'Dancing In The Flames',
+                },
+                [provider],
+            );
+            expect(singleRes).toBeNull();
+            expect(provider).not.toHaveBeenCalled();
+
+            const albumRes = await resolveMotionCover(
+                {
+                    album: 'Starboy',
+                    albumId,
+                    artist: 'The Weeknd',
+                    title: 'Starboy',
+                },
+                [provider],
+            );
+            expect(albumRes).not.toBeNull();
+            expect(provider).toHaveBeenCalledTimes(1);
         });
     });
 });

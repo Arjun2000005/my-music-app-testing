@@ -12,7 +12,13 @@ import {
     useEchoArtistCover,
 } from '/@/renderer/api/echo/echo-controller';
 import { KawarpBackground } from '/@/renderer/features/player/components/apple-music-background';
-import { useAccent, useFullScreenPlayerStore, useThemeSettings } from '/@/renderer/store';
+import {
+    useAccent,
+    useFullScreenPlayerStore,
+    useThemeSettings,
+    useVisualEffects,
+} from '/@/renderer/store';
+import { isLocalSongId, useIsOnline } from '/@/renderer/store/network.store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { AppIcon, Icon } from '/@/shared/components/icon/icon';
 import { AlbumArtist, ExplicitStatus, Song } from '/@/shared/types/domain-types';
@@ -111,11 +117,15 @@ export const EchoSongRow = memo(
         const canOpenAlbum = Boolean(
             onOpenAlbum && albumName && albumId && !albumId.startsWith('local_'),
         );
+        const isOnline = useIsOnline();
+        const isOfflineUnavailable = !isOnline && !isLocalSongId(song.id);
         const durationText = formatEchoDuration(song.duration);
 
         return (
             <div
-                className={`${styles.songRow} ${isPlaying ? styles.songRowActive : ''}`}
+                className={`${styles.songRow} ${isPlaying ? styles.songRowActive : ''} ${
+                    isOfflineUnavailable ? styles.songRowOffline : ''
+                }`}
                 onClick={onPlay}
                 onContextMenu={onContextMenu}
                 onKeyDown={(e) => handleEchoCardKeyDown(e, onPlay)}
@@ -260,6 +270,14 @@ export const EchoSongRow = memo(
                     >
                         <Icon fill={isFavorite ? 'primary' : undefined} icon="favorite" size="md" />
                     </button>
+                    {isOfflineUnavailable && (
+                        <Icon
+                            aria-label="Needs internet"
+                            className={styles.songOfflineIcon}
+                            icon="wifiOff"
+                            size={13}
+                        />
+                    )}
                     {durationText && <span className={styles.songDuration}>{durationText}</span>}
                     <button
                         aria-label="More options"
@@ -551,10 +569,15 @@ export const EchoCollectionHero = ({
     title,
 }: EchoCollectionHeroProps) => {
     const isFullScreenActive = useFullScreenPlayerStore(
-        (state) => state.expanded || state.visualizerExpanded || state.videoExpanded,
+        (state) =>
+            state.expanded ||
+            state.fullScreenMounted ||
+            state.visualizerExpanded ||
+            state.videoExpanded,
     );
     const accent = useAccent();
     const theme = useThemeSettings();
+    const visualEffects = useVisualEffects();
     const [backdropImageUrl, setBackdropImageUrl] = useState<string>(() =>
         coverColor ? createPrimaryBackdropDataUrl(coverColor) : '',
     );
@@ -589,7 +612,7 @@ export const EchoCollectionHero = ({
                         animationSpeed={0.45}
                         bottomFade
                         className={styles.collectionHeroKawarp}
-                        dynamicBackground
+                        dynamicBackground={visualEffects}
                         imageUrl={backdropImageUrl}
                         maxDimension={360}
                         maxFps={16}

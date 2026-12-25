@@ -13,7 +13,6 @@ import { HotkeyManagerSettings } from '/@/renderer/features/settings/components/
 import { MediaSessionSettings } from '/@/renderer/features/settings/components/hotkeys/media-session-settings';
 import { WindowHotkeySettings } from '/@/renderer/features/settings/components/hotkeys/window-hotkey-settings';
 import { AudioSettings } from '/@/renderer/features/settings/components/playback/audio-settings';
-import { EqSettings } from '/@/renderer/features/settings/components/playback/eq-settings';
 import { PlayerControlsCard } from '/@/renderer/features/settings/components/player-controls-card';
 import { UpdateAvailableButton } from '/@/renderer/features/settings/components/update-available-button';
 import { CacheSettings } from '/@/renderer/features/settings/components/window/cache-settngs';
@@ -49,7 +48,7 @@ const CATEGORY_META: Array<{
         icon: 'volumeMax',
         id: 'playback',
         label: 'Playback',
-        subtitle: 'Audio output device, fade, equalizer, and player controls.',
+        subtitle: 'Audio output device, fade, and player controls.',
         title: 'Playback & Audio',
     },
     {
@@ -119,6 +118,23 @@ function buildSearchIndex(): SearchIndexEntry[] {
               ]
             : []),
         {
+            description:
+                'Keep the left corner curved and choose a split gap or straight joined right side.',
+            keywords: 'curve corner radius right sidebar split joined gap layout panel',
+            tab: 'general',
+            tabLabel: 'General',
+            title: 'Right panel curve',
+        },
+        {
+            description:
+                'Turn off the animated blob, blur overlays, dynamic backgrounds, sidebar backdrop, animated covers, and lyrics blur to reduce CPU and GPU usage.',
+            keywords:
+                'visual effects performance low cpu gpu battery blob blur dynamic background lyrics animated covers',
+            tab: 'general',
+            tabLabel: 'General',
+            title: 'Visual effects',
+        },
+        {
             description: 'Ask before replacing or clearing the current queue.',
             keywords: 'confirm queue changes prompt clear replace',
             tab: 'general',
@@ -142,13 +158,6 @@ function buildSearchIndex(): SearchIndexEntry[] {
             tab: 'playback',
             tabLabel: 'Playback',
             title: 'Audio fade on status change',
-        },
-        {
-            description: 'Enable 12-band equalizer, presets, and preamp gain.',
-            keywords: 'equalizer eq bass treble preset preamp bands sound audio',
-            tab: 'playback',
-            tabLabel: 'Playback',
-            title: 'Equalizer',
         },
         {
             description: 'Show skip backward and forward buttons in the player bar.',
@@ -470,9 +479,6 @@ export const SettingsContent = ({ onClose }: SettingsContentProps) => {
                                 <>
                                     <div className={styles.card}>
                                         <AudioSettings />
-                                    </div>
-                                    <div className={styles.card}>
-                                        <EqSettings />
                                     </div>
                                     <div className={styles.card}>
                                         <PlayerControlsCard />

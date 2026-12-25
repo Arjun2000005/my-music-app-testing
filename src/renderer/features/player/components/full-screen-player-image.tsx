@@ -50,9 +50,9 @@ import {
     usePlayerSong,
     usePlayerStatus,
     useShowFavorites,
+    useVisualEffects,
 } from '/@/renderer/store';
 import { Icon } from '/@/shared/components/icon/icon';
-import { Spinner } from '/@/shared/components/spinner/spinner';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 import { ExplicitStatus, LibraryItem } from '/@/shared/types/domain-types';
 import { PlayerRepeat, PlayerShuffle, PlayerStatus } from '/@/shared/types/types';
@@ -208,7 +208,6 @@ interface CoverImageLayerProps {
     explicitBlurred: boolean;
     fallbackSrcs?: string[];
     imageClassName?: string;
-    onLoadingStateChange?: (loaded: boolean) => void;
     placeholderIcon: 'emptyArtistImage' | 'itemAlbum' | 'radio';
     src: string;
     useContainFit: boolean;
@@ -219,7 +218,6 @@ const CoverImageLayer = ({
     explicitBlurred,
     fallbackSrcs,
     imageClassName,
-    onLoadingStateChange,
     placeholderIcon,
     src,
     useContainFit,
@@ -235,9 +233,8 @@ const CoverImageLayer = ({
         const imgEl = imgRef.current;
         if (resolvedSrc && imgEl?.complete && imgEl.naturalWidth > 0) {
             setIsLoaded(true);
-            onLoadingStateChange?.(true);
         }
-    }, [onLoadingStateChange, resolvedSrc]);
+    }, [resolvedSrc]);
 
     if (!resolvedSrc || hasError) {
         return (
@@ -286,11 +283,9 @@ const CoverImageLayer = ({
                 }
 
                 setHasError(true);
-                onLoadingStateChange?.(false);
             }}
             onLoad={() => {
                 setIsLoaded(true);
-                onLoadingStateChange?.(true);
             }}
             ref={imgRef}
             referrerPolicy="no-referrer"
@@ -314,6 +309,7 @@ export interface FramedCoverArtProps {
     keepPreviousWhileLoading?: boolean;
     motionCover?: {
         album?: null | string;
+        albumId?: null | string;
         artist?: null | string;
         enabled: boolean;
         onAvailableChange?: (available: boolean) => void;
@@ -352,7 +348,6 @@ export const FramedCoverArt = memo(
         src,
         useContainFit = false,
     }: FramedCoverArtProps) => {
-        const [loadedKey, setLoadedKey] = useState<null | string>(null);
         const [displayState, setDisplayState] = useState({ alt, coverKey, src });
 
         useEffect(() => {
@@ -402,7 +397,6 @@ export const FramedCoverArt = memo(
         const activeAlt = keepPreviousWhileLoading ? displayState.alt : alt;
         const activeKey = keepPreviousWhileLoading ? displayState.coverKey : coverKey;
         const activeSrc = keepPreviousWhileLoading ? displayState.src : src;
-        const isCoverLoading = Boolean(activeSrc) && loadedKey !== activeKey;
 
         return (
             <motion.div
@@ -424,15 +418,6 @@ export const FramedCoverArt = memo(
                           : COVER_PLAY_TRANSITION
                 }
             >
-                {activeSrc && (
-                    <div
-                        className={clsx(styles.coverSkeletonOverlay, {
-                            [styles.coverSkeletonOverlayHidden]: !isCoverLoading,
-                        })}
-                    >
-                        <Spinner size={34} />
-                    </div>
-                )}
                 <AnimatePresence initial={false}>
                     <motion.div
                         animate={
@@ -460,9 +445,6 @@ export const FramedCoverArt = memo(
                             fallbackSrcs={fallbackSrcs}
                             imageClassName={imageClassName}
                             key={activeSrc || 'empty'}
-                            onLoadingStateChange={(loaded) => {
-                                setLoadedKey(loaded ? activeKey : null);
-                            }}
                             placeholderIcon={placeholderIcon}
                             src={activeSrc}
                             useContainFit={useContainFit}
@@ -470,6 +452,7 @@ export const FramedCoverArt = memo(
                         {motionCover && (
                             <MotionCover
                                 album={motionCover.album}
+                                albumId={motionCover.albumId}
                                 artist={motionCover.artist}
                                 enabled={motionCover.enabled}
                                 onAvailableChange={motionCover.onAvailableChange}
@@ -508,6 +491,7 @@ const FullscreenCoverArt = memo(
         const currentSong = usePlayerSong();
         const status = usePlayerStatus();
         const { blurExplicitImages } = useGeneralSettings();
+        const visualEffects = useVisualEffects();
         const nativeAspectRatio = useNativeAspectRatio();
         const useImageAspectRatio = useFullScreenPlayerStore((state) => state.useImageAspectRatio);
         const [motionCoversEnabled] = useMotionCoverEnabled();
@@ -546,9 +530,10 @@ const FullscreenCoverArt = memo(
                 imageClassName="full-screen-player-image"
                 isPaused={isPaused}
                 motionCover={
-                    !isRadioActive && !explicitBlurred && currentSong
+                    visualEffects && !isRadioActive && !explicitBlurred && currentSong
                         ? {
                               album: currentSong.album,
+                              albumId: currentSong.albumId,
                               artist: currentSong.artistName,
                               enabled: motionCoversEnabled,
                               onAvailableChange: onMotionAvailableChange,
@@ -946,6 +931,7 @@ export const FullScreenPlayerImage = ({
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
     const { blurExplicitImages } = useGeneralSettings();
+    const visualEffects = useVisualEffects();
     const shouldReduceMotion = useReducedMotion();
     const horizontal = layout === 'horizontal' && !isCoverFocused;
     const [availableMotionKey, setAvailableMotionKey] = useState('');
@@ -954,7 +940,11 @@ export const FullScreenPlayerImage = ({
         !isRadioActive &&
         Boolean(blurExplicitImages && currentSong?.explicitStatus === ExplicitStatus.EXPLICIT);
     const motionTrackKey =
-        !isRadioActive && !explicitBlurred && currentSong?.name && currentSong?.artistName
+        visualEffects &&
+        !isRadioActive &&
+        !explicitBlurred &&
+        currentSong?.name &&
+        currentSong?.artistName
             ? `${currentSong.name}|${currentSong.artistName}|${currentSong.album || ''}`
             : '';
     const hasAnimatedCover = Boolean(motionTrackKey && availableMotionKey === motionTrackKey);

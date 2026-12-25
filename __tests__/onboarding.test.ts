@@ -8,6 +8,13 @@ vi.mock('/@/renderer/api/echo/echo-controller', () => ({
 vi.mock('/@/renderer/api/echo/echo-data-adapter', () => ({
     SERVER_ID_ECHO: 'echo',
 }));
+let mockDisplayName = 'Music Listener';
+vi.mock('/@/renderer/store/profile.store', () => ({
+    DEFAULT_DISPLAY_NAME: 'Music Listener',
+    useProfileStore: {
+        getState: () => ({ displayName: mockDisplayName }),
+    },
+}));
 vi.mock('/@/renderer/store/player.store', () => ({
     usePlayerStoreBase: {
         getState: () => ({ getCurrentSong: () => undefined }),
@@ -18,7 +25,15 @@ vi.mock('/@/shared/types/types', () => ({
 }));
 
 import { pickBestStarboySong } from '../src/renderer/features/onboarding/utils/play-default-starboy';
-import { extractFirstName, sanitizeOnboardingName } from '../src/renderer/store/onboarding.store';
+import {
+    extractFirstName,
+    HOME_LANGUAGE_STORAGE_KEY,
+    isValidOnboardingName,
+    needsNameOnlyPrompt,
+    sanitizeOnboardingName,
+    shouldAutoOpenWelcome,
+    useOnboardingStore,
+} from '../src/renderer/store/onboarding.store';
 
 function makeSong(overrides: Partial<Song>): Song {
     return {
@@ -64,5 +79,60 @@ describe('onboarding helpers', () => {
         expect(pickBestStarboySong([fallback, other])?.id).toBe('other');
         expect(pickBestStarboySong([fallback])?.id).toBe('fallback');
         expect(pickBestStarboySong([])).toBeNull();
+    });
+
+    it('requires both a non-default name and saved non-empty languages before bypassing welcome', () => {
+        const storage = new Map<string, string>();
+        const origWindow = globalThis.window;
+        const origLocalStorage = globalThis.localStorage;
+        Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+        Object.defineProperty(globalThis, 'localStorage', {
+            configurable: true,
+            value: {
+                getItem: (key: string) => storage.get(key) ?? null,
+                setItem: (key: string, val: string) => storage.set(key, val),
+            },
+        });
+
+        try {
+            useOnboardingStore.setState({ completed: false });
+            mockDisplayName = 'Arjun';
+            storage.set(HOME_LANGUAGE_STORAGE_KEY, JSON.stringify(['english']));
+            expect(shouldAutoOpenWelcome()).toBe(true);
+
+            useOnboardingStore.setState({ completed: true });
+            mockDisplayName = 'Music Listener';
+            storage.set(HOME_LANGUAGE_STORAGE_KEY, JSON.stringify(['english']));
+            expect(shouldAutoOpenWelcome()).toBe(true);
+            expect(needsNameOnlyPrompt()).toBe(true);
+
+            mockDisplayName = 'music listener';
+            expect(isValidOnboardingName(mockDisplayName)).toBe(false);
+            expect(shouldAutoOpenWelcome()).toBe(true);
+            expect(needsNameOnlyPrompt()).toBe(true);
+
+            useOnboardingStore.getState().actions.openWelcome();
+            useOnboardingStore.getState().actions.completeNameOnly();
+            expect(useOnboardingStore.getState().welcomeOpen).toBe(false);
+            expect(useOnboardingStore.getState().tourActive).toBe(false);
+
+            mockDisplayName = 'Arjun';
+            storage.set(HOME_LANGUAGE_STORAGE_KEY, '[]');
+            expect(shouldAutoOpenWelcome()).toBe(true);
+            expect(needsNameOnlyPrompt()).toBe(false);
+
+            storage.set(HOME_LANGUAGE_STORAGE_KEY, 'not-json');
+            expect(shouldAutoOpenWelcome()).toBe(true);
+
+            storage.set(HOME_LANGUAGE_STORAGE_KEY, JSON.stringify(['english']));
+            expect(shouldAutoOpenWelcome()).toBe(false);
+            expect(needsNameOnlyPrompt()).toBe(false);
+        } finally {
+            Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
+            Object.defineProperty(globalThis, 'localStorage', {
+                configurable: true,
+                value: origLocalStorage,
+            });
+        }
     });
 });

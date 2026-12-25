@@ -12,7 +12,7 @@ import {
 } from './parsers/model-utils';
 import { sortCandidates } from './scoring';
 
-export const LYRICS_CACHE_SCHEMA_VERSION = 4;
+export const LYRICS_CACHE_SCHEMA_VERSION = 5;
 export const L1_LRU_MAX_ENTRIES = 250;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -105,6 +105,7 @@ export class LyricsCache implements HealthPersistence {
     }
 
     public close(): void {
+        this.checkpointWal();
         try {
             this.db?.close?.();
         } catch {

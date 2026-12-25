@@ -12,6 +12,7 @@ import {
     resolveFeedbackClientMeta,
     submitFeedbackReport,
 } from '/@/renderer/features/feedback/api/feedback-api';
+import { useIsOnline } from '/@/renderer/store/network.store';
 import { useProfileStore } from '/@/renderer/store/profile.store';
 import { logger } from '/@/renderer/utils/logger';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
@@ -64,6 +65,7 @@ export const FeedbackContextModal = ({ context, id }: ContextModalProps<Record<s
     const [clientMeta, setClientMeta] = useState<FeedbackClientMeta | null>(null);
     const [errorMessage, setErrorMessage] = useState<null | string>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const isOnline = useIsOnline();
     const [isSubmitted, setIsSubmitted] = useState(false);
 
     const submitLockRef = useRef(false);
@@ -285,7 +287,8 @@ export const FeedbackContextModal = ({ context, id }: ContextModalProps<Record<s
     }
 
     const trimmedLength = message.trim().length;
-    const isSubmitDisabled = isSubmitting || trimmedLength < FEEDBACK_MIN_MESSAGE_LENGTH;
+    const isSubmitDisabled =
+        !isOnline || isSubmitting || trimmedLength < FEEDBACK_MIN_MESSAGE_LENGTH;
 
     return (
         <form noValidate onSubmit={handleFormSubmit}>
@@ -434,6 +437,13 @@ export const FeedbackContextModal = ({ context, id }: ContextModalProps<Record<s
                         </div>
                     )}
                 </div>
+
+                {!isOnline && (
+                    <div className={styles.bannerError} role="status">
+                        <Icon icon="wifiOff" size="md" style={{ flexShrink: 0 }} />
+                        <span>You&apos;re offline - connect to send a report.</span>
+                    </div>
+                )}
 
                 {errorMessage && (
                     <div className={styles.bannerError} id="feedback-form-error" role="alert">

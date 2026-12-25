@@ -34,7 +34,11 @@ export const RightSidebar = () => {
     const { t } = useTranslation();
     const rightExpanded = useSidebarRightExpanded();
     const isFullscreenActive = useFullScreenPlayerStore(
-        (state) => state.expanded || state.visualizerExpanded || state.videoExpanded,
+        (state) =>
+            state.expanded ||
+            state.fullScreenMounted ||
+            state.visualizerExpanded ||
+            state.videoExpanded,
     );
     const [shouldRender, setShouldRender] = useState(rightExpanded);
     const isRadioActive = useIsRadioActive();
@@ -94,7 +98,7 @@ export const RightSidebar = () => {
                                 !isFullscreenActive && shouldRender && activeTab === 'details'
                             }
                             onExpandLyrics={() => handleSelectTab('lyrics')}
-                            renderLyrics={shouldRender}
+                            renderLyrics
                         />
 
                         <div
@@ -113,15 +117,15 @@ export const RightSidebar = () => {
                                 tooltip={{ label: t('common.collapse', 'Collapse') }}
                                 variant="transparent"
                             />
-                            {shouldRender && (
-                                <Lyrics
-                                    fadeOutNoLyricsMessage={false}
-                                    onAvailabilityChange={setLyricsAvailability}
-                                    paused={isFullscreenActive || activeTab !== 'lyrics'}
-                                    settingsKey="sidebar"
-                                    showSettings={false}
-                                />
-                            )}
+                            <Lyrics
+                                fadeOutNoLyricsMessage={false}
+                                onAvailabilityChange={setLyricsAvailability}
+                                paused={
+                                    isFullscreenActive || !shouldRender || activeTab !== 'lyrics'
+                                }
+                                settingsKey="sidebar"
+                                showSettings={false}
+                            />
                         </div>
                     </div>
                 </motion.aside>

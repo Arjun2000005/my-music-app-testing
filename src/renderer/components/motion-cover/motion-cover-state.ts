@@ -7,12 +7,18 @@ export interface MotionCoverSongScope {
     name?: null | string;
 }
 
-const SINGLE_SUFFIX_RE = /(\(\s*single(\s+version)?\s*\)|-\s*single)$/i;
+const SINGLE_ALBUM_RE =
+    /^(?:single|singles)$|(?:\(\s*single(?:\s+version)?\s*\)|\[\s*single(?:\s+version)?\s*\]|-\s*single)$/i;
 
 let motionCoversEnabled = false;
 
 export function getMotionCoversEnabled(): boolean {
     return motionCoversEnabled;
+}
+
+export function isSingleReleaseAlbum(album?: null | string): boolean {
+    const normalized = normalizeScopeText(album);
+    return Boolean(normalized) && SINGLE_ALBUM_RE.test(normalized);
 }
 
 export function resetMotionCoversForTests(): void {
@@ -69,6 +75,17 @@ export function shouldKeepMotionCoverOnTrackChange(
     return Boolean(prevArtist) && prevArtist === nextArtist;
 }
 
+export function shouldSkipMotionCover(scope: {
+    album?: null | string;
+    albumId?: null | string;
+}): boolean {
+    const id = scope.albumId?.trim() ?? '';
+    if (id.startsWith('album_')) {
+        return true;
+    }
+    return !isRealAlbumScope(scope.album);
+}
+
 function getRealAlbumId(song?: MotionCoverSongScope | null): string {
     const id = song?.albumId?.trim() ?? '';
     if (!id || id.startsWith('album_')) return '';
@@ -78,7 +95,7 @@ function getRealAlbumId(song?: MotionCoverSongScope | null): string {
 function isRealAlbumScope(album?: null | string): boolean {
     const normalized = normalizeScopeText(album);
     if (!normalized || normalized === 'album') return false;
-    return !SINGLE_SUFFIX_RE.test(normalized);
+    return !isSingleReleaseAlbum(normalized);
 }
 
 function normalizeScopeText(value?: null | string): string {

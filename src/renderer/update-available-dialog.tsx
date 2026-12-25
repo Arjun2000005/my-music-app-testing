@@ -1,6 +1,9 @@
+import clsx from 'clsx';
 import isElectron from 'is-electron';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+
+import styles from './update-available-dialog.module.css';
 
 import {
     formatUpdateProgress,
@@ -9,42 +12,119 @@ import {
     useAppUpdater,
 } from '/@/renderer/hooks/use-app-updater';
 import { Button } from '/@/shared/components/button/button';
-import { Dialog } from '/@/shared/components/dialog/dialog';
-import { Group } from '/@/shared/components/group/group';
 import { Icon } from '/@/shared/components/icon/icon';
+import { Modal } from '/@/shared/components/modal/modal';
 import { Progress } from '/@/shared/components/progress/progress';
 import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
-import { useLocalStorage } from '/@/shared/hooks/use-local-storage';
+
+const UPDATE_REMIND_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const UPDATE_SNOOZE_STORAGE_KEY = 'update_snooze';
+
+interface UpdateSnoozeState {
+    at: number;
+    version: string;
+}
+
+function clearUpdateSnooze(): void {
+    try {
+        localStorage.removeItem(UPDATE_SNOOZE_STORAGE_KEY);
+    } catch {
+        // Ignore storage unavailability
+    }
+}
+
+function getRemainingSnoozeMs(version: string, now = Date.now()): number {
+    const snooze = readUpdateSnooze();
+    if (!snooze || snooze.version !== version) {
+        return 0;
+    }
+    return Math.max(0, snooze.at + UPDATE_REMIND_INTERVAL_MS - now);
+}
+
+function readUpdateSnooze(): null | UpdateSnoozeState {
+    try {
+        const raw = localStorage.getItem(UPDATE_SNOOZE_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<UpdateSnoozeState>;
+        if (typeof parsed.version !== 'string' || typeof parsed.at !== 'number') {
+            return null;
+        }
+        return { at: parsed.at, version: parsed.version };
+    } catch {
+        return null;
+    }
+}
+
+function writeUpdateSnooze(version: string, at = Date.now()): void {
+    try {
+        const payload: UpdateSnoozeState = { at, version };
+        localStorage.setItem(UPDATE_SNOOZE_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+        // Ignore storage unavailability
+    }
+}
 
 export const UpdateAvailableDialog = () => {
     const [opened, setOpened] = useState(false);
     const [version, setVersion] = useState<string>('');
+    const [snoozeTick, setSnoozeTick] = useState(0);
     const { t } = useTranslation();
-    const [versionDismissed, setVersionDismissed] = useLocalStorage<string>({
-        key: 'version_dismissed',
-    });
 
     const isBetaElectron = IS_BETA_BUILD && isElectron();
     const { checkForUpdates, downloadUpdate, installUpdate, state } = useAppUpdater();
-    const lastAvailableRef = useRef<null | string>(null);
-    const lastDownloadedRef = useRef<null | string>(null);
+    const remindTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
+
+    const targetVersion = isBetaElectron
+        ? (state.downloadedVersion ?? state.availableVersion ?? state.currentVersion)
+        : version;
+    const hasPromptableUpdate = isBetaElectron
+        ? Boolean(
+              (state.status === 'available' && state.availableVersion) ||
+              (state.status === 'downloaded' && state.downloadedVersion),
+          )
+        : Boolean(version);
+
+    const schedulePrompt = useCallback((nextVersion: string) => {
+        if (remindTimerRef.current) {
+            clearTimeout(remindTimerRef.current);
+            remindTimerRef.current = null;
+        }
+
+        const remainingMs = getRemainingSnoozeMs(nextVersion);
+        if (remainingMs <= 0) {
+            setOpened(true);
+            return;
+        }
+
+        remindTimerRef.current = setTimeout(() => {
+            remindTimerRef.current = null;
+            setOpened(true);
+        }, remainingMs);
+    }, []);
 
     useEffect(() => {
-        if (!isElectron() || isBetaElectron) return;
+        return () => {
+            if (remindTimerRef.current) {
+                clearTimeout(remindTimerRef.current);
+                remindTimerRef.current = null;
+            }
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!isElectron() || isBetaElectron) return undefined;
 
         const handleUpdateAvailable = (newVersion: string) => {
-            if (versionDismissed !== newVersion) {
-                setVersion(newVersion);
-                setOpened(true);
-            }
+            setVersion(newVersion);
+            schedulePrompt(newVersion);
         };
 
         return window.api.utils.rendererUpdateAvailable(handleUpdateAvailable);
-    }, [isBetaElectron, versionDismissed]);
+    }, [isBetaElectron, schedulePrompt]);
 
     useEffect(() => {
-        if (!isBetaElectron) return;
+        if (!isBetaElectron) return undefined;
 
         const handleOpenDialog = () => {
             setOpened(true);
@@ -57,101 +137,37 @@ export const UpdateAvailableDialog = () => {
     }, [isBetaElectron]);
 
     useEffect(() => {
-        if (!isBetaElectron) return;
-
-        if (
-            state.status === 'available' &&
-            state.availableVersion &&
-            state.availableVersion !== lastAvailableRef.current
-        ) {
-            lastAvailableRef.current = state.availableVersion;
-            if (versionDismissed !== state.availableVersion) {
-                setOpened(true);
-            }
+        if (!hasPromptableUpdate || !targetVersion || opened) {
+            return;
         }
 
-        if (
-            state.status === 'downloaded' &&
-            state.downloadedVersion &&
-            state.downloadedVersion !== lastDownloadedRef.current
-        ) {
-            lastDownloadedRef.current = state.downloadedVersion;
-            setOpened(true);
-        }
-    }, [
-        isBetaElectron,
-        state.availableVersion,
-        state.downloadedVersion,
-        state.status,
-        versionDismissed,
-    ]);
+        schedulePrompt(targetVersion);
+    }, [hasPromptableUpdate, opened, schedulePrompt, snoozeTick, targetVersion]);
 
-    const handleDismiss = () => {
+    const handleLater = () => {
         if (state.status === 'installing') {
             return;
         }
 
-        if (isBetaElectron) {
-            if (state.status === 'available' && state.availableVersion) {
-                setVersionDismissed(state.availableVersion);
-            }
-        } else if (version) {
-            setVersionDismissed(version);
+        if (targetVersion) {
+            writeUpdateSnooze(targetVersion);
         }
 
         setOpened(false);
+        setSnoozeTick((tick) => tick + 1);
     };
 
-    if (!isBetaElectron) {
-        return (
-            <Dialog
-                onClose={handleDismiss}
-                opened={opened}
-                position={{ bottom: 100, right: 12 }}
-                radius="md"
-                size="lg"
-                withCloseButton
-            >
-                <Stack gap="md">
-                    <Text fw={700} size="md">
-                        {t('common.newVersionAvailable')} - {version}
-                    </Text>
-                    <Group justify="flex-end">
-                        <Button onClick={handleDismiss} size="xs" variant="default">
-                            {t('common.dismiss')}
-                        </Button>
-                        <Button
-                            component="a"
-                            href="https://github.com/jeffvli/feishin/releases/latest"
-                            onClick={handleDismiss}
-                            rightSection={<Icon icon="externalLink" size="sm" />}
-                            size="xs"
-                            target="_blank"
-                            variant="filled"
-                        >
-                            {t('action.viewMore')}
-                        </Button>
-                    </Group>
-                </Stack>
-            </Dialog>
-        );
-    }
-
-    const targetVersion = state.downloadedVersion ?? state.availableVersion ?? state.currentVersion;
-    const progressPercent = Math.min(100, Math.max(0, state.progress?.percent ?? 0));
-
-    let heading = `${t('common.newVersionAvailable')} - v${targetVersion}`;
-    if (state.status === 'downloaded') {
-        heading = t('setting.updateDownloaded', { version: targetVersion });
-    } else if (state.status === 'downloading') {
-        heading = `${t('setting.downloadingUpdate')} (v${targetVersion})`;
-    } else if (state.status === 'error') {
-        heading = t('setting.updateError');
-    } else if (state.status === 'installing') {
-        heading = t('setting.installingUpdate');
-    }
+    const handleInstall = () => {
+        clearUpdateSnooze();
+        if (state.status === 'downloaded') {
+            void installUpdate();
+            return;
+        }
+        void downloadUpdate();
+    };
 
     const handleRetry = () => {
+        clearUpdateSnooze();
         if (state.availableVersion) {
             void downloadUpdate();
         } else {
@@ -159,96 +175,149 @@ export const UpdateAvailableDialog = () => {
         }
     };
 
+    const isInstalling = isBetaElectron && state.status === 'installing';
+    const isDownloading = isBetaElectron && state.status === 'downloading';
+    const isChecking = isBetaElectron && state.status === 'checking';
+    const isDownloaded = isBetaElectron && state.status === 'downloaded';
+    const isError = isBetaElectron && state.status === 'error';
+    const progressPercent = Math.min(100, Math.max(0, state.progress?.percent ?? 0));
+
+    let heading = 'Update available';
+    let subtitle = 'A new version is ready to install.';
+    let iconName: 'check' | 'download' | 'refresh' = 'download';
+
+    if (isDownloaded) {
+        heading = 'Ready to install';
+        subtitle = 'Restart now to finish updating.';
+        iconName = 'check';
+    } else if (isDownloading) {
+        heading = 'Downloading update';
+        subtitle = 'Hang tight while the update downloads.';
+    } else if (isInstalling) {
+        heading = 'Installing update';
+        subtitle = 'Restarting OX Music...';
+    } else if (isError) {
+        heading = 'Update failed';
+        subtitle = state.error || 'Could not complete the update.';
+        iconName = 'refresh';
+    }
+
+    const modalHandlers = {
+        close: handleLater,
+        open: () => setOpened(true),
+        toggle: () => (opened ? handleLater() : setOpened(true)),
+    };
+
     return (
-        <Dialog
-            onClose={handleDismiss}
+        <Modal
+            classNames={{
+                body: styles.body,
+                content: styles.content,
+            }}
+            closeOnClickOutside={!isInstalling}
+            closeOnEscape={!isInstalling}
+            handlers={modalHandlers}
             opened={opened}
-            position={{ bottom: 100, right: 12 }}
-            radius="md"
-            size="lg"
-            withCloseButton={state.status !== 'installing'}
+            size={380}
+            withCloseButton={false}
         >
-            <Stack gap="sm">
-                <Text fw={700} size="md">
-                    {heading}
-                </Text>
-                <Text isMuted size="xs">
-                    {state.status === 'downloaded'
-                        ? t('setting.updateDownloaded_description')
-                        : t('setting.updateCurrentVersion', { version: state.currentVersion })}
+            <Stack align="center" gap="md">
+                <div className={clsx(styles.iconBadge, isError && styles.iconBadgeError)}>
+                    <Icon icon={iconName} size="xl" />
+                </div>
+
+                <Stack align="center" gap={6}>
+                    <Text fw={700} size="lg" ta="center">
+                        {heading}
+                    </Text>
+                    {targetVersion && (
+                        <div className={styles.versionPill}>
+                            {isBetaElectron && (
+                                <>
+                                    <span>v{state.currentVersion}</span>
+                                    <span aria-hidden="true" className={styles.versionArrow}>
+                                        →
+                                    </span>
+                                </>
+                            )}
+                            <span>v{targetVersion.replace(/^v/, '')}</span>
+                        </div>
+                    )}
+                </Stack>
+
+                <Text c={isError ? 'red' : undefined} isMuted={!isError} size="sm" ta="center">
+                    {subtitle}
                 </Text>
 
-                {state.status === 'downloading' && state.progress && (
-                    <Stack gap={4}>
-                        <Progress size="sm" value={progressPercent} w="100%" />
-                        <Text isMuted size="xs">
+                {isDownloading && state.progress && (
+                    <Stack gap={6} w="100%">
+                        <Progress radius="xl" size="sm" value={progressPercent} w="100%" />
+                        <Text isMuted size="xs" ta="center">
                             {formatUpdateProgress(state.progress)}
                         </Text>
                     </Stack>
                 )}
 
-                {state.status === 'error' && state.error && (
-                    <Text c="red" size="xs">
-                        {state.error}
-                    </Text>
-                )}
-
-                <Group justify="flex-end" mt="xs">
+                <div className={styles.actions}>
                     <Button
-                        disabled={state.status === 'installing'}
-                        onClick={handleDismiss}
-                        size="xs"
+                        disabled={isInstalling}
+                        fullWidth
+                        onClick={handleLater}
+                        radius="xl"
+                        size="sm"
                         variant="default"
                     >
-                        {t('common.dismiss')}
+                        Later
                     </Button>
 
-                    {state.status === 'available' && (
+                    {!isBetaElectron && (
                         <Button
-                            leftSection={<Icon icon="download" size="sm" />}
-                            onClick={() => void downloadUpdate()}
-                            size="xs"
+                            component="a"
+                            fullWidth
+                            href="https://github.com/jeffvli/feishin/releases/latest"
+                            onClick={handleLater}
+                            radius="xl"
+                            size="sm"
+                            target="_blank"
                             variant="filled"
                         >
-                            {t('setting.downloadUpdate')}
+                            Install
                         </Button>
                     )}
 
-                    {(state.status === 'downloading' || state.status === 'checking') && (
-                        <Button disabled loading size="xs" variant="filled">
-                            {state.status === 'downloading'
-                                ? t('setting.downloadingUpdate')
-                                : t('setting.checkingForUpdates')}
-                        </Button>
-                    )}
-
-                    {(state.status === 'downloaded' || state.status === 'installing') && (
+                    {isBetaElectron && !isError && !isDownloading && !isChecking && (
                         <Button
-                            disabled={state.status === 'installing'}
-                            leftSection={<Icon icon="check" size="sm" />}
-                            loading={state.status === 'installing'}
-                            onClick={() => void installUpdate()}
-                            size="xs"
+                            disabled={isInstalling}
+                            fullWidth
+                            loading={isInstalling}
+                            onClick={handleInstall}
+                            radius="xl"
+                            size="sm"
                             variant="filled"
                         >
-                            {state.status === 'installing'
-                                ? t('setting.installingUpdate')
-                                : t('setting.restartAndInstall')}
+                            {isInstalling ? 'Installing...' : 'Install'}
                         </Button>
                     )}
 
-                    {state.status === 'error' && (
+                    {isBetaElectron && (isDownloading || isChecking) && (
+                        <Button disabled fullWidth loading radius="xl" size="sm" variant="filled">
+                            {isDownloading ? 'Downloading...' : 'Checking...'}
+                        </Button>
+                    )}
+
+                    {isBetaElectron && isError && (
                         <Button
-                            leftSection={<Icon icon="refresh" size="sm" />}
+                            fullWidth
                             onClick={handleRetry}
-                            size="xs"
+                            radius="xl"
+                            size="sm"
                             variant="filled"
                         >
                             {t('common.retry')}
                         </Button>
                     )}
-                </Group>
+                </div>
             </Stack>
-        </Dialog>
+        </Modal>
     );
 };

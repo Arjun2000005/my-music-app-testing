@@ -786,6 +786,7 @@ export class LyricsCanvasRenderer {
     private readonly follower = new ScrollFollower();
     private following = true;
     private instantFocus = true;
+    private lastPaintedTimeMs: null | number = null;
     private readonly live: LiveLayer;
     private readonly loop: FrameLoop;
     private readonly motion = new ScrollMotion();
@@ -809,6 +810,7 @@ export class LyricsCanvasRenderer {
 
     clear() {
         this.signature = '';
+        this.lastPaintedTimeMs = null;
         this.ctx.setTransform(1, 0, 0, 1, 0, 0);
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
         this.live.hide();
@@ -836,7 +838,15 @@ export class LyricsCanvasRenderer {
         return index === null ? null : this.scene.lines[index].startMs;
     }
 
-    resize(width: number, height: number, dpr: number) {
+    prewarmLyrics(input: FeishinCanvasLyricsInput) {
+        this.scene.setLyrics(input);
+        this.focus.reset();
+        this.instantFocus = true;
+        this.motion.jumpTo(0);
+        this.snap(true, false);
+    }
+
+    resize(width: number, height: number, dpr: number, skipSnap = false) {
         if (this.dpr === dpr && this.scene.width === width && this.scene.height === height) {
             return;
         }
@@ -848,7 +858,9 @@ export class LyricsCanvasRenderer {
         if (this.canvas.width !== pixelWidth) this.canvas.width = pixelWidth;
         if (this.canvas.height !== pixelHeight) this.canvas.height = pixelHeight;
         this.scene.setSize(width, height);
-        this.snap(bufferCleared);
+        if (!skipSnap) {
+            this.snap(bufferCleared);
+        }
     }
 
     setAutoFollow(enabled: boolean) {
@@ -873,17 +885,27 @@ export class LyricsCanvasRenderer {
         this.snap(immediate);
     }
 
-    setPadding(paddingLeft: number, paddingRight: number) {
+    setPadding(paddingLeft: number, paddingRight: number, skipSnap = false) {
         this.scene.setPadding(paddingLeft, paddingRight);
-        this.snap();
+        if (!skipSnap) {
+            this.snap();
+        }
     }
 
     setPaused(paused: boolean) {
         if (!paused) {
-            this.instantFocus = true;
+            const currentTimeMs = this.lyricTimeMs();
+            const isStale =
+                !this.signature ||
+                this.lastPaintedTimeMs === null ||
+                Math.abs(currentTimeMs - this.lastPaintedTimeMs) > 1500;
             this.follower.reset();
-            if (this.following) {
-                this.followScroll(null);
+            if (isStale) {
+                // Only hard-snap when empty or resuming after a large time jump; avoid jerking right after the open slide.
+                this.instantFocus = true;
+                if (this.following) {
+                    this.followScroll(null);
+                }
             }
         }
         this.loop.setPaused(paused);
@@ -899,9 +921,11 @@ export class LyricsCanvasRenderer {
         this.motion.reducedMotion = reduced;
     }
 
-    setTypography(typography: LyricsTypography) {
+    setTypography(typography: LyricsTypography, skipSnap = false) {
         this.scene.setTypography(typography);
-        this.snap();
+        if (!skipSnap) {
+            this.snap();
+        }
     }
 
     syncStaticFrame(immediate = false) {
@@ -938,6 +962,7 @@ export class LyricsCanvasRenderer {
             this.onEdges(atTop, atBottom);
         }
 
+        const timeMs = this.lyricTimeMs();
         const result = drawScene(
             {
                 bitmaps: this.bitmaps,
@@ -950,17 +975,18 @@ export class LyricsCanvasRenderer {
                 motion: this.motion,
                 now,
                 scene: this.scene,
-                timeMs: this.lyricTimeMs(),
+                timeMs,
             },
             this.signature,
             this.live,
         );
         this.signature = result.signature;
+        this.lastPaintedTimeMs = timeMs;
         this.instantFocus = false;
         return result;
     }
 
-    private snap(immediate = false) {
+    private snap(immediate = false, pokeLoop = true) {
         this.instantFocus = true;
         this.signature = '';
         this.motion.setMax(this.scene.maxScroll());
@@ -970,10 +996,14 @@ export class LyricsCanvasRenderer {
         }
         if (immediate) {
             this.runFrame(performance.now(), 0);
-            this.loop.poke();
+            if (pokeLoop) {
+                this.loop.poke();
+            }
             return;
         }
-        this.loop.poke(true);
+        if (pokeLoop) {
+            this.loop.poke(true);
+        }
     }
 
     private readonly tick = (now: number, elapsedMs: number): FrameDemand => {

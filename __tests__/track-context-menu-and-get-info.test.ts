@@ -216,6 +216,9 @@ vi.mock('/@/renderer/utils/normalize-release-types', () => ({
 vi.mock('/@/renderer/utils/sanitize', () => ({
     sanitize: (html: string) => html,
 }));
+vi.mock('/@/renderer/store', () => ({
+    useCurrentServerId: () => 'echo-music',
+}));
 
 vi.mock('/@/shared/components/group/group', () => ({
     Group: ({ children }: { children: React.ReactNode }) =>

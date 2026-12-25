@@ -30,7 +30,7 @@ const HomeRoute = () => {
     if (isEcho) {
         return (
             <AnimatedPage>
-                <NativeScrollArea ref={scrollAreaRef}>
+                <NativeScrollArea hideScrollbars ref={scrollAreaRef}>
                     <EchoHomeView />
                 </NativeScrollArea>
             </AnimatedPage>
@@ -45,6 +45,7 @@ const HomeRoute = () => {
     return (
         <AnimatedPage>
             <NativeScrollArea
+                hideScrollbars
                 pageHeaderProps={{
                     backgroundColor: 'var(--theme-colors-background)',
                     children: (

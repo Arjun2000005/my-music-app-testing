@@ -55,10 +55,11 @@ const DEFAULT_PALETTE: BanglePalette = {
 const DB_MIN = -105;
 const DB_MAX = -18;
 const DB_RANGE = DB_MAX - DB_MIN;
-const RING_SPRITE_PAD = 28;
-const RING_GLOW_BLURS = [11, 12, 13] as const;
+const RING_SPRITE_PAD = 16;
+const RING_GLOW_BLURS = [5, 5, 6] as const;
+const RING_GLOW_ALPHA = 0.35;
 const RING_FALLBACK_DIAMETERS = [102, 184, 266] as const;
-const RING_FALLBACK_WIDTHS = [9, 9, 8] as const;
+const RING_FALLBACK_WIDTHS = [9.5, 9.5, 8.5] as const;
 
 function bakeRingSpriteCanvas(
     canvas: HTMLCanvasElement,
@@ -72,10 +73,10 @@ function bakeRingSpriteCanvas(
         Number.isFinite(rawRingWidth) && rawRingWidth > 0
             ? rawRingWidth
             : RING_FALLBACK_WIDTHS[ringIndex] || 8;
-    const blurPx = RING_GLOW_BLURS[ringIndex] || 12;
+    const blurPx = RING_GLOW_BLURS[ringIndex] || 5;
 
     const dpr = Math.min(1.5, window.devicePixelRatio || 1);
-    const spriteKey = `${diameter}|${ringWidth}|${dpr}|${colors[0]}|${colors[1]}`;
+    const spriteKey = `${diameter}|${ringWidth}|${dpr}|${RING_SPRITE_PAD}|${blurPx}|${RING_GLOW_ALPHA}|${colors[0]}|${colors[1]}`;
     if (canvas.dataset.spriteKey === spriteKey) return;
     canvas.dataset.spriteKey = spriteKey;
 
@@ -101,11 +102,14 @@ function bakeRingSpriteCanvas(
     ctx.save();
     ctx.strokeStyle = grad;
     ctx.lineWidth = ringWidth;
-    ctx.shadowColor = colors[0];
-    ctx.shadowBlur = blurPx;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    // Subtle translucent glow pass underneath a crisp ring stroke for a cleaner halo
+    ctx.globalAlpha = RING_GLOW_ALPHA;
+    ctx.shadowColor = colors[0];
+    ctx.shadowBlur = blurPx;
     ctx.stroke();
+    ctx.globalAlpha = 1;
     ctx.shadowBlur = 0;
     ctx.shadowColor = 'transparent';
     ctx.stroke();
@@ -132,7 +136,11 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
     const playerVolume = usePlayerVolume();
     const playerMuted = usePlayerMuted();
     const isFullScreenCovered = useFullScreenPlayerStore(
-        (state) => state.expanded || state.visualizerExpanded || state.videoExpanded,
+        (state) =>
+            state.expanded ||
+            state.fullScreenMounted ||
+            state.visualizerExpanded ||
+            state.videoExpanded,
     );
     const isPlaying = playerStatus === PlayerStatus.PLAYING;
 
@@ -213,7 +221,7 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
         }
 
         const analyser = webAudio.context.createAnalyser();
-        analyser.fftSize = 2048;
+        analyser.fftSize = 1024;
         analyser.minDecibels = DB_MIN;
         analyser.maxDecibels = DB_MAX;
         analyser.smoothingTimeConstant = 0.24;
@@ -367,7 +375,7 @@ export const EchoAudioReactiveBlobs = memo(({ palette }: EchoAudioReactiveBlobsP
                 analyser.getByteTimeDomainData(timeData);
 
                 const sampleRate = analyser.context.sampleRate || 48_000;
-                const fftSize = analyser.fftSize || 2048;
+                const fftSize = analyser.fftSize || 1024;
                 const compensationDb = computeVolumeCompensationDb(
                     volumeRef.current,
                     mutedRef.current,

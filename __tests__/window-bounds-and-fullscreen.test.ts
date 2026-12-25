@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
     clampWindowBoundsToDisplay,
+    computeEffectiveZoomFactor,
     DEFAULT_WINDOW_BOUNDS,
+    getDisplayScaleBaseline,
     getEffectiveMinWindowSize,
     MIN_WINDOW_HEIGHT,
     MIN_WINDOW_WIDTH,
@@ -91,5 +93,43 @@ describe('Desktop minimum window bounds and fullscreen lyrics sync', () => {
         expect(responsiveLayout).toContain('onExternalExitFullScreen');
         expect(responsiveLayout).toContain('if (!isElectron() && isMobile)');
         expect(mainIndex).toContain('mainWindow.setSize(Math.max(width, minWidth)');
+    });
+
+    it('computes OS-agnostic display scale baseline across common Linux and Windows displays', () => {
+        expect(getDisplayScaleBaseline({ height: 728, width: 1024 })).toBe(0.75);
+        expect(getDisplayScaleBaseline({ height: 680, width: 1280 })).toBe(0.8);
+        expect(getDisplayScaleBaseline({ height: 728, width: 1366 })).toBe(0.85);
+        expect(getDisplayScaleBaseline({ height: 860, width: 1440 })).toBe(0.95);
+        expect(getDisplayScaleBaseline({ height: 824, width: 1536 })).toBe(0.95);
+        expect(getDisplayScaleBaseline({ height: 1040, width: 1920 })).toBe(1.1);
+        expect(getDisplayScaleBaseline({ height: 1400, width: 2560 })).toBe(1.3);
+        expect(getDisplayScaleBaseline({ height: 1400, width: 3440 })).toBe(1.3);
+        expect(getDisplayScaleBaseline({ height: 2120, width: 3840 })).toBe(1.5);
+        expect(getDisplayScaleBaseline({ height: 0, width: 0 })).toBe(1);
+
+        expect(computeEffectiveZoomFactor({ height: 680, width: 1280 }, 100)).toBe(0.68);
+        expect(computeEffectiveZoomFactor({ height: 680, width: 1280 }, 110)).toBe(0.748);
+        expect(computeEffectiveZoomFactor({ height: 860, width: 1520 }, 100)).toBe(0.85);
+        expect(computeEffectiveZoomFactor({ height: 1040, width: 1920 }, 100)).toBe(0.935);
+        expect(computeEffectiveZoomFactor({ height: 1040, width: 1920 }, 110)).toBe(1.029);
+        expect(computeEffectiveZoomFactor({ height: 1400, width: 2560 }, 100)).toBe(1.105);
+        expect(computeEffectiveZoomFactor({ height: 2120, width: 3840 }, 100)).toBe(1.275);
+        expect(computeEffectiveZoomFactor({ height: 1040, width: 1920 }, 500)).toBe(2.805);
+        expect(computeEffectiveZoomFactor({ height: 1040, width: 1920 }, 10)).toBe(0.5);
+        expect(computeEffectiveZoomFactor({ height: 2120, width: 3840 }, 500)).toBe(3);
+    });
+
+    it('wires unified display-aware zoom scaling without OS-specific zoom baselines', () => {
+        const mainIndex = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8');
+        const preloadLocalSettings = readFileSync(
+            join(process.cwd(), 'src/preload/local-settings.ts'),
+            'utf8',
+        );
+
+        expect(preloadLocalSettings).toContain("ipcRenderer.send('window-zoom-set', zoomFactor)");
+        expect(preloadLocalSettings).not.toContain('LINUX_ZOOM_BASELINE');
+        expect(mainIndex).toContain('computeEffectiveZoomFactor');
+        expect(mainIndex).toContain("ipcMain.on('window-zoom-set'");
+        expect(mainIndex).toContain("screen.on('display-metrics-changed'");
     });
 });

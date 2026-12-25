@@ -153,7 +153,7 @@ describe('fetchArtistPortrait (YouTube-only except Spotify for The Weeknd)', () 
                 thumbnail: 'https://lh3.googleusercontent.com/travis_first=w544-h544-l90-rj',
             });
             expect(firstTravis).toBe(
-                'https://lh3.googleusercontent.com/travis_first=w1080-h1080-p-l90-rj',
+                'https://lh3.googleusercontent.com/travis_first=w1080-h1080-c-l90-rj',
             );
 
             // Subsequent differing thumbnail or banner from another endpoint must NOT overwrite it
@@ -179,6 +179,18 @@ describe('fetchArtistPortrait (YouTube-only except Spotify for The Weeknd)', () 
                 thumbnail: 'https://lh3.googleusercontent.com/travis_rotated=w544-h544-l90-rj',
             });
             expect(afterRestartTravis).toBe(firstTravis);
+
+            // Persisted legacy smart-crop (-p) URLs migrate to center crop (-c) on hydration
+            storage.set(
+                'echo_artist_covers_v1',
+                JSON.stringify({
+                    UC_lilnas: 'https://yt3.googleusercontent.com/lilnas_test=w1080-h1080-p-l90-rj',
+                }),
+            );
+            clearEchoArtistCoverCacheForTesting();
+            expect(getEchoArtistCoverOverride('UC_lilnas')).toBe(
+                'https://yt3.googleusercontent.com/lilnas_test=w1080-h1080-c-l90-rj',
+            );
 
             // 2. The Weeknd ignores YouTube Music thumbnails and ONLY locks/uses Spotify portrait
             const weekndBeforeSpotify = resolveEchoArtistCover({

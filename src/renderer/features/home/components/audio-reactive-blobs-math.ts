@@ -1210,6 +1210,33 @@ export function stepRingPhysics(args: {
     };
 }
 
+/**
+ * Normalizes any cover RGB color into a deep, velvety backdrop with bounded
+ * relative luminance (0.022-0.048) so white lyrics stay crisp on bright,
+ * neon, pastel, or monochrome artwork.
+ */
+export function toCalmBackdropColor(rgbString?: null | string): string | undefined {
+    const hsl = parseRgbCssToHsl(rgbString);
+    if (!hsl) return undefined;
+
+    const [h, s, l] = hsl;
+    if (s < 0.08) {
+        return hslToRgbCss([220, 0.06, 0.11]);
+    }
+
+    const nextS = Math.min(0.46, Math.max(0.18, s * 0.64));
+    let nextL = Math.min(0.32, Math.max(0.12, l * 0.45 + 0.05));
+    const luminance = hslLuminance(h, nextS, nextL);
+
+    if (luminance > 0.048) {
+        nextL = tuneLightnessForLuminance(h, nextS, 0.06, nextL, 0.042);
+    } else if (luminance < 0.022) {
+        nextL = tuneLightnessForLuminance(h, nextS, nextL, 0.44, 0.026);
+    }
+
+    return hslToRgbCss([h, nextS, nextL]);
+}
+
 function advanceCoupledSubstep(args: {
     activeSignal: boolean;
     dynamics?: PassageDynamicsState;
@@ -1393,6 +1420,23 @@ function computeFluxRange(
     }
 
     return flux;
+}
+
+function hslLuminance(hDeg: number, s: number, l: number): number {
+    const h = (((hDeg % 360) + 360) % 360) / 360;
+    const clampedS = clamp01(s);
+    const clampedL = clamp01(l);
+    const q =
+        clampedL < 0.5 ? clampedL * (1 + clampedS) : clampedL + clampedS - clampedL * clampedS;
+    const p = 2 * clampedL - q;
+    const r = hueToChannel(p, q, h + 1 / 3);
+    const g = hueToChannel(p, q, h);
+    const b = hueToChannel(p, q, h - 1 / 3);
+    return (
+        0.2126 * srgbChannelToLinear(r) +
+        0.7152 * srgbChannelToLinear(g) +
+        0.0722 * srgbChannelToLinear(b)
+    );
 }
 
 function hslToHex([hDeg, s, l]: [number, number, number]): string {
@@ -1603,6 +1647,30 @@ function shiftHsl(
         s,
         Math.min(0.76, Math.max(0.28, l + lightOffset)),
     ];
+}
+
+function srgbChannelToLinear(c: number): number {
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function tuneLightnessForLuminance(
+    hDeg: number,
+    s: number,
+    lowInit: number,
+    highInit: number,
+    target: number,
+): number {
+    let lo = lowInit;
+    let hi = highInit;
+    for (let i = 0; i < 12; i += 1) {
+        const mid = (lo + hi) * 0.5;
+        if (hslLuminance(hDeg, s, mid) < target) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return (lo + hi) * 0.5;
 }
 
 function wrapHueDist(a: number, b: number): number {

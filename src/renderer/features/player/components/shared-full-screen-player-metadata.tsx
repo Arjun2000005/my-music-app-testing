@@ -169,18 +169,22 @@ export const SharedFullscreenPlayerMetadata = ({
                                                   •
                                               </Text>
                                           )}
-                                          <Text
-                                              component={Link}
-                                              isLink
-                                              to={generatePath(
-                                                  AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL,
-                                                  {
-                                                      albumArtistId: artist.id,
-                                                  },
-                                              )}
-                                          >
-                                              {artist.name}
-                                          </Text>
+                                          {artist.id ? (
+                                              <Text
+                                                  component={Link}
+                                                  isLink
+                                                  to={generatePath(
+                                                      AppRoute.LIBRARY_ALBUM_ARTISTS_DETAIL,
+                                                      {
+                                                          albumArtistId: artist.id,
+                                                      },
+                                                  )}
+                                              >
+                                                  {artist.name}
+                                              </Text>
+                                          ) : (
+                                              <Text component="span">{artist.name}</Text>
+                                          )}
                                       </Fragment>
                                   ))}
                         </Text>

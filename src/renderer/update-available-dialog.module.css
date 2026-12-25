@@ -1,0 +1,77 @@
+.content {
+    position: relative;
+    background:
+        radial-gradient(
+            ellipse 90% 55% at 50% -10%,
+            color-mix(in srgb, var(--theme-colors-primary) 22%, transparent) 0%,
+            transparent 72%
+        ),
+        linear-gradient(
+            180deg,
+            color-mix(in srgb, var(--theme-colors-foreground) 4%, var(--theme-colors-background))
+                0%,
+            var(--theme-colors-background) 100%
+        );
+
+    @mixin light {
+        background:
+            radial-gradient(
+                ellipse 90% 55% at 50% -10%,
+                color-mix(in srgb, var(--theme-colors-primary) 12%, transparent) 0%,
+                transparent 72%
+            ),
+            var(--theme-colors-background);
+    }
+}
+
+.body {
+    padding: 28px 24px 22px;
+}
+
+.icon-badge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    color: var(--theme-colors-primary);
+    background: color-mix(in srgb, var(--theme-colors-primary) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--theme-colors-primary) 28%, transparent);
+    border-radius: 15px;
+
+    @mixin light {
+        background: color-mix(in srgb, var(--theme-colors-primary) 10%, transparent);
+        border-color: color-mix(in srgb, var(--theme-colors-primary) 22%, transparent);
+    }
+}
+
+.icon-badge-error {
+    color: var(--theme-colors-state-error);
+    background: color-mix(in srgb, var(--theme-colors-state-error) 14%, transparent);
+    border-color: color-mix(in srgb, var(--theme-colors-state-error) 28%, transparent);
+}
+
+.version-pill {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    padding: 4px 12px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--theme-colors-foreground) 76%, transparent);
+    background: color-mix(in srgb, var(--theme-colors-foreground) 6%, transparent);
+    border: 1px solid color-mix(in srgb, var(--theme-colors-foreground) 10%, transparent);
+    border-radius: 9999px;
+}
+
+.version-arrow {
+    opacity: 0.55;
+}
+
+.actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    width: 100%;
+    margin-top: 4px;
+}

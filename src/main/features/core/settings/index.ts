@@ -11,7 +11,7 @@ import {
     shell,
 } from 'electron';
 import Store from 'electron-store';
-import { promises as fs, watch as fsWatch } from 'fs';
+import { copyFileSync, existsSync, promises as fs, watch as fsWatch, unlinkSync } from 'fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'path';
@@ -20,8 +20,10 @@ import packageJson from '../../../../../package.json';
 
 import {
     addLocalRoots,
+    clearLocalLibrary,
     getSavedLocalRoots,
     removeLocalRoot,
+    removeLocalTrack,
 } from '/@/main/backend/services/local-library.service';
 import { isLinux, isMacOS, isWindows } from '/@/main/env';
 import log, { setDiagnosticsSettingsGetter } from '/@/main/logger';
@@ -110,7 +112,7 @@ const startCustomCssWatcher = async () => {
     }
 };
 
-export const store = new Store<any>({
+const storeOptions: Store.Options<any> = {
     beforeEachMigration: (_store, context) => {
         log.info(`settings migrate from ${context.fromVersion} → ${context.toVersion}`);
     },
@@ -153,14 +155,14 @@ export const store = new Store<any>({
         window_window_bar_style: getFrame(),
     },
     migrations: {
-        '>=0.21.2': (store) => {
-            store.set('window_bar_style', 'linux');
+        '>=0.21.2': (s) => {
+            s.set('window_bar_style', 'linux');
         },
-        '>=1.0.0': (store) => {
-            store.clear();
+        '>=1.0.0': (s) => {
+            s.clear();
         },
-        '>=2.0.0': (store) => {
-            const lyrics = store.get('lyrics', []) as string[];
+        '>=2.0.0': (s) => {
+            const lyrics = s.get('lyrics', []) as string[];
             if (Array.isArray(lyrics)) {
                 const seen = new Set<string>();
                 const deduped = lyrics.filter((provider) => {
@@ -168,11 +170,46 @@ export const store = new Store<any>({
                     seen.add(provider);
                     return true;
                 });
-                store.set('lyrics', deduped);
+                s.set('lyrics', deduped);
             }
         },
     },
-});
+};
+
+function createSafeStore(): Store<any> {
+    try {
+        return new Store<any>(storeOptions);
+    } catch (error) {
+        const configPath = path.join(storePath, 'config.json');
+        const backupPath = path.join(storePath, `config.json.corrupt-${Date.now()}.bak`);
+        try {
+            if (existsSync(configPath)) {
+                copyFileSync(configPath, backupPath);
+                unlinkSync(configPath);
+                log.warn('Backed up corrupted settings store and reset to defaults', {
+                    backupPath,
+                    error,
+                });
+            }
+        } catch (backupError) {
+            log.error('Failed to back up corrupted settings store', backupError);
+        }
+        return new Store<any>(storeOptions);
+    }
+}
+
+export const store = createSafeStore();
+
+const currentAppVersion = app.isPackaged
+    ? app.getVersion()
+    : packageJson.version || app.getVersion();
+const previousRunVersion = store.get('last_run_version') as string | undefined;
+if (previousRunVersion && previousRunVersion !== currentAppVersion) {
+    log.info('App version updated', { from: previousRunVersion, to: currentAppVersion });
+}
+if (previousRunVersion !== currentAppVersion) {
+    store.set('last_run_version', currentAppVersion);
+}
 
 if (isWindows() && !store.get('smtc_default_applied', false)) {
     const currentPlaybackType = store.get('playbackType', 'web');
@@ -413,6 +450,14 @@ ipcMain.handle('local-add-default-music', async () => {
 ipcMain.handle('local-remove-source', async (_event, sourcePath: string) => {
     const roots = sourcePath ? await removeLocalRoot(sourcePath) : getSavedLocalRoots();
     return { roots };
+});
+
+ipcMain.handle('local-remove-track', async (_event, pathOrId: string) => {
+    return pathOrId ? removeLocalTrack(pathOrId) : { removed: false };
+});
+
+ipcMain.handle('local-clear-all', async () => {
+    return clearLocalLibrary();
 });
 
 app.whenReady()

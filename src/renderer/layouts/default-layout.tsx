@@ -4,17 +4,21 @@ import { lazy, Suspense, useEffect } from 'react';
 
 import styles from './default-layout.module.css';
 
+import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import { useItemImageUrl } from '/@/renderer/components/item-image/item-image';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { OnboardingHost } from '/@/renderer/features/onboarding/components/onboarding-host';
 import { prewarmFullscreenKawarp } from '/@/renderer/features/player/components/apple-music-background';
 import { prefetchSquareSource } from '/@/renderer/features/player/components/kawarp-engine';
+import { OfflineBanner } from '/@/renderer/features/shared/components/offline-banner';
 import { prewarmFastAverageColor } from '/@/renderer/hooks/use-fast-average-color';
+import { useGlobalImageFade } from '/@/renderer/hooks/use-global-image-fade';
 import { MainContent } from '/@/renderer/layouts/default-layout/main-content';
 import { PlayerBar } from '/@/renderer/layouts/default-layout/player-bar';
 import { WindowBar } from '/@/renderer/layouts/window-bar';
 import { useFullScreenPlayerStore, usePlayerSong } from '/@/renderer/store';
 import { useSettingsStore, useWindowBarStyle } from '/@/renderer/store/settings.store';
+import { resolveCoverVisuals } from '/@/renderer/utils/cover-palette';
 import { LibraryItem } from '/@/shared/types/domain-types';
 import { Platform, PlayerType } from '/@/shared/types/types';
 
@@ -38,6 +42,7 @@ interface DefaultLayoutProps {
 }
 
 export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
+    useGlobalImageFade();
     const windowBarStyle = useWindowBarStyle();
     const currentSong = usePlayerSong();
     const playingCoverUrl = useItemImageUrl({
@@ -82,7 +87,9 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
     useEffect(() => {
         if (shell || !playingCoverUrl) return undefined;
         const timer = setTimeout(() => {
+            const homeAmbientUrl = upgradeThumbnailUrl(playingCoverUrl, 'thumb') || playingCoverUrl;
             prefetchSquareSource(playingCoverUrl);
+            void resolveCoverVisuals(homeAmbientUrl);
             void prewarmFastAverageColor({ algorithm: 'dominant', src: playingCoverUrl });
             if (useFullScreenPlayerStore.getState().dynamicBackground) {
                 prewarmFullscreenKawarp(playingCoverUrl);
@@ -112,6 +119,7 @@ export const DefaultLayout = ({ shell }: DefaultLayoutProps) => {
                             <FullScreenOverlay />
                         </Suspense>
                         <OnboardingHost />
+                        <OfflineBanner />
                     </>
                 )}
             </div>

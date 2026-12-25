@@ -10,6 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from '/@/renderer/app';
 import { queryClient } from '/@/renderer/lib/react-query';
 
+const LYRICS_QUERY_PERSIST_BUSTER = 'ox-lyrics-v3';
 const MAX_PERSISTED_LYRICS_QUERIES = 25;
 const PERSIST_DEBOUNCE_MS = 3000;
 
@@ -146,7 +147,7 @@ createRoot(document.getElementById('root')!).render(
     <PersistQueryClientProvider
         client={queryClient}
         persistOptions={{
-            buster: 'feishin',
+            buster: LYRICS_QUERY_PERSIST_BUSTER,
             dehydrateOptions: {
                 shouldDehydrateQuery: (query) => {
                     const isSuccess = query.state.status === 'success';

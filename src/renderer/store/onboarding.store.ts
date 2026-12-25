@@ -1,6 +1,8 @@
 import { persist } from 'zustand/middleware';
 import { createWithEqualityFn } from 'zustand/traditional';
 
+import { DEFAULT_DISPLAY_NAME, useProfileStore } from '/@/renderer/store/profile.store';
+
 export const ONBOARDING_STORAGE_KEY = 'echo_onboarding_state';
 export const HOME_LANGUAGE_STORAGE_KEY = 'echo_home_languages';
 
@@ -9,6 +11,7 @@ const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
 
 export interface OnboardingState {
     actions: {
+        completeNameOnly: () => void;
         completeWelcome: () => void;
         finishTour: () => void;
         markStarboyPlayed: () => void;
@@ -32,13 +35,31 @@ export function extractFirstName(raw: string): string {
     return cleaned.split(' ')[0] || cleaned;
 }
 
+export function hasSavedDisplayName(): boolean {
+    const raw = useProfileStore.getState().displayName;
+    return isValidOnboardingName(raw);
+}
+
 export function hasSavedLanguagePreference(): boolean {
     if (typeof window === 'undefined') return true;
     try {
-        return localStorage.getItem(HOME_LANGUAGE_STORAGE_KEY) !== null;
+        const raw = localStorage.getItem(HOME_LANGUAGE_STORAGE_KEY);
+        if (!raw) return false;
+        const parsed: unknown = JSON.parse(raw);
+        return Array.isArray(parsed) && parsed.length > 0;
     } catch {
         return false;
     }
+}
+
+export function isValidOnboardingName(raw: string): boolean {
+    const cleaned = sanitizeOnboardingName(raw);
+    return Boolean(cleaned) && cleaned.toLowerCase() !== DEFAULT_DISPLAY_NAME.toLowerCase();
+}
+
+export function needsNameOnlyPrompt(): boolean {
+    const { completed } = useOnboardingStore.getState();
+    return completed && !hasSavedDisplayName() && hasSavedLanguagePreference();
 }
 
 export function sanitizeOnboardingName(raw: string): string {
@@ -49,6 +70,10 @@ export const useOnboardingStore = createWithEqualityFn<OnboardingState>()(
     persist(
         (set) => ({
             actions: {
+                completeNameOnly: () =>
+                    set({
+                        welcomeOpen: false,
+                    }),
                 completeWelcome: () =>
                     set({
                         completed: true,
@@ -102,6 +127,6 @@ export const useOnboardingStore = createWithEqualityFn<OnboardingState>()(
 
 export function shouldAutoOpenWelcome(): boolean {
     const { completed } = useOnboardingStore.getState();
-    if (completed) return false;
-    return !hasSavedLanguagePreference();
+    if (!completed) return true;
+    return !hasSavedDisplayName() || !hasSavedLanguagePreference();
 }

@@ -3,6 +3,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import styles from './right-sidebar.module.css';
 
 import { fetchSquareSource } from '/@/renderer/features/player/components/kawarp-engine';
+import { useVisualEffects } from '/@/renderer/store';
 
 interface ArtworkBackdropProps {
     blur?: number;
@@ -381,12 +382,14 @@ const EMPTY_MESH_STATE: { front: 0 | 1; slots: [MeshSlot, MeshSlot] } = {
 
 export const ArtworkBackdrop = memo(
     ({ blur = 32, imageUrl, seam = 0, seed = '' }: ArtworkBackdropProps) => {
+        const visualEffects = useVisualEffects();
         const [meshState, setMeshState] = useState(EMPTY_MESH_STATE);
         const [fallbackActive, setFallbackActive] = useState(false);
         const [size, setSize] = useState<null | { height: number; width: number }>(null);
         const areaRef = useRef<HTMLDivElement | null>(null);
 
         useEffect(() => {
+            if (!visualEffects) return undefined;
             const el = areaRef.current;
             if (!el) return undefined;
             let frame = 0;
@@ -409,10 +412,10 @@ export const ArtworkBackdrop = memo(
                 observer.disconnect();
                 cancelAnimationFrame(frame);
             };
-        }, []);
+        }, [visualEffects]);
 
         useEffect(() => {
-            if (!imageUrl) {
+            if (!visualEffects || !imageUrl) {
                 setMeshState(EMPTY_MESH_STATE);
                 setFallbackActive(false);
                 return undefined;
@@ -440,7 +443,15 @@ export const ArtworkBackdrop = memo(
             return () => {
                 cancelled = true;
             };
-        }, [imageUrl, seed]);
+        }, [imageUrl, seed, visualEffects]);
+
+        if (!visualEffects) {
+            return (
+                <div aria-hidden="true" className={styles.detailsBackdrop}>
+                    <div className={styles.detailsBackdropShade} />
+                </div>
+            );
+        }
 
         return (
             <div aria-hidden="true" className={styles.detailsBackdrop}>

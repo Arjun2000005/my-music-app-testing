@@ -9,15 +9,18 @@ import {
     getMotionCoversEnabled,
     setMotionCoversEnabledState,
     shouldKeepMotionCoverOnTrackChange,
+    shouldSkipMotionCover,
 } from '/@/renderer/components/motion-cover/motion-cover-state';
 import { useRadioStore } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { subscribeCurrentTrack } from '/@/renderer/store/player.store';
+import { useVisualEffects } from '/@/renderer/store/settings.store';
 import { logger } from '/@/renderer/utils/logger';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
 
 interface MotionCoverProps {
     album?: null | string;
+    albumId?: null | string;
     artist?: null | string;
     className?: string;
     enabled?: boolean;
@@ -28,6 +31,7 @@ interface MotionCoverProps {
 
 interface MotionCoverQuery {
     album?: null | string;
+    albumId?: null | string;
     artist?: null | string;
     title?: null | string;
 }
@@ -66,7 +70,7 @@ export function useMotionCoverEnabled(): [boolean, () => void] {
 }
 
 function buildLookupKey(query: MotionCoverQuery): string {
-    return `${query.title || ''}|${query.artist || ''}|${query.album || ''}`;
+    return `${query.title || ''}|${query.artist || ''}|${query.album || ''}|${query.albumId || ''}`;
 }
 
 function ensureTrackChangeSync(): void {
@@ -105,6 +109,7 @@ function fetchMotionCover(query: MotionCoverQuery): Promise<MotionCoverResult | 
     const request = window.api.artwork
         .getMotionCover({
             album: query.album || undefined,
+            albumId: query.albumId || undefined,
             artist: query.artist,
             title: query.title,
         })
@@ -249,6 +254,7 @@ function usePrefersReducedMotion(): boolean {
 export const MotionCover = memo(
     ({
         album,
+        albumId,
         artist,
         className,
         enabled = true,
@@ -259,8 +265,11 @@ export const MotionCover = memo(
         const prefersReducedMotion = usePrefersReducedMotion();
         const pausedRef = useRef(paused);
         pausedRef.current = paused;
+        const skipForSingle = shouldSkipMotionCover({ album, albumId });
         const lookupKey =
-            title && artist && isElectron() ? buildLookupKey({ album, artist, title }) : '';
+            !skipForSingle && title && artist && isElectron()
+                ? buildLookupKey({ album, albumId, artist, title })
+                : '';
 
         const [lookup, setLookup] = useState<{ key: string; result: MotionCoverResult | null }>({
             key: '',
@@ -275,7 +284,7 @@ export const MotionCover = memo(
         useEffect(() => {
             if (!lookupKey) return undefined;
             let cancelled = false;
-            fetchMotionCover({ album, artist, title }).then((result) => {
+            fetchMotionCover({ album, albumId, artist, title }).then((result) => {
                 if (!cancelled) {
                     setLookup({ key: lookupKey, result });
                 }
@@ -283,7 +292,7 @@ export const MotionCover = memo(
             return () => {
                 cancelled = true;
             };
-        }, [album, artist, lookupKey, title]);
+        }, [album, albumId, artist, lookupKey, title]);
 
         const availableClip = lookupKey && lookup.key === lookupKey ? lookup.result : null;
         const clip = enabled && !prefersReducedMotion ? availableClip : null;
@@ -392,7 +401,12 @@ MotionCover.displayName = 'MotionCover';
 export const MotionCoverToggle = memo(
     ({ className, stopPropagation = false, variant = 'default' }: MotionCoverToggleProps) => {
         const { t } = useTranslation();
+        const visualEffects = useVisualEffects();
         const [motionCoversEnabled, toggleMotionCovers] = useMotionCoverEnabled();
+
+        if (!visualEffects) {
+            return null;
+        }
 
         const label = motionCoversEnabled
             ? t('player.animatedCoversOn', 'Animated covers: On')

@@ -31,6 +31,7 @@ import {
     useSettingsStore,
     useSettingsStoreActions,
 } from '/@/renderer/store';
+import { isLocalSongId, isOfflineNow, showOfflinePlayToast } from '/@/renderer/store/network.store';
 import { logger } from '/@/renderer/utils/logger';
 import { shuffle as shuffleArray } from '/@/renderer/utils/shuffle';
 import { sortSongsByFetchedOrder } from '/@/shared/api/utils';
@@ -288,6 +289,36 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
         ) => {
             const filters = useSettingsStore.getState().playback.filters;
             let filteredData = filterSongsByPlayerFilters(data, filters);
+            if (isOfflineNow()) {
+                const hasEchoSongs = filteredData.some((s) => s._serverId === SERVER_ID_ECHO);
+                if (hasEchoSongs) {
+                    const targetSong = playSongId
+                        ? filteredData.find(
+                              (s) =>
+                                  (s.playlistItemId && s.playlistItemId === playSongId) ||
+                                  s.id === playSongId,
+                          )
+                        : undefined;
+                    if (
+                        targetSong &&
+                        targetSong._serverId === SERVER_ID_ECHO &&
+                        !isLocalSongId(targetSong.id)
+                    ) {
+                        showOfflinePlayToast();
+                        return;
+                    }
+                    if (!playSongId && isReplaceQueueType(type)) {
+                        const localOnly = filteredData.filter(
+                            (s) => s._serverId !== SERVER_ID_ECHO || isLocalSongId(s.id),
+                        );
+                        if (localOnly.length === 0) {
+                            showOfflinePlayToast();
+                            return;
+                        }
+                        filteredData = localOnly;
+                    }
+                }
+            }
             const resolvedContextId =
                 contextPlaylistId ??
                 (isReplaceQueueType(type) ? inferPlaylistContextFromUrl() : null);

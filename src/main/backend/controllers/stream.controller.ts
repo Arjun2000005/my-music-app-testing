@@ -12,29 +12,46 @@ import { CLIENTS } from '../services/innertube/clients';
 import { innertubeService } from '../services/innertube/innertube.service';
 import { parsePlayerResponse } from '../services/innertube/parsers/player.parser';
 
-function getUserAgentForStreamUrl(url: string): string {
+function getClientNameFromStreamUrl(url: string): null | string {
     try {
-        const u = new URL(url);
-        const client = u.searchParams.get('c')?.toUpperCase() || '';
-        if (client.includes('ANDROID_VR')) {
-            return CLIENTS.ANDROID_VR_1_65_10.userAgent;
-        }
-        if (client.includes('ANDROID')) {
-            return CLIENTS.ANDROID.userAgent;
-        }
+        const client = new URL(url).searchParams.get('c')?.toUpperCase();
+        return client || null;
     } catch {
-        // fallback
+        return null;
+    }
+}
+
+function getUserAgentForStreamUrl(url: string): string {
+    const client = getClientNameFromStreamUrl(url) || '';
+    if (client.includes('ANDROID_VR')) {
+        return CLIENTS.ANDROID_VR_1_65_10.userAgent;
+    }
+    if (client.includes('ANDROID')) {
+        return CLIENTS.ANDROID.userAgent;
     }
     return CLIENTS.VISIONOS.userAgent;
+}
+
+function isStreamUrlExpiringSoon(url: string, bufferSec = 60): boolean {
+    try {
+        const expireParam = new URL(url).searchParams.get('expire');
+        if (!expireParam) return false;
+        const expireSec = Number.parseInt(expireParam, 10);
+        if (!Number.isFinite(expireSec)) return false;
+        return expireSec - Math.floor(Date.now() / 1000) <= bufferSec;
+    } catch {
+        return false;
+    }
 }
 
 function redactSignedUrl(url: string): string {
     try {
         const u = new URL(url);
+        const client = u.searchParams.get('c');
         const itag = u.searchParams.get('itag');
         const expire = u.searchParams.get('expire');
         const sparams = u.searchParams.get('sparams');
-        return `${u.origin}${u.pathname}?itag=${itag}&expire=${expire}&sparams=${sparams}&[REDACTED]`;
+        return `${u.origin}${u.pathname}?c=${client}&itag=${itag}&expire=${expire}&sparams=${sparams}&[REDACTED]`;
     } catch {
         return '[REDACTED_URL]';
     }
@@ -45,7 +62,11 @@ const VIDEO_PLAYER_CLIENTS = [CLIENTS.ANDROID, CLIENTS.VISIONOS, CLIENTS.ANDROID
 const ANDROID_CHUNK_BYTES = 512 * 1024;
 const ANDROID_VIDEO_CHUNK_BYTES = 1024 * 1024;
 const DOWNLOAD_CHUNK_BYTES = 1024 * 1024;
-const STREAM_HEADER_TIMEOUT_MS = 15_000;
+const STREAM_HEADER_TIMEOUT_MS = 8_000;
+const STREAM_CHUNK_IDLE_TIMEOUT_MS = 6_000;
+const POST_PAUSE_IDLE_TIMEOUT_MS = 2_500;
+const PAUSE_BACKPRESSURE_THRESHOLD_MS = 3_000;
+const MAX_STREAM_RESUME_ATTEMPTS = 5;
 const inflightResolutions = new Map<string, Promise<SongDetailsResult>>();
 
 export class StreamController {
@@ -183,46 +204,64 @@ export class StreamController {
                 );
             }
 
-            // If upstream returns 403 or 410 (stale / expired URL), refresh resolution once
-            if (upstreamRes.status === 403 || upstreamRes.status === 410) {
+            const excludedClients = new Set<string>();
+            const maxClientRotations = (isVideoStream ? VIDEO_PLAYER_CLIENTS : PLAYER_CLIENTS)
+                .length;
+            let initialRotations = 0;
+
+            // If upstream returns 403 or 410, refresh and rotate away from rejected Innertube clients.
+            while (
+                (upstreamRes.status === 403 || upstreamRes.status === 410) &&
+                initialRotations < maxClientRotations &&
+                !aborted
+            ) {
                 console.warn(
                     `[StreamProxy] Upstream ${upstreamRes.status} on ${redactSignedUrl(selectedFormat.url)}. Refreshing resolution...`,
                 );
                 void upstreamRes.body?.cancel();
-                songDetails = await resolveStreamDetails(id, true, isVideoStream);
-                const refreshedFormat = selectFormat(
-                    songDetails.formats,
-                    songDetails.bestFormat,
-                    {
-                        format: formatParam,
-                        itag: itagParam,
-                    },
-                    songDetails.videoFormats,
-                );
+                const excludeCurrent =
+                    initialRotations > 0 || !isStreamUrlExpiringSoon(selectedFormat.url);
+                initialRotations += 1;
 
-                if (refreshedFormat?.url) {
-                    selectedFormat = refreshedFormat;
-                    const refreshedPlan = buildUpstreamRangePlan(
-                        selectedFormat.url,
-                        selectedFormat.contentLength,
-                        reqStart,
-                        explicitEnd,
-                        rangeHeader,
-                        isDownload,
-                        'height' in selectedFormat,
-                    );
-                    chunkBytes = refreshedPlan.chunkBytes;
-                    initialChunkEnd = refreshedPlan.initialChunkEnd;
-                    upstreamRes = await fetchUpstreamResponse(
-                        selectedFormat.url,
-                        refreshedPlan.fetchHeaders,
-                        abortController.signal,
-                    );
+                const refreshed = await refreshFormatExcludingClient({
+                    excludeCurrent,
+                    excludedClients,
+                    failedUrl: selectedFormat.url,
+                    formatParam,
+                    id,
+                    isVideoStream,
+                    itagParam,
+                    maxClients: maxClientRotations,
+                });
+                if (!refreshed?.format.url) {
+                    break;
                 }
+
+                songDetails = refreshed.songDetails;
+                selectedFormat = refreshed.format;
+                const refreshedPlan = buildUpstreamRangePlan(
+                    selectedFormat.url,
+                    selectedFormat.contentLength,
+                    reqStart,
+                    explicitEnd,
+                    rangeHeader,
+                    isDownload,
+                    'height' in selectedFormat,
+                );
+                chunkBytes = refreshedPlan.chunkBytes;
+                initialChunkEnd = refreshedPlan.initialChunkEnd;
+                upstreamRes = await fetchUpstreamResponse(
+                    selectedFormat.url,
+                    refreshedPlan.fetchHeaders,
+                    abortController.signal,
+                );
             }
 
             if (!upstreamRes.ok && upstreamRes.status !== 206) {
                 void upstreamRes.body?.cancel();
+                if (upstreamRes.status === 403 || upstreamRes.status === 410) {
+                    cache.delete(`stream_info:${id}`);
+                }
                 console.error(
                     `[StreamProxy] Upstream rejected request with status ${upstreamRes.status} for track ${id}`,
                 );
@@ -288,41 +327,129 @@ export class StreamController {
                 }
 
                 let nextOffset = reqStart;
-                if (upstreamRes.body) {
-                    nextOffset += await pipeReadableStream(upstreamRes.body, res, () => aborted);
+                let refreshCount = 0;
+                const finishChunkStream = (ok: boolean) => {
+                    if (aborted) return;
+                    if (!ok && typeof res.destroy === 'function') {
+                        res.destroy();
+                    } else {
+                        res.end();
+                    }
+                };
+
+                try {
+                    if (upstreamRes.body) {
+                        nextOffset += await pipeReadableStream(
+                            upstreamRes.body,
+                            res,
+                            () => aborted,
+                        );
+                    }
+                } catch {
+                    // Resume from nextOffset in loop below
                 }
 
+                let failed = false;
                 while (!aborted && targetEnd !== undefined && nextOffset <= targetEnd) {
                     const chunkEnd = Math.min(targetEnd, nextOffset + chunkBytes - 1);
-                    const chunkRes = await fetchUpstreamResponse(
-                        selectedFormat.url,
-                        {
-                            Range: `bytes=${nextOffset}-${chunkEnd}`,
-                            'User-Agent': getUserAgentForStreamUrl(selectedFormat.url),
-                        },
-                        abortController.signal,
-                    );
-                    if (!chunkRes.ok && chunkRes.status !== 206) {
-                        void chunkRes.body?.cancel();
+                    let chunkWritten = 0;
+                    let chunkSucceeded = false;
+
+                    for (let attempt = 0; attempt <= 2 && !aborted; attempt += 1) {
+                        try {
+                            if (
+                                isStreamUrlExpiringSoon(selectedFormat.url, 120) &&
+                                refreshCount < maxClientRotations
+                            ) {
+                                refreshCount += 1;
+                                const refreshed = await refreshFormatExcludingClient({
+                                    excludeCurrent: false,
+                                    excludedClients,
+                                    failedUrl: selectedFormat.url,
+                                    formatParam,
+                                    id,
+                                    isVideoStream,
+                                    itagParam,
+                                    maxClients: maxClientRotations,
+                                });
+                                if (refreshed?.format.url) {
+                                    selectedFormat = refreshed.format;
+                                }
+                            }
+                            const chunkRes = await fetchUpstreamResponse(
+                                selectedFormat.url,
+                                {
+                                    Range: `bytes=${nextOffset}-${chunkEnd}`,
+                                    'User-Agent': getUserAgentForStreamUrl(selectedFormat.url),
+                                },
+                                abortController.signal,
+                            );
+                            if (
+                                (chunkRes.status === 403 || chunkRes.status === 410) &&
+                                refreshCount < maxClientRotations
+                            ) {
+                                console.warn(
+                                    `[StreamProxy] Chunk ${chunkRes.status} on ${redactSignedUrl(selectedFormat.url)} at byte ${nextOffset}. Rotating client...`,
+                                );
+                                void chunkRes.body?.cancel();
+                                refreshCount += 1;
+                                const refreshed = await refreshFormatExcludingClient({
+                                    excludeCurrent: true,
+                                    excludedClients,
+                                    failedUrl: selectedFormat.url,
+                                    formatParam,
+                                    id,
+                                    isVideoStream,
+                                    itagParam,
+                                    maxClients: maxClientRotations,
+                                });
+                                if (refreshed?.format.url) {
+                                    selectedFormat = refreshed.format;
+                                    continue;
+                                }
+                                cache.delete(`stream_info:${id}`);
+                                break;
+                            }
+                            const isValidChunkStatus =
+                                nextOffset > 0
+                                    ? chunkRes.status === 206
+                                    : chunkRes.ok || chunkRes.status === 206;
+                            if (!isValidChunkStatus) {
+                                if (chunkRes.status === 403 || chunkRes.status === 410) {
+                                    cache.delete(`stream_info:${id}`);
+                                }
+                                void chunkRes.body?.cancel();
+                                break;
+                            }
+                            if (!chunkRes.body) {
+                                break;
+                            }
+                            chunkWritten = await pipeReadableStream(
+                                chunkRes.body,
+                                res,
+                                () => aborted,
+                            );
+                            if (chunkWritten > 0) {
+                                chunkSucceeded = true;
+                                break;
+                            }
+                        } catch {
+                            if (aborted) break;
+                        }
+                    }
+
+                    if (!chunkSucceeded || chunkWritten === 0) {
+                        failed = !aborted;
                         break;
                     }
-                    if (!chunkRes.body) {
-                        break;
-                    }
-                    const written = await pipeReadableStream(chunkRes.body, res, () => aborted);
-                    if (written === 0) {
-                        break;
-                    }
-                    nextOffset += written;
+                    nextOffset += chunkWritten;
                 }
 
-                if (!aborted) {
-                    res.end();
-                }
+                finishChunkStream(!failed && targetEnd !== undefined && nextOffset > targetEnd);
                 return;
             }
 
-            // Single-response proxy streaming
+            // Single-response proxy streaming with transparent mid-stream resume
             res.status(upstreamRes.status);
             res.setHeader(
                 'Content-Type',
@@ -350,11 +477,136 @@ export class StreamController {
                 return;
             }
 
-            if (upstreamRes.body) {
-                await pipeReadableStream(upstreamRes.body, res, () => aborted);
+            const expectedBodyLength = contentLength
+                ? Number.parseInt(contentLength, 10)
+                : undefined;
+            const hasKnownLength =
+                expectedBodyLength !== undefined &&
+                Number.isFinite(expectedBodyLength) &&
+                expectedBodyLength > 0;
+            let bytesSent = 0;
+            let resumeAttempts = 0;
+            let currentBody: null | ReadableStream<Uint8Array> = upstreamRes.body;
+
+            while (!aborted) {
+                if (currentBody) {
+                    try {
+                        bytesSent += await pipeReadableStream(currentBody, res, () => aborted);
+                    } catch (pipeErr) {
+                        if (aborted) return;
+                        console.warn(
+                            `[StreamProxy] Mid-stream drop for track ${id} at byte ${reqStart + bytesSent}:`,
+                            pipeErr instanceof Error ? pipeErr.message : pipeErr,
+                        );
+                    }
+                    currentBody = null;
+                }
+
+                if (
+                    aborted ||
+                    !hasKnownLength ||
+                    bytesSent >= expectedBodyLength ||
+                    resumeAttempts >= MAX_STREAM_RESUME_ATTEMPTS
+                ) {
+                    break;
+                }
+
+                resumeAttempts += 1;
+                const resumeStart = reqStart + bytesSent;
+                const resumeEnd =
+                    explicitEnd !== undefined ? explicitEnd : reqStart + expectedBodyLength - 1;
+                let resumeRes: globalThis.Response | null = null;
+                let resumeRotations = 0;
+                try {
+                    if (isStreamUrlExpiringSoon(selectedFormat.url, 120)) {
+                        resumeRotations += 1;
+                        const refreshed = await refreshFormatExcludingClient({
+                            excludeCurrent: false,
+                            excludedClients,
+                            failedUrl: selectedFormat.url,
+                            formatParam,
+                            id,
+                            isVideoStream,
+                            itagParam,
+                            maxClients: maxClientRotations,
+                        });
+                        if (refreshed?.format.url) {
+                            selectedFormat = refreshed.format;
+                        }
+                    }
+                    resumeRes = await fetchUpstreamResponse(
+                        selectedFormat.url,
+                        {
+                            Range: `bytes=${resumeStart}-${resumeEnd}`,
+                            'User-Agent': getUserAgentForStreamUrl(selectedFormat.url),
+                        },
+                        abortController.signal,
+                    );
+                    while (
+                        (resumeRes.status === 403 || resumeRes.status === 410) &&
+                        resumeRotations < maxClientRotations &&
+                        !aborted
+                    ) {
+                        console.warn(
+                            `[StreamProxy] Resume ${resumeRes.status} on ${redactSignedUrl(selectedFormat.url)} at byte ${resumeStart}. Rotating client...`,
+                        );
+                        void resumeRes.body?.cancel();
+                        resumeRes = null;
+                        resumeRotations += 1;
+                        const refreshed = await refreshFormatExcludingClient({
+                            excludeCurrent: true,
+                            excludedClients,
+                            failedUrl: selectedFormat.url,
+                            formatParam,
+                            id,
+                            isVideoStream,
+                            itagParam,
+                            maxClients: maxClientRotations,
+                        });
+                        if (!refreshed?.format.url) {
+                            cache.delete(`stream_info:${id}`);
+                            break;
+                        }
+                        selectedFormat = refreshed.format;
+                        resumeRes = await fetchUpstreamResponse(
+                            selectedFormat.url,
+                            {
+                                Range: `bytes=${resumeStart}-${resumeEnd}`,
+                                'User-Agent': getUserAgentForStreamUrl(selectedFormat.url),
+                            },
+                            abortController.signal,
+                        );
+                    }
+                    if (resumeRes && (resumeRes.status === 403 || resumeRes.status === 410)) {
+                        cache.delete(`stream_info:${id}`);
+                    }
+                } catch {
+                    resumeRes = null;
+                }
+
+                // Never splice a 200 full-file body into the middle of a ranged stream.
+                const isValidResumeStatus =
+                    resumeRes &&
+                    (resumeStart > 0
+                        ? resumeRes.status === 206
+                        : resumeRes.ok || resumeRes.status === 206);
+                if (!resumeRes || !isValidResumeStatus || !resumeRes.body) {
+                    void resumeRes?.body?.cancel();
+                    break;
+                }
+                currentBody = resumeRes.body;
             }
+
             if (!aborted) {
-                res.end();
+                if (
+                    hasKnownLength &&
+                    bytesSent < expectedBodyLength &&
+                    typeof res.destroy === 'function'
+                ) {
+                    res.destroy();
+                } else {
+                    res.end();
+                }
             }
         } catch (err: any) {
             if (aborted || (abortController.signal.aborted && err?.name === 'AbortError')) {
@@ -437,26 +689,38 @@ export async function resolveStreamDetails(
     id: string,
     forceFresh = false,
     preferVideo = false,
+    excludedClients?: Set<string>,
 ): Promise<SongDetailsResult> {
     const cacheKey = `stream_info:${id}`;
+    const isClientFiltered = Boolean(excludedClients && excludedClients.size > 0);
     const inflightKey = preferVideo ? `${id}:video` : id;
     if (forceFresh) {
         cache.delete(cacheKey);
-        inflightResolutions.delete(id);
-        inflightResolutions.delete(`${id}:video`);
+        if (!isClientFiltered) {
+            inflightResolutions.delete(id);
+            inflightResolutions.delete(`${id}:video`);
+        }
     }
 
-    const cached = cache.get<SongDetailsResult>(cacheKey);
+    const cached = isClientFiltered ? undefined : cache.get<SongDetailsResult>(cacheKey);
     if (cached && (!preferVideo || cached.videoFormats?.some((f) => f.hasDirectUrl))) {
         return cached;
     }
 
-    const existingPromise = inflightResolutions.get(inflightKey);
-    if (existingPromise) {
-        return existingPromise;
+    if (!isClientFiltered) {
+        const existingPromise = inflightResolutions.get(inflightKey);
+        if (existingPromise) {
+            return existingPromise;
+        }
     }
 
-    const clients = preferVideo ? VIDEO_PLAYER_CLIENTS : PLAYER_CLIENTS;
+    const baseClients = preferVideo ? VIDEO_PLAYER_CLIENTS : PLAYER_CLIENTS;
+    const clients = isClientFiltered
+        ? baseClients.filter((c) => !excludedClients!.has(c.clientName.toUpperCase()))
+        : baseClients;
+    if (clients.length === 0) {
+        throw new Error(`No remaining Innertube clients to try for track ${id}`);
+    }
     const promise = (async () => {
         let parsed: null | SongDetailsResult = cached || null;
         for (const client of clients) {
@@ -474,7 +738,18 @@ export async function resolveStreamDetails(
                 if (preferVideo ? hasPlayableVideo && hasPlayableAudio : hasPlayableAudio) {
                     break;
                 }
-            } catch {
+                if (client === CLIENTS.VISIONOS) {
+                    console.warn(
+                        `[StreamProxy] Client VISIONOS had no direct audio for ${id}: status=${candidate.playabilityStatus ?? 'none'} reason=${candidate.playabilityReason ?? ''}`,
+                    );
+                }
+            } catch (err) {
+                if (client === CLIENTS.VISIONOS) {
+                    console.warn(
+                        `[StreamProxy] Client VISIONOS failed for ${id}:`,
+                        err instanceof Error ? err.message : err,
+                    );
+                }
                 // Try next Innertube client
             }
         }
@@ -483,23 +758,33 @@ export async function resolveStreamDetails(
             throw new Error(`Failed to resolve player stream for track ${id}`);
         }
 
-        // Avoid long negative caching when transient bot/network errors blocked all formats
-        const ttlSec = parsed.formats.some((f) => f.hasDirectUrl)
-            ? 1800
-            : parsed.playabilityStatus === 'LOGIN_REQUIRED' ||
-                parsed.playabilityStatus === 'UNPLAYABLE'
-              ? 300
-              : 15;
+        // Avoid long caching when URL expires soon, failed, or fell back to 1MB-capped Android clients.
+        const bestUrl = parsed.bestFormat?.url || parsed.formats.find((f) => f.hasDirectUrl)?.url;
+        let ttlSec = 15;
+        if (bestUrl) {
+            if (isAndroidStreamUrl(bestUrl)) {
+                ttlSec = 60;
+            } else {
+                ttlSec = computeStreamCacheTtlSec(bestUrl);
+            }
+        } else if (
+            parsed.playabilityStatus === 'LOGIN_REQUIRED' ||
+            parsed.playabilityStatus === 'UNPLAYABLE'
+        ) {
+            ttlSec = 300;
+        }
         cache.set(cacheKey, parsed, ttlSec);
 
         return parsed;
     })();
 
-    inflightResolutions.set(inflightKey, promise);
+    if (!isClientFiltered) {
+        inflightResolutions.set(inflightKey, promise);
+    }
     try {
         return await promise;
     } finally {
-        if (inflightResolutions.get(inflightKey) === promise) {
+        if (!isClientFiltered && inflightResolutions.get(inflightKey) === promise) {
             inflightResolutions.delete(inflightKey);
         }
     }
@@ -564,6 +849,20 @@ function buildUpstreamRangePlan(
     return { chunkBytes, fetchHeaders };
 }
 
+function computeStreamCacheTtlSec(url: string): number {
+    const defaultTtl = 1800;
+    try {
+        const expireParam = new URL(url).searchParams.get('expire');
+        if (!expireParam) return defaultTtl;
+        const expireSec = Number.parseInt(expireParam, 10);
+        if (!Number.isFinite(expireSec)) return defaultTtl;
+        const remaining = expireSec - Math.floor(Date.now() / 1000) - 120;
+        return Math.min(defaultTtl, Math.max(60, remaining));
+    } catch {
+        return defaultTtl;
+    }
+}
+
 async function fetchUpstreamResponse(
     url: string,
     headers: Record<string, string>,
@@ -625,15 +924,32 @@ async function pipeReadableStream(
     const reader = body.getReader();
     let written = 0;
 
+    let timedOut = false;
+    let nextReadTimeoutMs = STREAM_CHUNK_IDLE_TIMEOUT_MS;
+
     try {
         while (!isAborted()) {
-            const { done, value } = await reader.read();
+            const readTimeoutMs = nextReadTimeoutMs;
+            nextReadTimeoutMs = STREAM_CHUNK_IDLE_TIMEOUT_MS;
+            let timeoutId: null | ReturnType<typeof setTimeout> = null;
+            const { done, value } = await Promise.race([
+                reader.read(),
+                new Promise<never>((_, reject) => {
+                    timeoutId = setTimeout(() => {
+                        timedOut = true;
+                        reject(new Error(`Upstream chunk stalled for ${readTimeoutMs}ms`));
+                    }, readTimeoutMs);
+                }),
+            ]).finally(() => {
+                if (timeoutId !== null) clearTimeout(timeoutId);
+            });
             if (done) {
                 break;
             }
             if (value && value.byteLength > 0) {
                 written += value.byteLength;
                 if (!res.write(value)) {
+                    const backpressureStartedAt = Date.now();
                     await new Promise<void>((resolve) => {
                         const onDrain = () => {
                             res.off('close', onClose);
@@ -646,16 +962,78 @@ async function pipeReadableStream(
                         res.once('drain', onDrain);
                         res.once('close', onClose);
                     });
+                    if (Date.now() - backpressureStartedAt >= PAUSE_BACKPRESSURE_THRESHOLD_MS) {
+                        nextReadTimeoutMs = POST_PAUSE_IDLE_TIMEOUT_MS;
+                    }
                 }
             }
         }
     } finally {
-        if (isAborted()) {
+        if (isAborted() || timedOut) {
             reader.cancel().catch(() => {});
         }
     }
 
     return written;
+}
+
+async function refreshFormatExcludingClient(opts: {
+    excludeCurrent: boolean;
+    excludedClients: Set<string>;
+    failedUrl: string;
+    formatParam: null | string;
+    id: string;
+    isVideoStream: boolean;
+    itagParam: null | number;
+    maxClients: number;
+}): Promise<null | {
+    format: AudioStreamFormat | VideoStreamFormat;
+    songDetails: SongDetailsResult;
+}> {
+    const failedClient = getClientNameFromStreamUrl(opts.failedUrl);
+    if (opts.excludeCurrent && failedClient) {
+        opts.excludedClients.add(failedClient);
+    }
+    if (opts.excludedClients.size >= opts.maxClients) {
+        return null;
+    }
+
+    let songDetails: SongDetailsResult;
+    try {
+        songDetails = await resolveStreamDetails(
+            opts.id,
+            true,
+            opts.isVideoStream,
+            opts.excludedClients.size > 0 ? opts.excludedClients : undefined,
+        );
+    } catch {
+        return null;
+    }
+
+    const format = selectFallbackFormat(
+        songDetails,
+        { format: opts.formatParam, itag: opts.itagParam },
+        opts.isVideoStream,
+    );
+    return format?.url ? { format, songDetails } : null;
+}
+
+function selectFallbackFormat(
+    songDetails: SongDetailsResult,
+    options: { format?: null | string; itag?: null | number },
+    isVideoStream: boolean,
+): AudioStreamFormat | null | VideoStreamFormat {
+    const exact = selectFormat(
+        songDetails.formats,
+        songDetails.bestFormat,
+        options,
+        songDetails.videoFormats,
+    );
+    if (exact?.url || isVideoStream) {
+        return exact;
+    }
+    // Audio fallback across clients may expose a different itag/container.
+    return songDetails.bestFormat?.url ? songDetails.bestFormat : null;
 }
 
 function selectFormat(

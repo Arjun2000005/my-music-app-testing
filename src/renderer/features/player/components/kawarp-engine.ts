@@ -424,12 +424,12 @@ export class KawarpEngine {
         }
     }
 
-    public start(): void {
+    public start(skipInitialRender = false): void {
         if (this.isPlaying || this.disposed) return;
         this.isPlaying = true;
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         const now = performance.now();
-        if (this.hasImage) {
+        if (this.hasImage && !skipInitialRender) {
             this.render(this.accumulatedTime, now);
         }
         this.lastFrameTime = now;

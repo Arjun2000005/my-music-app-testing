@@ -104,6 +104,7 @@ const ARTWORK_CACHE_LIMIT = 240;
 
 let rootsConfigPath: null | string = null;
 const allowedRoots = new Set<string>();
+const excludedFiles = new Set<string>();
 const trackPathById = new Map<string, string>();
 const artworkCache = new Map<string, null | { buffer: Buffer; mimeType: string }>();
 
@@ -114,6 +115,11 @@ export async function addLocalRoots(pathsToAdd: string[]): Promise<string[]> {
             try {
                 await fs.access(resolved);
                 allowedRoots.add(resolved);
+                for (const excluded of Array.from(excludedFiles)) {
+                    if (isSameOrInsideDir(excluded, resolved)) {
+                        excludedFiles.delete(excluded);
+                    }
+                }
             } catch {
                 // Skip nonexistent paths
             }
@@ -121,6 +127,15 @@ export async function addLocalRoots(pathsToAdd: string[]): Promise<string[]> {
     }
     await persistRoots();
     return getSavedLocalRoots();
+}
+
+export async function clearLocalLibrary(): Promise<{ roots: string[] }> {
+    allowedRoots.clear();
+    excludedFiles.clear();
+    trackPathById.clear();
+    artworkCache.clear();
+    await persistRoots();
+    return { roots: [] };
 }
 
 export function getAudioMimeType(filePath: string): string {
@@ -134,8 +149,15 @@ export function getSavedLocalRoots(): string[] {
 
 export async function initializeLocalLibraryConfig(configFilePath: string): Promise<void> {
     rootsConfigPath = normalizeResolvedPath(configFilePath);
+    let raw: string;
     try {
-        const raw = await fs.readFile(rootsConfigPath, 'utf8');
+        raw = await fs.readFile(rootsConfigPath, 'utf8');
+    } catch {
+        // First run or missing config file
+        return;
+    }
+
+    try {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed?.roots)) {
             allowedRoots.clear();
@@ -145,8 +167,21 @@ export async function initializeLocalLibraryConfig(configFilePath: string): Prom
                 }
             }
         }
+        excludedFiles.clear();
+        if (Array.isArray(parsed?.excludedFiles)) {
+            for (const entry of parsed.excludedFiles) {
+                if (typeof entry === 'string' && entry.trim()) {
+                    excludedFiles.add(normalizeResolvedPath(entry));
+                }
+            }
+        }
     } catch {
-        // First run or missing config file
+        // Preserve corrupted config before subsequent saves replace it
+        try {
+            await fs.writeFile(`${rootsConfigPath}.corrupt.bak`, raw, 'utf8');
+        } catch {
+            // Ignore backup error in restricted environments
+        }
     }
 }
 
@@ -216,6 +251,28 @@ export async function removeLocalRoot(targetPath: string): Promise<string[]> {
     return getSavedLocalRoots();
 }
 
+export async function removeLocalTrack(pathOrId: string): Promise<{ removed: boolean }> {
+    const resolved = resolveLocalFilePath(pathOrId);
+    if (!resolved) {
+        return { removed: false };
+    }
+
+    if (allowedRoots.has(resolved)) {
+        allowedRoots.delete(resolved);
+    } else {
+        excludedFiles.add(resolved);
+    }
+
+    for (const [id, filePath] of trackPathById.entries()) {
+        if (normalizeResolvedPath(filePath) === resolved) {
+            trackPathById.delete(id);
+        }
+    }
+    artworkCache.delete(resolved);
+    await persistRoots();
+    return { removed: true };
+}
+
 export function resolveLocalFilePath(pathOrId: string): null | string {
     if (!pathOrId) return null;
     if (pathOrId.startsWith('local_')) {
@@ -270,7 +327,11 @@ export async function scanLocalSources(rootsOverride?: string[]): Promise<LocalS
             dirArtworkMap,
             folderTreeMap,
         );
-        allFiles.push(...collected);
+        allFiles.push(
+            ...collected.filter(
+                (entry) => !excludedFiles.has(normalizeResolvedPath(entry.filePath)),
+            ),
+        );
         const node = folderTreeMap.get(rootPath);
         if (node) {
             rootNodes.push(node);
@@ -590,14 +651,27 @@ function normalizeResolvedPath(rawPath: string): string {
 
 async function persistRoots(): Promise<void> {
     if (!rootsConfigPath) return;
+    const tmpPath = `${rootsConfigPath}.${process.pid}.${Date.now()}.tmp`;
     try {
         await fs.mkdir(path.dirname(rootsConfigPath), { recursive: true });
         await fs.writeFile(
-            rootsConfigPath,
-            JSON.stringify({ roots: Array.from(allowedRoots) }, null, 2),
+            tmpPath,
+            JSON.stringify(
+                {
+                    excludedFiles: Array.from(excludedFiles),
+                    roots: Array.from(allowedRoots),
+                },
+                null,
+                2,
+            ),
             'utf8',
         );
+        await fs.rename(tmpPath, rootsConfigPath);
     } catch {
-        // Ignore persistence write error in restricted environments
+        try {
+            await fs.unlink(tmpPath);
+        } catch {
+            // Ignore cleanup errors
+        }
     }
 }

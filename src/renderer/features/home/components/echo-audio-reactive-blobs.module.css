@@ -7,6 +7,7 @@
     width: clamp(164px, min(22cqi, 28dvh), 296px);
     height: clamp(156px, min(20cqi, 26dvh), 282px);
     contain: strict;
+    overflow: hidden;
     pointer-events: none;
     user-select: none;
     transform: translateZ(0);
@@ -24,38 +25,38 @@
 
 .blob-canvas {
     position: absolute;
-    top: -28px;
-    left: -28px;
+    top: -16px;
+    left: -16px;
     display: block;
-    width: calc(100% + 56px);
-    height: calc(100% + 56px);
+    width: calc(100% + 32px);
+    height: calc(100% + 32px);
     pointer-events: none;
 }
 
 .blob0 {
-    --ring-width: 8px;
+    --ring-width: 9.5px;
 
     z-index: 3;
-    width: clamp(50px, min(6.6cqi, 8.6dvh), 88px);
-    height: clamp(50px, min(6.6cqi, 8.6dvh), 88px);
+    width: clamp(48px, min(6.3cqi, 8.2dvh), 84px);
+    height: clamp(48px, min(6.3cqi, 8.2dvh), 84px);
     opacity: 0.96;
 }
 
 .blob1 {
-    --ring-width: 8px;
+    --ring-width: 9.5px;
 
     z-index: 2;
-    width: clamp(90px, min(11.8cqi, 15.4dvh), 156px);
-    height: clamp(90px, min(11.8cqi, 15.4dvh), 156px);
+    width: clamp(85px, min(11.2cqi, 14.6dvh), 148px);
+    height: clamp(85px, min(11.2cqi, 14.6dvh), 148px);
     opacity: 0.92;
 }
 
 .blob2 {
-    --ring-width: 7px;
+    --ring-width: 8.5px;
 
     z-index: 1;
-    width: clamp(130px, min(17cqi, 22dvh), 224px);
-    height: clamp(130px, min(17cqi, 22dvh), 224px);
+    width: clamp(123px, min(16.1cqi, 20.8dvh), 212px);
+    height: clamp(123px, min(16.1cqi, 20.8dvh), 212px);
     opacity: 0.88;
 }
 
@@ -66,23 +67,23 @@
     }
 
     .blob0 {
-        --ring-width: 7px;
+        --ring-width: 8px;
 
-        width: 60px;
-        height: 60px;
+        width: 57px;
+        height: 57px;
     }
 
     .blob1 {
-        --ring-width: 7px;
+        --ring-width: 8px;
 
-        width: 108px;
-        height: 108px;
+        width: 102px;
+        height: 102px;
     }
 
     .blob2 {
-        --ring-width: 6px;
+        --ring-width: 7px;
 
-        width: 156px;
-        height: 156px;
+        width: 148px;
+        height: 148px;
     }
 }

@@ -504,7 +504,16 @@ export const parseAlbumPage = (data: any, fallbackBrowseId?: string): AlbumPageR
         }
     }
 
-    // Extract year: find run that matches 4 digits
+    // Extract releaseType & year from header subtitle runs (e.g. "Single • 2024", "Album • 2020").
+    let releaseType: null | string = null;
+    for (const run of subtitleRuns) {
+        const token = run?.text?.toLowerCase()?.trim();
+        if (token === 'single' || token === 'ep' || token === 'album') {
+            releaseType = token;
+            break;
+        }
+    }
+
     let year: null | number = null;
     for (let i = subtitleRuns.length - 1; i >= 0; i--) {
         const t = subtitleRuns[i]?.text?.trim();
@@ -542,6 +551,7 @@ export const parseAlbumPage = (data: any, fallbackBrowseId?: string): AlbumPageR
         explicit: false,
         id: browseId,
         playlistId: canonicalPlaylistId,
+        releaseType,
         shareLink: `https://music.youtube.com/browse/${browseId}`,
         thumbnail,
         title: cleanText(title) || 'Album',
@@ -585,6 +595,7 @@ export const parseAlbumPage = (data: any, fallbackBrowseId?: string): AlbumPageR
             }
         }
     }
+    albumItem.songCount = songs.length > 0 ? songs.length : null;
 
     // Extract otherVersions and releasesForYou (Echo Music YouTube.kt pattern)
     let otherVersions: AlbumItem[] = [];

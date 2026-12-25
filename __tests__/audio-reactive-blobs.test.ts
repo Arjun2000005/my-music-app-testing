@@ -32,6 +32,7 @@ import {
     stepMicroImpulse,
     stepPassageDynamics,
     stepRingPhysics,
+    toCalmBackdropColor,
 } from '../src/renderer/features/home/components/audio-reactive-blobs-math';
 
 describe('Audio-Reactive Bangles DSP Math', () => {
@@ -848,5 +849,39 @@ describe('Audio-Reactive Bangles DSP Math', () => {
         const bTeal = parseInt(tealDog[5].slice(5, 7), 16);
         expect(gTeal).toBeGreaterThan(rTeal * 1.5);
         expect(bTeal).toBeGreaterThan(rTeal * 1.5);
+    });
+
+    it('clamps static lyrics backdrop colors to legible dark luminance while keeping hue', () => {
+        const luminanceOf = (rgb: string | undefined) => {
+            const m = rgb?.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
+            if (!m) return -1;
+            const lin = (v: string) => {
+                const c = Number(v) / 255;
+                return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3]);
+        };
+
+        const samples = [
+            'rgb(255, 255, 255)',
+            'rgb(10, 10, 10)',
+            'rgb(255, 238, 20)',
+            'rgb(0, 240, 255)',
+            'rgb(245, 200, 215)',
+            'rgb(180, 18, 30)',
+            'rgb(15, 20, 95)',
+        ];
+        for (const sample of samples) {
+            const calmed = toCalmBackdropColor(sample);
+            const y = luminanceOf(calmed);
+            expect(y).toBeGreaterThan(0.008);
+            expect(y).toBeLessThanOrEqual(0.052);
+        }
+
+        // Neutral monochrome stays charcoal, not shifted to a bright white or neon tint
+        expect(toCalmBackdropColor('rgb(255, 255, 255)')).toBe('rgb(26, 27, 30)');
+        expect(toCalmBackdropColor('rgb(10, 10, 10)')).toBe('rgb(26, 27, 30)');
+        // Invalid input returns undefined so callers keep fallback
+        expect(toCalmBackdropColor('var(--theme-colors-background)')).toBeUndefined();
     });
 });

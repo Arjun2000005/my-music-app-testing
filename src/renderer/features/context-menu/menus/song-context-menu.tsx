@@ -13,11 +13,13 @@ import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { LibraryItem, Song } from '/@/shared/types/domain-types';
 
 interface SongContextMenuProps {
+    context?: 'local';
     items: Song[];
+    onRemove?: (song: Song) => void;
     type: LibraryItem.SONG;
 }
 
-export const SongContextMenu = ({ items }: SongContextMenuProps) => {
+export const SongContextMenu = ({ context, items, onRemove }: SongContextMenuProps) => {
     const serverId = useCurrentServerId();
     const isEcho = !serverId || serverId === SERVER_ID_ECHO;
 
@@ -30,6 +32,25 @@ export const SongContextMenu = ({ items }: SongContextMenuProps) => {
             );
         return { ids, isFavorite };
     }, [isEcho, items]);
+
+    if (context === 'local') {
+        return (
+            <ContextMenu.Content>
+                <PlayAction ids={ids} itemType={LibraryItem.SONG} songs={items} />
+                <GetInfoAction disabled={items.length === 0} items={items} />
+                <ContextMenu.Item
+                    leftIcon="delete"
+                    onSelect={() => {
+                        if (items[0]) {
+                            onRemove?.(items[0]);
+                        }
+                    }}
+                >
+                    Remove
+                </ContextMenu.Item>
+            </ContextMenu.Content>
+        );
+    }
 
     return (
         <ContextMenu.Content>

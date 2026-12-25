@@ -9,6 +9,10 @@ const { axiosGetMock } = vi.hoisted(() => ({
 vi.mock('axios', () => ({
     default: {
         get: axiosGetMock,
+        interceptors: {
+            request: { eject: vi.fn(), use: vi.fn(() => 0) },
+            response: { eject: vi.fn(), use: vi.fn(() => 0) },
+        },
         isCancel: () => false,
     },
 }));
@@ -50,6 +54,13 @@ vi.mock(
     '/@/renderer/features/lyrics/api/lyrics-utils',
     async () => import('../src/renderer/features/lyrics/api/lyrics-utils'),
 );
+vi.mock('/@/renderer/store/network.store', () => ({
+    isLocalSongId: (id?: null | string) => Boolean(id?.startsWith('local_')),
+    isOfflineNow: () => false,
+    markUpstreamFailure: vi.fn(),
+    markUpstreamSuccess: vi.fn(),
+    useIsOnline: () => true,
+}));
 
 import {
     cacheEchoSongs,

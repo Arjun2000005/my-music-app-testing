@@ -90,7 +90,7 @@ const AlbumArtistDetailRouteContent = () => {
 
     return (
         <AnimatedPage key={`album-artist-detail-${routeId}`}>
-            <NativeScrollArea noHeader ref={scrollAreaRef}>
+            <NativeScrollArea hideScrollbars noHeader ref={scrollAreaRef}>
                 {isEchoArtist ? (
                     <EchoArtistPageView
                         artistId={routeId}
@@ -147,7 +147,7 @@ const EchoArtistDetailRouteContent = ({ routeId }: { routeId: string }) => {
 
     return (
         <AnimatedPage key={`album-artist-detail-${routeId}`}>
-            <NativeScrollArea noHeader ref={scrollAreaRef}>
+            <NativeScrollArea hideScrollbars noHeader ref={scrollAreaRef}>
                 <EchoArtistPageView artistId={routeId} initialArtist={detailQuery.data} />
             </NativeScrollArea>
         </AnimatedPage>

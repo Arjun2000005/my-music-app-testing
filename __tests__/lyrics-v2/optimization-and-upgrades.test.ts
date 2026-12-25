@@ -255,10 +255,7 @@ describe('Lyrics optimization, upgrade reliability, and matching coverage', () =
             );
 
             const res = await YouTubeSubtitleProvider.fetch(q, new AbortController().signal);
-            expect(res.kind).toBe('found');
-            if (res.kind === 'found') {
-                expect(res.candidate.lyrics.syncLevel).toBe('line');
-            }
+            expect(res.kind).toBe('not_found');
         });
 
         it('LrcLib skips mismatched #0 hit and returns valid #1 hit', async () => {

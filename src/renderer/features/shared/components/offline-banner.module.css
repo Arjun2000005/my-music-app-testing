@@ -1,0 +1,130 @@
+.banner {
+    position: fixed;
+    bottom: calc(var(--floating-player-clearance, 96px) + 10px);
+    left: 50%;
+    z-index: 90;
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+    max-width: calc(100vw - 32px);
+    padding: 7px 10px 7px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--theme-colors-foreground, #f4f4f6);
+    pointer-events: auto;
+    background: color-mix(in srgb, var(--theme-colors-surface, #1a1a22) 92%, transparent);
+    border: 1px solid rgb(255 255 255 / 12%);
+    border-radius: 9999px;
+    box-shadow: 0 10px 28px rgb(0 0 0 / 38%);
+    opacity: 0;
+    backdrop-filter: blur(12px);
+    transform: translate3d(-50%, 8px, 0);
+    transition:
+        opacity 260ms ease,
+        transform 260ms ease;
+
+    @mixin light {
+        color: #16161c;
+        background: color-mix(in srgb, #fff 92%, transparent);
+        border-color: rgb(0 0 0 / 12%);
+        box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
+    }
+}
+
+.banner-visible {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0);
+}
+
+.icon {
+    flex-shrink: 0;
+    color: var(--theme-colors-foreground-muted, #b4b4c0);
+}
+
+.label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.action-btn {
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 5px;
+    align-items: center;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--theme-colors-foreground, #f4f4f6);
+    cursor: pointer;
+    background: rgb(255 255 255 / 10%);
+    border: 1px solid rgb(255 255 255 / 10%);
+    border-radius: 9999px;
+    transition: background-color 140ms ease;
+
+    @mixin light {
+        color: #16161c;
+        background: rgb(0 0 0 / 6%);
+        border-color: rgb(0 0 0 / 8%);
+    }
+
+    &:hover:not(:disabled) {
+        background: rgb(255 255 255 / 18%);
+
+        @mixin light {
+            background: rgb(0 0 0 / 12%);
+        }
+    }
+
+    &:disabled {
+        cursor: default;
+        opacity: 0.6;
+    }
+}
+
+.retry-btn {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    color: var(--theme-colors-foreground, #f4f4f6);
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    border-radius: 9999px;
+    transition: background-color 140ms ease;
+
+    @mixin light {
+        color: #16161c;
+    }
+
+    &:hover:not(:disabled) {
+        background: rgb(255 255 255 / 12%);
+
+        @mixin light {
+            background: rgb(0 0 0 / 8%);
+        }
+    }
+
+    &:disabled {
+        cursor: default;
+        opacity: 0.55;
+    }
+}
+
+.spin {
+    animation: offline-retry-spin 0.8s linear infinite;
+}
+
+@keyframes offline-retry-spin {
+    from {
+        transform: rotate(0deg);
+    }
+
+    to {
+        transform: rotate(360deg);
+    }
+}

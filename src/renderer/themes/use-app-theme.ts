@@ -14,6 +14,7 @@ import {
     useFontSettings,
     useNativeAspectRatio,
     useThemeSettings,
+    useVisualEffects,
 } from '/@/renderer/store/settings.store';
 import { createMantineTheme } from '/@/renderer/themes/mantine-theme';
 import { DEFAULT_FALLBACK_FONTS } from '/@/renderer/types/fonts';
@@ -59,6 +60,7 @@ export const THEME_DATA = [
 export const useAppTheme = (overrideTheme?: AppTheme) => {
     const accent = useAccent();
     const nativeImageAspect = useNativeAspectRatio();
+    const visualEffects = useVisualEffects();
     const { builtIn, custom, system, type } = useFontSettings();
     // Not read directly, but its identity changes whenever the custom
     // themes folder is reloaded, which is what we want to react to below.
@@ -205,6 +207,10 @@ export const useAppTheme = (overrideTheme?: AppTheme) => {
         useThemeAccentColor,
         useThemePrimaryShade,
     ]);
+
+    useEffect(() => {
+        document.documentElement.dataset.visualEffects = visualEffects ? 'on' : 'off';
+    }, [visualEffects]);
 
     useEffect(() => {
         const root = document.documentElement;

@@ -8,10 +8,14 @@ import type {
 
 import { QueryCache, QueryClient } from '@tanstack/react-query';
 
+import { isNetworkUnreachableError, isOfflineNow } from '/@/renderer/store/network.store';
 import { toast } from '/@/shared/components/toast/toast';
 
 const queryCache = new QueryCache({
     onError: (error: any, query) => {
+        if (isOfflineNow() || isNetworkUnreachableError(error)) {
+            return;
+        }
         if (query.state.data !== undefined) {
             console.error(error);
             toast.show({ message: `${error.message}`, type: 'error' });
@@ -21,15 +25,25 @@ const queryCache = new QueryCache({
 
 const queryConfig: DefaultOptions = {
     mutations: {
-        retry: process.env.NODE_ENV === 'production' ? 3 : false,
+        retry: (failureCount, error) => {
+            if (isOfflineNow() || isNetworkUnreachableError(error)) {
+                return false;
+            }
+            return process.env.NODE_ENV === 'production' && failureCount < 3;
+        },
     },
     queries: {
         gcTime: 1000 * 60 * 30, // 30 minutes - keep visited routes/data warm across navigation
         refetchOnWindowFocus: false,
-        retry: process.env.NODE_ENV === 'production',
+        retry: (failureCount, error) => {
+            if (isOfflineNow() || isNetworkUnreachableError(error)) {
+                return false;
+            }
+            return process.env.NODE_ENV === 'production' && failureCount < 3;
+        },
         staleTime: 1000 * 60 * 3, // 3 minutes - avoid redundant refetches while back/forward navigating
         throwOnError: (error: any) => {
-            return error?.response?.status >= 500;
+            return !isNetworkUnreachableError(error) && error?.response?.status >= 500;
         },
     },
 };

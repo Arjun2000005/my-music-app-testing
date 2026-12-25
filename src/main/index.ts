@@ -32,6 +32,7 @@ import path, { join } from 'path';
 import packageJson from '../../package.json';
 import { startBackendServer, stopBackendServer } from './backend/server';
 import { initializeLocalLibraryConfig } from './backend/services/local-library.service';
+import { resetSharedOrchestrator } from './backend/services/lyrics-v2/shared-engine';
 import {
     initAnalytics,
     notifyAnalyticsPlayback,
@@ -52,6 +53,7 @@ import { isLinux, isMacOS, isWindows } from '/@/main/env';
 import { resolveRendererTarget } from '/@/main/utils/live-url';
 import {
     clampWindowBoundsToDisplay,
+    computeEffectiveZoomFactor,
     DEFAULT_WINDOW_BOUNDS,
     getEffectiveMinWindowSize,
     resolveWindowBounds,
@@ -69,6 +71,32 @@ let mainWindow: BrowserWindow | null = null;
 let tray: null | Tray = null;
 let exitFromTray = false;
 let forceQuit = false;
+let currentUserZoomPercent = 100;
+let lastAppliedZoomFactor = -1;
+
+const syncWindowZoom = (win: BrowserWindow | null) => {
+    if (!win || win.isDestroyed() || win.isMinimized() || win.webContents.isDestroyed()) {
+        return;
+    }
+
+    const display = screen.getDisplayMatching(win.getBounds());
+    const effectiveZoom = computeEffectiveZoomFactor(display.workArea, currentUserZoomPercent);
+    if (Math.abs(effectiveZoom - lastAppliedZoomFactor) > 0.001) {
+        lastAppliedZoomFactor = effectiveZoom;
+        win.webContents.setZoomFactor(effectiveZoom);
+    }
+
+    const { minHeight, minWidth } = getEffectiveMinWindowSize(display.workArea);
+    win.setMinimumSize(minWidth, minHeight);
+};
+
+ipcMain.on('window-zoom-set', (_event, zoomPercent: unknown) => {
+    if (typeof zoomPercent !== 'number' || !Number.isFinite(zoomPercent)) {
+        return;
+    }
+    currentUserZoomPercent = Math.min(300, Math.max(50, zoomPercent));
+    syncWindowZoom(mainWindow);
+});
 
 const updaterController = createUpdaterController({
     currentVersion: packageJson.version,
@@ -76,6 +104,7 @@ const updaterController = createUpdaterController({
     onBeforeInstall: () => {
         isInstallingUpdate = true;
         forceQuit = true;
+        resetSharedOrchestrator();
     },
     onInstallAborted: () => {
         isInstallingUpdate = false;
@@ -86,6 +115,7 @@ if (typeof electronAutoUpdater?.on === 'function') {
     electronAutoUpdater.on('before-quit-for-update', () => {
         isInstallingUpdate = true;
         forceQuit = true;
+        resetSharedOrchestrator();
     });
 }
 
@@ -269,6 +299,81 @@ const updateMainMenu = () => {
 };
 
 const pendingDownloadUrls = new Set<string>();
+const TAGGABLE_AUDIO_EXTS = new Set(['.flac', '.m4a', '.mka', '.mp3', '.mp4', '.ogg', '.wav']);
+
+const embedDownloadedTrackMetadata = async (savePath: string, downloadUrl: string) => {
+    const ext = path.extname(savePath).toLowerCase();
+    if (!TAGGABLE_AUDIO_EXTS.has(ext)) {
+        return;
+    }
+
+    let parsedUrl: URL;
+    try {
+        parsedUrl = new URL(downloadUrl);
+    } catch {
+        return;
+    }
+
+    const coverUrl = parsedUrl.searchParams.get('cover') || '';
+    const title = parsedUrl.searchParams.get('title') || '';
+    const artist = parsedUrl.searchParams.get('artist') || '';
+    const album = parsedUrl.searchParams.get('album') || '';
+
+    const edits: Record<string, string> = {};
+    if (title) edits.title = title;
+    if (artist) edits.artist = artist;
+    if (album) edits.album = album;
+
+    let artworkOp: undefined | { bytes: Uint8Array; mimeType: string; type: 'set' };
+    if (/^https?:\/\//i.test(coverUrl)) {
+        try {
+            const response = await fetch(coverUrl, { signal: AbortSignal.timeout(8000) });
+            if (response.ok) {
+                const rawBuffer = Buffer.from(await response.arrayBuffer());
+                const contentType =
+                    response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() || '';
+                if (contentType === 'image/jpeg' || contentType === 'image/png') {
+                    artworkOp = { bytes: rawBuffer, mimeType: contentType, type: 'set' };
+                } else {
+                    const img = nativeImage.createFromBuffer(rawBuffer);
+                    if (!img.isEmpty()) {
+                        artworkOp = {
+                            bytes: img.toJPEG(92),
+                            mimeType: 'image/jpeg',
+                            type: 'set',
+                        };
+                    }
+                }
+            }
+        } catch (err) {
+            log.warn('Failed to fetch cover art for downloaded track', {
+                coverUrl,
+                error: err instanceof Error ? err.message : String(err),
+                savePath,
+            });
+        }
+    }
+
+    if (!artworkOp && Object.keys(edits).length === 0) {
+        return;
+    }
+
+    try {
+        const { writeFilesTags } = await import('./features/core/tag-editor/taglib-service');
+        const result = await writeFilesTags([savePath], edits, [], artworkOp);
+        if (!result.success) {
+            log.warn('Failed to embed metadata into downloaded track', {
+                failedFiles: result.failedFiles,
+                savePath,
+            });
+        }
+    } catch (err) {
+        log.warn('Failed to write tags to downloaded track', {
+            error: err instanceof Error ? err.message : String(err),
+            savePath,
+        });
+    }
+};
 
 const resolveUniqueDownloadPath = (directory: string, rawFilename: string): string => {
     const baseFilename = path.basename(rawFilename || 'download') || 'download';
@@ -481,6 +586,30 @@ async function createWindow(first = true): Promise<void> {
         ...windowBounds,
     });
     mainWindow.setMinimumSize(effectiveMinWidth, effectiveMinHeight);
+    lastAppliedZoomFactor = -1;
+    syncWindowZoom(mainWindow);
+
+    let displayScaleTimer: null | ReturnType<typeof setTimeout> = null;
+    const scheduleDisplayScaleSync = () => {
+        if (displayScaleTimer !== null) {
+            clearTimeout(displayScaleTimer);
+        }
+        displayScaleTimer = setTimeout(() => {
+            displayScaleTimer = null;
+            syncWindowZoom(mainWindow);
+        }, 120);
+    };
+
+    mainWindow.on('moved', scheduleDisplayScaleSync);
+    mainWindow.on('maximize', scheduleDisplayScaleSync);
+    mainWindow.on('unmaximize', scheduleDisplayScaleSync);
+    screen.on('display-metrics-changed', scheduleDisplayScaleSync);
+    screen.on('display-added', scheduleDisplayScaleSync);
+    screen.on('display-removed', scheduleDisplayScaleSync);
+    mainWindow.webContents.on('did-finish-load', () => {
+        lastAppliedZoomFactor = -1;
+        syncWindowZoom(mainWindow);
+    });
 
     let autoFullScreenFromRenderer = false;
     let wasMaximizedBeforeAutoFs = false;
@@ -762,7 +891,7 @@ async function createWindow(first = true): Promise<void> {
 
             mainWindow.show();
             // Re-apply after mapping so Linux Wayland compositors honor xdg_toplevel min size
-            mainWindow.setMinimumSize(effectiveMinWidth, effectiveMinHeight);
+            syncWindowZoom(mainWindow);
             createWinThumbarButtons();
         }
 
@@ -864,6 +993,14 @@ async function createWindow(first = true): Promise<void> {
             clearTimeout(externalExitCheckTimer);
             externalExitCheckTimer = null;
         }
+        if (displayScaleTimer !== null) {
+            clearTimeout(displayScaleTimer);
+            displayScaleTimer = null;
+        }
+        screen.removeListener('display-metrics-changed', scheduleDisplayScaleSync);
+        screen.removeListener('display-added', scheduleDisplayScaleSync);
+        screen.removeListener('display-removed', scheduleDisplayScaleSync);
+        lastAppliedZoomFactor = -1;
         ipcMain.removeHandler('window-clear-cache');
         ipcMain.removeHandler('window-is-fullscreen');
         ipcMain.removeHandler('window-set-fullscreen-sync');
@@ -1480,11 +1617,14 @@ if (!singleInstance) {
                 item.once('done', (_doneEvent, state) => {
                     const savedFilename = path.basename(savePath);
                     if (state === 'completed') {
-                        log.info('Download completed', { filename: savedFilename, savePath });
-                        sendToastToRenderer({
-                            message: `Downloaded ${savedFilename}`,
-                            type: 'success',
-                        });
+                        void (async () => {
+                            await embedDownloadedTrackMetadata(savePath, matchedUrl);
+                            log.info('Download completed', { filename: savedFilename, savePath });
+                            sendToastToRenderer({
+                                message: `Downloaded ${savedFilename}`,
+                                type: 'success',
+                            });
+                        })();
                     } else if (state !== 'cancelled') {
                         log.error('Download failed', { filename: savedFilename, savePath, state });
                         sendToastToRenderer({

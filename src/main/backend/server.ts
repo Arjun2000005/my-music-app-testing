@@ -24,6 +24,8 @@ export const startBackendServer = (port = config.port): Promise<Server> => {
             serverInstance = server;
             resolve(server);
         });
+        // Prevent Node's 5-minute default requestTimeout from killing paused audio stream sockets.
+        server.requestTimeout = 0;
 
         server.on('error', (err: any) => {
             if (err.code === 'EADDRINUSE') {

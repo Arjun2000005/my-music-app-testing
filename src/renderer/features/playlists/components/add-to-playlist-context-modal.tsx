@@ -17,6 +17,7 @@ import {
     getSongsByFolder,
 } from '/@/renderer/features/player/utils';
 import { playlistsQueries } from '/@/renderer/features/playlists/api/playlists-api';
+import { openDuplicatePlaylistConfirmModal } from '/@/renderer/features/playlists/components/confirm-duplicate-tracks';
 import { useAddToPlaylist } from '/@/renderer/features/playlists/mutations/add-to-playlist-mutation';
 import { useCreatePlaylist } from '/@/renderer/features/playlists/mutations/create-playlist-mutation';
 import { EchoPlaylistCollage } from '/@/renderer/features/shared/components/echo-library-items';
@@ -248,9 +249,18 @@ export const AddToPlaylistContextModal = ({
             }
 
             const addTasks: Promise<void>[] = [];
+            const duplicateTargets: Array<{
+                playlistId: string;
+                playlistLabel: string;
+                songIds: string[];
+            }> = [];
 
             for (const targetPlaylistId of playlistIds) {
                 let songsToAdd = allSongIds;
+                const playlistLabel =
+                    createdNamesById.get(targetPlaylistId) ||
+                    playlistSelect.find((playlist) => playlist.value === targetPlaylistId)?.label ||
+                    targetPlaylistId;
 
                 if (values.skipDuplicates) {
                     const queryKey = queryKeys.playlists.songListIds(serverId, targetPlaylistId);
@@ -273,14 +283,24 @@ export const AddToPlaylistContextModal = ({
 
                     const playlistSongIds = playlistSongsRes?.items;
                     const uniqueSongIds: string[] = [];
+                    const dupSongIds: string[] = [];
 
                     for (const sid of allSongIds) {
                         if (!playlistSongIds?.includes(sid)) {
                             uniqueSongIds.push(sid);
+                        } else {
+                            dupSongIds.push(sid);
                         }
                     }
 
                     songsToAdd = uniqueSongIds;
+                    if (dupSongIds.length > 0) {
+                        duplicateTargets.push({
+                            playlistId: targetPlaylistId,
+                            playlistLabel,
+                            songIds: dupSongIds,
+                        });
+                    }
                 }
 
                 if (songsToAdd.length === 0) {
@@ -288,10 +308,6 @@ export const AddToPlaylistContextModal = ({
                 }
 
                 candidateTracks += songsToAdd.length;
-                const playlistLabel =
-                    createdNamesById.get(targetPlaylistId) ||
-                    playlistSelect.find((playlist) => playlist.value === targetPlaylistId)?.label ||
-                    targetPlaylistId;
 
                 addTasks.push(
                     addToPlaylistMutation
@@ -318,6 +334,50 @@ export const AddToPlaylistContextModal = ({
             }
 
             setIsLoading(false);
+
+            if (duplicateTargets.length > 0 && candidateTracks === 0) {
+                const singlePlaylistName =
+                    duplicateTargets.length === 1 ? duplicateTargets[0].playlistLabel : undefined;
+                openDuplicatePlaylistConfirmModal({
+                    isSingleTrack: allSongIds.length === 1,
+                    onAddAnyway: async () => {
+                        let forcedTracks = 0;
+                        let forcedPlaylists = 0;
+                        await Promise.all(
+                            duplicateTargets.map(async (target) => {
+                                try {
+                                    await addToPlaylistMutation.mutateAsync({
+                                        apiClientProps: { serverId },
+                                        body: { songId: target.songIds },
+                                        query: { id: target.playlistId },
+                                    });
+                                    forcedTracks += target.songIds.length;
+                                    forcedPlaylists += 1;
+                                } catch (err: any) {
+                                    toast.error({
+                                        message: `[${target.playlistLabel}] ${err?.message}`,
+                                        title: t('error.genericError'),
+                                    });
+                                }
+                            }),
+                        );
+                        if (forcedPlaylists > 0) {
+                            toast.success({
+                                message: t('form.addToPlaylist.success', {
+                                    message: forcedTracks,
+                                    numOfPlaylists: forcedPlaylists,
+                                }),
+                            });
+                        }
+                        closeModal(id);
+                    },
+                    onDontAdd: () => {
+                        closeModal(id);
+                    },
+                    playlistName: singlePlaylistName,
+                });
+                return;
+            }
 
             if (candidateTracks === 0) {
                 toast.info({

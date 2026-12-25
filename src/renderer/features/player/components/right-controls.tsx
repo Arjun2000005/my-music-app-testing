@@ -1,9 +1,10 @@
 import { openContextModal } from '@mantine/modals';
 import { t } from 'i18next';
+import isElectron from 'is-electron';
 import { type MouseEvent, useCallback } from 'react';
 
 import { cacheEchoSongs } from '/@/renderer/api/echo/echo-controller';
-import { DlnaCastButton } from '/@/renderer/features/player/components/dlna-cast-button';
+import { startItemDownloads } from '/@/renderer/features/context-menu/actions/download-action';
 import { DlnaVolumeButton } from '/@/renderer/features/player/components/dlna/volume-button';
 import { FullscreenVolumeControl } from '/@/renderer/features/player/components/fullscreen-volume-control';
 import { SleepTimerButton } from '/@/renderer/features/player/components/sleep-timer-button';
@@ -29,10 +30,13 @@ import {
     useVolumeWidth,
 } from '/@/renderer/store';
 import { useFullScreenPlayerStoreActions } from '/@/renderer/store/full-screen-player.store';
+import { isLocalSongId, useNetworkStore } from '/@/renderer/store/network.store';
+import { logger } from '/@/renderer/utils/logger';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { Flex } from '/@/shared/components/flex/flex';
 import { Group } from '/@/shared/components/group/group';
+import { toast } from '/@/shared/components/toast/toast';
 import { useMediaQuery } from '/@/shared/hooks/use-media-query';
 import { useThrottledCallback } from '/@/shared/hooks/use-throttled-callback';
 import { LibraryItem, QueueSong } from '/@/shared/types/domain-types';
@@ -44,7 +48,7 @@ export const RightControls = () => {
     return (
         <Flex align="center" h="100%" justify="flex-end" px="1rem" py="0.5rem">
             <Group align="center" gap="xs" wrap="nowrap">
-                <DlnaCastButton />
+                <DownloadButton />
                 <SleepTimerButton />
                 <VideoButton />
                 <LyricsButton />
@@ -54,6 +58,56 @@ export const RightControls = () => {
                 {playbackType === PlayerType.DLNA ? <DlnaVolumeButton /> : <VolumeButton />}
             </Group>
         </Flex>
+    );
+};
+
+const DownloadButton = () => {
+    const currentSong = usePlayerSong();
+    const currentServerId = useCurrentServerId();
+    const isRadioActive = useIsRadioActive();
+    const isOnline = useNetworkStore((state) => state.isOnline);
+
+    if (isRadioActive) {
+        return null;
+    }
+
+    const canDownload = Boolean(currentSong?.id) && isOnline && !isLocalSongId(currentSong?.id);
+
+    const handleDownload = (e: MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if (!currentSong?.id || !canDownload) return;
+        try {
+            startItemDownloads([currentSong.id], currentSong._serverId || currentServerId);
+            toast[isElectron() ? 'info' : 'success']({
+                message: t('action.downloadStarted', {
+                    count: 1,
+                    postProcess: 'sentenceCase',
+                }),
+            });
+        } catch (error) {
+            logger.error('Failed to download track', { error, id: currentSong.id });
+            toast.error({
+                message: t('error.genericError', { postProcess: 'sentenceCase' }),
+            });
+        }
+    };
+
+    return (
+        <ActionIcon
+            aria-label={t('page.contextMenu.download')}
+            disabled={!canDownload}
+            icon="download"
+            iconProps={{ size: 'xl' }}
+            onClick={handleDownload}
+            role="button"
+            size="sm"
+            tooltip={{
+                disabled: !canDownload,
+                label: t('page.contextMenu.download'),
+                openDelay: 0,
+            }}
+            variant="subtle"
+        />
     );
 };
 

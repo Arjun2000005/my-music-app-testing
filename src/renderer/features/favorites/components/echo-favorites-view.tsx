@@ -45,7 +45,8 @@ export const EchoFavoritesView = () => {
             if (!songs.length) return;
             const targetSong = startSong || songs[0];
             if (startSong && currentSong?.id === startSong.id) {
-                player.mediaTogglePlayPause();
+                player.mediaSeekToTimestamp(0);
+                player.mediaPlay();
                 return;
             }
             player.addToQueueByData(songs, playMode, targetSong.id, undefined, undefined, {

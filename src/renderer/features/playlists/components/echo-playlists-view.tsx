@@ -148,7 +148,7 @@ export const EchoPlaylistsView = () => {
                     <span>{t('action.createPlaylist', 'New playlist')}</span>
                 </button>
             }
-            coverColor="#5300a3"
+            coverColor="#6407cd"
             coverIcon="playlistFilled"
             kicker={t('page.sidebar.collections', 'Collections')}
             subtitle={subtitleText}

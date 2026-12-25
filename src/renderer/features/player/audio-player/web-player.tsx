@@ -33,8 +33,23 @@ import { toast } from '/@/shared/components/toast/toast';
 import { QueueSong } from '/@/shared/types/domain-types';
 import { CrossfadeStyle, PlayerRepeat, PlayerStatus, PlayerStyle } from '/@/shared/types/types';
 
+type CrossfadeState = {
+    fadeSpan: number;
+    playAttempted: boolean;
+    player: string;
+    startedAtTimeLeft: null | number;
+};
+
+type GaplessState = {
+    player: 1 | 2;
+    primed: boolean;
+    started: boolean;
+    warming: boolean;
+};
+
 const PLAY_PAUSE_FADE_DURATION = 300;
 const PLAY_PAUSE_FADE_INTERVAL = 10;
+const GAPLESS_TAIL_FADE_SEC = 0.05;
 
 export function WebPlayer() {
     const playerRef = useRef<null | WebPlayerEngineHandle>(null);
@@ -42,6 +57,8 @@ export function WebPlayer() {
     const { num, player1, player2, status } = usePlayerData();
     const repeat = usePlayerRepeat();
     const repeatOneProgressRef = useRef({ player1: 0, player2: 0 });
+    const crossfadeStateRef = useRef<CrossfadeState | null>(null);
+    const gaplessStateRef = useRef<GaplessState | null>(null);
     const lastEndedEventRef = useRef<{ ts: number; uniqueId: null | string }>({
         ts: 0,
         uniqueId: null,
@@ -161,6 +178,7 @@ export function WebPlayer() {
                 case PlayerStyle.CROSSFADE:
                     crossfadeHandler({
                         crossfadeDuration: crossfadeDuration,
+                        crossfadeStateRef,
                         crossfadeStyle,
                         currentPlayer: playerRef.current.player1(),
                         currentPlayerNum: num,
@@ -179,7 +197,6 @@ export function WebPlayer() {
                         currentTime: e.playedSeconds,
                         duration: getDuration(playerRef.current.player1().ref),
                         hasNextSong: Boolean(player2),
-                        isFlac: false,
                         isTransitioning,
                         nextPlayer: playerRef.current.player2(),
                         setIsTransitioning,
@@ -224,6 +241,7 @@ export function WebPlayer() {
                 case PlayerStyle.CROSSFADE:
                     crossfadeHandler({
                         crossfadeDuration: crossfadeDuration,
+                        crossfadeStateRef,
                         crossfadeStyle,
                         currentPlayer: playerRef.current.player2(),
                         currentPlayerNum: num,
@@ -242,7 +260,6 @@ export function WebPlayer() {
                         currentTime: e.playedSeconds,
                         duration: getDuration(playerRef.current.player2().ref),
                         hasNextSong: Boolean(player1),
-                        isFlac: false,
                         isTransitioning,
                         nextPlayer: playerRef.current.player1(),
                         setIsTransitioning,
@@ -279,6 +296,8 @@ export function WebPlayer() {
             return;
         }
         lastEndedEventRef.current = { ts: now, uniqueId: activeUniqueId };
+        crossfadeStateRef.current = null;
+        gaplessStateRef.current = null;
 
         mediaAutoNext();
         const storeStatus = usePlayerStoreBase.getState().player.status;
@@ -295,6 +314,12 @@ export function WebPlayer() {
                 playerRef.current?.pause();
             } else {
                 playerRef.current?.setVolume(volume);
+                const nextInternal = playerRef.current?.player2()?.ref?.getInternalPlayer() as
+                    | HTMLAudioElement
+                    | undefined;
+                if (nextInternal?.paused) {
+                    nextInternal.play().catch(() => {});
+                }
             }
             setIsTransitioning(false);
         }
@@ -314,6 +339,8 @@ export function WebPlayer() {
             return;
         }
         lastEndedEventRef.current = { ts: now, uniqueId: activeUniqueId };
+        crossfadeStateRef.current = null;
+        gaplessStateRef.current = null;
 
         mediaAutoNext();
         const storeStatus = usePlayerStoreBase.getState().player.status;
@@ -328,6 +355,12 @@ export function WebPlayer() {
                 playerRef.current?.pause();
             } else {
                 playerRef.current?.setVolume(volume);
+                const nextInternal = playerRef.current?.player1()?.ref?.getInternalPlayer() as
+                    | HTMLAudioElement
+                    | undefined;
+                if (nextInternal?.paused) {
+                    nextInternal.play().catch(() => {});
+                }
             }
             setIsTransitioning(false);
         }
@@ -338,8 +371,24 @@ export function WebPlayer() {
     usePlayerEvents(
         {
             onCurrentSongChange: () => {
+                crossfadeStateRef.current = null;
+                gaplessStateRef.current = null;
                 setIsTransitioning(false);
-                setTimestamp(0);
+                const activeNum = usePlayerStoreBase.getState().player.playerNum;
+                const activeInternal = (
+                    activeNum === 1 ? playerRef.current?.player1() : playerRef.current?.player2()
+                )?.ref?.getInternalPlayer() as HTMLAudioElement | undefined;
+                const activeSrc = activeInternal?.currentSrc || '';
+                if (
+                    activeInternal &&
+                    !activeSrc.startsWith('data:') &&
+                    Number.isFinite(activeInternal.currentTime) &&
+                    activeInternal.currentTime > 0.5
+                ) {
+                    setTimestamp(activeInternal.currentTime);
+                } else {
+                    setTimestamp(0);
+                }
             },
             onPlayerQueueChange: () => {
                 if (usePlayerStoreBase.getState().player.status !== PlayerStatus.PLAYING) {
@@ -347,6 +396,8 @@ export function WebPlayer() {
                 }
             },
             onPlayerSeekToTimestamp: (properties) => {
+                crossfadeStateRef.current = null;
+                gaplessStateRef.current = null;
                 setIsTransitioning(false);
 
                 const timestamp = properties.timestamp;
@@ -373,13 +424,27 @@ export function WebPlayer() {
                     type = 'seconds';
                 }
 
-                if (num === 1) {
-                    playerRef.current?.player1()?.ref?.seekTo(timestamp, type);
-                } else {
-                    playerRef.current?.player2()?.ref?.seekTo(timestamp, type);
+                const activeNum = usePlayerStoreBase.getState().player.playerNum;
+                const activeDeck =
+                    activeNum === 1 ? playerRef.current?.player1() : playerRef.current?.player2();
+                const reactPlayer = activeDeck?.ref;
+                if (reactPlayer) {
+                    const internal = reactPlayer.getInternalPlayer() as
+                        | HTMLAudioElement
+                        | undefined;
+                    if (timestamp === 0 && internal && typeof internal.currentTime === 'number') {
+                        try {
+                            internal.currentTime = 0;
+                        } catch {
+                            // Fall through to ReactPlayer seekTo below
+                        }
+                    }
+                    reactPlayer.seekTo(timestamp, type);
                 }
             },
             onPlayerStatus: async (properties) => {
+                crossfadeStateRef.current = null;
+                gaplessStateRef.current = null;
                 setIsTransitioning(false);
 
                 const status = properties.status;
@@ -465,6 +530,191 @@ export function WebPlayer() {
 
         return () => clearInterval(interval);
     }, [status, num, setTimestamp, transitionType]);
+
+    // Drive active gapless and crossfade transitions on rAF from live audio clock for smooth handoff.
+    useEffect(() => {
+        if (
+            status !== PlayerStatus.PLAYING ||
+            !isTransitioning ||
+            repeat === PlayerRepeat.ONE ||
+            (transitionType !== PlayerStyle.GAPLESS && transitionType !== PlayerStyle.CROSSFADE)
+        ) {
+            return undefined;
+        }
+
+        let rafId = 0;
+        let cancelled = false;
+
+        const tick = () => {
+            if (cancelled) {
+                return;
+            }
+            const store = usePlayerStoreBase.getState().player;
+            if (store.status !== PlayerStatus.PLAYING) {
+                return;
+            }
+
+            const activeNum: 1 | 2 = num === 1 ? 1 : 2;
+            const currentPlayer =
+                activeNum === 1 ? playerRef.current?.player1() : playerRef.current?.player2();
+            const nextPlayer =
+                activeNum === 1 ? playerRef.current?.player2() : playerRef.current?.player1();
+            const hasNextSong = activeNum === 1 ? Boolean(player2) : Boolean(player1);
+
+            if (!currentPlayer || !nextPlayer) {
+                rafId = requestAnimationFrame(tick);
+                return;
+            }
+
+            const activeInternal = getPlayableInternalAudio(currentPlayer);
+            if (
+                !activeInternal ||
+                !Number.isFinite(activeInternal.duration) ||
+                activeInternal.duration < 2
+            ) {
+                rafId = requestAnimationFrame(tick);
+                return;
+            }
+
+            if (transitionType === PlayerStyle.CROSSFADE) {
+                crossfadeHandler({
+                    crossfadeDuration,
+                    crossfadeStateRef,
+                    crossfadeStyle,
+                    currentPlayer,
+                    currentPlayerNum: num,
+                    currentTime: activeInternal.currentTime,
+                    duration: activeInternal.duration,
+                    hasNextSong,
+                    isTransitioning,
+                    nextPlayer,
+                    playerNum: activeNum,
+                    setIsTransitioning,
+                    volume,
+                });
+                rafId = requestAnimationFrame(tick);
+                return;
+            }
+
+            if (!hasNextSong || store.pauseOnNextSongEnd) {
+                rafId = requestAnimationFrame(tick);
+                return;
+            }
+
+            const nextInternal = getPlayableInternalAudio(nextPlayer);
+            if (!nextInternal) {
+                rafId = requestAnimationFrame(tick);
+                return;
+            }
+
+            let state = gaplessStateRef.current;
+            if (!state || state.player !== activeNum) {
+                state = { player: activeNum, primed: false, started: false, warming: false };
+                gaplessStateRef.current = state;
+            }
+
+            const timeLeft = activeInternal.duration - activeInternal.currentTime;
+            const ctxLatency = Math.min(
+                0.12,
+                Math.max(
+                    0,
+                    (webAudio?.context?.baseLatency || 0) + (webAudio?.context?.outputLatency || 0),
+                ),
+            );
+            const startLeadSec = Math.min(0.14, Math.max(0.055, 0.045 + ctxLatency));
+
+            // Silently prime the next deck's decoder/audio graph before the boundary so handoff starts immediately.
+            if (
+                !state.primed &&
+                !state.warming &&
+                !state.started &&
+                timeLeft > 0.6 &&
+                timeLeft <= 1.6 &&
+                nextInternal.paused &&
+                nextInternal.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+            ) {
+                const warmState = state;
+                warmState.warming = true;
+                nextPlayer.setVolume(0);
+                try {
+                    nextInternal.currentTime = 0;
+                } catch {
+                    // Ignore reset failure if stream is not seekable yet
+                }
+                nextInternal
+                    .play()
+                    .then(() => {
+                        warmState.warming = false;
+                        warmState.primed = true;
+                        const liveStore = usePlayerStoreBase.getState().player;
+                        if (
+                            cancelled ||
+                            gaplessStateRef.current !== warmState ||
+                            warmState.started ||
+                            liveStore.status !== PlayerStatus.PLAYING ||
+                            liveStore.playerNum !== activeNum
+                        ) {
+                            return;
+                        }
+                        const liveTimeLeft = activeInternal.duration - activeInternal.currentTime;
+                        if (liveTimeLeft <= 0.35) {
+                            warmState.started = true;
+                            nextPlayer.setVolume(volume);
+                            return;
+                        }
+                        nextInternal.pause();
+                        try {
+                            nextInternal.currentTime = 0;
+                        } catch {
+                            // Ignore reset failure
+                        }
+                    })
+                    .catch(() => {
+                        warmState.warming = false;
+                        warmState.primed = true;
+                    });
+            }
+
+            if (!state.started && timeLeft <= startLeadSec) {
+                state.started = true;
+                if (nextInternal.paused && nextInternal.currentTime > 0.1) {
+                    try {
+                        nextInternal.currentTime = 0;
+                    } catch {
+                        // Ignore reset failure
+                    }
+                }
+                nextPlayer.setVolume(volume);
+                if (nextInternal.paused) {
+                    nextInternal.play().catch(() => {});
+                }
+            }
+
+            if (state.started && timeLeft >= 0 && timeLeft <= GAPLESS_TAIL_FADE_SEC) {
+                currentPlayer.setVolume(volume * Math.max(0, timeLeft / GAPLESS_TAIL_FADE_SEC));
+            }
+
+            rafId = requestAnimationFrame(tick);
+        };
+
+        rafId = requestAnimationFrame(tick);
+        return () => {
+            cancelled = true;
+            cancelAnimationFrame(rafId);
+        };
+    }, [
+        crossfadeDuration,
+        crossfadeStyle,
+        isTransitioning,
+        num,
+        player1,
+        player2,
+        repeat,
+        status,
+        transitionType,
+        volume,
+        webAudio,
+    ]);
 
     useEffect(() => {
         if (status !== PlayerStatus.PLAYING || localPlayerStatus === PlayerStatus.PLAYING) {
@@ -565,11 +815,20 @@ export function WebPlayer() {
     }, [calculateReplayGain, player2, player2Source, webAudio]);
 
     const [readyTrackUniqueId, setReadyTrackUniqueId] = useState('');
+    const [hasBootstrappedPlayback, setHasBootstrappedPlayback] = useState(false);
     const activeSong = num === 1 ? player1 : player2;
     const inactiveSong = num === 1 ? player2 : player1;
     const isActiveTrackReady = Boolean(
         activeSong?._uniqueId && readyTrackUniqueId === activeSong._uniqueId,
     );
+    const shouldPreloadInactive =
+        isActiveTrackReady || hasBootstrappedPlayback || Boolean(isTransitioning);
+
+    useEffect(() => {
+        if (isActiveTrackReady && !hasBootstrappedPlayback) {
+            setHasBootstrappedPlayback(true);
+        }
+    }, [hasBootstrappedPlayback, isActiveTrackReady]);
 
     useEffect(() => {
         if (!activeSong?._uniqueId || readyTrackUniqueId === activeSong._uniqueId) {
@@ -591,8 +850,18 @@ export function WebPlayer() {
         prefetchNextTrackAssets(inactiveSong);
     }, [inactiveSong, isActiveTrackReady]);
 
-    const player1Url = useSongUrl(player1, num === 1, transcode, num === 1 || isActiveTrackReady);
-    const player2Url = useSongUrl(player2, num === 2, transcode, num === 2 || isActiveTrackReady);
+    const player1Url = useSongUrl(
+        player1,
+        num === 1,
+        transcode,
+        num === 1 || shouldPreloadInactive,
+    );
+    const player2Url = useSongUrl(
+        player2,
+        num === 2,
+        transcode,
+        num === 2 || shouldPreloadInactive,
+    );
 
     const applyPendingSeekIfNeeded = useCallback(
         (reactPlayer: ReactPlayer, activeSlot: 1 | 2) => {
@@ -749,7 +1018,7 @@ export function WebPlayer() {
             playerNum={num}
             playerRef={playerRef}
             playerStatus={localPlayerStatus}
-            preloadInactive={isActiveTrackReady}
+            preloadInactive={shouldPreloadInactive}
             preservesPitch={preservePitch}
             speed={speed}
             src1={player1Url}
@@ -761,6 +1030,7 @@ export function WebPlayer() {
 
 function crossfadeHandler(args: {
     crossfadeDuration: number;
+    crossfadeStateRef: React.RefObject<CrossfadeState | null>;
     crossfadeStyle: CrossfadeStyle;
     currentPlayer: {
         ref: null | ReactPlayer;
@@ -781,6 +1051,7 @@ function crossfadeHandler(args: {
 }) {
     const {
         crossfadeDuration,
+        crossfadeStateRef,
         crossfadeStyle,
         currentPlayer,
         currentPlayerNum,
@@ -797,6 +1068,7 @@ function crossfadeHandler(args: {
 
     if (usePlayerStoreBase.getState().player.status !== PlayerStatus.PLAYING) {
         if (isTransitioning) {
+            crossfadeStateRef.current = null;
             setIsTransitioning(false);
         }
         return;
@@ -809,22 +1081,43 @@ function crossfadeHandler(args: {
         nextPlayer.ref?.getInternalPlayer()?.pause();
 
         if (isTransitioning) {
+            crossfadeStateRef.current = null;
             setIsTransitioning(false);
         }
 
         return;
     }
 
+    const effectiveFadeDuration = duration > 0 ? Math.min(crossfadeDuration, duration * 0.45) : 0;
+    const timeLeft = duration - currentTime;
+    const nextInternal = getPlayableInternalAudio(nextPlayer);
+
     if (!isTransitioning) {
-        if (duration > 0 && currentTime > duration - crossfadeDuration) {
+        if (effectiveFadeDuration > 0 && timeLeft <= effectiveFadeDuration) {
             // Skip pre-starting next player if pauseOnNextSongEnd is set
             if (usePlayerStoreBase.getState().player.pauseOnNextSongEnd) {
                 return;
             }
+            if (!nextInternal) {
+                return;
+            }
 
+            if (nextInternal.paused && nextInternal.currentTime > 0.25) {
+                try {
+                    nextInternal.currentTime = 0;
+                } catch {
+                    // Ignore reset error if stream is not seekable yet
+                }
+            }
             nextPlayer.setVolume(0);
-            nextPlayer.ref?.getInternalPlayer().play();
-            return setIsTransitioning(player);
+            crossfadeStateRef.current = {
+                fadeSpan: effectiveFadeDuration,
+                playAttempted: true,
+                player,
+                startedAtTimeLeft: null,
+            };
+            nextInternal.play().catch(() => {});
+            setIsTransitioning(player);
         }
 
         return;
@@ -834,9 +1127,50 @@ function crossfadeHandler(args: {
         return;
     }
 
-    const timeLeft = duration - currentTime;
+    if (!nextInternal) {
+        currentPlayer.setVolume(volume);
+        nextPlayer.setVolume(0);
+        return;
+    }
 
-    const progress = (crossfadeDuration - timeLeft) / crossfadeDuration;
+    const nextIsPlaying =
+        !nextInternal.paused && nextInternal.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+    if (!nextIsPlaying) {
+        // Hold current track at full volume until next track actually outputs audio (no silence gap).
+        currentPlayer.setVolume(volume);
+        nextPlayer.setVolume(0);
+        if (!crossfadeStateRef.current?.playAttempted) {
+            crossfadeStateRef.current = {
+                fadeSpan: effectiveFadeDuration,
+                playAttempted: true,
+                player,
+                startedAtTimeLeft: null,
+            };
+            nextInternal.play().catch(() => {});
+        }
+        return;
+    }
+
+    let state = crossfadeStateRef.current;
+    if (!state || state.player !== player) {
+        state = {
+            fadeSpan: effectiveFadeDuration,
+            playAttempted: true,
+            player,
+            startedAtTimeLeft: null,
+        };
+        crossfadeStateRef.current = state;
+    }
+
+    if (state.startedAtTimeLeft === null) {
+        state.startedAtTimeLeft = Math.max(0.25, timeLeft);
+        state.fadeSpan = Math.max(0.25, Math.min(effectiveFadeDuration, state.startedAtTimeLeft));
+    }
+
+    const progress = Math.max(
+        0,
+        Math.min(1, (state.startedAtTimeLeft - timeLeft) / state.fadeSpan),
+    );
 
     const { easeIn, easeOut } = getCrossfadeEasing(crossfadeStyle);
 
@@ -891,7 +1225,6 @@ function gaplessHandler(args: {
     currentTime: number;
     duration: number;
     hasNextSong: boolean;
-    isFlac: boolean;
     isTransitioning: boolean | string;
     nextPlayer: {
         ref: null | ReactPlayer;
@@ -899,15 +1232,8 @@ function gaplessHandler(args: {
     };
     setIsTransitioning: Dispatch<boolean | string>;
 }) {
-    const {
-        currentTime,
-        duration,
-        hasNextSong,
-        isFlac,
-        isTransitioning,
-        nextPlayer,
-        setIsTransitioning,
-    } = args;
+    const { currentTime, duration, hasNextSong, isTransitioning, nextPlayer, setIsTransitioning } =
+        args;
 
     if (usePlayerStoreBase.getState().player.status !== PlayerStatus.PLAYING) {
         if (isTransitioning) {
@@ -930,26 +1256,8 @@ function gaplessHandler(args: {
         return null;
     }
 
-    if (!isTransitioning) {
-        if (currentTime > duration - 2) {
-            return setIsTransitioning(true);
-        }
-
-        return null;
-    }
-
-    const durationPadding = getDurationPadding(isFlac);
-
-    if (currentTime + durationPadding >= duration) {
-        // Skip pre-starting next player if pauseOnNextSongEnd is set
-        if (usePlayerStoreBase.getState().player.pauseOnNextSongEnd) {
-            return null;
-        }
-
-        return nextPlayer.ref
-            ?.getInternalPlayer()
-            ?.play()
-            .catch(() => {});
+    if (!isTransitioning && currentTime > duration - 2) {
+        return setIsTransitioning(true);
     }
 
     return null;
@@ -993,13 +1301,16 @@ function getDuration(ref: null | ReactPlayer | undefined) {
     return ref?.getInternalPlayer()?.duration || 0;
 }
 
-function getDurationPadding(isFlac: boolean) {
-    switch (isFlac) {
-        case false:
-            return 0.116;
-        case true:
-            return 0.065;
+function getPlayableInternalAudio(player: { ref: null | ReactPlayer }): HTMLAudioElement | null {
+    const internal = player.ref?.getInternalPlayer() as HTMLAudioElement | undefined;
+    if (!internal) {
+        return null;
     }
+    const src = internal.currentSrc || internal.getAttribute?.('src') || '';
+    if (!src || src.startsWith('data:')) {
+        return null;
+    }
+    return internal;
 }
 
 /**

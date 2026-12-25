@@ -17,7 +17,7 @@ import type {
 
 import { LyricsCache, type TrackPrefs } from './cache';
 import { ProviderHealthTracker } from './health';
-import { normalizeTrackQuery } from './normalize';
+import { isInstrumentalTitle, normalizeTrackQuery } from './normalize';
 import { exportLyricsFromModel } from './parsers/export';
 import { linesToLrc } from './parsers/lrc.parser';
 import { calibrateLyricsSyncLevel, internalLyricsToEntries } from './parsers/model-utils';
@@ -145,6 +145,7 @@ export class LyricsOrchestrator {
 
     public async getAllLyrics(query: TrackQuery): Promise<Candidate[]> {
         const nq = normalizeTrackQuery(query);
+        if (isInstrumentalTitle(nq.title, nq.album)) return [];
         const planned = this.registry.planForQuery(nq, {
             health: this.health,
             now: Date.now(),
@@ -338,6 +339,18 @@ export class LyricsOrchestrator {
             : prefs.preferredProvider
               ? canonicalProviderId(prefs.preferredProvider)
               : null;
+
+        if (isInstrumentalTitle(nq.title, nq.album)) {
+            return {
+                alternates: [],
+                attempts: { Title: 'Instrumental track' },
+                fromCache: false,
+                kind: 'instrumental',
+                offsetMs: prefs.offsetMs,
+                provider: 'none',
+                trackKey: nq.trackKey,
+            };
+        }
 
         // Stage 2: Local source (always highest priority, completely offline)
         const localProvider = this.registry.getProvider('LocalFile');

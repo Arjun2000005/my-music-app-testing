@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 import styles from './apple-music-background.module.css';
 
@@ -145,7 +145,8 @@ export const KawarpBackground = memo(
         const containerRef = useRef<HTMLDivElement | null>(null);
         const canvasRef = useRef<HTMLCanvasElement | null>(null);
         const engineRef = useRef<KawarpEngine | null>(null);
-        const applySizeRef = useRef<(() => void) | null>(null);
+        const applySizeRef = useRef<((force?: boolean) => boolean) | null>(null);
+        const pendingResizeRef = useRef(false);
         const fadeTimerRef = useRef<null | ReturnType<typeof setTimeout>>(null);
         const onReadyRef = useRef(onReady);
 
@@ -176,6 +177,8 @@ export const KawarpBackground = memo(
             !isCoveredByFullscreen;
         const suspendedRef = useRef(suspended);
         suspendedRef.current = suspended;
+        const pausedRef = useRef(paused);
+        pausedRef.current = paused;
         const wasSuspendedRef = useRef(suspended);
 
         useEffect(() => {
@@ -306,7 +309,11 @@ export const KawarpBackground = memo(
             const engine = engineRef.current;
             if (!engine) return;
             if (shouldAnimate) {
-                engine.start();
+                const resized = pendingResizeRef.current
+                    ? (applySizeRef.current?.(true) ?? false)
+                    : false;
+                pendingResizeRef.current = false;
+                engine.start(resized);
             } else {
                 engine.stop();
             }
@@ -320,24 +327,32 @@ export const KawarpBackground = memo(
 
             let settleTimer: null | ReturnType<typeof setTimeout> = null;
 
-            const applySize = () => {
-                if (suspendedRef.current) return;
+            const applySize = (force = false): boolean => {
+                if (suspendedRef.current || (!force && pausedRef.current)) {
+                    pendingResizeRef.current = true;
+                    return false;
+                }
+                pendingResizeRef.current = false;
                 const rect = container.getBoundingClientRect();
-                if (rect.width <= 0 || rect.height <= 0) return;
+                if (rect.width <= 0 || rect.height <= 0) return false;
                 const maxDim = Math.max(rect.width, rect.height);
                 const scale = Math.min(renderScale, maxDimension / maxDim);
                 const width = Math.max(1, Math.round(rect.width * scale));
                 const height = Math.max(1, Math.round(rect.height * scale));
                 if (Math.abs(canvas.width - width) <= 2 && Math.abs(canvas.height - height) <= 2) {
-                    return;
+                    return false;
                 }
                 canvas.width = width;
                 canvas.height = height;
                 engineRef.current?.resize();
+                return true;
             };
 
             const scheduleSize = () => {
-                if (suspendedRef.current) return;
+                if (suspendedRef.current || pausedRef.current) {
+                    pendingResizeRef.current = true;
+                    return;
+                }
                 if (settleTimer) clearTimeout(settleTimer);
                 settleTimer = setTimeout(() => {
                     settleTimer = null;
@@ -361,12 +376,17 @@ export const KawarpBackground = memo(
             };
         }, [dynamicBackground, engineVersion, kawarpFailed, maxDimension, renderScale]);
 
-        useLayoutEffect(() => {
+        useEffect(() => {
             const wasSuspended = wasSuspendedRef.current;
             wasSuspendedRef.current = suspended;
-            if (suspended || !wasSuspended || !dynamicBackground || kawarpFailed) return;
-            applySizeRef.current?.();
-            engineRef.current?.renderSingleFrame();
+            if (suspended || !wasSuspended || !dynamicBackground || kawarpFailed) return undefined;
+            // Defer WebGL repaint off the opening slide's first frame; resize waits until slide settles.
+            const rafId = requestAnimationFrame(() => {
+                if (!suspendedRef.current) {
+                    engineRef.current?.renderSingleFrame();
+                }
+            });
+            return () => cancelAnimationFrame(rafId);
         }, [dynamicBackground, kawarpFailed, suspended]);
 
         useEffect(() => {
@@ -384,11 +404,15 @@ export const KawarpBackground = memo(
             if (!engine) return;
 
             if (engine.hasImageFor(imageUrl)) {
-                engine.renderSingleFrame();
+                const rafId = requestAnimationFrame(() => {
+                    if (!suspendedRef.current) {
+                        engineRef.current?.renderSingleFrame();
+                    }
+                });
                 setKawarpLoaded(true);
                 setKawarpShown(true);
                 onReadyRef.current?.();
-                return;
+                return () => cancelAnimationFrame(rafId);
             }
 
             let cancelled = false;

@@ -724,6 +724,25 @@
     white-space: nowrap;
 }
 
+.mediaCardArtistLink {
+    display: inline;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    transition: color 120ms ease;
+}
+
+.mediaCardArtistLink:hover,
+.mediaCardArtistLink:focus-visible {
+    color: var(--theme-colors-foreground, #fff);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    outline: none;
+}
+
 .editorialQuote {
     display: -webkit-box;
     margin-top: 4px;

@@ -10,17 +10,27 @@ import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { LibraryItem, Playlist } from '/@/shared/types/domain-types';
 
 interface PlaylistContextMenuProps {
+    context?: 'home';
     items: Playlist[];
     type: LibraryItem.PLAYLIST;
 }
 
-export const PlaylistContextMenu = ({ items }: PlaylistContextMenuProps) => {
+export const PlaylistContextMenu = ({ context, items }: PlaylistContextMenuProps) => {
     const { ids } = useMemo(() => {
         const ids = items.map((item) => item.id);
         return { ids };
     }, [items]);
 
     const { userId, ...permissions } = usePermissions();
+
+    if (context === 'home') {
+        return (
+            <ContextMenu.Content>
+                <PlayAction ids={ids} itemType={LibraryItem.PLAYLIST} />
+                <GetInfoAction disabled={items.length === 0} items={items} />
+            </ContextMenu.Content>
+        );
+    }
 
     const canEditPublic = permissions.playlists.editPublic;
 

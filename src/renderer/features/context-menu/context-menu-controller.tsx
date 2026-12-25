@@ -122,6 +122,7 @@ type AlbumArtistContextMenuProps = {
 };
 
 type AlbumContextMenuProps = {
+    context?: 'home' | 'madeForYou';
     items: Album[];
     type: LibraryItem.ALBUM;
 };
@@ -142,11 +143,13 @@ type GenreContextMenuProps = {
 };
 
 type PlaylistContextMenuProps = {
+    context?: 'home';
     items: Playlist[];
     type: LibraryItem.PLAYLIST;
 };
 
 type PlaylistSongContextMenuProps = {
+    hideAddToPlaylist?: boolean;
     items: Song[];
     type: LibraryItem.PLAYLIST_SONG;
 };
@@ -157,6 +160,8 @@ type QueueSongContextMenuProps = {
 };
 
 type SongContextMenuProps = {
+    context?: 'local';
     items: Song[];
+    onRemove?: (song: Song) => void;
     type: LibraryItem.SONG;
 };

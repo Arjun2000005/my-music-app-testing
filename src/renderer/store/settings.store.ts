@@ -567,6 +567,7 @@ export const GeneralSettingsSchema = z.object({
     primaryShade: z.number().min(0).max(9),
     qobuz: z.boolean(),
     resume: z.boolean(),
+    rightPanelCurveStyle: z.enum(['joined', 'split']).default('split'),
     shareExpiration: ShareExpirationSchema,
     showFavorites: z.boolean(),
     showLyricsInSidebar: z.boolean(),
@@ -602,6 +603,7 @@ export const GeneralSettingsSchema = z.object({
     upNextQueue: z.boolean(),
     useThemeAccentColor: z.boolean(),
     useThemePrimaryShade: z.boolean(),
+    visualEffects: z.boolean().default(true),
     volumeWheelStep: z.number(),
     volumeWidth: z.number(),
     zoomFactor: z.number(),
@@ -1424,6 +1426,7 @@ const initialState: SettingsState = {
         primaryShade: 6,
         qobuz: true,
         resume: true,
+        rightPanelCurveStyle: 'split',
         shareExpiration: {
             amount: 1,
             unit: ShareExpirationUnit.YEAR,
@@ -1462,9 +1465,10 @@ const initialState: SettingsState = {
         upNextQueue: true,
         useThemeAccentColor: false,
         useThemePrimaryShade: true,
+        visualEffects: true,
         volumeWheelStep: 5,
         volumeWidth: 124,
-        zoomFactor: utils?.isWindows() ? 75 : 100,
+        zoomFactor: 100,
     },
     hotkeys: {
         bindings: {
@@ -3070,10 +3074,28 @@ export const useSettingsStore = createWithEqualityFn<SettingsSlice>()(
                     state.general.zoomFactor = 100;
                 }
 
+                // Move legacy forced Windows 75% default onto universal display-aware 100% baseline
+                if (
+                    version < 46 &&
+                    utils?.isWindows() &&
+                    Number(state.general?.zoomFactor) === 75
+                ) {
+                    state.general.zoomFactor = 100;
+                }
+
+                // 85% is now the universal Windows/Linux 100% baseline (DEFAULT_UI_SCALE = 0.85)
+                if (
+                    version < 47 &&
+                    (utils?.isWindows() || utils?.isLinux()) &&
+                    Number(state.general?.zoomFactor) === 85
+                ) {
+                    state.general.zoomFactor = 100;
+                }
+
                 return persistedState;
             },
             name: 'store_settings',
-            version: 45,
+            version: 47,
         },
     ),
 );
@@ -3086,6 +3108,9 @@ export const useTableSettings = (type: ItemListKey) =>
     useSettingsStore((state) => state.lists[type as keyof typeof state.lists]);
 
 export const useGeneralSettings = () => useSettingsStore((state) => state.general, shallow);
+
+export const useVisualEffects = () =>
+    useSettingsStore((state) => state.general.visualEffects ?? true);
 
 export const usePlaybackType = () => useSettingsStore((state) => state.playback.type, shallow);
 
@@ -3333,6 +3358,9 @@ export const useArtistItems = () => useSettingsStore((state) => state.general.ar
 
 export const useArtistReleaseTypeItems = () =>
     useSettingsStore((state) => state.general.artistReleaseTypeItems, shallow);
+
+export const useRightPanelCurveStyle = () =>
+    useSettingsStore((state) => state.general.rightPanelCurveStyle ?? 'split');
 
 export const useZoomFactor = () => useSettingsStore((state) => state.general.zoomFactor, shallow);
 

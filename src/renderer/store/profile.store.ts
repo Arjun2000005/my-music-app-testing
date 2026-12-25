@@ -121,7 +121,7 @@ export function getProfileInitials(displayName: string): string {
     return firstChar ? firstChar.toUpperCase() : 'M';
 }
 
-const DEFAULT_DISPLAY_NAME = 'Music Listener';
+export const DEFAULT_DISPLAY_NAME = 'Music Listener';
 const DEFAULT_AVATAR_PRESET: ProfileAvatarPresetId = 'crimson';
 const DEFAULT_AVATAR_SOURCE: ProfileAvatarSource = 'initials';
 const DEFAULT_AVATAR_PACK_ID: ProfileAvatarPackId = 'pack-01';

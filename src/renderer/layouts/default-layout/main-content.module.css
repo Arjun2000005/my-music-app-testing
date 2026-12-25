@@ -22,6 +22,8 @@
 }
 
 .main-content-stage {
+    --right-sidebar-border-left-width: 0px;
+    --right-sidebar-top-left-radius: 16px;
     --right-sidebar-width: clamp(302px, 25vw, 405px);
 
     position: relative;
@@ -36,7 +38,7 @@
     container-name: main-stage;
     container-type: inline-size;
     overflow: hidden;
-    background: color-mix(in srgb, var(--theme-colors-background) 85%, black);
+    background: rgb(13 13 13);
 
     @mixin light {
         background: color-mix(in srgb, var(--theme-colors-background) 97%, black);
@@ -52,7 +54,7 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    background: color-mix(in srgb, var(--theme-colors-background) 85%, black);
+    background: rgb(13 13 13);
 
     @mixin light {
         background: color-mix(in srgb, var(--theme-colors-background) 97%, black);
@@ -76,12 +78,31 @@
     border-top-right-radius: 16px;
 }
 
+.main-content-container:not(.shell) .main-content-body:not(.with-right-sidebar) {
+    width: calc(100% - var(--panel-gap, 8px));
+}
+
 .main-content-body.with-right-sidebar {
     width: calc(100% - min(var(--right-sidebar-width, 420px), 100%) - var(--panel-gap, 8px));
 }
 
+.main-content-container.right-panel-joined:not(.shell) .main-content-stage {
+    --right-sidebar-border-left-width: 1px;
+    --right-sidebar-top-left-radius: 0px;
+}
+
+.main-content-container.right-panel-joined:not(.shell) .main-content-viewport {
+    border-top-left-radius: 16px;
+}
+
+.main-content-container.right-panel-joined:not(.shell) .main-content-body.with-right-sidebar {
+    width: calc(100% - min(var(--right-sidebar-width, 420px), 100%));
+    border-top-right-radius: 0;
+}
+
 @container main-stage (width <= 1040px) {
-    .main-content-body.with-right-sidebar {
+    .main-content-body.with-right-sidebar,
+    .main-content-container.right-panel-joined:not(.shell) .main-content-body.with-right-sidebar {
         width: 100%;
     }
 }

@@ -3,9 +3,9 @@
     max-width: 100%;
     padding: 0 1rem;
     font-weight: 700;
-    letter-spacing: -0.015em;
     line-height: 1.25;
     color: var(--theme-colors-foreground);
+    letter-spacing: -0.015em;
     word-break: normal;
     overflow-wrap: break-word;
     opacity: var(--lyric-opacity, 0.35);
@@ -23,13 +23,13 @@
 .karaoke-line:global(.lyrics-line-animating),
 .karaoke-line:global(.lyrics-line-pre-animating) {
     opacity: 1 !important;
-    filter: blur(0px) !important;
+    filter: blur(0) !important;
     transform: scale(1.02);
 }
 
 .karaoke-line:hover {
-    filter: blur(0px) !important;
     opacity: 0.85 !important;
+    filter: blur(0) !important;
 }
 
 .karaoke-line:global(.lyrics-line-animating) {
@@ -74,4 +74,9 @@
     max-width: 100%;
     overflow-wrap: break-word;
     white-space: normal;
+}
+
+:global(:root[data-visual-effects='off']) .karaoke-line {
+    filter: none !important;
+    will-change: opacity, transform;
 }

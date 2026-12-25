@@ -5,6 +5,7 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'r
 
 import { AudioPlayer, PlayerOnProgressProps } from '/@/renderer/features/player/audio-player/types';
 import { convertToLogVolume } from '/@/renderer/features/player/audio-player/utils/player-utils';
+import { isOfflineNow, showOfflinePlayToast } from '/@/renderer/store/network.store';
 import { logger } from '/@/renderer/utils/logger';
 import { PlayerStatus } from '/@/shared/types/types';
 
@@ -45,7 +46,99 @@ interface WebPlayerEngineProps {
 }
 
 const MAX_NETWORK_RETRIES = 5;
-const NETWORK_RETRY_DELAY_MS = 2000;
+const NETWORK_RETRY_DELAYS_MS = [600, 1200, 2000, 3000, 4000];
+const NETWORK_RETRY_RESET_SEC = 10;
+const STALL_RECOVERY_TIMEOUT_MS = 6000;
+
+const pendingReloadCleanups = new WeakMap<HTMLAudioElement, () => void>();
+
+const clearPendingReload = (audio: HTMLAudioElement | null | undefined) => {
+    if (!audio) return;
+    pendingReloadCleanups.get(audio)?.();
+    pendingReloadCleanups.delete(audio);
+};
+
+const reloadAudioPreservingPosition = (
+    audio: HTMLAudioElement,
+    expectedSrc: string,
+    resumeTimeRef: React.RefObject<null | number>,
+    lastProgressSecondsRef: React.RefObject<number>,
+    shouldPlay: () => boolean,
+    onPlayError?: (err: unknown) => void,
+) => {
+    clearPendingReload(audio);
+
+    const bestKnownTime = Math.max(
+        resumeTimeRef.current ?? 0,
+        Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+        Number.isFinite(lastProgressSecondsRef.current) ? lastProgressSecondsRef.current : 0,
+    );
+    if (bestKnownTime > 0.5) {
+        resumeTimeRef.current = bestKnownTime;
+    }
+    const targetTime = resumeTimeRef.current;
+
+    const applySeek = () => {
+        if (targetTime === null || targetTime <= 0.5) {
+            return;
+        }
+        const safeMax =
+            Number.isFinite(audio.duration) && audio.duration > 1
+                ? audio.duration - 0.5
+                : targetTime;
+        const clamped = Math.min(targetTime, Math.max(0, safeMax));
+        try {
+            audio.currentTime = clamped;
+        } catch {
+            // Ignore seek failures on unseekable live/data streams
+        }
+    };
+
+    const cleanup = () => {
+        audio.removeEventListener('loadedmetadata', onLoadedMetadata);
+        audio.removeEventListener('canplay', onCanPlay);
+        if (pendingReloadCleanups.get(audio) === cleanup) {
+            pendingReloadCleanups.delete(audio);
+        }
+    };
+
+    const onCanPlay = () => {
+        cleanup();
+        const liveSrc = audio.currentSrc || audio.getAttribute('src') || '';
+        if (!shouldPlay() || liveSrc !== expectedSrc) {
+            return;
+        }
+        // Chromium occasionally ignores a seek issued during loadedmetadata on streamed MP4/WebM.
+        if (
+            targetTime !== null &&
+            targetTime > 0.5 &&
+            Math.abs(audio.currentTime - targetTime) > 1
+        ) {
+            applySeek();
+        }
+        audio.play().catch((err) => onPlayError?.(err));
+    };
+
+    const onLoadedMetadata = () => {
+        const liveSrc = audio.currentSrc || audio.getAttribute('src') || '';
+        if (!shouldPlay() || liveSrc !== expectedSrc) {
+            cleanup();
+            return;
+        }
+        applySeek();
+    };
+
+    if (targetTime !== null && targetTime > 0.5) {
+        pendingReloadCleanups.set(audio, cleanup);
+        audio.addEventListener('loadedmetadata', onLoadedMetadata, { once: true });
+        audio.addEventListener('canplay', onCanPlay, { once: true });
+        audio.load();
+        return;
+    }
+
+    audio.load();
+    audio.play().catch((err) => onPlayError?.(err));
+};
 
 const FILE_CONFIG_ACTIVE = {
     file: { attributes: { crossOrigin: 'anonymous', preload: 'auto' }, forceAudio: true },
@@ -117,8 +210,14 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
     const player2Ref = useRef<null | ReactPlayer>(null);
     const networkRetryCount1 = useRef(0);
     const networkRetryCount2 = useRef(0);
+    const resumeTime1Ref = useRef<null | number>(null);
+    const resumeTime2Ref = useRef<null | number>(null);
+    const lastProgressSeconds1Ref = useRef(0);
+    const lastProgressSeconds2Ref = useRef(0);
     const retryTimer1 = useRef<null | ReturnType<typeof setTimeout>>(null);
     const retryTimer2 = useRef<null | ReturnType<typeof setTimeout>>(null);
+    const stallTimer1 = useRef<null | ReturnType<typeof setTimeout>>(null);
+    const stallTimer2 = useRef<null | ReturnType<typeof setTimeout>>(null);
     const deferredErrorSrc1 = useRef<null | string>(null);
     const deferredErrorSrc2 = useRef<null | string>(null);
     const consecutivePermanentFailuresRef = useRef(0);
@@ -203,11 +302,11 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
             player2Ref.current?.getInternalPlayer()?.pause();
         },
         play() {
-            player1Ref.current?.getInternalPlayer()?.pause();
-            player2Ref.current?.getInternalPlayer()?.pause();
             if (playerNum === 1) {
+                player2Ref.current?.getInternalPlayer()?.pause();
                 player1Ref.current?.getInternalPlayer()?.play();
             } else {
+                player1Ref.current?.getInternalPlayer()?.pause();
                 player2Ref.current?.getInternalPlayer()?.play();
             }
         },
@@ -232,9 +331,15 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 type = 'seconds';
             }
 
-            playerNum === 1
-                ? player1Ref.current?.seekTo(seekTo, type)
-                : player2Ref.current?.seekTo(seekTo, type);
+            if (playerNum === 1) {
+                resumeTime1Ref.current = null;
+                lastProgressSeconds1Ref.current = seekTo;
+                player1Ref.current?.seekTo(seekTo, type);
+            } else {
+                resumeTime2Ref.current = null;
+                lastProgressSeconds2Ref.current = seekTo;
+                player2Ref.current?.seekTo(seekTo, type);
+            }
         },
         setVolume(nextVol: number) {
             const norm = normalizeVolume(nextVol);
@@ -346,6 +451,8 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
         networkRetryCountRef: React.RefObject<number>,
         deferredErrorSrcRef: React.RefObject<null | string>,
         retryTimerRef: React.RefObject<null | ReturnType<typeof setTimeout>>,
+        resumeTimeRef: React.RefObject<null | number>,
+        lastProgressSecondsRef: React.RefObject<number>,
     ) => {
         return ({ target }: ErrorEvent) => {
             const { current: player } = playerRef;
@@ -382,6 +489,18 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED;
 
             if (isNetworkError) {
+                const isLocalStream = currentSrc.includes('/local/stream');
+                if (!isLocalStream && isOfflineNow()) {
+                    pauseBothPlayers();
+                    logger.warn('Playback paused because device is offline', {
+                        code,
+                        deckNum,
+                        label,
+                    });
+                    onErrorPauseFn();
+                    showOfflinePlayToast('Connection lost - only local music can play');
+                    return;
+                }
                 const audio = target;
                 const expectedSrc = currentSrc;
                 void (async () => {
@@ -409,12 +528,28 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                     }
 
                     if (networkRetryCountRef.current < MAX_NETWORK_RETRIES) {
+                        const retryIndex = networkRetryCountRef.current;
                         networkRetryCountRef.current += 1;
+                        const knownTime = Math.max(
+                            resumeTimeRef.current ?? 0,
+                            Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+                            Number.isFinite(lastProgressSecondsRef.current)
+                                ? lastProgressSecondsRef.current
+                                : 0,
+                        );
+                        if (knownTime > 0.5) {
+                            resumeTimeRef.current = knownTime;
+                        }
+                        const retryDelay =
+                            NETWORK_RETRY_DELAYS_MS[
+                                Math.min(retryIndex, NETWORK_RETRY_DELAYS_MS.length - 1)
+                            ];
                         logger.warn('Playback error, retrying', {
                             code,
                             deckNum,
                             label,
                             ...(message ? { message } : {}),
+                            resumeTime: resumeTimeRef.current ?? 0,
                             retryCount: networkRetryCountRef.current,
                         });
                         clearTimerRef(retryTimerRef);
@@ -431,23 +566,32 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                             if (!isTransitioningRef.current) {
                                 pauseBothPlayers();
                             }
-                            audio.load();
-                            audio.play().catch((playErr: unknown) => {
-                                if (playErr instanceof Error && playErr.name === 'AbortError') {
-                                    return;
-                                }
-                                logger.warn('Playback retry play interrupted', {
-                                    code,
-                                    deckNum,
-                                    error:
-                                        playErr instanceof Error
-                                            ? playErr.message
-                                            : String(playErr),
-                                    label,
-                                    retryCount: networkRetryCountRef.current,
-                                });
-                            });
-                        }, NETWORK_RETRY_DELAY_MS);
+                            reloadAudioPreservingPosition(
+                                audio,
+                                expectedSrc,
+                                resumeTimeRef,
+                                lastProgressSecondsRef,
+                                () =>
+                                    playerStatusRef.current === PlayerStatus.PLAYING &&
+                                    (deckNum === playerNumRef.current ||
+                                        isTransitioningRef.current),
+                                (playErr: unknown) => {
+                                    if (playErr instanceof Error && playErr.name === 'AbortError') {
+                                        return;
+                                    }
+                                    logger.warn('Playback retry play interrupted', {
+                                        code,
+                                        deckNum,
+                                        error:
+                                            playErr instanceof Error
+                                                ? playErr.message
+                                                : String(playErr),
+                                        label,
+                                        retryCount: networkRetryCountRef.current,
+                                    });
+                                },
+                            );
+                        }, retryDelay);
                         return;
                     }
 
@@ -482,20 +626,30 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
 
     useEffect(() => {
         networkRetryCount1.current = 0;
+        resumeTime1Ref.current = null;
+        lastProgressSeconds1Ref.current = 0;
         deferredErrorSrc1.current = null;
         clearTimerRef(retryTimer1);
+        clearTimerRef(stallTimer1);
+        clearPendingReload(player1Ref.current?.getInternalPlayer() as HTMLAudioElement | undefined);
     }, [src1]);
 
     useEffect(() => {
         networkRetryCount2.current = 0;
+        resumeTime2Ref.current = null;
+        lastProgressSeconds2Ref.current = 0;
         deferredErrorSrc2.current = null;
         clearTimerRef(retryTimer2);
+        clearTimerRef(stallTimer2);
+        clearPendingReload(player2Ref.current?.getInternalPlayer() as HTMLAudioElement | undefined);
     }, [src2]);
 
     useEffect(() => {
         return () => {
             clearTimerRef(retryTimer1);
             clearTimerRef(retryTimer2);
+            clearTimerRef(stallTimer1);
+            clearTimerRef(stallTimer2);
         };
     }, []);
 
@@ -527,8 +681,18 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
             }
             const internal = deckRef.current?.getInternalPlayer() as HTMLAudioElement | undefined;
             if (internal) {
-                internal.load();
-                internal.play().catch(() => {});
+                const resumeRef = activeDeck === 1 ? resumeTime1Ref : resumeTime2Ref;
+                const progressRef =
+                    activeDeck === 1 ? lastProgressSeconds1Ref : lastProgressSeconds2Ref;
+                reloadAudioPreservingPosition(
+                    internal,
+                    activeSrc,
+                    resumeRef,
+                    progressRef,
+                    () =>
+                        playerStatusRef.current === PlayerStatus.PLAYING &&
+                        playerNumRef.current === activeDeck,
+                );
             }
         })();
     }, [handlePermanentFailure, playerNum, playerStatus, src1, src2]);
@@ -538,6 +702,14 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
         if (playerStatus !== PlayerStatus.PLAYING) {
             clearTimerRef(retryTimer1);
             clearTimerRef(retryTimer2);
+            clearTimerRef(stallTimer1);
+            clearTimerRef(stallTimer2);
+            clearPendingReload(
+                player1Ref.current?.getInternalPlayer() as HTMLAudioElement | undefined,
+            );
+            clearPendingReload(
+                player2Ref.current?.getInternalPlayer() as HTMLAudioElement | undefined,
+            );
             pauseBothPlayers();
             return;
         }
@@ -550,6 +722,90 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
             player1Ref.current?.getInternalPlayer()?.pause();
         }
     }, [isTransitioning, playerNum, playerStatus, pauseBothPlayers]);
+
+    // Recover silently stalled streams (e.g. half-open socket after a long pause) without restarting at 0:00.
+    useEffect(() => {
+        if (playerStatus !== PlayerStatus.PLAYING || isLoading || !ReactPlayerComponent) {
+            return undefined;
+        }
+        const activeDeck: 1 | 2 = playerNum === 1 ? 1 : 2;
+        const deckRef = activeDeck === 1 ? player1Ref : player2Ref;
+        const audio = deckRef.current?.getInternalPlayer() as HTMLAudioElement | undefined;
+        if (!audio || !(audio instanceof HTMLAudioElement)) {
+            return undefined;
+        }
+        const stallTimerRef = activeDeck === 1 ? stallTimer1 : stallTimer2;
+        const retryCountRef = activeDeck === 1 ? networkRetryCount1 : networkRetryCount2;
+        const resumeRef = activeDeck === 1 ? resumeTime1Ref : resumeTime2Ref;
+        const progressRef = activeDeck === 1 ? lastProgressSeconds1Ref : lastProgressSeconds2Ref;
+
+        const cancelStallTimer = () => clearTimerRef(stallTimerRef);
+
+        const scheduleStallRecovery = () => {
+            if (stallTimerRef.current) return;
+            const initialSrc = audio.currentSrc || audio.getAttribute('src') || '';
+            if (!initialSrc || initialSrc === EMPTY_SOURCE) return;
+            if (!initialSrc.includes('/local/stream') && isOfflineNow()) return;
+
+            const startTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+            stallTimerRef.current = setTimeout(() => {
+                stallTimerRef.current = null;
+                const liveSrc = audio.currentSrc || audio.getAttribute('src') || '';
+                if (
+                    playerStatusRef.current !== PlayerStatus.PLAYING ||
+                    playerNumRef.current !== activeDeck ||
+                    liveSrc !== initialSrc ||
+                    audio.paused ||
+                    audio.ended ||
+                    audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA
+                ) {
+                    return;
+                }
+                const currentTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+                if (currentTime > startTime + 0.1) {
+                    return;
+                }
+                if (retryCountRef.current >= MAX_NETWORK_RETRIES) {
+                    return;
+                }
+                retryCountRef.current += 1;
+                logger.warn('Playback stalled, reloading at position', {
+                    deckNum: activeDeck,
+                    readyState: audio.readyState,
+                    resumeTime: Math.max(resumeRef.current ?? 0, currentTime, progressRef.current),
+                    retryCount: retryCountRef.current,
+                });
+                reloadAudioPreservingPosition(
+                    audio,
+                    initialSrc,
+                    resumeRef,
+                    progressRef,
+                    () =>
+                        playerStatusRef.current === PlayerStatus.PLAYING &&
+                        playerNumRef.current === activeDeck,
+                );
+            }, STALL_RECOVERY_TIMEOUT_MS);
+        };
+
+        audio.addEventListener('waiting', scheduleStallRecovery);
+        audio.addEventListener('stalled', scheduleStallRecovery);
+        audio.addEventListener('playing', cancelStallTimer);
+        audio.addEventListener('canplay', cancelStallTimer);
+        audio.addEventListener('timeupdate', cancelStallTimer);
+        audio.addEventListener('pause', cancelStallTimer);
+        audio.addEventListener('ended', cancelStallTimer);
+
+        return () => {
+            cancelStallTimer();
+            audio.removeEventListener('waiting', scheduleStallRecovery);
+            audio.removeEventListener('stalled', scheduleStallRecovery);
+            audio.removeEventListener('playing', cancelStallTimer);
+            audio.removeEventListener('canplay', cancelStallTimer);
+            audio.removeEventListener('timeupdate', cancelStallTimer);
+            audio.removeEventListener('pause', cancelStallTimer);
+            audio.removeEventListener('ended', cancelStallTimer);
+        };
+    }, [isLoading, playerNum, playerStatus, ReactPlayerComponent, src1, src2]);
 
     useEffect(() => {
         const player1 = player1Ref.current?.getInternalPlayer();
@@ -610,6 +866,8 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 networkRetryCount1,
                 deferredErrorSrc1,
                 retryTimer1,
+                resumeTime1Ref,
+                lastProgressSeconds1Ref,
             )(e),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [],
@@ -625,9 +883,49 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 networkRetryCount2,
                 deferredErrorSrc2,
                 retryTimer2,
+                resumeTime2Ref,
+                lastProgressSeconds2Ref,
             )(e),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [],
+    );
+
+    const handleProgressPlayer1Cb = useCallback(
+        (e: PlayerOnProgressProps) => {
+            if (playerStatusRef.current === PlayerStatus.PLAYING && playerNumRef.current === 1) {
+                const advanced = e.playedSeconds > lastProgressSeconds1Ref.current + 0.05;
+                lastProgressSeconds1Ref.current = e.playedSeconds;
+                if (
+                    advanced &&
+                    (networkRetryCount1.current > 0 || resumeTime1Ref.current !== null) &&
+                    e.playedSeconds >= (resumeTime1Ref.current ?? 0) + NETWORK_RETRY_RESET_SEC
+                ) {
+                    networkRetryCount1.current = 0;
+                    resumeTime1Ref.current = null;
+                }
+            }
+            onProgressPlayer1(e);
+        },
+        [onProgressPlayer1],
+    );
+
+    const handleProgressPlayer2Cb = useCallback(
+        (e: PlayerOnProgressProps) => {
+            if (playerStatusRef.current === PlayerStatus.PLAYING && playerNumRef.current === 2) {
+                const advanced = e.playedSeconds > lastProgressSeconds2Ref.current + 0.05;
+                lastProgressSeconds2Ref.current = e.playedSeconds;
+                if (
+                    advanced &&
+                    (networkRetryCount2.current > 0 || resumeTime2Ref.current !== null) &&
+                    e.playedSeconds >= (resumeTime2Ref.current ?? 0) + NETWORK_RETRY_RESET_SEC
+                ) {
+                    networkRetryCount2.current = 0;
+                    resumeTime2Ref.current = null;
+                }
+            }
+            onProgressPlayer2(e);
+        },
+        [onProgressPlayer2],
     );
 
     const handleEndedPlayer1Cb = useCallback(() => onEnded1Ref.current(), []);
@@ -653,14 +951,14 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 onDuration={onDurationPlayer1}
                 onEnded={src1 && !loopPlayer1 ? handleEndedPlayer1Cb : undefined}
                 onError={handleErrorPlayer1}
-                onProgress={onProgressPlayer1}
+                onProgress={handleProgressPlayer1Cb}
                 onReady={handleOnReadyPlayer1}
                 playbackRate={speed || 1}
                 playing={playerNum === 1 && playerStatus === PlayerStatus.PLAYING}
                 progressInterval={isTransitioning ? 10 : 100}
                 ref={player1Ref}
                 url={src1 || EMPTY_SOURCE}
-                volume={baseLogVolume}
+                volume={isTransitioning ? convertToLogVolume(rawVolume1Ref.current) : baseLogVolume}
                 width={0}
             />
             <ReactPlayerComponent
@@ -674,14 +972,14 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 onDuration={onDurationPlayer2}
                 onEnded={src2 && !loopPlayer2 ? handleEndedPlayer2Cb : undefined}
                 onError={handleErrorPlayer2}
-                onProgress={onProgressPlayer2}
+                onProgress={handleProgressPlayer2Cb}
                 onReady={handleOnReadyPlayer2}
                 playbackRate={speed || 1}
                 playing={playerNum === 2 && playerStatus === PlayerStatus.PLAYING}
                 progressInterval={isTransitioning ? 10 : 100}
                 ref={player2Ref}
                 url={src2 || EMPTY_SOURCE}
-                volume={baseLogVolume}
+                volume={isTransitioning ? convertToLogVolume(rawVolume2Ref.current) : baseLogVolume}
                 width={0}
             />
         </div>

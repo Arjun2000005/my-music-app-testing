@@ -397,7 +397,11 @@ export const WavyMusicalStaff = memo(
         const playerVolume = usePlayerVolume();
         const playerMuted = usePlayerMuted();
         const isFullScreenCovered = useFullScreenPlayerStore(
-            (state) => state.expanded || state.visualizerExpanded || state.videoExpanded,
+            (state) =>
+                state.expanded ||
+                state.fullScreenMounted ||
+                state.visualizerExpanded ||
+                state.videoExpanded,
         );
 
         const resolvedIsPlaying =

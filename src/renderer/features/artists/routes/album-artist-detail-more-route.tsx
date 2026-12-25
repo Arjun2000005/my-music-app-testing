@@ -35,6 +35,7 @@ const AlbumArtistDetailMoreRouteContent = () => {
     return (
         <AnimatedPage key={`echo-artist-more-${routeId}-${title}-${browseId || ''}`}>
             <NativeScrollArea
+                hideScrollbars
                 pageHeaderProps={{
                     children: (
                         <LibraryHeaderBar>

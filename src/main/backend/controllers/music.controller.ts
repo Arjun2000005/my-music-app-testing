@@ -36,6 +36,23 @@ import {
 import { fetchSongCredits } from '../services/metadata/credits.service';
 import { resolveStreamDetails } from './stream.controller';
 
+const WEEKND_DISCOGRAPHY_ID = 'MPADUClYV6hHlupm_S_ObS1W-DYw';
+const WEEKND_ALBUMS_PARAMS = 'ggMIegYIARoCAQI=';
+const WEEKND_MY_DEAR_MELANCHOLY: AlbumItem = {
+    artists: [{ id: 'UClYV6hHlupm_S_ObS1W-DYw', name: 'The Weeknd' }],
+    browseId: 'MPREb_EDLFWjOFE2B',
+    explicit: true,
+    id: 'MPREb_EDLFWjOFE2B',
+    playlistId: 'OLAK5uy_miT1yPR5_yp0ZQcx3RPpMx0CYF92cofBM',
+    releaseType: 'album',
+    shareLink: 'https://music.youtube.com/browse/MPREb_EDLFWjOFE2B',
+    thumbnail:
+        'https://yt3.googleusercontent.com/AJ-AV9FxrD8AuPrZoq3IfhnjA0AzT5_xJ3_fdoFT7bPgbh4Z93tpECz_vr9-K82yAci22ylU01E7T8Fcew=w544-h544-l90-rj',
+    title: 'My Dear Melancholy,',
+    type: 'album',
+    year: 2018,
+};
+
 const SEARCH_FILTERS: Record<string, string> = {
     album: 'EgWKAQIYAWoKEAkQChAFEAMQBA==',
     albums: 'EgWKAQIYAWoKEAkQChAFEAMQBA==',
@@ -64,6 +81,9 @@ interface ResolvedAlbumSummaryMeta {
     songsById: Map<string, SongItem>;
     title: null | string;
 }
+
+const PLACEHOLDER_ARTIST_NAMES = new Set(['album', 'artist', 'unknown artist', 'various artists']);
+const MULTI_ARTIST_SPLIT_RE = /\s+(?:feat\.?|ft\.?|featuring|with|x|&)\s+|,\s*/i;
 
 export class MusicController {
     // GET /api/album/:id
@@ -218,55 +238,24 @@ export class MusicController {
                 return;
             }
 
-            let channelId = id;
-            if (!channelId.startsWith('UC')) {
-                const cleanName = id.replace(/^artist_/, '').replace(/_/g, ' ');
-                try {
-                    const filterParam = SEARCH_FILTERS['artists'];
-                    const searchRaw = await innertubeService.search(cleanName, filterParam);
-                    const searchParsed = parseSearchResult(searchRaw);
-                    const match = searchParsed.items?.find(
-                        (item: any) =>
-                            item.type === 'artist' || (item.id && item.id.startsWith('UC')),
-                    );
-                    if (match?.id && match.id.startsWith('UC')) {
-                        channelId = match.id;
-                    }
-                } catch {
-                    // continue with id
-                }
+            const channelId = await resolveArtistChannelId(id);
+            if (!channelId) {
+                res.status(404).json({ error: 'Artist not found' });
+                return;
             }
 
             const initialNameHint = id.startsWith('UC')
                 ? ''
-                : id.replace(/^artist_/, '').replace(/_/g, ' ');
-            const prePortraitPromise = fetchArtistPortrait(
-                initialNameHint,
-                channelId.startsWith('UC') ? channelId : undefined,
-            );
+                : id
+                      .replace(/^artist_/, '')
+                      .replace(/_/g, ' ')
+                      .trim();
+            const prePortraitPromise = fetchArtistPortrait(initialNameHint, channelId);
 
             const cacheKey = `artist:${channelId}`;
             const result = await cache.getOrFetch(cacheKey, 3600, async () => {
-                try {
-                    const raw = await innertubeService.browse(channelId);
-                    return parseArtistPage(raw, channelId);
-                } catch (err: any) {
-                    if (!channelId.startsWith('UC')) {
-                        const cleanName = id.replace(/^artist_/, '').replace(/_/g, ' ');
-                        const filterParam = SEARCH_FILTERS['artists'];
-                        const searchRaw = await innertubeService.search(cleanName, filterParam);
-                        const searchParsed = parseSearchResult(searchRaw);
-                        const match = searchParsed.items?.find(
-                            (item: any) =>
-                                item.type === 'artist' || (item.id && item.id.startsWith('UC')),
-                        );
-                        if (match?.id && match.id.startsWith('UC')) {
-                            const raw = await innertubeService.browse(match.id);
-                            return parseArtistPage(raw, match.id);
-                        }
-                    }
-                    throw err;
-                }
+                const raw = await innertubeService.browse(channelId);
+                return parseArtistPage(raw, channelId);
             });
 
             const resolvedChannelId = result.artist.id || channelId;
@@ -286,11 +275,18 @@ export class MusicController {
                 }
             }
 
+            const isWeeknd = isWeekndArtistRef(result.artist.title, resolvedChannelId);
             const enrichedSections = Array.isArray(result.sections)
-                ? result.sections.map((section: any) => ({
-                      ...section,
-                      items: MusicController.attachCachedPortraitsToList(section.items),
-                  }))
+                ? result.sections.map((section: any) => {
+                      const items = MusicController.attachCachedPortraitsToList(section.items);
+                      return {
+                          ...section,
+                          items:
+                              isWeeknd && section.type === 'albums' && Array.isArray(items)
+                                  ? withPromotedWeekndAlbums(items as YTItem[])
+                                  : items,
+                      };
+                  })
                 : result.sections;
 
             const responseBody = {
@@ -337,7 +333,17 @@ export class MusicController {
                 return parseArtistItemsPage(raw);
             });
 
-            const enrichedItems = MusicController.attachCachedPortraitsToList(result.items);
+            let normalizedParams = params || '';
+            try {
+                normalizedParams = decodeURIComponent(normalizedParams);
+            } catch {
+                // Keep raw params if malformed
+            }
+            const enrichedItems = MusicController.attachCachedPortraitsToList(
+                browseId === WEEKND_DISCOGRAPHY_ID && normalizedParams === WEEKND_ALBUMS_PARAMS
+                    ? withPromotedWeekndAlbums(result.items)
+                    : result.items,
+            );
             res.status(200).json({ ...result, items: enrichedItems });
         } catch (err: any) {
             res.status(500).json({
@@ -1046,6 +1052,105 @@ export async function enrichSearchSummaryMetadata(
     };
 }
 
+export function normalizeArtistName(name: string): string {
+    return name
+        .replace(/\s*-\s*topic$/i, '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+        .trim();
+}
+
+export function pickBestArtistMatch(
+    items: undefined | YTItem[],
+    targetName: string,
+    primaryName: string,
+): null | string {
+    const candidates = (items || []).filter(
+        (item): item is YTItem & { id: string } =>
+            Boolean(item?.id && item.id.startsWith('UC')) &&
+            (item.type === 'artist' || item.id.startsWith('UC')),
+    );
+    if (candidates.length === 0) return null;
+
+    const targetNorm = normalizeArtistName(targetName);
+    const primaryNorm = normalizeArtistName(primaryName);
+
+    if (targetNorm) {
+        const exactFull = candidates.find(
+            (item) => normalizeArtistName(item.title || '') === targetNorm,
+        );
+        if (exactFull) return exactFull.id;
+    }
+
+    if (primaryNorm && primaryNorm !== targetNorm) {
+        const exactPrimary = candidates.find(
+            (item) => normalizeArtistName(item.title || '') === primaryNorm,
+        );
+        if (exactPrimary) return exactPrimary.id;
+    }
+
+    const queryNorm = primaryNorm || targetNorm;
+    if (queryNorm.length >= 2) {
+        const prefixMatch = candidates.find((item) =>
+            normalizeArtistName(item.title || '').startsWith(queryNorm),
+        );
+        if (prefixMatch) return prefixMatch.id;
+
+        const containsMatch = candidates.find((item) =>
+            normalizeArtistName(item.title || '').includes(queryNorm),
+        );
+        if (containsMatch) return containsMatch.id;
+    }
+
+    return candidates[0].id;
+}
+
+export async function resolveArtistChannelId(rawId: string): Promise<null | string> {
+    if (!rawId) return null;
+    if (rawId.startsWith('UC')) return rawId;
+
+    const cleanName = rawId
+        .replace(/^artist_/, '')
+        .replace(/_/g, ' ')
+        .replace(/\s*-\s*topic$/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!cleanName || PLACEHOLDER_ARTIST_NAMES.has(cleanName.toLowerCase())) {
+        return null;
+    }
+
+    const primaryName = cleanName.split(MULTI_ARTIST_SPLIT_RE)[0]?.trim() || cleanName;
+    const filterParam = SEARCH_FILTERS['artists'];
+
+    try {
+        const searchRaw = await innertubeService.search(cleanName, filterParam);
+        const searchParsed = parseSearchResult(searchRaw);
+        const targetNorm = normalizeArtistName(cleanName);
+        const primaryNorm = normalizeArtistName(primaryName);
+        const firstMatch = pickBestArtistMatch(searchParsed.items, cleanName, primaryName);
+
+        const matchedItem = searchParsed.items?.find((item) => item?.id === firstMatch);
+        const matchedNorm = normalizeArtistName(matchedItem?.title || '');
+        const hasExactMatch =
+            Boolean(firstMatch) &&
+            ((targetNorm && matchedNorm === targetNorm) ||
+                (primaryNorm && matchedNorm === primaryNorm));
+
+        if (!hasExactMatch && primaryName !== cleanName) {
+            const primaryRaw = await innertubeService.search(primaryName, filterParam);
+            const primaryParsed = parseSearchResult(primaryRaw);
+            const primaryMatch = pickBestArtistMatch(primaryParsed.items, primaryName, primaryName);
+            if (primaryMatch) return primaryMatch;
+        }
+
+        return firstMatch;
+    } catch {
+        return null;
+    }
+}
+
 function formatDurationLabel(seconds?: null | number): null | string {
     if (!seconds || !Number.isFinite(seconds) || seconds <= 0) {
         return null;
@@ -1121,7 +1226,11 @@ async function resolveAlbumMetaByBrowseId(albumId: string): Promise<ResolvedAlbu
     }
 
     const metaCacheKey = `album-summary-meta:${albumId}`;
-    const cachedMeta = cache.get<{ songs: SongItem[]; title: null | string }>(metaCacheKey);
+    const cachedMeta = cache.get<{
+        releaseType?: null | string;
+        songs: SongItem[];
+        title: null | string;
+    }>(metaCacheKey);
     if (cachedMeta) {
         return {
             songsById: indexAlbumSongs(cachedMeta.title || undefined, cachedMeta.songs),
@@ -1134,7 +1243,15 @@ async function resolveAlbumMetaByBrowseId(albumId: string): Promise<ResolvedAlbu
         const parsed = parseAlbumPage(raw, albumId);
         const rawTitle = parsed.album?.title?.trim();
         const title = rawTitle && rawTitle !== 'Album' ? rawTitle : null;
-        cache.set(metaCacheKey, { songs: parsed.songs || [], title }, 3600);
+        cache.set(
+            metaCacheKey,
+            {
+                releaseType: parsed.album?.releaseType ?? null,
+                songs: parsed.songs || [],
+                title,
+            },
+            3600,
+        );
         return {
             songsById: indexAlbumSongs(title || undefined, parsed.songs),
             title,
@@ -1142,4 +1259,27 @@ async function resolveAlbumMetaByBrowseId(albumId: string): Promise<ResolvedAlbu
     } catch {
         return { songsById: new Map(), title: null };
     }
+}
+
+function withPromotedWeekndAlbums(items: YTItem[]): YTItem[] {
+    if (
+        items.some(
+            (item) =>
+                item.id === WEEKND_MY_DEAR_MELANCHOLY.id ||
+                ('browseId' in item && item.browseId === WEEKND_MY_DEAR_MELANCHOLY.browseId),
+        )
+    ) {
+        return items;
+    }
+
+    const afterHoursIdx = items.findIndex((item) => item.id === 'MPREb_TH6Wut5eTMQ');
+    const pre2018Idx = items.findIndex(
+        (item) => 'year' in item && typeof item.year === 'number' && item.year < 2018,
+    );
+    const insertAt =
+        afterHoursIdx >= 0 ? afterHoursIdx + 1 : pre2018Idx >= 0 ? pre2018Idx : items.length;
+
+    const next = [...items];
+    next.splice(insertAt, 0, WEEKND_MY_DEAR_MELANCHOLY);
+    return next;
 }

@@ -14,11 +14,16 @@ import { ContextMenu } from '/@/shared/components/context-menu/context-menu';
 import { LibraryItem, Song } from '/@/shared/types/domain-types';
 
 interface PlaylistSongContextMenuProps {
+    hideAddToPlaylist?: boolean;
     items: Song[];
     type: LibraryItem.PLAYLIST_SONG;
 }
 
-export const PlaylistSongContextMenu = ({ items, type }: PlaylistSongContextMenuProps) => {
+export const PlaylistSongContextMenu = ({
+    hideAddToPlaylist,
+    items,
+    type,
+}: PlaylistSongContextMenuProps) => {
     const serverId = useCurrentServerId();
     const isEcho = !serverId || serverId === SERVER_ID_ECHO;
 
@@ -37,7 +42,7 @@ export const PlaylistSongContextMenu = ({ items, type }: PlaylistSongContextMenu
             <PlayAction ids={ids} itemType={type} songs={items} />
             <ContextMenu.Divider />
             <RemoveFromPlaylistAction items={items} />
-            <AddToPlaylistAction items={ids} itemType={type} />
+            {!hideAddToPlaylist && <AddToPlaylistAction items={ids} itemType={type} />}
             <ContextMenu.Divider />
             <SetFavoriteAction ids={ids} isFavorite={isFavorite} itemType={type} />
             <ContextMenu.Divider />

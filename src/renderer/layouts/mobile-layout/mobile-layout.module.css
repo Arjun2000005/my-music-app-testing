@@ -32,6 +32,11 @@
     backdrop-filter: blur(10px);
 }
 
+:global(:root[data-visual-effects='off']) .drawer-button {
+    background: var(--theme-colors-background);
+    backdrop-filter: none;
+}
+
 @media (height < 192px) {
     .drawer-button {
         display: none;

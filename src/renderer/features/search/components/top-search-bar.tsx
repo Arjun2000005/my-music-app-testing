@@ -406,9 +406,9 @@ export const TopSearchBar = () => {
                 <Icon icon="arrowLeft" size="sm" />
             </button>
 
-            <div className={styles.container} data-tour="top-search" ref={containerRef}>
+            <div className={styles.container} ref={containerRef}>
                 <form className={styles.searchForm} onSubmit={handleSubmit} role="search">
-                    <div className={styles.searchWrapper}>
+                    <div className={styles.searchWrapper} data-tour="top-search">
                         <span className={styles.iconWrapper}>
                             <Icon icon="search" size="sm" />
                         </span>

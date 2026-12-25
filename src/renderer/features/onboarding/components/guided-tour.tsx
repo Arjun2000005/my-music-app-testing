@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import styles from './guided-tour.module.css';
 
+import { useAppStore } from '/@/renderer/store';
 import { useOnboardingStore } from '/@/renderer/store/onboarding.store';
-import { useProfileStore } from '/@/renderer/store/profile.store';
 
 interface RectBox {
     height: number;
@@ -13,129 +13,202 @@ interface RectBox {
     width: number;
 }
 
+type TooltipPlacement = 'bottom' | 'center' | 'left' | 'right' | 'top';
+
 interface TourStepDef {
-    body: (name: string) => string;
+    body: string;
+    fitWidthSelector?: string;
     id: string;
+    pad?: number;
+    placement?: Exclude<TooltipPlacement, 'center'>;
+    radius?: number;
     selector: string;
     title: string;
 }
 
 const TOUR_STEPS: TourStepDef[] = [
     {
-        body: () =>
-            'Jump between Home, Favorites, Local Music, and your playlists anytime from the sidebar rail.',
-        id: 'sidebar',
-        selector: '[data-tour="sidebar-nav"]',
-        title: 'Your Library & Navigation',
-    },
-    {
-        body: () => 'Find any song, album, artist, or playlist instantly right from the top bar.',
+        body: 'Search any song, album, artist, or playlist instantly from here.',
         id: 'search',
+        pad: 4,
+        placement: 'bottom',
+        radius: 9999,
         selector: '[data-tour="top-search"]',
-        title: 'Instant Search',
+        title: 'Search',
     },
     {
-        body: (name) =>
-            `Tailored for ${name} using your chosen languages, mixes, and listening history.`,
+        body: 'Jump back to your mixes, recent plays, and personalized picks anytime.',
         id: 'home',
-        selector: '[data-tour="home-header"]',
-        title: 'Your Home Feed',
+        pad: 4,
+        placement: 'right',
+        radius: 14,
+        selector: '[data-tour="sidebar-home"]',
+        title: 'Home',
     },
     {
-        body: () =>
-            'Play, pause, scrub tracks, and launch synced fullscreen lyrics from the player bar. Starboy is queued up for you.',
+        body: 'All your liked songs, albums, and artists live right here.',
+        id: 'likes',
+        pad: 4,
+        placement: 'right',
+        radius: 18,
+        selector: '[data-tour="sidebar-likes"]',
+        title: 'Likes',
+    },
+    {
+        body: 'Play audio files stored on your computer anytime - even offline.',
+        id: 'local',
+        pad: 4,
+        placement: 'right',
+        radius: 18,
+        selector: '[data-tour="sidebar-local"]',
+        title: 'Local Music',
+    },
+    {
+        body: 'Browse and manage all your playlists in one place.',
+        id: 'playlists',
+        pad: 4,
+        placement: 'right',
+        radius: 18,
+        selector: '[data-tour="sidebar-playlists"]',
+        title: 'Playlists',
+    },
+    {
+        body: 'Tap + to create a playlist, drag to reorder, and jump straight into your saved playlists and artists.',
+        fitWidthSelector: 'button',
+        id: 'playlist-area',
+        pad: 4,
+        placement: 'right',
+        radius: 14,
+        selector: '[data-tour="sidebar-playlist-area"]',
+        title: 'Playlist Area',
+    },
+    {
+        body: 'Play, pause, skip, scrub, download, or open synced fullscreen lyrics from the bottom player.',
         id: 'player',
+        pad: 4,
+        placement: 'top',
+        radius: 24,
         selector: '#player-bar',
-        title: 'Now Playing Controls',
+        title: 'Bottom Player',
     },
     {
-        body: () =>
-            'Follow live synced lyrics, track details, and ambient artwork glow right beside your music.',
+        body: 'Follow live synced lyrics, track details, and ambient artwork right beside your music.',
         id: 'lyrics',
+        pad: 4,
+        placement: 'left',
+        radius: 18,
         selector: '#sidebar-queue',
-        title: 'Live Lyrics & Details',
-    },
-    {
-        body: () =>
-            'Click your avatar anytime to update your name or picture, or open Settings and Report right above it.',
-        id: 'profile',
-        selector: '[data-tour="profile-button"]',
-        title: 'Profile & Settings',
+        title: 'Lyrics & Details',
     },
 ];
 
-const SPOTLIGHT_PAD = 8;
-const SPOTLIGHT_RADIUS = 14;
-const TOOLTIP_GAP = 14;
-const TOOLTIP_WIDTH = 328;
-const TOOLTIP_EST_HEIGHT = 178;
+const DEFAULT_PAD = 6;
+const DEFAULT_RADIUS = 14;
+const TOOLTIP_GAP = 16;
+const TOOLTIP_WIDTH = 324;
+const TOOLTIP_EST_HEIGHT = 204;
+const VIEWPORT_MARGIN = 14;
 
-function buildCutoutPath(vw: number, vh: number, box: null | RectBox): string {
-    const outer = `M0 0H${vw}V${vh}H0Z`;
-    if (!box) return outer;
-
-    const x = Math.max(0, box.left - SPOTLIGHT_PAD);
-    const y = Math.max(0, box.top - SPOTLIGHT_PAD);
-    const w = Math.min(vw - x, box.width + SPOTLIGHT_PAD * 2);
-    const h = Math.min(vh - y, box.height + SPOTLIGHT_PAD * 2);
-    const r = Math.min(SPOTLIGHT_RADIUS, w / 2, h / 2);
-
-    return `${outer} M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
+function clamp(val: number, min: number, max: number): number {
+    return Math.min(Math.max(val, min), Math.max(min, max));
 }
 
 function computeTooltipPosition(
     box: null | RectBox,
+    pad: number,
+    preferred: Exclude<TooltipPlacement, 'center'> | undefined,
     vw: number,
     vh: number,
-): { left: number; top: number } {
-    const clampedW = Math.min(TOOLTIP_WIDTH, vw - 28);
+): { arrowOffset: number; left: number; placement: TooltipPlacement; top: number } {
+    const clampedW = Math.min(TOOLTIP_WIDTH, vw - VIEWPORT_MARGIN * 2);
     if (!box) {
         return {
-            left: Math.max(14, (vw - clampedW) / 2),
-            top: Math.max(14, (vh - TOOLTIP_EST_HEIGHT) / 2),
+            arrowOffset: 0,
+            left: Math.round(Math.max(VIEWPORT_MARGIN, (vw - clampedW) / 2)),
+            placement: 'center',
+            top: Math.round(Math.max(VIEWPORT_MARGIN, (vh - TOOLTIP_EST_HEIGHT) / 2)),
         };
     }
 
-    const paddedLeft = box.left - SPOTLIGHT_PAD;
-    const paddedRight = box.left + box.width + SPOTLIGHT_PAD;
-    const paddedTop = box.top - SPOTLIGHT_PAD;
-    const paddedBottom = box.top + box.height + SPOTLIGHT_PAD;
+    const paddedLeft = Math.max(0, box.left - pad);
+    const paddedTop = Math.max(0, box.top - pad);
+    const paddedRight = Math.min(vw, box.left + box.width + pad);
+    const paddedBottom = Math.min(vh, box.top + box.height + pad);
+    const centerX = (paddedLeft + paddedRight) / 2;
+    const centerY = (paddedTop + paddedBottom) / 2;
 
-    let left = paddedLeft;
-    let top = paddedBottom + TOOLTIP_GAP;
+    const fitsRight = paddedRight + TOOLTIP_GAP + clampedW <= vw - VIEWPORT_MARGIN;
+    const fitsLeft = paddedLeft - TOOLTIP_GAP - clampedW >= VIEWPORT_MARGIN;
+    const fitsBottom = paddedBottom + TOOLTIP_GAP + TOOLTIP_EST_HEIGHT <= vh - VIEWPORT_MARGIN;
+    const fitsTop = paddedTop - TOOLTIP_GAP - TOOLTIP_EST_HEIGHT >= VIEWPORT_MARGIN;
 
-    if (paddedRight + TOOLTIP_GAP + clampedW <= vw - 14 && box.height > box.width * 0.9) {
-        // Tall vertical panel (sidebar rail): place to the right
+    let placement: TooltipPlacement = preferred ?? 'bottom';
+    if (placement === 'right' && !fitsRight) placement = fitsBottom ? 'bottom' : 'left';
+    if (placement === 'left' && !fitsLeft) placement = fitsRight ? 'right' : 'bottom';
+    if (placement === 'bottom' && !fitsBottom) placement = fitsTop ? 'top' : 'center';
+    if (placement === 'top' && !fitsTop) placement = fitsBottom ? 'bottom' : 'center';
+
+    let left = (vw - clampedW) / 2;
+    let top = (vh - TOOLTIP_EST_HEIGHT) / 2;
+    let arrowOffset = 0;
+
+    if (placement === 'right') {
         left = paddedRight + TOOLTIP_GAP;
-        top = Math.min(Math.max(14, paddedTop + 12), vh - TOOLTIP_EST_HEIGHT - 14);
-    } else if (paddedLeft - TOOLTIP_GAP - clampedW >= 14 && box.height > box.width * 0.9) {
-        // Right sidebar: place to the left
+        top = clamp(
+            centerY - TOOLTIP_EST_HEIGHT / 2,
+            VIEWPORT_MARGIN,
+            vh - TOOLTIP_EST_HEIGHT - VIEWPORT_MARGIN,
+        );
+        // Anchor arrow near top for very tall vertical rails so it sits cleanly inside the card
+        const targetY = box.height > 260 ? paddedTop + 42 : centerY;
+        arrowOffset = clamp(targetY - top, 24, TOOLTIP_EST_HEIGHT - 24);
+    } else if (placement === 'left') {
         left = paddedLeft - TOOLTIP_GAP - clampedW;
-        top = Math.min(Math.max(14, paddedTop + 48), vh - TOOLTIP_EST_HEIGHT - 14);
-    } else if (paddedBottom + TOOLTIP_GAP + TOOLTIP_EST_HEIGHT > vh - 14) {
-        // Near bottom (player bar): place above
-        top = Math.max(14, paddedTop - TOOLTIP_GAP - TOOLTIP_EST_HEIGHT);
-        left = Math.min(Math.max(14, box.left + box.width / 2 - clampedW / 2), vw - clampedW - 14);
-    } else {
-        left = Math.min(Math.max(14, box.left + box.width / 2 - clampedW / 2), vw - clampedW - 14);
+        top = clamp(
+            centerY - TOOLTIP_EST_HEIGHT / 2,
+            VIEWPORT_MARGIN,
+            vh - TOOLTIP_EST_HEIGHT - VIEWPORT_MARGIN,
+        );
+        arrowOffset = clamp(centerY - top, 24, TOOLTIP_EST_HEIGHT - 24);
+    } else if (placement === 'top') {
+        top = paddedTop - TOOLTIP_GAP - TOOLTIP_EST_HEIGHT;
+        left = clamp(centerX - clampedW / 2, VIEWPORT_MARGIN, vw - clampedW - VIEWPORT_MARGIN);
+        arrowOffset = clamp(centerX - left, 24, clampedW - 24);
+    } else if (placement === 'bottom') {
+        top = paddedBottom + TOOLTIP_GAP;
+        left = clamp(centerX - clampedW / 2, VIEWPORT_MARGIN, vw - clampedW - VIEWPORT_MARGIN);
+        arrowOffset = clamp(centerX - left, 24, clampedW - 24);
     }
 
-    return { left: Math.round(left), top: Math.round(top) };
+    return {
+        arrowOffset: Math.round(arrowOffset),
+        left: Math.round(left),
+        placement,
+        top: Math.round(top),
+    };
 }
 
-function measureSelector(selector: string): null | RectBox {
+function measureSelector(selector: string, fitWidthSelector?: string): null | RectBox {
     if (typeof document === 'undefined') return null;
     const el = document.querySelector(selector);
     if (!(el instanceof HTMLElement)) return null;
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return null;
+    if (fitWidthSelector) {
+        const inner = el.querySelector(fitWidthSelector);
+        if (inner instanceof HTMLElement) {
+            const ir = inner.getBoundingClientRect();
+            if (ir.width > 0) {
+                return { height: r.height, left: ir.left, top: r.top, width: ir.width };
+            }
+        }
+    }
     return { height: r.height, left: r.left, top: r.top, width: r.width };
 }
 
 export const GuidedTour = () => {
     const rawStep = useOnboardingStore((state) => state.tourStep);
     const { finishTour, setTourStep } = useOnboardingStore((state) => state.actions);
-    const displayName = useProfileStore((state) => state.displayName);
 
     const [viewport, setViewport] = useState(() => ({
         h: typeof window !== 'undefined' ? window.innerHeight : 720,
@@ -144,7 +217,9 @@ export const GuidedTour = () => {
 
     const availableSteps = useMemo(() => {
         if (typeof document === 'undefined') return TOUR_STEPS;
-        return TOUR_STEPS.filter((step) => measureSelector(step.selector) !== null);
+        return TOUR_STEPS.filter(
+            (step) => step.id === 'lyrics' || measureSelector(step.selector) !== null,
+        );
         // Re-evaluate targets on viewport size changes only
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [viewport.h, viewport.w]);
@@ -153,19 +228,24 @@ export const GuidedTour = () => {
     const activeStep = availableSteps[safeIndex];
 
     const [targetBox, setTargetBox] = useState<null | RectBox>(() =>
-        activeStep ? measureSelector(activeStep.selector) : null,
+        activeStep ? measureSelector(activeStep.selector, activeStep.fitWidthSelector) : null,
     );
 
     const remeasure = useCallback(() => {
         setViewport({ h: window.innerHeight, w: window.innerWidth });
         if (activeStep) {
-            setTargetBox(measureSelector(activeStep.selector));
+            setTargetBox(measureSelector(activeStep.selector, activeStep.fitWidthSelector));
         } else {
             setTargetBox(null);
         }
     }, [activeStep]);
 
     useEffect(() => {
+        let timerId: number | undefined;
+        if (activeStep?.id === 'lyrics' && !useAppStore.getState().sidebar.rightExpanded) {
+            useAppStore.getState().actions.setSideBar({ rightExpanded: true });
+            timerId = window.setTimeout(remeasure, 340);
+        }
         remeasure();
         let rafId = 0;
         const onResize = () => {
@@ -180,8 +260,9 @@ export const GuidedTour = () => {
         return () => {
             window.removeEventListener('resize', onResize);
             if (rafId) cancelAnimationFrame(rafId);
+            if (timerId !== undefined) window.clearTimeout(timerId);
         };
-    }, [remeasure]);
+    }, [activeStep?.id, remeasure]);
 
     const handleNext = useCallback(() => {
         if (safeIndex + 1 >= availableSteps.length) {
@@ -217,41 +298,70 @@ export const GuidedTour = () => {
         return null;
     }
 
-    const cutoutPath = buildCutoutPath(viewport.w, viewport.h, targetBox);
-    const tooltipPos = computeTooltipPosition(targetBox, viewport.w, viewport.h);
+    const pad = activeStep.pad ?? DEFAULT_PAD;
+    const radius = activeStep.radius ?? DEFAULT_RADIUS;
+    const tooltipPos = computeTooltipPosition(
+        targetBox,
+        pad,
+        activeStep.placement,
+        viewport.w,
+        viewport.h,
+    );
     const isLast = safeIndex === availableSteps.length - 1;
-    const friendlyName = displayName && displayName !== 'Music Listener' ? displayName : 'you';
+    const progressPercent = ((safeIndex + 1) / availableSteps.length) * 100;
+
+    const spotX = targetBox ? Math.max(2, targetBox.left - pad) : 0;
+    const spotY = targetBox ? Math.max(2, targetBox.top - pad) : 0;
+    const spotRight = targetBox
+        ? Math.min(viewport.w - 2, targetBox.left + targetBox.width + pad)
+        : 0;
+    const spotBottom = targetBox
+        ? Math.min(viewport.h - 2, targetBox.top + targetBox.height + pad)
+        : 0;
+    const spotW = Math.max(0, spotRight - spotX);
+    const spotH = Math.max(0, spotBottom - spotY);
 
     return (
         <div aria-modal="true" className={styles.root} role="dialog">
-            <svg
-                aria-hidden="true"
-                className={styles.overlaySvg}
-                height={viewport.h}
-                width={viewport.w}
-            >
-                <path d={cutoutPath} fill="rgba(0, 0, 0, 0.72)" fillRule="evenodd" />
-                {targetBox && (
-                    <rect
-                        className={styles.highlightRing}
-                        height={Math.min(viewport.h, targetBox.height + SPOTLIGHT_PAD * 2)}
-                        rx={SPOTLIGHT_RADIUS}
-                        ry={SPOTLIGHT_RADIUS}
-                        width={Math.min(viewport.w, targetBox.width + SPOTLIGHT_PAD * 2)}
-                        x={Math.max(0, targetBox.left - SPOTLIGHT_PAD)}
-                        y={Math.max(0, targetBox.top - SPOTLIGHT_PAD)}
-                    />
-                )}
-            </svg>
+            <div aria-hidden="true" className={styles.backdropBlocker} />
+
+            {targetBox && (
+                <div
+                    aria-hidden="true"
+                    className={styles.spotlightBox}
+                    style={{
+                        borderRadius: `${radius}px`,
+                        height: `${spotH}px`,
+                        left: `${spotX}px`,
+                        top: `${spotY}px`,
+                        width: `${spotW}px`,
+                    }}
+                />
+            )}
 
             <div
-                className={styles.tooltip}
+                className={clsx(styles.tooltip, {
+                    [styles.arrowBottom]: tooltipPos.placement === 'top',
+                    [styles.arrowLeft]: tooltipPos.placement === 'right',
+                    [styles.arrowRight]: tooltipPos.placement === 'left',
+                    [styles.arrowTop]: tooltipPos.placement === 'bottom',
+                })}
                 key={activeStep.id}
-                style={{ left: tooltipPos.left, top: tooltipPos.top }}
+                style={
+                    {
+                        '--tour-arrow-offset': `${tooltipPos.arrowOffset}px`,
+                        left: tooltipPos.left,
+                        top: tooltipPos.top,
+                    } as React.CSSProperties
+                }
             >
+                <div aria-hidden="true" className={styles.progressTrack}>
+                    <div className={styles.progressFill} style={{ width: `${progressPercent}%` }} />
+                </div>
+
                 <div className={styles.header}>
                     <span className={styles.stepBadge}>
-                        Step {safeIndex + 1} of {availableSteps.length}
+                        {safeIndex + 1} / {availableSteps.length}
                     </span>
                     <button className={styles.skipBtn} onClick={finishTour} type="button">
                         Skip
@@ -259,14 +369,17 @@ export const GuidedTour = () => {
                 </div>
 
                 <h2 className={styles.title}>{activeStep.title}</h2>
-                <p className={styles.body}>{activeStep.body(friendlyName)}</p>
+                <p className={styles.body}>{activeStep.body}</p>
 
                 <div className={styles.footer}>
-                    <div aria-hidden="true" className={styles.dots}>
+                    <div className={styles.dots}>
                         {availableSteps.map((step, idx) => (
-                            <span
+                            <button
+                                aria-label={`Go to step ${idx + 1}: ${step.title}`}
                                 className={clsx(styles.dot, idx === safeIndex && styles.dotActive)}
                                 key={step.id}
+                                onClick={() => setTourStep(idx)}
+                                type="button"
                             />
                         ))}
                     </div>
@@ -277,7 +390,7 @@ export const GuidedTour = () => {
                             </button>
                         )}
                         <button className={styles.nextBtn} onClick={handleNext} type="button">
-                            {isLast ? 'Finish' : 'Next'}
+                            {isLast ? 'Done' : 'Next'}
                         </button>
                     </div>
                 </div>

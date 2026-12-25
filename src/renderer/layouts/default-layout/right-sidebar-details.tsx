@@ -47,6 +47,7 @@ import {
     useCurrentServerId,
     usePlayerSong,
     useShowFavorites,
+    useVisualEffects,
 } from '/@/renderer/store';
 import { sanitize } from '/@/renderer/utils/sanitize';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
@@ -731,6 +732,7 @@ export const RightSidebarDetails = memo(
         const isRadioActive = useIsRadioActive();
         const { metadata: radioMetadata, stationName } = useRadioPlayer();
         const showFavorites = useShowFavorites();
+        const visualEffects = useVisualEffects();
         const setFavorite = useSetFavorite();
         const [motionCoversEnabled] = useMotionCoverEnabled();
 
@@ -908,9 +910,10 @@ export const RightSidebarDetails = memo(
                         {coverUrl ? (
                             <>
                                 <SidebarStillArtwork alt={displayTitle} coverUrl={coverUrl} />
-                                {!isRadioActive && currentSong && (
+                                {!isRadioActive && visualEffects && currentSong && (
                                     <MotionCover
                                         album={currentSong.album}
+                                        albumId={currentSong.albumId}
                                         artist={currentSong.artistName}
                                         enabled={motionCoversEnabled}
                                         onAvailableChange={handleMotionAvailableChange}
@@ -997,7 +1000,9 @@ export const RightSidebarDetails = memo(
                                             />
                                         )}
                                     </div>
-                                    {hasAnimatedCover && isElectron() && <MotionCoverToggle />}
+                                    {visualEffects && hasAnimatedCover && isElectron() && (
+                                        <MotionCoverToggle />
+                                    )}
                                 </div>
                             )}
                         </div>

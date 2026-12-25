@@ -1168,13 +1168,17 @@ describe('Echo Home Recommendation Engine', () => {
         const homeViewSource = readFileSync(
             join(process.cwd(), 'src/renderer/features/home/components/echo-home-view.tsx'),
             'utf8',
+        ).replace(/\s+/g, ' ');
+        expect(homeViewSource).toContain('readHomeTasteSignals');
+        expect(homeViewSource).toContain(
+            'getEchoFavoriteSongsList().filter((song) => !isExcludedHomeSong(song))',
         );
-        expect(homeViewSource).not.toContain('getEchoFavoriteSongsList');
-        expect(homeViewSource).not.toContain('getEchoFavoriteAlbumsList');
-        expect(homeViewSource).not.toContain('getEchoFavoriteArtistsList');
-        expect(homeViewSource).not.toContain('getEchoAllPlaylistSongs');
-        expect(homeViewSource).not.toContain('selectForgottenFavorites');
-        expect(homeViewSource).not.toContain('echo:favorites-updated');
+        expect(homeViewSource).toContain(
+            'getEchoFavoriteArtistsList().filter( (artist) => !isExcludedHomeArtist(artist), )',
+        );
+        expect(homeViewSource).toContain(
+            'getEchoAllPlaylistSongs().filter((song) => !isExcludedHomeSong(song))',
+        );
     });
 
     it('keeps shelves frozen within their cadence windows and refreshes only when due', () => {

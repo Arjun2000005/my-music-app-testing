@@ -10,6 +10,11 @@ interface GoToActionProps {
     items: Album[] | QueueSong[] | Song[];
 }
 
+const PLACEHOLDER_ARTIST_ID_RE = /^artist_(?:album|artist|unknown artist|various artists)$/i;
+
+const isNavigableArtistId = (id?: null | string): id is string =>
+    Boolean(id) && !id!.startsWith('local_artist_') && !PLACEHOLDER_ARTIST_ID_RE.test(id!.trim());
+
 export const GoToAction = ({ items }: GoToActionProps) => {
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -24,9 +29,7 @@ export const GoToAction = ({ items }: GoToActionProps) => {
             return {
                 albumId:
                     firstItem.id && !firstItem.id.startsWith('local_album_') ? firstItem.id : null,
-                artists: (firstItem.albumArtists || []).filter(
-                    (a) => Boolean(a.id) && !a.id.startsWith('local_artist_'),
-                ),
+                artists: (firstItem.albumArtists || []).filter((a) => isNavigableArtistId(a.id)),
             };
         }
 
@@ -44,7 +47,7 @@ export const GoToAction = ({ items }: GoToActionProps) => {
                         : null,
                 artists: (
                     (songItem.artists?.length ? songItem.artists : songItem.albumArtists) || []
-                ).filter((a) => Boolean(a.id) && !a.id.startsWith('local_artist_')),
+                ).filter((a) => isNavigableArtistId(a.id)),
             };
         }
 

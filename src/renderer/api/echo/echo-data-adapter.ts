@@ -195,7 +195,7 @@ export const upgradeThumbnailUrl = (
             : variant === 'banner'
               ? '=w1600-l90-rj'
               : variant === 'artist'
-                ? '=w1080-h1080-p-l90-rj'
+                ? '=w1080-h1080-c-l90-rj'
                 : variant === 'thumb'
                   ? '=w226-h226-l90-rj'
                   : variant === 'card'
@@ -326,7 +326,10 @@ function hydrateLockedArtistCovers(): void {
                 v &&
                 !echoArtistCoverCache.has(k)
             ) {
-                echoArtistCoverCache.set(k, v);
+                echoArtistCoverCache.set(
+                    k,
+                    v.replace('=w1080-h1080-p-l90-rj', '=w1080-h1080-c-l90-rj'),
+                );
             }
         }
     } catch {

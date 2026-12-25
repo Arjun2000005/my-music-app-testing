@@ -8,11 +8,16 @@ import type {
     SyncLevel,
 } from '../../src/main/backend/services/lyrics-v2/types';
 
+import {
+    isInstrumentalTitle,
+    normalizeCompareString,
+} from '../../src/main/backend/services/lyrics-v2/normalize';
 import { LyricsOrchestrator } from '../../src/main/backend/services/lyrics-v2/orchestrator';
 import {
     parseAnyLrc,
     parseLrcToLyrics,
 } from '../../src/main/backend/services/lyrics-v2/parsers/lrc.parser';
+import { isPlaceholderText } from '../../src/main/backend/services/lyrics-v2/parsers/model-utils';
 import { ProviderRegistry } from '../../src/main/backend/services/lyrics-v2/registry';
 
 const ENHANCED =
@@ -411,5 +416,75 @@ describe('orchestrator behavior', () => {
             expect(r2.value.selectedProvider).toBe('A');
         }
         expect(r1.done).toBe(true);
+    });
+
+    it('returns instrumental immediately without calling providers for any title containing instrument', async () => {
+        expect(isInstrumentalTitle('Starboy (Instrumental)')).toBe(true);
+        expect(isInstrumentalTitle('Wake Me Up [Instrumental Version]')).toBe(true);
+        expect(isInstrumentalTitle('Timeless - Instrumental')).toBe(true);
+        expect(isInstrumentalTitle('Timeless Instrumental')).toBe(true);
+        expect(isInstrumentalTitle('Timeless (Instrumental) (feat. Playboi Carti)')).toBe(true);
+        expect(isInstrumentalTitle('Broken Instruments')).toBe(true);
+        expect(isInstrumentalTitle('Instrumental Love')).toBe(true);
+        expect(isInstrumentalTitle('Song Instrument')).toBe(true);
+        expect(isInstrumentalTitle('Starboy')).toBe(false);
+
+        const p = makeFakeProvider({ delayMs: 50, id: 'A', outcome: 'found', rawLyrics: LINE });
+        const orch = makeOrch([p], { staggerMs: 0 });
+        const res = await orch.getLyricsState(
+            {
+                artist: 'The Weeknd',
+                durationSec: 230,
+                id: 'inst-1',
+                title: 'Starboy (Instrumental)',
+            },
+            { preferredProvider: 'A' },
+        );
+        const broken = await orch.getLyricsState({
+            artist: 'Artist',
+            durationSec: 200,
+            id: 'inst-2',
+            title: 'Broken Instruments',
+        });
+        const all = await orch.getAllLyrics({
+            artist: 'Artist',
+            durationSec: 200,
+            id: 'inst-3',
+            title: 'Instrumental Love',
+        });
+
+        expect(res.kind).toBe('instrumental');
+        expect(broken.kind).toBe('instrumental');
+        expect(all).toEqual([]);
+        expect(p.calls).toBe(0);
+    });
+
+    it('blocks original score, background score, and BGM tracks while preserving soundtrack songs and Tamil normalization', async () => {
+        expect(
+            isInstrumentalTitle(
+                'Verappa Thandavam Interval',
+                'Karuppu - Side B (God Mode Begins) (Original Score)',
+            ),
+        ).toBe(true);
+        expect(isInstrumentalTitle('Entry BGM', 'Some Movie')).toBe(true);
+        expect(isInstrumentalTitle('Interval Theme', 'Movie (Background Score)')).toBe(true);
+        expect(
+            isInstrumentalTitle('God Mode', 'Karuppu (Original Motion Picture Soundtrack)'),
+        ).toBe(false);
+        expect(normalizeCompareString('சிங்கம்')).toBe('சிங்கம்');
+        expect(isPlaceholderText('此歌曲为没有填词的纯音乐，请您欣赏')).toBe(true);
+
+        const p = makeFakeProvider({ delayMs: 20, id: 'A', outcome: 'found', rawLyrics: LINE });
+        const orch = makeOrch([p], { staggerMs: 0 });
+        const scoreRes = await orch.getLyricsState({
+            album: 'Karuppu - Side B (God Mode Begins) (Original Score)',
+            artist: 'Sai Abhyankkar',
+            durationSec: 186,
+            id: 'score-1',
+            title: 'Verappa Thandavam Interval',
+        });
+
+        expect(scoreRes.kind).toBe('instrumental');
+        expect(p.calls).toBe(0);
     });
 });

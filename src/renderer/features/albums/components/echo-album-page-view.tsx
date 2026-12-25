@@ -19,13 +19,14 @@ import {
 import { upgradeThumbnailUrl } from '/@/renderer/api/echo/echo-data-adapter';
 import { ContextMenuController } from '/@/renderer/features/context-menu/context-menu-controller';
 import { usePlayer } from '/@/renderer/features/player/context/player-context';
+import { OfflineState } from '/@/renderer/features/shared/components/offline-state';
 import {
     DetailLoadFallback,
     PageLoadTransition,
 } from '/@/renderer/features/shared/components/page-skeletons';
 import { StaticHeroBackdrop } from '/@/renderer/features/shared/components/static-hero-backdrop';
 import { AppRoute } from '/@/renderer/router/routes';
-import { usePlayerSong, usePlayerStatus } from '/@/renderer/store';
+import { useIsOnline, usePlayerSong, usePlayerStatus } from '/@/renderer/store';
 import { ExplicitIndicator } from '/@/shared/components/explicit-indicator/explicit-indicator';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Image } from '/@/shared/components/image/image';
@@ -62,6 +63,7 @@ export const EchoAlbumPageView = ({
     const player = usePlayer();
     const currentSong = usePlayerSong();
     const playerStatus = usePlayerStatus();
+    const isOnline = useIsOnline();
     const isPlaybackPaused = playerStatus !== PlayerStatus.PLAYING;
 
     const descriptionRef = useRef<HTMLParagraphElement>(null);
@@ -156,6 +158,11 @@ export const EchoAlbumPageView = ({
     const handlePlayTrack = useCallback(
         (song: Song) => {
             if (!songs.length) return;
+            if (currentSong?.id === song.id) {
+                player.mediaSeekToTimestamp(0);
+                player.mediaPlay();
+                return;
+            }
             if (album?.id && album.name && album.name !== 'Album') {
                 recordEchoAlbumPlay(album, { song, sourceContext: 'album' });
             }
@@ -165,7 +172,7 @@ export const EchoAlbumPageView = ({
                 type: 'album',
             });
         },
-        [album, albumId, player, songs],
+        [album, albumId, currentSong?.id, player, songs],
     );
 
     const handleOpenArtist = useCallback(
@@ -220,6 +227,9 @@ export const EchoAlbumPageView = ({
         (!album && Boolean(isLoading)) || (Boolean(isLoadingTracks) && songs.length === 0);
 
     if (!isPageLoading && !album) {
+        if (!isOnline) {
+            return <OfflineState onBack={() => navigate(-1)} onRetry={onRetry} />;
+        }
         return (
             <DetailLoadFallback
                 backLabel={t('common.back', { defaultValue: 'Back' })}
@@ -269,7 +279,11 @@ export const EchoAlbumPageView = ({
         : album?.albumArtistName
           ? [
                 {
-                    id: `artist_${album.albumArtistName}`,
+                    id: /^(?:album|artist|unknown artist|various artists)$/i.test(
+                        album.albumArtistName.trim(),
+                    )
+                        ? ''
+                        : `artist_${album.albumArtistName}`,
                     imageId: null,
                     imageUrl: null,
                     name: album.albumArtistName,
@@ -333,21 +347,25 @@ export const EchoAlbumPageView = ({
                                         {heroArtists.map((artist, idx) => (
                                             <Fragment key={`${artist.id}_${idx}`}>
                                                 {idx > 0 && <span>,&nbsp;</span>}
-                                                <button
-                                                    className={styles.heroArtistLink}
-                                                    onClick={() =>
-                                                        handleOpenArtist(artist.id, artist.name)
-                                                    }
-                                                    onMouseEnter={() =>
-                                                        prefetchEchoArtistPage(
-                                                            artist.id,
-                                                            artist.name,
-                                                        )
-                                                    }
-                                                    type="button"
-                                                >
-                                                    {artist.name}
-                                                </button>
+                                                {artist.id ? (
+                                                    <button
+                                                        className={styles.heroArtistLink}
+                                                        onClick={() =>
+                                                            handleOpenArtist(artist.id, artist.name)
+                                                        }
+                                                        onMouseEnter={() =>
+                                                            prefetchEchoArtistPage(
+                                                                artist.id,
+                                                                artist.name,
+                                                            )
+                                                        }
+                                                        type="button"
+                                                    >
+                                                        {artist.name}
+                                                    </button>
+                                                ) : (
+                                                    <span>{artist.name}</span>
+                                                )}
                                             </Fragment>
                                         ))}
                                     </div>
@@ -450,6 +468,7 @@ export const EchoAlbumPageView = ({
                     {otherVersions.length > 0 && (
                         <EchoAlbumCarousel
                             items={otherVersions}
+                            onOpenArtist={handleOpenArtist}
                             onSelectAlbum={handleOpenAlbum}
                             title={t('page.albumDetail.otherVersions', 'Other Versions')}
                         />
@@ -458,6 +477,7 @@ export const EchoAlbumPageView = ({
                     {releasesForYou.length > 0 && (
                         <EchoAlbumCarousel
                             items={releasesForYou}
+                            onOpenArtist={handleOpenArtist}
                             onSelectAlbum={handleOpenAlbum}
                             title={t('page.albumDetail.releasesForYou', 'More Releases')}
                         />
@@ -689,48 +709,89 @@ AlbumTrackRow.displayName = 'AlbumTrackRow';
 
 interface EchoAlbumCarouselProps {
     items: Album[];
+    onOpenArtist: (artistId?: null | string, artistName?: string) => void;
     onSelectAlbum: (album: Album) => void;
     title: string;
 }
 
-const EchoAlbumCarousel = memo(({ items, onSelectAlbum, title }: EchoAlbumCarouselProps) => {
-    return (
-        <section className={styles.carouselSection}>
-            <h2 className={styles.sectionTitle}>{title}</h2>
-            <div className={styles.carouselRow}>
-                {items.map((item) => (
-                    <div
-                        className={styles.mediaCard}
-                        key={item.id}
-                        onClick={() => onSelectAlbum(item)}
-                        onMouseEnter={() => prefetchEchoAlbumPage(item.id, item.imageUrl)}
-                    >
-                        <div className={styles.mediaCardImageWrap}>
-                            <Image
-                                alt={item.name}
-                                className={styles.mediaCardImage}
-                                containerClassName={styles.mediaCardImage}
-                                loading="lazy"
-                                src={item.imageUrl || ''}
-                                unloaderIcon="emptyAlbumImage"
-                            />
-                        </div>
-                        <div className={styles.mediaCardInfo}>
-                            <div className={styles.mediaCardTitle} title={item.name}>
-                                {item.name}
+const EchoAlbumCarousel = memo(
+    ({ items, onOpenArtist, onSelectAlbum, title }: EchoAlbumCarouselProps) => {
+        return (
+            <section className={styles.carouselSection}>
+                <h2 className={styles.sectionTitle}>{title}</h2>
+                <div className={styles.carouselRow}>
+                    {items.map((item) => {
+                        const clickableArtists = (item.albumArtists || []).filter(
+                            (a) =>
+                                Boolean(a?.name?.trim()) &&
+                                !/^(?:album|artist|unknown artist|various artists)$/i.test(
+                                    a.name.trim(),
+                                ),
+                        );
+                        return (
+                            <div
+                                className={styles.mediaCard}
+                                key={item.id}
+                                onClick={() => onSelectAlbum(item)}
+                                onMouseEnter={() => prefetchEchoAlbumPage(item.id, item.imageUrl)}
+                            >
+                                <div className={styles.mediaCardImageWrap}>
+                                    <Image
+                                        alt={item.name}
+                                        className={styles.mediaCardImage}
+                                        containerClassName={styles.mediaCardImage}
+                                        loading="lazy"
+                                        src={item.imageUrl || ''}
+                                        unloaderIcon="emptyAlbumImage"
+                                    />
+                                </div>
+                                <div className={styles.mediaCardInfo}>
+                                    <div className={styles.mediaCardTitle} title={item.name}>
+                                        {item.name}
+                                    </div>
+                                    <div className={styles.mediaCardSubtitle}>
+                                        {item.releaseYear
+                                            ? String(item.releaseYear)
+                                            : clickableArtists.length > 0
+                                              ? clickableArtists.map((artist, idx) => {
+                                                    const targetId =
+                                                        artist.id || `artist_${artist.name}`;
+                                                    return (
+                                                        <Fragment key={`${targetId}_${idx}`}>
+                                                            {idx > 0 && ', '}
+                                                            <button
+                                                                className={styles.trackArtistLink}
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    onOpenArtist(
+                                                                        artist.id,
+                                                                        artist.name,
+                                                                    );
+                                                                }}
+                                                                onMouseEnter={() =>
+                                                                    prefetchEchoArtistPage(
+                                                                        targetId,
+                                                                        artist.name,
+                                                                    )
+                                                                }
+                                                                type="button"
+                                                            >
+                                                                {artist.name}
+                                                            </button>
+                                                        </Fragment>
+                                                    );
+                                                })
+                                              : item.albumArtistName || ''}
+                                    </div>
+                                </div>
                             </div>
-                            <div className={styles.mediaCardSubtitle}>
-                                {item.releaseYear
-                                    ? String(item.releaseYear)
-                                    : item.albumArtistName || ''}
-                            </div>
-                        </div>
-                    </div>
-                ))}
-            </div>
-        </section>
-    );
-});
+                        );
+                    })}
+                </div>
+            </section>
+        );
+    },
+);
 
 EchoAlbumCarousel.displayName = 'EchoAlbumCarousel';
 

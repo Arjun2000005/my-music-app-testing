@@ -341,6 +341,7 @@ export function BaseImage({
                         [styles.imageTransition]: shouldAnimateReveal,
                         [styles.imageVisible]: shouldAnimateReveal && hasLoadedInInstance,
                     })}
+                    data-img-fade-managed="true"
                     decoding="async"
                     fetchPriority={fetchPriority}
                     onError={handleImgError}
