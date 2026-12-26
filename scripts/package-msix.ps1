@@ -128,15 +128,28 @@ try {
 
     [xml]$ManifestXml = $Manifest
     $IdentityName = $ManifestXml.Package.Identity.Name
+    $IdentityVersion = $ManifestXml.Package.Identity.Version
+    $IdentityArch = $ManifestXml.Package.Identity.ProcessorArchitecture
     $IdentityPublisher = $ManifestXml.Package.Identity.Publisher
     $PublisherDisplayName = $ManifestXml.Package.Properties.PublisherDisplayName
     $ComputedPfn = Get-PackageFamilyName -IdentityName $IdentityName -Publisher $IdentityPublisher
+    $PublisherId = $ComputedPfn.Split('_')[-1]
+    $ComputedFullName = "${IdentityName}_${IdentityVersion}_${IdentityArch}__${PublisherId}"
 
     Write-Host "Manifest Identity Name:         $IdentityName"
+    Write-Host "Manifest Version:               $IdentityVersion"
+    Write-Host "Manifest Architecture:          $IdentityArch"
     Write-Host "Manifest Publisher:             $IdentityPublisher"
     Write-Host "Manifest PublisherDisplayName:  $PublisherDisplayName"
     Write-Host "Computed Package Family Name:   $ComputedPfn"
+    Write-Host "Computed Package Full Name:     $ComputedFullName"
 
+    if ($IdentityVersion -cne $Version) {
+        throw "Manifest Version mismatch! Got '$IdentityVersion', expected '$Version'."
+    }
+    if ($IdentityArch -cne $Arch) {
+        throw "Manifest Architecture mismatch! Got '$IdentityArch', expected '$Arch'."
+    }
     if (-not [string]::IsNullOrWhiteSpace($ExpectedPackageFamilyName) -and $ComputedPfn -cne $ExpectedPackageFamilyName) {
         throw "Package Family Name mismatch! Computed '$ComputedPfn' from Publisher '$IdentityPublisher', expected '$ExpectedPackageFamilyName'. Update store/AppxManifest.xml.template with the exact Publisher string from Partner Center Product Identity."
     }
