@@ -15,13 +15,17 @@ const LINE_HEIGHT_RATIO = 1.4;
 const PADDING_Y_RATIO = 0.625;
 
 export const LYRICS_PREVIEW_FONT_SIZE = 20;
-export const COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 18;
+export const COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 27;
 export const LINUX_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 27;
 export const WINDOWS_COMPACT_SIDEBAR_DEFAULT_FONT_SIZE = 27;
-export const SIDEBAR_DEFAULT_FONT_SIZE = 21;
+export const SIDEBAR_DEFAULT_FONT_SIZE = 32;
 export const WINDOWS_SIDEBAR_DEFAULT_FONT_SIZE = 32;
-export const FULLSCREEN_DEFAULT_FONT_SIZE = 32;
-export const WINDOWS_FULLSCREEN_DEFAULT_FONT_SIZE = 42;
+export const FULLSCREEN_DEFAULT_FONT_SIZE = 44;
+export const WINDOWS_FULLSCREEN_DEFAULT_FONT_SIZE = 44;
+export const FULLSCREEN_FONT_REF_WIDTH = 995;
+export const FULLSCREEN_FONT_REF_HEIGHT = 1000;
+export const FULLSCREEN_MIN_FONT_SIZE = 28;
+export const FULLSCREEN_MAX_FONT_SIZE = 60;
 export const FEISHIN_FACTORY_DEFAULT_FONT_SIZE = 24;
 
 export function createLyricsTypography(
@@ -43,6 +47,8 @@ export function createLyricsTypography(
 export function resolveCanvasLyricsFontSize({
     compact = false,
     configuredFontSize,
+    containerHeight,
+    containerWidth,
     isLinux = false,
     isWindows = false,
     preview = false,
@@ -50,6 +56,8 @@ export function resolveCanvasLyricsFontSize({
 }: {
     compact?: boolean;
     configuredFontSize?: number;
+    containerHeight?: number;
+    containerWidth?: number;
     isLinux?: boolean;
     isWindows?: boolean;
     preview?: boolean;
@@ -80,7 +88,29 @@ export function resolveCanvasLyricsFontSize({
     if (hasCustomSize) {
         return configuredFontSize;
     }
-    return isWindows ? WINDOWS_FULLSCREEN_DEFAULT_FONT_SIZE : FULLSCREEN_DEFAULT_FONT_SIZE;
+
+    const baseSize = isWindows
+        ? WINDOWS_FULLSCREEN_DEFAULT_FONT_SIZE
+        : FULLSCREEN_DEFAULT_FONT_SIZE;
+    if (
+        typeof containerWidth === 'number' &&
+        typeof containerHeight === 'number' &&
+        containerWidth > 0 &&
+        containerHeight > 0
+    ) {
+        // Use geometric mean of width and height ratios so taller screens (e.g. 16:10 laptops)
+        // scale proportionally with the full lyrics stage instead of capping purely on width.
+        const scale = Math.sqrt(
+            (containerWidth / FULLSCREEN_FONT_REF_WIDTH) *
+                (containerHeight / FULLSCREEN_FONT_REF_HEIGHT),
+        );
+        return Math.min(
+            FULLSCREEN_MAX_FONT_SIZE,
+            Math.max(FULLSCREEN_MIN_FONT_SIZE, Math.round(baseSize * scale)),
+        );
+    }
+
+    return baseSize;
 }
 
 export const LYRICS_TYPOGRAPHY: LyricsTypography = createLyricsTypography();

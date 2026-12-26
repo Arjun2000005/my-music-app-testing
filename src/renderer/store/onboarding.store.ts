@@ -127,6 +127,8 @@ export const useOnboardingStore = createWithEqualityFn<OnboardingState>()(
 
 export function shouldAutoOpenWelcome(): boolean {
     const { completed } = useOnboardingStore.getState();
-    if (!completed) return true;
-    return !hasSavedDisplayName() || !hasSavedLanguagePreference();
+    if (completed) return false;
+    // Only prompt on a fresh first install; users updating from older builds
+    // already have saved preferences even if echo_onboarding_state was absent.
+    return !hasSavedDisplayName() && !hasSavedLanguagePreference();
 }

@@ -211,7 +211,7 @@
         color 0.16s ease,
         transform 0.14s ease;
 
-    &:hover {
+    &:hover:not(.icon-circle-btn-active) {
         color: #fff;
         background: rgb(255 255 255 / 20%);
     }
@@ -487,7 +487,7 @@
     border-radius: 8px;
     transition: background-color 0.12s ease, color 0.12s ease;
 
-    &:hover {
+    &:hover:not(.quality-option-active) {
         color: #fff;
         background: rgb(255 255 255 / 10%);
     }

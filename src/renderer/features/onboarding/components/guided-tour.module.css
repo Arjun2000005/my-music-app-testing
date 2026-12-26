@@ -254,7 +254,7 @@
         width 160ms ease,
         background-color 160ms ease;
 
-    &:hover {
+    &:hover:not(.dot-active) {
         background: color-mix(in srgb, var(--theme-colors-foreground) 38%, transparent);
     }
 }

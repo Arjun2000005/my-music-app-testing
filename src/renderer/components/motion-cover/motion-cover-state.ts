@@ -8,7 +8,7 @@ export interface MotionCoverSongScope {
 }
 
 const SINGLE_ALBUM_RE =
-    /^(?:single|singles)$|(?:\(\s*single(?:\s+version)?\s*\)|\[\s*single(?:\s+version)?\s*\]|-\s*single)$/i;
+    /^(?:single|singles)$|(?:\(\s*single(?:\s+version)?\s*\)|\[\s*single(?:\s+version)?\s*\]|-\s*single(?:\s*[([][^)\]]*[)\]])?\s*$)/i;
 
 let motionCoversEnabled = false;
 

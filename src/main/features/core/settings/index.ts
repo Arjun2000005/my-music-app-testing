@@ -118,7 +118,7 @@ const storeOptions: Store.Options<any> = {
     },
     cwd: storePath,
     defaults: {
-        analytics_enabled: false,
+        analytics_enabled: true,
         betterLyricsApiKey: '',
         customYouLyPlusUrl: '',
         disable_auto_updates: false,

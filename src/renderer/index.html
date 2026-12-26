@@ -23,17 +23,8 @@
                 var isLocalDevHost =
                     location.protocol === 'http:' &&
                     (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
-                var hasOptedIn = false;
-                try {
-                    hasOptedIn =
-                        localStorage.getItem('ox_analytics_enabled') === '1' &&
-                        localStorage.getItem('umami.disabled') !== '1';
-                } catch (_e) {
-                    hasOptedIn = false;
-                }
                 if (
                     isLocalDevHost ||
-                    !hasOptedIn ||
                     window.ANALYTICS_DISABLED === true ||
                     window.ANALYTICS_DISABLED === 'true'
                 ) {

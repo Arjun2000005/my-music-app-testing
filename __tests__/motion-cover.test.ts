@@ -527,7 +527,220 @@ describe('motion-cover Windows HLS & fallback support', () => {
                     [provider],
                 ),
             ).toBeNull();
+            expect(
+                await resolveMotionCover(
+                    {
+                        album: 'Timeless - Single (feat. Playboi Carti)',
+                        artist: 'The Weeknd',
+                        title: 'Timeless',
+                    },
+                    [provider],
+                ),
+            ).toBeNull();
+            expect(
+                await resolveMotionCover({ album: '', artist: 'The Weeknd', title: 'Timeless' }, [
+                    provider,
+                ]),
+            ).toBeNull();
+            expect(
+                await resolveMotionCover(
+                    { album: 'Unknown Album', artist: 'The Weeknd', title: 'Timeless' },
+                    [provider],
+                ),
+            ).toBeNull();
             expect(provider).not.toHaveBeenCalled();
+        });
+
+        it('invalidates legacy v1 cached hits and re-resolves via providers', async () => {
+            stubMissingFfmpeg();
+
+            const cacheDir = path.join(mockState.userDataDir, 'motion-covers');
+            await fsp.mkdir(cacheDir, { recursive: true });
+            await fsp.writeFile(
+                path.join(cacheDir, 'index.json'),
+                JSON.stringify({
+                    'legacy song|artist|real album': {
+                        at: Date.now(),
+                        found: {
+                            kind: 'mp4',
+                            source: 'apple',
+                            tall: false,
+                            url: `${baseUrl}/fallback.mp4`,
+                        },
+                    },
+                }),
+                'utf8',
+            );
+
+            const provider = vi.fn(async () => null);
+            const res = await resolveMotionCover(
+                { album: 'Real Album', artist: 'Artist', title: 'Legacy Song' },
+                [provider],
+            );
+
+            expect(res).toBeNull();
+            expect(provider).toHaveBeenCalledTimes(1);
+        });
+
+        it('rejects single and mismatched-album Apple song-level editorial videos and prefers album video', async () => {
+            stubMissingFfmpeg();
+
+            const jwtHeader = Buffer.from(JSON.stringify({ alg: 'ES256', typ: 'JWT' })).toString(
+                'base64url',
+            );
+            const jwtPayload = Buffer.from(
+                JSON.stringify({
+                    exp: Math.floor(Date.now() / 1000) + 3600,
+                    iss: 'WebPlay',
+                }),
+            ).toString('base64url');
+            const fakeJwt = `${jwtHeader}.${jwtPayload}.sig`;
+
+            const realFetch = globalThis.fetch;
+            vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+                const url = String(input);
+                if (url === 'https://music.apple.com/us/browse') {
+                    return new Response('<script src="/assets/index-test.js"></script>', {
+                        status: 200,
+                    });
+                }
+                if (url === 'https://music.apple.com/assets/index-test.js') {
+                    return new Response(`const t="${fakeJwt}";`, { status: 200 });
+                }
+                if (url.includes('/v1/catalog/us/search?')) {
+                    const searchTerm = decodeURIComponent(
+                        new URL(url).searchParams.get('term') || '',
+                    );
+                    if (searchTerm.includes('Hurry Up Tomorrow')) {
+                        return new Response(
+                            JSON.stringify({
+                                resources: {
+                                    albums: {
+                                        '999': {
+                                            attributes: {
+                                                editorialVideo: {
+                                                    motionDetailSquare: {
+                                                        video: `${baseUrl}/master-multi-h264.m3u8`,
+                                                    },
+                                                },
+                                                isSingle: false,
+                                                name: 'Hurry Up Tomorrow',
+                                                trackCount: 22,
+                                            },
+                                        },
+                                    },
+                                },
+                                results: {
+                                    songs: {
+                                        data: [
+                                            {
+                                                attributes: {
+                                                    albumName: 'Timeless',
+                                                    artistName: 'The Weeknd',
+                                                    editorialVideo: {
+                                                        motionDetailSquare: {
+                                                            video: 'https://single.invalid/bad.m3u8',
+                                                        },
+                                                    },
+                                                    name: 'Timeless',
+                                                    url: 'https://music.apple.com/us/album/timeless/111?i=1',
+                                                },
+                                                relationships: {
+                                                    albums: { data: [{ id: '111' }] },
+                                                },
+                                            },
+                                            {
+                                                attributes: {
+                                                    albumName: 'Hurry Up Tomorrow',
+                                                    artistName: 'The Weeknd',
+                                                    editorialVideo: {
+                                                        motionDetailSquare: {
+                                                            video: 'https://song.invalid/wrong.m3u8',
+                                                        },
+                                                    },
+                                                    name: 'Timeless',
+                                                    url: 'https://music.apple.com/us/album/hurry-up-tomorrow/999?i=2',
+                                                },
+                                                relationships: {
+                                                    albums: { data: [{ id: '999' }] },
+                                                },
+                                            },
+                                        ],
+                                    },
+                                },
+                            }),
+                            { headers: { 'Content-Type': 'application/json' }, status: 200 },
+                        );
+                    }
+                    // Single with 2 tracks and no "- Single" suffix, missing inline resources.albums
+                    return new Response(
+                        JSON.stringify({
+                            results: {
+                                songs: {
+                                    data: [
+                                        {
+                                            attributes: {
+                                                albumName: 'Secret Single',
+                                                artistName: 'The Weeknd',
+                                                editorialVideo: {
+                                                    motionDetailSquare: {
+                                                        video: 'https://single.invalid/leak.m3u8',
+                                                    },
+                                                },
+                                                name: 'Secret Single',
+                                                url: 'https://music.apple.com/us/album/secret-single/222?i=3',
+                                            },
+                                            relationships: {
+                                                albums: { data: [{ id: '222' }] },
+                                            },
+                                        },
+                                    ],
+                                },
+                            },
+                        }),
+                        { headers: { 'Content-Type': 'application/json' }, status: 200 },
+                    );
+                }
+                if (url.includes('/v1/catalog/us/albums/222?')) {
+                    return new Response(
+                        JSON.stringify({
+                            data: [
+                                {
+                                    attributes: {
+                                        isSingle: true,
+                                        name: 'Secret Single',
+                                        trackCount: 2,
+                                    },
+                                },
+                            ],
+                        }),
+                        { headers: { 'Content-Type': 'application/json' }, status: 200 },
+                    );
+                }
+                if (
+                    url.includes('vivimusicanvas') ||
+                    url.includes('m8tec') ||
+                    url.includes('tidal')
+                ) {
+                    return new Response(JSON.stringify({}), { status: 404 });
+                }
+                return realFetch(input, init);
+            });
+
+            const singleRes = await resolveMotionCover({
+                album: 'Secret Single',
+                artist: 'The Weeknd',
+                title: 'Secret Single',
+            });
+            expect(singleRes).toBeNull();
+
+            const albumRes = await resolveMotionCover({
+                album: 'Hurry Up Tomorrow',
+                artist: 'The Weeknd',
+                title: 'Timeless',
+            });
+            expect(albumRes).not.toBeNull();
+            expect(albumRes?.source).toBe('apple');
         });
 
         it('blocks MPREb singles via YouTube Music releaseType even without "- Single" in title and evicts stale cache hits', async () => {

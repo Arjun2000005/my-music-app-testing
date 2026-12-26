@@ -81,7 +81,7 @@ describe('onboarding helpers', () => {
         expect(pickBestStarboySong([])).toBeNull();
     });
 
-    it('requires both a non-default name and saved non-empty languages before bypassing welcome', () => {
+    it('opens welcome only on fresh install and never re-prompts after completion or update', () => {
         const storage = new Map<string, string>();
         const origWindow = globalThis.window;
         const origLocalStorage = globalThis.localStorage;
@@ -95,20 +95,36 @@ describe('onboarding helpers', () => {
         });
 
         try {
+            // Fresh install: no completion flag, default name, no saved languages
             useOnboardingStore.setState({ completed: false });
-            mockDisplayName = 'Arjun';
-            storage.set(HOME_LANGUAGE_STORAGE_KEY, JSON.stringify(['english']));
+            mockDisplayName = 'Music Listener';
             expect(shouldAutoOpenWelcome()).toBe(true);
 
+            // Updating from an older build with saved languages or custom name does not re-prompt
+            storage.set(HOME_LANGUAGE_STORAGE_KEY, JSON.stringify(['english']));
+            expect(shouldAutoOpenWelcome()).toBe(false);
+
+            storage.set(HOME_LANGUAGE_STORAGE_KEY, '[]');
+            mockDisplayName = 'Arjun';
+            expect(shouldAutoOpenWelcome()).toBe(false);
+
+            // Invalid/empty languages with default name still prompts on fresh install
+            mockDisplayName = 'Music Listener';
+            storage.set(HOME_LANGUAGE_STORAGE_KEY, 'not-json');
+            expect(shouldAutoOpenWelcome()).toBe(true);
+
+            // Once completed, updates never re-prompt even if name or languages are absent/default
             useOnboardingStore.setState({ completed: true });
             mockDisplayName = 'Music Listener';
+            storage.set(HOME_LANGUAGE_STORAGE_KEY, '[]');
+            expect(shouldAutoOpenWelcome()).toBe(false);
+
+            // Legacy name-only helper remains accurate
             storage.set(HOME_LANGUAGE_STORAGE_KEY, JSON.stringify(['english']));
-            expect(shouldAutoOpenWelcome()).toBe(true);
             expect(needsNameOnlyPrompt()).toBe(true);
 
             mockDisplayName = 'music listener';
             expect(isValidOnboardingName(mockDisplayName)).toBe(false);
-            expect(shouldAutoOpenWelcome()).toBe(true);
             expect(needsNameOnlyPrompt()).toBe(true);
 
             useOnboardingStore.getState().actions.openWelcome();
@@ -117,15 +133,6 @@ describe('onboarding helpers', () => {
             expect(useOnboardingStore.getState().tourActive).toBe(false);
 
             mockDisplayName = 'Arjun';
-            storage.set(HOME_LANGUAGE_STORAGE_KEY, '[]');
-            expect(shouldAutoOpenWelcome()).toBe(true);
-            expect(needsNameOnlyPrompt()).toBe(false);
-
-            storage.set(HOME_LANGUAGE_STORAGE_KEY, 'not-json');
-            expect(shouldAutoOpenWelcome()).toBe(true);
-
-            storage.set(HOME_LANGUAGE_STORAGE_KEY, JSON.stringify(['english']));
-            expect(shouldAutoOpenWelcome()).toBe(false);
             expect(needsNameOnlyPrompt()).toBe(false);
         } finally {
             Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });

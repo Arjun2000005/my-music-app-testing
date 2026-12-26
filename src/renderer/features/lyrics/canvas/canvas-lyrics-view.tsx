@@ -128,18 +128,33 @@ export const CanvasLyricsView = ({
     }>(null);
 
     const [edges, setEdges] = useState({ atBottom: true, atTop: true });
+    const [containerSize, setContainerSize] = useState({ height: 0, width: 0 });
+    const isFullPageLyrics =
+        !preview && !compact && settingsKey !== 'compact' && settingsKey !== 'sidebar';
+    const isFullPageLyricsRef = useRef(isFullPageLyrics);
+    isFullPageLyricsRef.current = isFullPageLyrics;
 
     const effectiveFontSize = useMemo(
         () =>
             resolveCanvasLyricsFontSize({
                 compact,
                 configuredFontSize: displaySettings.fontSize,
+                containerHeight: isFullPageLyrics ? containerSize.height : undefined,
+                containerWidth: isFullPageLyrics ? containerSize.width : undefined,
                 isLinux: Boolean(utils?.isLinux()),
                 isWindows: Boolean(utils?.isWindows()),
                 preview,
                 settingsKey,
             }),
-        [compact, displaySettings.fontSize, preview, settingsKey],
+        [
+            compact,
+            containerSize.height,
+            containerSize.width,
+            displaySettings.fontSize,
+            isFullPageLyrics,
+            preview,
+            settingsKey,
+        ],
     );
 
     const typography = useMemo(
@@ -268,6 +283,13 @@ export const CanvasLyricsView = ({
             if (next !== currentSize) {
                 currentSize = next;
                 renderer.resize(width, height, dpr, skipSnap);
+                if (isFullPageLyricsRef.current) {
+                    setContainerSize((prev) =>
+                        Math.abs(width - prev.width) >= 12 || Math.abs(height - prev.height) >= 12
+                            ? { height, width }
+                            : prev,
+                    );
+                }
             }
             return true;
         };

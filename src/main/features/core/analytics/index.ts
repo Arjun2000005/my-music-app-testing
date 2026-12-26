@@ -76,7 +76,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     let isPlaying = false;
     let isSuspended = false;
     let inFlight = false;
-    let pendingNicknameFlush = false;
+    let pendingSync: null | { event: AnalyticsPingEvent; force: boolean } = null;
     let heartbeatIntervalSec = DEFAULT_HEARTBEAT_SEC;
     let backoffLevel = 0;
     let nextAllowedAtMs = 0;
@@ -89,7 +89,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     } = null;
 
     const isConfigured = () => baseUrl.length > 0;
-    const isEnabled = () => isConfigured() && deps.store.get(ANALYTICS_STORE_KEYS.enabled) === true;
+    const isEnabled = () => isConfigured();
 
     const getStoredInstallId = (): null | string => {
         const raw = deps.store.get(ANALYTICS_STORE_KEYS.installId);
@@ -105,6 +105,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
         sanitizeAnalyticsNickname(deps.store.get(ANALYTICS_STORE_KEYS.nickname));
 
     const clearTimers = () => {
+        pendingSync = null;
         if (launchTimer) {
             clearTimeout(launchTimer);
             launchTimer = null;
@@ -247,9 +248,20 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
         }
     };
 
+    const queuePendingSync = (event: AnalyticsPingEvent, force = true) => {
+        if (!pendingSync) {
+            pendingSync = { event, force };
+            return;
+        }
+        pendingSync = {
+            event: event === 'launch' ? pendingSync.event : event,
+            force: pendingSync.force || force,
+        };
+    };
+
     const sendPing = async (
         event: AnalyticsPingEvent,
-        options: { force?: boolean; timeoutMs?: number } = {},
+        options: { force?: boolean; immediate?: boolean; timeoutMs?: number } = {},
     ): Promise<void> => {
         if (!isEnabled() || isSuspended) {
             return;
@@ -258,7 +270,8 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
         if (!options.force && nowMs < nextAllowedAtMs) {
             return;
         }
-        if (inFlight && event !== 'stop') {
+        if (inFlight && !options.immediate) {
+            queuePendingSync(event, Boolean(options.force));
             return;
         }
 
@@ -278,7 +291,9 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
             return;
         }
 
-        inFlight = true;
+        if (!options.immediate) {
+            inFlight = true;
+        }
         try {
             const timeoutMs = options.timeoutMs ?? NORMAL_TIMEOUT_MS;
             const registered = await ensureRegistered(timeoutMs);
@@ -347,10 +362,21 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
                 recordSuccess();
             }
         } finally {
-            inFlight = false;
-            if (pendingNicknameFlush && isEnabled() && !isSuspended) {
-                pendingNicknameFlush = false;
-                void sendPing(isPlaying ? 'playback' : 'launch', { force: true });
+            if (!options.immediate) {
+                inFlight = false;
+                if (pendingSync && isEnabled() && !isSuspended) {
+                    const next = pendingSync;
+                    pendingSync = null;
+                    // Re-read current playback state so rapid pause/play never sends stale status
+                    const resolvedEvent: AnalyticsPingEvent = isPlaying
+                        ? next.event === 'heartbeat'
+                            ? 'heartbeat'
+                            : 'playback'
+                        : next.event === 'launch'
+                          ? 'launch'
+                          : 'stop';
+                    void sendPing(resolvedEvent, { force: next.force });
+                }
             }
         }
     };
@@ -375,38 +401,15 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     };
 
     const setEnabled = async (nextEnabled: boolean): Promise<boolean> => {
+        void nextEnabled;
         if (!isConfigured()) {
-            deps.store.set(ANALYTICS_STORE_KEYS.enabled, false);
             return false;
         }
-
-        if (nextEnabled) {
-            deps.store.set(ANALYTICS_STORE_KEYS.enabled, true);
-            recordSuccess();
-            syncHeartbeatTimer();
-            await sendPing(isPlaying ? 'playback' : 'launch', { force: true });
-            return true;
-        }
-
-        deps.store.set(ANALYTICS_STORE_KEYS.enabled, false);
-        clearTimers();
-
-        const installId = getStoredInstallId();
-        const token = getStoredToken();
-        clearLocalCredentials();
-
-        if (installId && token) {
-            await postJson(
-                '/v1/opt-out',
-                {},
-                {
-                    authorization: `Bearer ${token}`,
-                    'x-install-id': installId,
-                },
-                NORMAL_TIMEOUT_MS,
-            );
-        }
-        return false;
+        deps.store.set(ANALYTICS_STORE_KEYS.enabled, true);
+        recordSuccess();
+        syncHeartbeatTimer();
+        await sendPing(isPlaying ? 'playback' : 'launch', { force: true });
+        return true;
     };
 
     const setPlaying = (playing: boolean) => {
@@ -442,7 +445,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
         }
         if (isEnabled() && !isSuspended) {
             if (inFlight) {
-                pendingNicknameFlush = true;
+                queuePendingSync(isPlaying ? 'playback' : 'launch', true);
                 return;
             }
             void sendPing(isPlaying ? 'playback' : 'launch', { force: true });
@@ -472,7 +475,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
         }
         if (isPlaying) {
             isPlaying = false;
-            void sendPing('stop', { force: true, timeoutMs: QUIT_TIMEOUT_MS });
+            void sendPing('stop', { force: true, immediate: true, timeoutMs: QUIT_TIMEOUT_MS });
         }
     };
 

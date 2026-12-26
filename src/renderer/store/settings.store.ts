@@ -1360,7 +1360,7 @@ const initialState: SettingsState = {
         type: FontType.BUILT_IN,
     },
     general: {
-        accent: utils?.isWindows() ? 'rgb(250, 45, 72)' : 'rgb(53, 116, 252)',
+        accent: 'rgb(255, 0, 61)',
         albumBackground: false,
         albumBackgroundBlur: 6,
         albumGroupImageSize: 0,
@@ -1380,7 +1380,7 @@ const initialState: SettingsState = {
         buttonSize: 15,
         collections: [],
         combinedLyricsAndVisualizer: false,
-        confirmQueueChanges: true,
+        confirmQueueChanges: false,
         disabledContextMenu: {},
         enableGridMultiSelect: false,
         externalLinks: true,

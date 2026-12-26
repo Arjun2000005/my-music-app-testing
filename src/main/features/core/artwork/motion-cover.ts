@@ -34,6 +34,7 @@ export interface MotionLookupHit {
 interface CacheIndexEntry {
     at: number;
     found: MotionLookupHit | null;
+    v?: number;
 }
 
 const USER_AGENT =
@@ -44,6 +45,7 @@ const M8TEC_URL = 'https://artwork.m8tec.top/api/v1/artwork/search';
 
 const HIT_TTL_MS = 30 * 24 * 3600 * 1000;
 const MISS_TTL_MS = 3 * 24 * 3600 * 1000;
+const CACHE_VERSION = 2;
 const DEFAULT_MAX_CACHE_MB = 250;
 const MIN_CACHE_MB = 25;
 const MAX_CACHE_MB = 2048;
@@ -60,11 +62,30 @@ const COMPILATION_RE =
 const EDITION_RE = /deluxe|expanded|remaster|remix|version|edit|mix|bonus/i;
 const NO_ALBUM_RE = /^\s*(?:unknown album|unknown|untitled)?\s*$/i;
 const SINGLE_ALBUM_RE =
-    /^(?:single|singles)$|(?:\(\s*single(?:\s+version)?\s*\)|\[\s*single(?:\s+version)?\s*\]|-\s*single)$/i;
+    /^(?:single|singles)$|(?:\(\s*single(?:\s+version)?\s*\)|\[\s*single(?:\s+version)?\s*\]|-\s*single(?:\s*[([][^)\]]*[)\]])?\s*$)/i;
+
+function albumsMatch(wanted?: null | string, got?: null | string): boolean {
+    const want = norm(wanted);
+    if (!want) return true;
+    const have = norm(got);
+    if (!have) return false;
+    if (want === have) return true;
+    const wantBase = stripAlbumEdition(wanted);
+    const haveBase = stripAlbumEdition(got);
+    return Boolean(wantBase) && wantBase === haveBase;
+}
 
 function isSingleAlbumName(album?: null | string): boolean {
     const trimmed = String(album || '').trim();
     return Boolean(trimmed) && SINGLE_ALBUM_RE.test(trimmed);
+}
+
+function stripAlbumEdition(value?: null | string): string {
+    return norm(
+        String(value || '')
+            .replace(/\s*[([][^)\]]*[)\]]/g, '')
+            .replace(/\s*[:–—-].*$/, ''),
+    );
 }
 
 const SINGLE_RELEASE_TTL_SEC = 86_400;
@@ -768,12 +789,8 @@ async function lookupApple({
 
         const gotAlbum = norm(attrs.albumName);
         if (wantAlbum) {
-            score +=
-                gotAlbum === wantAlbum
-                    ? 20
-                    : gotAlbum.includes(wantAlbum) || wantAlbum.includes(gotAlbum)
-                      ? 10
-                      : 0;
+            if (!albumsMatch(album, attrs.albumName)) continue;
+            score += gotAlbum === wantAlbum ? 20 : 10;
         }
         if (EDITION_RE.test(attrs.albumName || '')) {
             score += EDITION_RE.test(album || '') ? 5 : -3;
@@ -790,36 +807,48 @@ async function lookupApple({
         const relAlbumId =
             song?.relationships?.albums?.data?.[0]?.id ||
             String(song?.attributes?.url || '').match(/\/album\/[^?]*?(\d+)(?:\?|$)/)?.[1];
-        const relAlbumAttrs = relAlbumId
-            ? res?.resources?.albums?.[String(relAlbumId)]?.attributes
-            : undefined;
+        if (!relAlbumId || String(relAlbumId).startsWith('pl.')) {
+            continue;
+        }
+
+        let albumAttrs = res?.resources?.albums?.[String(relAlbumId)]?.attributes;
         if (
-            relAlbumAttrs?.isSingle ||
-            relAlbumAttrs?.trackCount === 1 ||
-            isSingleAlbumName(relAlbumAttrs?.name)
+            albumAttrs?.isSingle ||
+            albumAttrs?.trackCount === 1 ||
+            isSingleAlbumName(albumAttrs?.name) ||
+            (wantAlbum && albumAttrs?.name && !albumsMatch(album, albumAttrs.name))
         ) {
             continue;
         }
 
-        let video = song?.attributes?.editorialVideo;
-        if (!pickAppleRendition(video)) {
-            const albumId = relAlbumId;
-            if (!albumId || String(albumId).startsWith('pl.') || seenAlbums.has(String(albumId))) {
+        const hasInlineAlbumMeta =
+            Boolean(albumAttrs) &&
+            (typeof albumAttrs.isSingle === 'boolean' || typeof albumAttrs.trackCount === 'number');
+        const songVideo = song?.attributes?.editorialVideo;
+        let albumVideo = albumAttrs?.editorialVideo;
+        // Fetch the album record whenever inline metadata is absent so singles cannot leak through song-level video.
+        if (
+            !hasInlineAlbumMeta ||
+            (!pickAppleRendition(albumVideo) && !pickAppleRendition(songVideo))
+        ) {
+            if (seenAlbums.has(String(relAlbumId))) {
                 continue;
             }
-            seenAlbums.add(String(albumId));
-            const albumRes = await appleGet(`${base}/albums/${albumId}?extend=editorialVideo`);
-            const albumAttrs = albumRes?.data?.[0]?.attributes;
+            seenAlbums.add(String(relAlbumId));
+            const albumRes = await appleGet(`${base}/albums/${relAlbumId}?extend=editorialVideo`);
+            albumAttrs = albumRes?.data?.[0]?.attributes;
             if (
-                albumAttrs?.isSingle ||
-                albumAttrs?.trackCount === 1 ||
-                isSingleAlbumName(albumAttrs?.name)
+                !albumAttrs ||
+                albumAttrs.isSingle ||
+                albumAttrs.trackCount === 1 ||
+                isSingleAlbumName(albumAttrs.name) ||
+                (wantAlbum && !albumsMatch(album, albumAttrs.name))
             ) {
                 continue;
             }
-            video = albumAttrs?.editorialVideo;
+            albumVideo = albumAttrs.editorialVideo;
         }
-        const pick = pickAppleRendition(video);
+        const pick = pickAppleRendition(albumVideo) || pickAppleRendition(songVideo);
         if (pick) {
             return { kind: 'hls', source: 'apple', tall: pick.tall, url: pick.url };
         }
@@ -861,7 +890,7 @@ async function lookupCommunity({
         }
         if (!artistsMatch(artist, item?.artist) && !artistsMatch(item?.artist, artist)) continue;
         if (isSingleAlbumName(item?.album)) continue;
-        if (item?.album && wantAlbum && norm(item.album) !== wantAlbum) continue;
+        if (wantAlbum && !albumsMatch(album, item?.album)) continue;
         if (typeof item?.url === 'string' && item.url) {
             return {
                 kind: /\.m3u8(?:[?#]|$)/i.test(item.url) ? 'hls' : 'mp4',
@@ -908,7 +937,7 @@ async function lookupM8tec({
     if (isSingleAlbumName(data?.album) || String(data?.type || '').toLowerCase() === 'single') {
         return null;
     }
-    if (album && data?.album && norm(data.album) !== norm(album)) return null;
+    if (album && !albumsMatch(album, data?.album)) return null;
 
     return {
         kind: /\.m3u8(?:[?#]|$)/i.test(url) ? 'hls' : 'mp4',
@@ -945,7 +974,7 @@ async function lookupTidal({
         ) {
             continue;
         }
-        if (wantAlbum && item.album?.title && norm(item.album.title) !== wantAlbum) continue;
+        if (wantAlbum && !albumsMatch(album, item.album?.title)) continue;
         const uuid = item.album?.videoCover;
         if (typeof uuid !== 'string' || uuid.split('-').length !== 5) continue;
         return {
@@ -1102,11 +1131,15 @@ export async function resolveMotionCover(
     providers: readonly MotionCoverProvider[] = PROVIDERS,
 ): Promise<MotionCoverResult | null> {
     if (!rawQuery?.title || !rawQuery?.artist) return null;
-    if (isSingleAlbumName(rawQuery.album) || rawQuery.albumId?.trim().startsWith('album_')) {
+    if (
+        NO_ALBUM_RE.test(rawQuery.album || '') ||
+        isSingleAlbumName(rawQuery.album) ||
+        rawQuery.albumId?.trim().startsWith('album_')
+    ) {
         return null;
     }
     const query: MotionCoverQuery = {
-        album: NO_ALBUM_RE.test(rawQuery.album || '') ? '' : rawQuery.album || '',
+        album: rawQuery.album || '',
         albumId: rawQuery.albumId || undefined,
         artist: rawQuery.artist,
         title: rawQuery.title,
@@ -1131,7 +1164,8 @@ export async function resolveMotionCover(
 
         if (cached) {
             const ttl = cached.found ? HIT_TTL_MS : MISS_TTL_MS;
-            if (Date.now() - cached.at < ttl) {
+            const versionOk = !cached.found || cached.v === CACHE_VERSION;
+            if (versionOk && Date.now() - cached.at < ttl) {
                 if (!cached.found) return null;
                 const cachedFile = await ensureCachedClip(cached.found);
                 if (cachedFile) {
@@ -1171,7 +1205,7 @@ export async function resolveMotionCover(
 
         if (hit || (!transientFailure && !hadDownloadFailure)) {
             index.delete(cacheKey);
-            index.set(cacheKey, { at: Date.now(), found: hit });
+            index.set(cacheKey, { at: Date.now(), found: hit, v: CACHE_VERSION });
             void saveCacheIndex(index);
         }
 

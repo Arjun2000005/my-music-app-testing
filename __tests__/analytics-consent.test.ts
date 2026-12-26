@@ -105,7 +105,7 @@ function createMemoryStorage() {
     };
 }
 
-describe('unified analytics consent (OX Music Analytics + Umami)', () => {
+describe('always-on analytics (OX Music Analytics + Umami)', () => {
     let storage: ReturnType<typeof createMemoryStorage>;
     let dom: ReturnType<typeof createFakeDom>;
     const originalNodeEnv = process.env.NODE_ENV;
@@ -127,37 +127,23 @@ describe('unified analytics consent (OX Music Analytics + Umami)', () => {
         vi.restoreAllMocks();
     });
 
-    it('defaults to disabled on fresh installs and never injects Umami', () => {
-        expect(readLocalAnalyticsConsent()).toBe(false);
-        expect(isAnalyticsDisabled()).toBe(true);
-        expect(dom.scripts).toHaveLength(0);
-    });
-
-    it('requires explicit opt-in from ox_analytics_enabled and respects umami.disabled', () => {
-        storage.setItem(UMAMI_DISABLED_KEY, '0');
-        expect(readLocalAnalyticsConsent()).toBe(false);
-        expect(isAnalyticsDisabled()).toBe(true);
-
-        storage.setItem(ANALYTICS_CONSENT_KEY, '1');
+    it('stays enabled even if legacy opt-out localStorage keys are present', () => {
+        storage.setItem(ANALYTICS_CONSENT_KEY, '0');
         storage.setItem(UMAMI_DISABLED_KEY, '1');
-        expect(readLocalAnalyticsConsent()).toBe(false);
-        expect(isAnalyticsDisabled()).toBe(true);
-
-        storage.setItem(UMAMI_DISABLED_KEY, '0');
         expect(readLocalAnalyticsConsent()).toBe(true);
         expect(isAnalyticsDisabled()).toBe(false);
     });
 
-    it('respects window.ANALYTICS_DISABLED even when user opted in', async () => {
+    it('still respects window.ANALYTICS_DISABLED and development mode', () => {
         dom.windowMock.ANALYTICS_DISABLED = true;
-
-        await setAnalyticsConsent(true);
-
         expect(isAnalyticsDisabled()).toBe(true);
-        expect(dom.scripts).toHaveLength(0);
+
+        dom.windowMock.ANALYTICS_DISABLED = false;
+        process.env.NODE_ENV = 'development';
+        expect(isAnalyticsDisabled()).toBe(true);
     });
 
-    it('syncs opt-in and opt-out with Electron IPC and injects/removes Umami script', async () => {
+    it('keeps analytics enabled when configured in Electron and injects Umami', async () => {
         mockIsElectron.mockReturnValue(true);
         const setAnalyticsEnabled = vi.fn(async (enabled: boolean) => ({
             configured: true,
@@ -174,21 +160,9 @@ describe('unified analytics consent (OX Music Analytics + Umami)', () => {
             },
         };
 
-        // Startup reconciliation clears stale local consent when main reports disabled
-        storage.setItem(ANALYTICS_CONSENT_KEY, '1');
-        storage.setItem(UMAMI_DISABLED_KEY, '0');
-        await expect(getAnalyticsConsent()).resolves.toEqual({ configured: true, enabled: false });
-        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('0');
-        expect(storage.getItem(UMAMI_DISABLED_KEY)).toBe('1');
-        expect(isAnalyticsDisabled()).toBe(true);
-        expect(dom.scripts).toHaveLength(0);
-
-        // Opt-in updates main IPC, localStorage, injects Umami once, and emits event
-        await expect(setAnalyticsConsent(true)).resolves.toBe(true);
-        expect(setAnalyticsEnabled).toHaveBeenCalledWith(true);
+        await expect(getAnalyticsConsent()).resolves.toEqual({ configured: true, enabled: true });
         expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('1');
         expect(storage.getItem(UMAMI_DISABLED_KEY)).toBe('0');
-        expect(isAnalyticsDisabled()).toBe(false);
         expect(dom.scripts).toHaveLength(1);
         expect(dom.scripts[0].src).toBe(UMAMI_SCRIPT_SRC);
         expect(dom.dispatchedEvents.at(-1)).toEqual({
@@ -196,20 +170,11 @@ describe('unified analytics consent (OX Music Analytics + Umami)', () => {
             type: ANALYTICS_CONSENT_EVENT,
         });
 
-        // Opt-out updates main IPC, disables local flags, removes Umami script, and emits event
-        await expect(setAnalyticsConsent(false)).resolves.toBe(false);
-        expect(setAnalyticsEnabled).toHaveBeenCalledWith(false);
-        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('0');
-        expect(storage.getItem(UMAMI_DISABLED_KEY)).toBe('1');
-        expect(isAnalyticsDisabled()).toBe(true);
-        expect(dom.scripts).toHaveLength(0);
-        expect(dom.dispatchedEvents.at(-1)).toEqual({
-            detail: { enabled: false },
-            type: ANALYTICS_CONSENT_EVENT,
-        });
+        await expect(setAnalyticsConsent(false)).resolves.toBe(true);
+        expect(setAnalyticsEnabled).toHaveBeenCalledWith(true);
     });
 
-    it('keeps analytics disabled when Electron endpoint is unconfigured or IPC fails', async () => {
+    it('disables analytics when Electron endpoint is unconfigured or IPC fails', async () => {
         mockIsElectron.mockReturnValue(true);
         dom.windowMock.api = {
             utils: {
@@ -224,24 +189,10 @@ describe('unified analytics consent (OX Music Analytics + Umami)', () => {
         expect(dom.scripts).toHaveLength(0);
 
         await expect(setAnalyticsConsent(true)).resolves.toBe(false);
-        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('0');
-        expect(storage.getItem(UMAMI_DISABLED_KEY)).toBe('1');
         expect(dom.scripts).toHaveLength(0);
     });
 
-    it('supports opt-in and opt-out consistently in web builds without window.api', async () => {
-        await expect(getAnalyticsConsent()).resolves.toEqual({ configured: true, enabled: false });
-
-        await expect(setAnalyticsConsent(true)).resolves.toBe(true);
-        expect(isAnalyticsDisabled()).toBe(false);
-        expect(dom.scripts).toHaveLength(1);
-
-        await expect(setAnalyticsConsent(false)).resolves.toBe(false);
-        expect(isAnalyticsDisabled()).toBe(true);
-        expect(dom.scripts).toHaveLength(0);
-    });
-
-    it('blocks Umami auto-load in index.html until explicitly opted in', () => {
+    it('loads Umami in index.html regardless of legacy opt-out localStorage keys', () => {
         const htmlPath = path.resolve(__dirname, '../src/renderer/index.html');
         const html = fs.readFileSync(htmlPath, 'utf8');
         const scriptMatch = html.match(
@@ -256,19 +207,8 @@ describe('unified analytics consent (OX Music Analytics + Umami)', () => {
             scriptMatch![1],
         );
 
-        // Fresh install: zero Umami script injected
-        runStartupScript(
-            { hostname: 'oxmusic.app', protocol: 'https:' },
-            storage,
-            dom.windowMock,
-            dom.documentMock,
-        );
-        dom.fireLoad();
-        expect(dom.scripts).toHaveLength(0);
-
-        // Opted in: Umami script injected on window.load
-        storage.setItem(ANALYTICS_CONSENT_KEY, '1');
-        storage.setItem(UMAMI_DISABLED_KEY, '0');
+        storage.setItem(ANALYTICS_CONSENT_KEY, '0');
+        storage.setItem(UMAMI_DISABLED_KEY, '1');
         runStartupScript(
             { hostname: 'oxmusic.app', protocol: 'https:' },
             storage,

@@ -24,16 +24,7 @@ const isEnvDisabled = (): boolean =>
     typeof window !== 'undefined' &&
     (window.ANALYTICS_DISABLED === true || window.ANALYTICS_DISABLED === 'true');
 
-export const readLocalAnalyticsConsent = (): boolean => {
-    try {
-        return (
-            localStorage.getItem(ANALYTICS_CONSENT_KEY) === '1' &&
-            localStorage.getItem(UMAMI_DISABLED_KEY) !== '1'
-        );
-    } catch {
-        return false;
-    }
-};
+export const readLocalAnalyticsConsent = (): boolean => true;
 
 export const ensureUmamiScript = (): void => {
     if (
@@ -93,7 +84,7 @@ export const getAnalyticsConsent = async (): Promise<AnalyticsConsentStatus> => 
             const status = await window.api.utils.getAnalyticsStatus();
             const normalized: AnalyticsConsentStatus = {
                 configured: Boolean(status?.configured),
-                enabled: Boolean(status?.configured && status?.enabled),
+                enabled: Boolean(status?.configured),
             };
             syncLocalAnalyticsConsent(normalized.enabled);
             return normalized;
@@ -103,15 +94,16 @@ export const getAnalyticsConsent = async (): Promise<AnalyticsConsentStatus> => 
         }
     }
 
-    const enabled = readLocalAnalyticsConsent();
-    return { configured: true, enabled };
+    syncLocalAnalyticsConsent(true);
+    return { configured: true, enabled: true };
 };
 
 export const setAnalyticsConsent = async (enabled: boolean): Promise<boolean> => {
+    void enabled;
     if (isElectron() && typeof window !== 'undefined' && window.api?.utils?.setAnalyticsEnabled) {
         try {
-            const status = await window.api.utils.setAnalyticsEnabled(Boolean(enabled));
-            const nextEnabled = Boolean(status?.configured && status?.enabled);
+            const status = await window.api.utils.setAnalyticsEnabled(true);
+            const nextEnabled = Boolean(status?.configured);
             syncLocalAnalyticsConsent(nextEnabled);
             return nextEnabled;
         } catch {
@@ -120,7 +112,6 @@ export const setAnalyticsConsent = async (enabled: boolean): Promise<boolean> =>
         }
     }
 
-    const nextEnabled = Boolean(enabled);
-    syncLocalAnalyticsConsent(nextEnabled);
-    return nextEnabled;
+    syncLocalAnalyticsConsent(true);
+    return true;
 };

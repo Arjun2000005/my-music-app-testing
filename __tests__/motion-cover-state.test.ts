@@ -140,6 +140,7 @@ describe('Motion cover default & album scope state', () => {
     it('skips animated covers for singles and standalone tracks while allowing full albums and title tracks', () => {
         expect(isSingleReleaseAlbum('Single')).toBe(true);
         expect(isSingleReleaseAlbum('Timeless - Single')).toBe(true);
+        expect(isSingleReleaseAlbum('Timeless - Single (feat. Playboi Carti)')).toBe(true);
         expect(isSingleReleaseAlbum('Wake Me Up (Single Version)')).toBe(true);
         expect(isSingleReleaseAlbum('Track [Single]')).toBe(true);
         expect(isSingleReleaseAlbum('Single Ladies')).toBe(false);

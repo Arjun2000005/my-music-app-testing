@@ -437,7 +437,7 @@
         color 140ms ease,
         box-shadow 140ms ease;
 
-    &:hover {
+    &:hover:not(.segment-tab-active) {
         color: var(--theme-colors-foreground, #e4e5eb);
     }
 

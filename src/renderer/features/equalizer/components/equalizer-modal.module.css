@@ -105,7 +105,7 @@
         color 140ms ease,
         box-shadow 160ms ease;
 
-    &:hover {
+    &:hover:not(.preset-chip-active) {
         color: var(--theme-colors-foreground, #fff);
         background: color-mix(in srgb, var(--theme-colors-foreground) 10%, transparent);
     }
@@ -116,11 +116,6 @@
     background: var(--theme-colors-primary, #ff2957);
     border-color: transparent;
     box-shadow: 0 4px 16px color-mix(in srgb, var(--theme-colors-primary, #ff2957) 36%, transparent);
-
-    &:hover {
-        color: #fff;
-        background: color-mix(in srgb, var(--theme-colors-primary, #ff2957) 90%, white);
-    }
 }
 
 .power-dot {

@@ -29,7 +29,6 @@ import {
     AddToQueueType,
     usePlayerActions,
     useSettingsStore,
-    useSettingsStoreActions,
 } from '/@/renderer/store';
 import { isLocalSongId, isOfflineNow, showOfflinePlayToast } from '/@/renderer/store/network.store';
 import { logger } from '/@/renderer/utils/logger';
@@ -190,7 +189,6 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
     const { t } = useTranslation();
     const queryClient = useQueryClient();
     const storeActions = usePlayerActions();
-    const settingsActions = useSettingsStoreActions();
     const timeoutIds = useRef<null | Record<string, ReturnType<typeof setTimeout>>>({});
 
     const [doNotShowAgain, setDoNotShowAgain] = useLocalStorage({
@@ -198,47 +196,9 @@ export const PlayerProvider = ({ children }: { children: React.ReactNode }) => {
         key: 'large_fetch_confirmation',
     });
 
-    const confirmQueueChange = useCallback(
-        (onConfirm: () => void) => {
-            const shouldConfirm = useSettingsStore.getState().general.confirmQueueChanges;
-
-            if (!shouldConfirm || storeActions.getQueue().items.length === 0) {
-                onConfirm();
-                return;
-            }
-
-            openModal({
-                children: (
-                    <ConfirmModal
-                        labels={{
-                            cancel: t('common.cancel'),
-                            confirm: t('common.confirm'),
-                        }}
-                        onConfirm={() => {
-                            closeAllModals();
-                            onConfirm();
-                        }}
-                    >
-                        <Stack>
-                            <Text>{t('form.queueChangeConfirmation.description')}</Text>
-                            <Checkbox
-                                label={t('common.doNotShowAgain')}
-                                onChange={(event) => {
-                                    settingsActions.setSettings({
-                                        general: {
-                                            confirmQueueChanges: !event.currentTarget.checked,
-                                        },
-                                    });
-                                }}
-                            />
-                        </Stack>
-                    </ConfirmModal>
-                ),
-                title: t('form.queueChangeConfirmation.title'),
-            });
-        },
-        [settingsActions, storeActions, t],
-    );
+    const confirmQueueChange = useCallback((onConfirm: () => void) => {
+        onConfirm();
+    }, []);
 
     const confirmLargeFetch = useCallback((): Promise<boolean> => {
         if (doNotShowAgain) {

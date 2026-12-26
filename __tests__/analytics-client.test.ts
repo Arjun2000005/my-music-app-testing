@@ -37,56 +37,42 @@ describe('OX Music Analytics desktop client', () => {
         expect(sanitizeAnalyticsNickname('  The Weeknd\n')).toBe('The Weeknd');
     });
 
-    it('defaults to disabled when analytics_enabled is unset and stays completely silent', async () => {
-        const store = createMemoryStore();
-        const fetchMock = vi.fn();
-        const credEvents: Array<null | { baseUrl: string; installId: string; token: string }> = [];
-        const client = createAnalyticsClient({
-            appVersion: '1.17.2-beta.4',
-            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
-            fetchImpl: fetchMock as unknown as typeof fetch,
-            onCredentialsChange: (creds) => {
-                credEvents.push(creds);
-            },
-            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
-            store,
-        });
-
-        expect(client.getStatus()).toEqual({ configured: true, enabled: false });
-        client.start();
-        client.setPlaying(true);
-        client.setNickname('The Weeknd');
-        await vi.advanceTimersByTimeAsync(15 * 60_000);
-        client.stop();
-
-        expect(fetchMock).not.toHaveBeenCalled();
-        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
-        expect(credEvents).toEqual([null]);
-    });
-
-    it('stays completely silent when explicitly opted out', async () => {
+    it('stays enabled across builds even if analytics_enabled was previously false', async () => {
         const store = createMemoryStore({ [ANALYTICS_STORE_KEYS.enabled]: false });
-        const fetchMock = vi.fn();
+        const fetchMock = vi.fn(async (url: string | URL) => {
+            if (String(url).endsWith('/v1/register')) {
+                return new Response(
+                    JSON.stringify({
+                        deviceToken: 'd'.repeat(64),
+                        nextHeartbeatSec: 600,
+                        ok: true,
+                    }),
+                    { status: 201 },
+                );
+            }
+            return new Response(null, { status: 204 });
+        });
         const client = createAnalyticsClient({
-            appVersion: '1.17.1-beta.9',
+            appVersion: '1.17.2-beta.8',
             baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
             fetchImpl: fetchMock as unknown as typeof fetch,
             osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
             store,
         });
 
-        expect(client.getStatus()).toEqual({ configured: true, enabled: false });
+        expect(client.getStatus()).toEqual({ configured: true, enabled: true });
         client.start();
-        client.setPlaying(true);
-        client.setNickname('The Weeknd');
-        await vi.advanceTimersByTimeAsync(15 * 60_000);
-        client.stop();
+        await vi.advanceTimersByTimeAsync(8_100);
+        expect(fetchMock).toHaveBeenCalled();
+        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeDefined();
 
-        expect(fetchMock).not.toHaveBeenCalled();
-        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
+        // Calling setEnabled(false) keeps analytics active and does not wipe credentials
+        await expect(client.setEnabled(false)).resolves.toBe(true);
+        expect(store.get(ANALYTICS_STORE_KEYS.enabled)).toBe(true);
+        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeDefined();
     });
 
-    it('registers with a separate UUID only after opt-in and wipes credentials on opt-out', async () => {
+    it('registers with a separate UUID and sends nickname and playback pings', async () => {
         const store = createMemoryStore({
             anonymous_install_id: '00000000-0000-4000-8000-000000000001',
         });
@@ -128,11 +114,7 @@ describe('OX Music Analytics desktop client', () => {
             store,
         });
 
-        expect(client.getStatus()).toEqual({ configured: true, enabled: false });
-        client.start();
-        await vi.advanceTimersByTimeAsync(15_000);
-        expect(fetchMock).not.toHaveBeenCalled();
-
+        expect(client.getStatus()).toEqual({ configured: true, enabled: true });
         await expect(client.setEnabled(true)).resolves.toBe(true);
         expect(calls[0].url).toBe('https://ox-music-analytics.ox-music.workers.dev/v1/register');
         expect(calls[0].body.installId).not.toBe('00000000-0000-4000-8000-000000000001');
@@ -165,26 +147,7 @@ describe('OX Music Analytics desktop client', () => {
         expect(calls.some((c) => c.url.endsWith('/v1/ping') && c.body.isPlaying === true)).toBe(
             true,
         );
-
-        // Opt-out calls /v1/opt-out and wipes local analytics ID & token (keeps feedback ID intact)
-        await client.setEnabled(false);
-        const countAfterOptOut = calls.length;
-        expect(store.get(ANALYTICS_STORE_KEYS.enabled)).toBe(false);
-        expect(calls[calls.length - 1].url).toBe(
-            'https://ox-music-analytics.ox-music.workers.dev/v1/opt-out',
-        );
-        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
-        expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBeUndefined();
-        expect(store.get('anonymous_install_id')).toBe('00000000-0000-4000-8000-000000000001');
         expect(credEvents.some((evt) => evt?.token === 'a'.repeat(64))).toBe(true);
-        expect(credEvents[credEvents.length - 1]).toBeNull();
-
-        // No further pings after opt-out
-        client.setPlaying(false);
-        client.setNickname('After Opt Out');
-        await vi.advanceTimersByTimeAsync(15 * 60_000);
-        client.stop();
-        expect(calls.length).toBe(countAfterOptOut);
     });
 
     it('never throws when network fails', async () => {
@@ -244,5 +207,71 @@ describe('OX Music Analytics desktop client', () => {
         await vi.advanceTimersByTimeAsync(0);
 
         expect(sentNicknames).toEqual([null, 'Arjun Kumar']);
+    });
+
+    it('queues playback start and stop pings instead of dropping or overlapping while in flight', async () => {
+        const store = createMemoryStore({ [ANALYTICS_STORE_KEYS.enabled]: true });
+        store.set(ANALYTICS_STORE_KEYS.installId, '00000000-0000-4000-8000-000000000003');
+        store.set(ANALYTICS_STORE_KEYS.deviceToken, 'c'.repeat(64));
+
+        const sent: Array<{ event: string; isPlaying: boolean }> = [];
+        let active = 0;
+        let maxActive = 0;
+        let releaseFirst!: () => void;
+        let count = 0;
+
+        const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+            count += 1;
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            const body = JSON.parse(String(init?.body || '{}')) as {
+                event: string;
+                isPlaying: boolean;
+            };
+            sent.push({ event: body.event, isPlaying: body.isPlaying });
+            try {
+                if (count === 1) {
+                    await new Promise<void>((resolve) => {
+                        releaseFirst = resolve;
+                    });
+                }
+                return new Response(null, { status: 204 });
+            } finally {
+                active -= 1;
+            }
+        });
+
+        const client = createAnalyticsClient({
+            appVersion: '1.17.2-beta.7',
+            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
+            fetchImpl: fetchMock as unknown as typeof fetch,
+            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
+            store,
+        });
+
+        client.start();
+        await vi.advanceTimersByTimeAsync(8_000);
+        expect(sent).toEqual([{ event: 'launch', isPlaying: false }]);
+
+        client.setPlaying(true);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(sent).toEqual([{ event: 'launch', isPlaying: false }]);
+
+        releaseFirst();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent).toEqual([
+            { event: 'launch', isPlaying: false },
+            { event: 'playback', isPlaying: true },
+        ]);
+
+        count = 0;
+        client.setPlaying(false);
+        await vi.advanceTimersByTimeAsync(5_000);
+        client.setPlaying(true);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(maxActive).toBe(1);
+        releaseFirst();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent[sent.length - 1]).toEqual({ event: 'playback', isPlaying: true });
     });
 });

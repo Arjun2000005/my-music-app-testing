@@ -605,7 +605,7 @@ describe('loadLyricsFonts', () => {
 
 describe('resolveCanvasLyricsFontSize', () => {
     it('keeps mini-lyrics, right-sidebar full lyrics, and full-screen lyrics unlinked', () => {
-        // Windows defaults: mini-lyrics = 27, right sidebar full = 32, full-screen = 42
+        // Unified defaults across all OSes: mini-lyrics = 27 < right sidebar full = 32 < full-screen = 44
         expect(
             resolveCanvasLyricsFontSize({
                 compact: true,
@@ -629,9 +629,9 @@ describe('resolveCanvasLyricsFontSize', () => {
                 isWindows: true,
                 settingsKey: 'default',
             }),
-        ).toBe(42);
+        ).toBe(44);
 
-        // Linux mini-lyrics increases to 27 while non-Linux/non-Windows defaults stay 18 / 21 / 32
+        // Linux and non-Windows share the exact same 27 / 32 / 44 defaults
         expect(
             resolveCanvasLyricsFontSize({
                 compact: true,
@@ -647,7 +647,15 @@ describe('resolveCanvasLyricsFontSize', () => {
                 isWindows: false,
                 settingsKey: 'compact',
             }),
-        ).toBe(18);
+        ).toBe(27);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                isLinux: true,
+                settingsKey: 'sidebar',
+            }),
+        ).toBe(32);
         expect(
             resolveCanvasLyricsFontSize({
                 compact: false,
@@ -655,7 +663,15 @@ describe('resolveCanvasLyricsFontSize', () => {
                 isWindows: false,
                 settingsKey: 'sidebar',
             }),
-        ).toBe(21);
+        ).toBe(32);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                isLinux: true,
+                settingsKey: 'default',
+            }),
+        ).toBe(44);
         expect(
             resolveCanvasLyricsFontSize({
                 compact: false,
@@ -663,17 +679,75 @@ describe('resolveCanvasLyricsFontSize', () => {
                 isWindows: false,
                 settingsKey: 'default',
             }),
-        ).toBe(32);
+        ).toBe(44);
+
+        // Full-page lyrics auto-scale by geometric mean of container width and height
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                containerHeight: 500,
+                containerWidth: 500,
+                settingsKey: 'default',
+            }),
+        ).toBe(28);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                containerHeight: 850,
+                containerWidth: 861,
+                settingsKey: 'default',
+            }),
+        ).toBe(38);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                containerHeight: 1000,
+                containerWidth: 995,
+                settingsKey: 'default',
+            }),
+        ).toBe(44);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                containerHeight: 1130,
+                containerWidth: 994,
+                settingsKey: 'default',
+            }),
+        ).toBe(47);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 24,
+                containerHeight: 1600,
+                containerWidth: 2000,
+                settingsKey: 'default',
+            }),
+        ).toBe(60);
 
         // Customizing one view does not cross-scale or affect another view
         expect(
             resolveCanvasLyricsFontSize({
                 compact: false,
                 configuredFontSize: 50,
+                containerHeight: 500,
+                containerWidth: 500,
                 isWindows: true,
                 settingsKey: 'sidebar',
             }),
         ).toBe(50);
+        expect(
+            resolveCanvasLyricsFontSize({
+                compact: false,
+                configuredFontSize: 40,
+                containerHeight: 1400,
+                containerWidth: 1800,
+                settingsKey: 'default',
+            }),
+        ).toBe(40);
         expect(
             resolveCanvasLyricsFontSize({
                 compact: true,

@@ -6,6 +6,10 @@ import { useTranslation } from 'react-i18next';
 import packageJson from '../../../package.json';
 
 import { openCreatePlaylistModal } from '/@/renderer/features/playlists/components/create-playlist-form';
+import {
+    useIsPlayingRadio,
+    useIsRadioActive,
+} from '/@/renderer/features/radio/hooks/use-radio-player';
 import { ServerList } from '/@/renderer/features/servers/components/server-list';
 import { openSettingsModal } from '/@/renderer/features/settings/utils/open-settings-modal';
 import { openReleaseNotesModal } from '/@/renderer/release-notes-modal';
@@ -20,7 +24,7 @@ import {
     usePlayerStatus,
 } from '/@/renderer/store';
 import { useProfileStore } from '/@/renderer/store/profile.store';
-import { PlayerShuffle } from '/@/shared/types/types';
+import { PlayerShuffle, PlayerStatus } from '/@/shared/types/types';
 
 const ipc = isElectron() ? window.api.ipc : null;
 
@@ -35,6 +39,8 @@ export const useNativeMenuSync = () => {
     const playerRepeat = usePlayerRepeat();
     const playerShuffle = usePlayerShuffle();
     const playerStatus = usePlayerStatus();
+    const isRadioActive = useIsRadioActive();
+    const isPlayingRadio = useIsPlayingRadio();
     const profileDisplayName = useProfileStore((state) => state.displayName);
 
     useEffect(() => {
@@ -129,14 +135,26 @@ export const useNativeMenuSync = () => {
             return;
         }
 
+        const effectiveStatus = isRadioActive
+            ? isPlayingRadio
+                ? PlayerStatus.PLAYING
+                : PlayerStatus.PAUSED
+            : playerStatus;
+        ipc?.send('update-playback', effectiveStatus);
+    }, [isPlayingRadio, isRadioActive, playerStatus]);
+
+    useEffect(() => {
+        if (!isElectron()) {
+            return;
+        }
+
         if (!playerHydrated) {
             return;
         }
 
-        ipc?.send('update-playback', playerStatus);
         ipc?.send('update-repeat', playerRepeat);
         ipc?.send('update-shuffle', playerShuffle !== PlayerShuffle.NONE);
-    }, [playerHydrated, playerRepeat, playerShuffle, playerStatus]);
+    }, [playerHydrated, playerRepeat, playerShuffle]);
 
     useEffect(() => {
         if (!isElectron()) {

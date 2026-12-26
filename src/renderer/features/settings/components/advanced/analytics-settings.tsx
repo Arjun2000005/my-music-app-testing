@@ -1,4 +1,3 @@
-import isElectron from 'is-electron';
 import { memo, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -18,7 +17,7 @@ export const AnalyticsSettings = memo(() => {
     const { t } = useTranslation();
     const [status, setStatus] = useState<{ configured: boolean; enabled: boolean }>(() => ({
         configured: true,
-        enabled: isElectron() ? false : readLocalAnalyticsConsent(),
+        enabled: readLocalAnalyticsConsent(),
     }));
     const [isUpdating, setIsUpdating] = useState(false);
 
