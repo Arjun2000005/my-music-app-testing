@@ -15,6 +15,29 @@
   ${Loop}
 !macroend
 
+!ifndef BUILD_UNINSTALLER
+!ifndef ONE_CLICK
+!macro customInit
+  ; In assisted (oneClick: false) builds, installSection.nsh skips CHECK_APP_RUNNING
+  ; when UAC_IsInnerInstance is true (silent per-machine updates after UAC elevation).
+  ; Wait briefly and force-close lingering app processes so old-uninstaller.exe does
+  ; not fail silently under /S.
+  ${if} ${Silent}
+  ${andIf} ${isUpdated}
+  ${andIf} ${UAC_IsInnerInstance}
+    Sleep 1500
+    ${if} ${FileExists} "$SYSDIR\taskkill.exe"
+      Push $R8
+      nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM "${APP_EXECUTABLE_FILENAME}"'
+      Pop $R8
+      Pop $R8
+    ${endIf}
+    Sleep 500
+  ${endIf}
+!macroend
+!endif
+!endif
+
 !macro customUnInstall
   ${ifNot} ${isUpdated}
     Push $0

@@ -199,7 +199,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
         updater.disableDifferentialDownload = true;
         updater.allowDowngrade = true;
         updater.autoDownload = !probeOnly;
-        updater.autoInstallOnAppQuit = true;
+        updater.autoInstallOnAppQuit = isLinux() || isMacOS();
         updater.autoRunAppAfterInstall = true;
 
         return updater;
@@ -217,7 +217,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
 
         updater.logger = autoUpdaterLogInterface;
         updater.autoDownload = !probeOnly;
-        updater.autoInstallOnAppQuit = true;
+        updater.autoInstallOnAppQuit = isLinux() || isMacOS();
         updater.autoRunAppAfterInstall = true;
         updater.channel = channel;
 
@@ -238,7 +238,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
         autoDownload: boolean,
     ): UpdaterInstance => {
         autoUpdater.logger = autoUpdaterLogInterface;
-        autoUpdater.autoInstallOnAppQuit = true;
+        autoUpdater.autoInstallOnAppQuit = isLinux() || isMacOS();
         autoUpdater.autoRunAppAfterInstall = true;
         autoUpdater.autoDownload = autoDownload;
 
@@ -267,7 +267,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
         autoUpdater.allowDowngrade = true;
         autoUpdater.disableDifferentialDownload = true;
         autoUpdater.autoDownload = false;
-        autoUpdater.autoInstallOnAppQuit = true;
+        autoUpdater.autoInstallOnAppQuit = isLinux() || isMacOS();
         autoUpdater.autoRunAppAfterInstall = true;
         autoUpdater.setFeedURL(BETA_GITHUB_UPDATER_CONFIG);
 
@@ -568,7 +568,10 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
 
         setImmediate(() => {
             try {
-                updater.quitAndInstall(true, true);
+                // Assisted (oneClick: false) NSIS installers must not run silently on Windows,
+                // otherwise UAC elevation skips CHECK_APP_RUNNING and hides errors/relaunch.
+                const isSilentInstall = isLinux() || isMacOS();
+                updater.quitAndInstall(isSilentInstall, true);
             } catch (error) {
                 log.error('quitAndInstall failed', error);
                 onInstallAborted?.();

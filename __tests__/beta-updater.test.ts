@@ -187,6 +187,7 @@ describe('GitHub beta auto-updater architecture', () => {
         expect(mockAutoUpdater.allowDowngrade).toBe(true);
         expect(mockAutoUpdater.disableDifferentialDownload).toBe(true);
         expect(mockAutoUpdater.autoDownload).toBe(false);
+        expect(mockAutoUpdater.autoInstallOnAppQuit).toBe(false);
         expect(mockStoreData.get('release_channel')).toBe('beta');
 
         expect(checkResult.updateAvailable).toBe(true);
@@ -233,14 +234,14 @@ describe('GitHub beta auto-updater architecture', () => {
             status: 'downloaded',
         });
 
-        // Install update sets installing flag + bypasses tray + calls quitAndInstall(true, true)
+        // Install update sets installing flag + bypasses tray + uses non-silent assisted install on Windows
         const installStarted = controller.installUpdate();
         expect(installStarted).toBe(true);
         expect(onBeforeInstall).toHaveBeenCalledTimes(1);
         expect(controller.getState().status).toBe('installing');
 
         await new Promise((resolve) => setImmediate(resolve));
-        expect(mockAutoUpdater.quitAndInstall).toHaveBeenCalledWith(true, true);
+        expect(mockAutoUpdater.quitAndInstall).toHaveBeenCalledWith(false, true);
     });
 
     it('handles network errors, unavailable updates, and interrupted downloads cleanly', async () => {
