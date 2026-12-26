@@ -8,13 +8,13 @@ export type WindowRect = {
 export const DEFAULT_WINDOW_BOUNDS = { height: 900, width: 1440 };
 export const MIN_WINDOW_WIDTH = 900;
 export const MIN_WINDOW_HEIGHT = 600;
-export const DISPLAY_SCALE_REF_WIDTH = 1520;
-export const DISPLAY_SCALE_REF_HEIGHT = 860;
-export const DISPLAY_SCALE_MIN = 0.75;
-export const DISPLAY_SCALE_MAX = 1.5;
-export const DISPLAY_SCALE_UP_FACTOR = 0.5;
-// Treat the previous 85% zoom look as the new 100% baseline across Windows and Linux.
-export const DEFAULT_UI_SCALE = 0.85;
+// Calibrated to the 1920x1080 desktop baseline (workArea ~1920x1040 at ~0.935x zoom -> 2054x1112 CSS px).
+// Every display scales linearly in logical workArea coordinates so 100% keeps identical UI proportions
+// across small MX Linux laptops, Windows 100%/125%/150% displays, 1080p, 1440p, and 4K monitors.
+export const DISPLAY_SCALE_REF_WIDTH = 2054;
+export const DISPLAY_SCALE_REF_HEIGHT = 1112;
+export const DISPLAY_SCALE_MIN = 0.5;
+export const DISPLAY_SCALE_MAX = 2;
 
 export const getEffectiveMinWindowSize = (
     workArea: Pick<WindowRect, 'height' | 'width'>,
@@ -28,9 +28,8 @@ const isFiniteNumber = (value: unknown): value is number => {
 };
 
 /**
- * Computes a universal, OS-agnostic baseline zoom factor from the active display workArea
- * so default UI proportions stay consistent across small laptops, high-DPI Windows laptops,
- * Linux displays, and large desktop monitors (gently scaling up above 1.0 on larger displays).
+ * Computes an OS-agnostic baseline zoom factor from the active display logical workArea
+ * so every display keeps consistent UI proportions at 100% user zoom.
  */
 export const getDisplayScaleBaseline = (workArea: Pick<WindowRect, 'height' | 'width'>): number => {
     if (
@@ -46,9 +45,8 @@ export const getDisplayScaleBaseline = (workArea: Pick<WindowRect, 'height' | 'w
         workArea.width / DISPLAY_SCALE_REF_WIDTH,
         workArea.height / DISPLAY_SCALE_REF_HEIGHT,
     );
-    const adjusted = raw > 1 ? 1 + (raw - 1) * DISPLAY_SCALE_UP_FACTOR : raw;
-    const snapped = Math.round(adjusted * 20) / 20;
-    return Math.min(DISPLAY_SCALE_MAX, Math.max(DISPLAY_SCALE_MIN, snapped));
+    const rounded = Math.round(raw * 1000) / 1000;
+    return Math.min(DISPLAY_SCALE_MAX, Math.max(DISPLAY_SCALE_MIN, rounded));
 };
 
 export const computeEffectiveZoomFactor = (
@@ -59,7 +57,7 @@ export const computeEffectiveZoomFactor = (
         ? Math.min(300, Math.max(50, userZoomPercent))
         : 100;
     const baseline = getDisplayScaleBaseline(workArea);
-    const effective = baseline * DEFAULT_UI_SCALE * (clampedPercent / 100);
+    const effective = baseline * (clampedPercent / 100);
     return Math.min(3, Math.max(0.5, Math.round(effective * 1000) / 1000));
 };
 

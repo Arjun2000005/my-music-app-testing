@@ -84,6 +84,12 @@ const syncWindowZoom = (win: BrowserWindow | null) => {
     if (Math.abs(effectiveZoom - lastAppliedZoomFactor) > 0.001) {
         lastAppliedZoomFactor = effectiveZoom;
         win.webContents.setZoomFactor(effectiveZoom);
+        log.debug('Applied display zoom', {
+            effectiveZoom,
+            scaleFactor: display.scaleFactor,
+            userZoomPercent: currentUserZoomPercent,
+            workArea: display.workArea,
+        });
     }
 
     const { minHeight, minWidth } = getEffectiveMinWindowSize(display.workArea);
