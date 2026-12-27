@@ -8,6 +8,7 @@ export interface AnalyticsClientDeps {
     baseUrl: string;
     fetchImpl?: typeof fetch;
     logDebug?: (message: string, meta?: Record<string, unknown>) => void;
+    logWarn?: (message: string, meta?: Record<string, unknown>) => void;
     now?: () => number;
     onAccessChange?: (state: { accessDisabled: boolean; publicHandle: null | string }) => void;
     onCredentialsChange?: (creds: AnalyticsUninstallCredentials | null) => void;
@@ -64,6 +65,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     const getNow = deps.now ?? (() => Date.now());
     const getOsInfo = deps.osInfo ?? resolveAnalyticsOsInfo;
     const logDebug = deps.logDebug ?? (() => {});
+    const logWarn = deps.logWarn ?? (() => {});
     const onAccessChange = deps.onAccessChange ?? (() => {});
     const onCredentialsChange = deps.onCredentialsChange ?? (() => {});
 
@@ -80,6 +82,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     let launchTimer: null | ReturnType<typeof setTimeout> = null;
     let playbackDebounceTimer: null | ReturnType<typeof setTimeout> = null;
     let heartbeatTimer: null | ReturnType<typeof setInterval> = null;
+    let retryTimer: null | ReturnType<typeof setTimeout> = null;
 
     let isPlaying = false;
     let isSuspended = false;
@@ -162,6 +165,10 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
             clearInterval(heartbeatTimer);
             heartbeatTimer = null;
         }
+        if (retryTimer) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+        }
     };
 
     const clearLocalCredentials = () => {
@@ -180,6 +187,30 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     const recordSuccess = () => {
         backoffLevel = 0;
         nextAllowedAtMs = 0;
+        if (retryTimer) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+        }
+    };
+
+    const scheduleRetry = (event: AnalyticsPingEvent, delayMs: number) => {
+        if (!isEnabled() || isSuspended || event === 'launch' || retryTimer) {
+            return;
+        }
+        const boundedDelay = Math.max(1_000, delayMs);
+        retryTimer = setTimeout(() => {
+            retryTimer = null;
+            if (!isEnabled() || isSuspended) {
+                return;
+            }
+            const resolvedEvent: AnalyticsPingEvent = isPlaying
+                ? event === 'heartbeat'
+                    ? 'heartbeat'
+                    : 'playback'
+                : 'stop';
+            void sendPing(resolvedEvent);
+        }, boundedDelay);
+        retryTimer.unref?.();
     };
 
     const syncHeartbeatTimer = () => {
@@ -215,10 +246,9 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
                 signal: controller.signal,
             });
         } catch (err) {
-            logDebug('Analytics request failed', {
-                error: err instanceof Error ? err.message : String(err),
-                path,
-            });
+            const error = err instanceof Error ? err.message : String(err);
+            logDebug('Analytics request failed', { error, path });
+            logWarn('Analytics request failed', { error, path });
             return null;
         } finally {
             clearTimeout(timer);
@@ -252,11 +282,19 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
         }
         if (res.status === 409) {
             // Rare collision or lost token: rotate to a fresh anonymous UUID once
+            logWarn('Analytics registration conflicted; rotating install id', {
+                path: '/v1/register',
+                status: res.status,
+            });
             deps.store.set(ANALYTICS_STORE_KEYS.installId, randomUUID());
             recordFailure();
             return false;
         }
         if (!res.ok) {
+            logWarn('Analytics registration failed', {
+                path: '/v1/register',
+                status: res.status,
+            });
             recordFailure();
             return false;
         }
@@ -319,6 +357,9 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
         }
         const nowMs = getNow();
         if (!options.force && nowMs < nextAllowedAtMs) {
+            if (!options.immediate) {
+                scheduleRetry(event, nextAllowedAtMs - nowMs);
+            }
             return;
         }
         if (inFlight && !options.immediate) {
@@ -349,6 +390,9 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
             const timeoutMs = options.timeoutMs ?? NORMAL_TIMEOUT_MS;
             const registered = await ensureRegistered(timeoutMs);
             if (!registered || !isEnabled()) {
+                if (!options.immediate && isEnabled() && nextAllowedAtMs > getNow()) {
+                    scheduleRetry(event, nextAllowedAtMs - getNow());
+                }
                 return;
             }
             if (
@@ -387,15 +431,40 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
 
             if (!res) {
                 recordFailure();
+                if (!options.immediate) {
+                    scheduleRetry(event, nextAllowedAtMs - getNow());
+                }
                 return;
             }
-            if (res.status === 404) {
-                // Server record deleted manually or expired: reset credentials for clean re-register
+            if (res.status === 401 || res.status === 404) {
+                // Server record deleted, expired, or token mismatched: reset for clean re-register
+                logWarn('Analytics ping rejected; resetting credentials', {
+                    path: '/v1/ping',
+                    status: res.status,
+                });
                 clearLocalCredentials();
+                recordFailure();
+                if (!options.immediate) {
+                    scheduleRetry(event, nextAllowedAtMs - getNow());
+                }
                 return;
             }
             if (res.status === 429 || res.status >= 500) {
+                logWarn('Analytics ping failed', {
+                    path: '/v1/ping',
+                    status: res.status,
+                });
                 recordFailure();
+                if (!options.immediate) {
+                    scheduleRetry(event, nextAllowedAtMs - getNow());
+                }
+                return;
+            }
+            if (!res.ok) {
+                logWarn('Analytics ping returned non-OK status', {
+                    path: '/v1/ping',
+                    status: res.status,
+                });
                 return;
             }
             if (res.ok) {
@@ -495,13 +564,22 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     };
 
     const setPlaying = (playing: boolean) => {
+        // Active playback IPC proves the machine is awake even if Linux missed powerMonitor resume
+        const wokeFromSuspend = isSuspended;
+        if (wokeFromSuspend) {
+            isSuspended = false;
+            syncHeartbeatTimer();
+        }
         if (playing === isPlaying) {
+            if (wokeFromSuspend && isEnabled() && isPlaying) {
+                void sendPing('playback');
+            }
             return;
         }
         isPlaying = playing;
         syncHeartbeatTimer();
 
-        if (!isEnabled() || isSuspended) {
+        if (!isEnabled()) {
             return;
         }
         if (playbackDebounceTimer) {
@@ -540,12 +618,17 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
             clearInterval(heartbeatTimer);
             heartbeatTimer = null;
         }
+        if (retryTimer) {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+        }
     };
 
     const onResume = () => {
+        const wasSuspended = isSuspended;
         isSuspended = false;
         syncHeartbeatTimer();
-        if (isEnabled() && isPlaying) {
+        if (wasSuspended && isEnabled() && isPlaying) {
             void sendPing('heartbeat');
         }
     };

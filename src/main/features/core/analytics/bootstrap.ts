@@ -69,6 +69,9 @@ const analyticsClient = createAnalyticsClient({
     logDebug: (message, meta) => {
         log.debug(message, meta);
     },
+    logWarn: (message, meta) => {
+        log.warn(message, meta);
+    },
     onAccessChange: broadcastAccessState,
     onCredentialsChange: writeWindowsUninstallMarker,
     store: {
@@ -118,6 +121,9 @@ export function initAnalytics(): void {
         analyticsClient.onSuspend();
     });
     powerMonitor.on('resume', () => {
+        analyticsClient.onResume();
+    });
+    powerMonitor.on('unlock-screen', () => {
         analyticsClient.onResume();
     });
 

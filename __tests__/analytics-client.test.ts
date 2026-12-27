@@ -398,4 +398,113 @@ describe('OX Music Analytics desktop client', () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(sent[sent.length - 1]).toEqual({ event: 'playback', isPlaying: true });
     });
+
+    it('clears stuck suspend state when active playback IPC arrives', async () => {
+        const store = createMemoryStore({
+            [ANALYTICS_STORE_KEYS.deviceToken]: 'd'.repeat(64),
+            [ANALYTICS_STORE_KEYS.enabled]: true,
+            [ANALYTICS_STORE_KEYS.installId]: '00000000-0000-4000-8000-000000000040',
+        });
+        const sent: Array<{ event: string; isPlaying: boolean }> = [];
+        const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body || '{}')) as {
+                event: string;
+                isPlaying: boolean;
+            };
+            sent.push({ event: body.event, isPlaying: body.isPlaying });
+            return new Response(null, { status: 204 });
+        });
+
+        const client = createAnalyticsClient({
+            appVersion: '1.17.2-beta.9',
+            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
+            fetchImpl: fetchMock as unknown as typeof fetch,
+            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
+            store,
+        });
+
+        client.onSuspend();
+        client.setPlaying(true);
+        await vi.advanceTimersByTimeAsync(5_100);
+        expect(sent).toEqual([{ event: 'playback', isPlaying: true }]);
+
+        // Missed resume while already playing: next resume-like signal still restores heartbeat
+        client.onSuspend();
+        client.setPlaying(true);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent).toEqual([
+            { event: 'playback', isPlaying: true },
+            { event: 'playback', isPlaying: true },
+        ]);
+
+        // Unrelated unlock-screen when not suspended does not spam duplicate heartbeats
+        client.onResume();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sent).toHaveLength(2);
+    });
+
+    it('retries playback pings after transient backoff and re-registers after 401/404', async () => {
+        const store = createMemoryStore({
+            [ANALYTICS_STORE_KEYS.deviceToken]: 'e'.repeat(64),
+            [ANALYTICS_STORE_KEYS.enabled]: true,
+            [ANALYTICS_STORE_KEYS.installId]: '00000000-0000-4000-8000-000000000050',
+        });
+        const calls: Array<{ body: Record<string, unknown>; url: string }> = [];
+        const warnings: Array<{ message: string; meta?: Record<string, unknown> }> = [];
+        let pingAttempt = 0;
+
+        const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
+            calls.push({
+                body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
+                url: String(url),
+            });
+            if (String(url).endsWith('/v1/register')) {
+                return new Response(
+                    JSON.stringify({
+                        deviceToken: 'f'.repeat(64),
+                        nextHeartbeatSec: 600,
+                        ok: true,
+                    }),
+                    { status: 201 },
+                );
+            }
+            pingAttempt += 1;
+            if (pingAttempt === 1) {
+                return new Response(null, { status: 503 });
+            }
+            if (pingAttempt === 2) {
+                return new Response(null, { status: 401 });
+            }
+            return new Response(null, { status: 204 });
+        });
+
+        const client = createAnalyticsClient({
+            appVersion: '1.17.2-beta.9',
+            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
+            fetchImpl: fetchMock as unknown as typeof fetch,
+            logWarn: (message, meta) => {
+                warnings.push({ message, meta });
+            },
+            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
+            store,
+        });
+
+        client.setPlaying(true);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(pingAttempt).toBe(1);
+        expect(warnings.at(-1)?.meta).toEqual({ path: '/v1/ping', status: 503 });
+
+        // First backoff step is 2 minutes; retries playback automatically without waiting 10m
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(pingAttempt).toBe(2);
+        expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBeUndefined();
+        expect(warnings.at(-1)?.meta).toEqual({ path: '/v1/ping', status: 401 });
+
+        // Second backoff step is 5 minutes; re-registers and reports live playback
+        await vi.advanceTimersByTimeAsync(300_000);
+        expect(pingAttempt).toBe(3);
+        expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBe('f'.repeat(64));
+        expect(calls.some((c) => c.url.endsWith('/v1/register'))).toBe(true);
+        expect(calls.at(-1)?.body.isPlaying).toBe(true);
+    });
 });
