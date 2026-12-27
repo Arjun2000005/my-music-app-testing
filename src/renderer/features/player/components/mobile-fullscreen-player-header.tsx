@@ -6,7 +6,7 @@ import { SharedFullscreenPlayerSettings } from '/@/renderer/features/player/comp
 import { useFullScreenPlayerStore } from '/@/renderer/store';
 
 export const MobileFullscreenPlayerHeader = memo(() => {
-    const { opacity } = useFullScreenPlayerStore();
+    const opacity = useFullScreenPlayerStore((state) => state.opacity);
 
     return (
         <div

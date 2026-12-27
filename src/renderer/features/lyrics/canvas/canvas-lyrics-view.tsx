@@ -115,6 +115,10 @@ export const CanvasLyricsView = ({
     pausedRef.current = paused;
     const suspendedRef = useRef<boolean>(suspended);
     suspendedRef.current = suspended;
+    const followEnabled = !preview && lyricsSettings.follow;
+    const followEnabledRef = useRef<boolean>(followEnabled);
+    followEnabledRef.current = followEnabled;
+    const wasSuspendedRef = useRef<boolean>(suspended);
     const syncSizeRef = useRef<
         ((skipSnap?: boolean, allowWhenSuspended?: boolean) => boolean) | null
     >(null);
@@ -164,7 +168,6 @@ export const CanvasLyricsView = ({
 
     const paddingLeft = preview ? 0 : (displaySettings.paddingLeft ?? 0);
     const paddingRight = preview ? 0 : (displaySettings.paddingRight ?? 0);
-    const followEnabled = !preview && lyricsSettings.follow;
 
     const normalizedLyrics = useMemo(() => normalizeLyrics(lyrics), [lyrics]);
     const forceLeftAlignment = !preview;
@@ -381,10 +384,17 @@ export const CanvasLyricsView = ({
         const renderer = rendererRef.current;
         if (!renderer) return;
 
+        const wasSuspended = wasSuspendedRef.current;
+        wasSuspendedRef.current = suspended;
+
         clearFreeTimer();
         clearPinTimer();
 
         if (suspended) {
+            // Closing before FREE_SCROLL_MS fires cancels the timer above; restore auto-follow so reopening refocuses the playing line.
+            if (!wasSuspended) {
+                renderer.setAutoFollow(followEnabledRef.current);
+            }
             if (appliedLyricsInputRef.current === lyricsInput) {
                 return undefined;
             }
@@ -433,6 +443,9 @@ export const CanvasLyricsView = ({
 
         syncSizeRef.current?.(true);
         clockRef.current?.syncFromStore();
+        if (wasSuspended && followEnabledRef.current) {
+            renderer.setAutoFollow(true);
+        }
 
         let unsubscribePinProgress: (() => void) | undefined;
         const initialTimeMs = useTimestampStoreBase.getState().timestamp * 1000;

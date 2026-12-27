@@ -38,7 +38,7 @@ import { Stack } from '/@/shared/components/stack/stack';
 import { Text } from '/@/shared/components/text/text';
 import { CrossfadeStyle, PlayerStatus, PlayerStyle, PlayerType } from '/@/shared/types/types';
 
-const ipc = isElectron() ? window.api.ipc : null;
+const localSettings = isElectron() ? window.api.localSettings : null;
 
 export const PlayerConfig = () => {
     const { t } = useTranslation();
@@ -184,13 +184,11 @@ const AudioPlayerTypeConfig = () => {
                 defaultValue={playbackSettings.type}
                 disabled={status === PlayerStatus.PLAYING || isCasting}
                 onChange={(e) => {
+                    if (!e) return;
                     setSettings({
                         playback: { ...playbackSettings, type: e as PlayerType },
                     });
-                    ipc?.send('settings-set', {
-                        property: 'playbackType',
-                        value: e,
-                    });
+                    localSettings?.set('playbackType', e);
                 }}
                 variant="filled"
                 width="100%"

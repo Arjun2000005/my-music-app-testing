@@ -23,24 +23,33 @@ const queryCache = new QueryCache({
     },
 });
 
+export const shouldRetryRequest = (failureCount: number, error: unknown): boolean => {
+    if (isOfflineNow() || isNetworkUnreachableError(error)) {
+        return false;
+    }
+    const status =
+        (error as { response?: { status?: number }; status?: number })?.response?.status ??
+        (error as { status?: number })?.status;
+    if (
+        typeof status === 'number' &&
+        status >= 400 &&
+        status < 500 &&
+        status !== 408 &&
+        status !== 429
+    ) {
+        return false;
+    }
+    return process.env.NODE_ENV === 'production' && failureCount < 3;
+};
+
 const queryConfig: DefaultOptions = {
     mutations: {
-        retry: (failureCount, error) => {
-            if (isOfflineNow() || isNetworkUnreachableError(error)) {
-                return false;
-            }
-            return process.env.NODE_ENV === 'production' && failureCount < 3;
-        },
+        retry: shouldRetryRequest,
     },
     queries: {
         gcTime: 1000 * 60 * 30, // 30 minutes - keep visited routes/data warm across navigation
         refetchOnWindowFocus: false,
-        retry: (failureCount, error) => {
-            if (isOfflineNow() || isNetworkUnreachableError(error)) {
-                return false;
-            }
-            return process.env.NODE_ENV === 'production' && failureCount < 3;
-        },
+        retry: shouldRetryRequest,
         staleTime: 1000 * 60 * 3, // 3 minutes - avoid redundant refetches while back/forward navigating
         throwOnError: (error: any) => {
             return !isNetworkUnreachableError(error) && error?.response?.status >= 500;

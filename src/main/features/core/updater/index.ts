@@ -33,14 +33,14 @@ export const ALPHA_UPDATER_CONFIG: {
 } = {
     bucket: '',
     channel: 'alpha',
-    endpoint: 'https://feishin-nightly-bucket.jeffvli.org',
+    endpoint: '',
     provider: 's3',
 };
 
 export const GITHUB_UPDATER_CONFIG = {
-    owner: 'jeffvli',
+    owner: BETA_GITHUB_OWNER,
     provider: 'github' as const,
-    repo: 'feishin',
+    repo: BETA_GITHUB_REPO,
 };
 
 export type UpdaterChannel = 'alpha' | 'beta' | 'latest';
@@ -197,7 +197,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
         updater.channel = ALPHA_UPDATER_CONFIG.channel;
         updater.allowPrerelease = true;
         updater.disableDifferentialDownload = true;
-        updater.allowDowngrade = true;
+        updater.allowDowngrade = false;
         updater.autoDownload = !probeOnly;
         updater.autoInstallOnAppQuit = isLinux() || isMacOS();
         updater.autoRunAppAfterInstall = true;
@@ -222,7 +222,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
         updater.channel = channel;
 
         if (channel === 'beta') {
-            updater.allowDowngrade = true;
+            updater.allowDowngrade = false;
             updater.allowPrerelease = true;
             updater.disableDifferentialDownload = true;
         } else {
@@ -244,7 +244,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
 
         if (channel === 'beta') {
             autoUpdater.channel = 'beta';
-            autoUpdater.allowDowngrade = true;
+            autoUpdater.allowDowngrade = false;
             autoUpdater.allowPrerelease = true;
             autoUpdater.disableDifferentialDownload = true;
         } else {
@@ -264,7 +264,7 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
         autoUpdater.logger = autoUpdaterLogInterface;
         autoUpdater.channel = 'beta';
         autoUpdater.allowPrerelease = true;
-        autoUpdater.allowDowngrade = true;
+        autoUpdater.allowDowngrade = false;
         autoUpdater.disableDifferentialDownload = true;
         autoUpdater.autoDownload = false;
         autoUpdater.autoInstallOnAppQuit = isLinux() || isMacOS();
@@ -317,19 +317,25 @@ export function createUpdaterController(options: UpdaterControllerOptions) {
             updater: UpdaterInstance;
         }> = [];
 
-        try {
-            log.info('Checking for updates on alpha channel');
-            const alphaResult = await alphaUpdater.checkForUpdates();
-            if (
-                alphaResult?.updateInfo?.version &&
-                alphaResult.isUpdateAvailable &&
-                semver.valid(alphaResult.updateInfo.version) &&
-                semver.gt(alphaResult.updateInfo.version, currentVersion)
-            ) {
-                candidates.push({ channel: 'alpha', result: alphaResult, updater: alphaUpdater });
+        if (ALPHA_UPDATER_CONFIG.endpoint) {
+            try {
+                log.info('Checking for updates on alpha channel');
+                const alphaResult = await alphaUpdater.checkForUpdates();
+                if (
+                    alphaResult?.updateInfo?.version &&
+                    alphaResult.isUpdateAvailable &&
+                    semver.valid(alphaResult.updateInfo.version) &&
+                    semver.gt(alphaResult.updateInfo.version, currentVersion)
+                ) {
+                    candidates.push({
+                        channel: 'alpha',
+                        result: alphaResult,
+                        updater: alphaUpdater,
+                    });
+                }
+            } catch (err) {
+                log.warn('Alpha channel check failed', err);
             }
-        } catch (err) {
-            log.warn('Alpha channel check failed', err);
         }
 
         try {

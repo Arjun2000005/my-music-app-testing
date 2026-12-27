@@ -20,6 +20,14 @@ const get = async (property: string) => {
     return ipcRenderer.invoke('settings-get', { property });
 };
 
+const setIgnoreCors = async (enabled: boolean): Promise<boolean> => {
+    return ipcRenderer.invoke('settings-set-ignore-cors', enabled);
+};
+
+const setIgnoreSsl = async (enabled: boolean): Promise<boolean> => {
+    return ipcRenderer.invoke('settings-set-ignore-ssl', enabled);
+};
+
 const restart = () => {
     ipcRenderer.send('app-restart');
 };
@@ -106,6 +114,8 @@ export const localSettings = {
     passwordSet,
     restart,
     set,
+    setIgnoreCors,
+    setIgnoreSsl,
     setSync,
     setZoomFactor,
     themeSet,

@@ -3,6 +3,7 @@ import type { ArtworkKind, ArtworkOp, BatchFileError, TagValue } from '/@/shared
 import { constants, promises as fsPromises } from 'fs';
 import { PROPERTIES, TagLib } from 'taglib-wasm';
 
+import { detectImageMimeFromMagicBytes, MAX_LOCAL_IMAGE_BYTES } from '/@/main/utils/path-guard';
 import { getImageMimeTypeFromPath } from '/@/shared/utils/image-mime';
 
 let _taglib: null | TagLib = null;
@@ -42,12 +43,23 @@ export async function checkPathsWritable(paths: string[]): Promise<BatchFileErro
     return failed;
 }
 
-/** Reads an image file and returns it as base64 + MIME type for IPC transport to the renderer. */
+/** Reads an image file (max 15 MB, magic-byte verified) and returns it as base64 + MIME type. */
 export async function readLocalImageFile(filePath: string) {
+    const stat = await fsPromises.stat(filePath);
+    if (!stat.isFile()) {
+        throw new Error('Image path is not a regular file');
+    }
+    if (stat.size > MAX_LOCAL_IMAGE_BYTES) {
+        throw new Error('Image file exceeds maximum allowed size (15 MB)');
+    }
     const buf = await fsPromises.readFile(filePath);
+    const detectedMime = detectImageMimeFromMagicBytes(buf);
+    if (!detectedMime) {
+        throw new Error('File content is not a supported image format');
+    }
     return {
         data: buf.toString('base64'),
-        mimeType: getImageMimeTypeFromPath(filePath),
+        mimeType: detectedMime || getImageMimeTypeFromPath(filePath),
     };
 }
 

@@ -1,5 +1,8 @@
 import type { Request, Response } from 'express';
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -215,32 +218,46 @@ describe('Fault Injection & Express Controller Integration', () => {
     });
 
     it('Express LyricsController picks, offsets, exports, and blocks missing required parameters', async () => {
-        const badReq = { query: {} } as unknown as Request;
-        const badRes = mockResponse();
-        await LyricsController.getLyrics(badReq, badRes);
-        expect(badRes.statusCode).toBe(400);
+        const tempDbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ox-lyrics-ctrl-'));
+        const prevDbPath = process.env.FEISHIN_LYRICS_DB_PATH;
+        process.env.FEISHIN_LYRICS_DB_PATH = path.join(tempDbDir, 'lyrics.sqlite');
+        resetSharedOrchestrator();
+        try {
+            const badReq = { query: {} } as unknown as Request;
+            const badRes = mockResponse();
+            await LyricsController.getLyrics(badReq, badRes);
+            expect(badRes.statusCode).toBe(400);
 
-        const pickReq = {
-            body: { provider: 'lrclib.net', trackKey: 'isrc:HTTP1' },
-        } as unknown as Request;
-        const pickRes = mockResponse();
-        await LyricsController.pickProvider(pickReq, pickRes);
-        expect(pickRes.statusCode).toBe(200);
-        expect(pickRes.body).toEqual({ ok: true });
+            const pickReq = {
+                body: { provider: 'lrclib.net', trackKey: 'isrc:HTTP1' },
+            } as unknown as Request;
+            const pickRes = mockResponse();
+            await LyricsController.pickProvider(pickReq, pickRes);
+            expect(pickRes.statusCode).toBe(200);
+            expect(pickRes.body).toEqual({ ok: true });
 
-        const offReq = {
-            body: { offsetMs: 420, trackKey: 'isrc:HTTP1' },
-        } as unknown as Request;
-        const offRes = mockResponse();
-        await LyricsController.setOffset(offReq, offRes);
-        expect(offRes.statusCode).toBe(200);
-        expect(offRes.body).toEqual({ offsetMs: 420, ok: true });
+            const offReq = {
+                body: { offsetMs: 420, trackKey: 'isrc:HTTP1' },
+            } as unknown as Request;
+            const offRes = mockResponse();
+            await LyricsController.setOffset(offReq, offRes);
+            expect(offRes.statusCode).toBe(200);
+            expect(offRes.body).toEqual({ offsetMs: 420, ok: true });
 
-        const metricsRes = mockResponse();
-        await LyricsController.getMetrics({} as Request, metricsRes);
-        expect(metricsRes.statusCode).toBe(200);
-        expect(metricsRes.body).toHaveProperty('providers');
-        expect(metricsRes.body).toHaveProperty('cacheHitRate');
+            const metricsRes = mockResponse();
+            await LyricsController.getMetrics({} as Request, metricsRes);
+            expect(metricsRes.statusCode).toBe(200);
+            expect(metricsRes.body).toHaveProperty('providers');
+            expect(metricsRes.body).toHaveProperty('cacheHitRate');
+        } finally {
+            resetSharedOrchestrator();
+            if (prevDbPath === undefined) {
+                delete process.env.FEISHIN_LYRICS_DB_PATH;
+            } else {
+                process.env.FEISHIN_LYRICS_DB_PATH = prevDbPath;
+            }
+            fs.rmSync(tempDbDir, { force: true, recursive: true });
+        }
     });
 
     it('formatLyricsStatePayload -> splitWordCues exposes both text and word and guards undefined cue text', () => {

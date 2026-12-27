@@ -105,7 +105,6 @@ import {
 import { AppRoute } from '/@/renderer/router/routes';
 import { usePlayerSongProperties, usePlayerStoreBase, useVisualEffects } from '/@/renderer/store';
 import { isOfflineNow, useIsOnline } from '/@/renderer/store/network.store';
-import { ONBOARDING_STORAGE_KEY } from '/@/renderer/store/onboarding.store';
 import { useProfileStore } from '/@/renderer/store/profile.store';
 import {
     CoverVisuals,
@@ -1378,15 +1377,6 @@ const EchoHomeHeader = memo(
         const heroColor = resolvedVisuals?.auraStops?.[0] ?? resolvedVisuals?.palette?.ring0[0];
         const heroWashUrl = useMemo(() => getHeroWashDataUrl(heroColor), [heroColor]);
 
-        const handleResetOnboarding = useCallback(() => {
-            try {
-                localStorage.removeItem(ONBOARDING_STORAGE_KEY);
-            } catch {
-                // Ignore storage unavailability
-            }
-            window.location.reload();
-        }, []);
-
         return (
             <>
                 <div
@@ -1404,17 +1394,6 @@ const EchoHomeHeader = memo(
                             <EchoAudioReactiveBlobs palette={resolvedVisuals?.palette ?? null} />
                         )}
                     </div>
-                    {import.meta.env.DEV && (
-                        <button
-                            aria-label="Replay onboarding"
-                            className={styles.devOnboardingResetBtn}
-                            onClick={handleResetOnboarding}
-                            title="Replay onboarding"
-                            type="button"
-                        >
-                            <Icon icon="refresh" size={14} />
-                        </button>
-                    )}
                 </header>
             </>
         );

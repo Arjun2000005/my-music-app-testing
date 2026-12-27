@@ -15,7 +15,7 @@ import {
     usePlaybackSettings,
     usePlayerbarSlider,
     usePlayerSong,
-    usePlayerTimestamp,
+    useTimestampStoreBase,
 } from '/@/renderer/store';
 import { useAppThemeColors, useColorScheme } from '/@/renderer/themes/use-app-theme';
 import { Text } from '/@/shared/components/text/text';
@@ -32,13 +32,17 @@ export const PlayerbarWaveform = () => {
     const isPlayerBarHidden = useFullScreenPlayerStore(
         (state) => state.expanded && state.activeTab === 'lyrics',
     );
-    const currentTime = usePlayerTimestamp(!isPlayerBarHidden);
     const containerRef = useRef<HTMLDivElement>(null);
-    const audioElementRef = useRef<HTMLAudioElement>(document.createElement('audio'));
+    const audioElementRef = useRef<HTMLAudioElement | null>(null);
+    if (!audioElementRef.current) {
+        audioElementRef.current = document.createElement('audio');
+    }
     const { mediaSeekToTimestamp } = usePlayer();
     const [isLoading, setIsLoading] = useState(true);
     const [hasError, setHasError] = useState(false);
     const [isDragging, setIsDragging] = useState(false);
+    const isDraggingRef = useRef(isDragging);
+    isDraggingRef.current = isDragging;
     const [tooltipPosition, setTooltipPosition] = useState<null | { x: number; y: number }>(null);
     const [tooltipValue, setTooltipValue] = useState(0);
     const seekTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -347,32 +351,41 @@ export const PlayerbarWaveform = () => {
         };
     }, [wavesurfer, songDuration, mediaSeekToTimestamp]);
 
-    // Sync dragging state when currentTime catches up to seek value
+    // Drive waveform progress imperatively from timestamp store without re-rendering on every tick
     useEffect(() => {
-        if (isDragging && lastSeekValueRef.current !== null) {
-            const timeDiff = Math.abs(currentTime - lastSeekValueRef.current);
-            if (timeDiff < 0.5) {
-                setIsDragging(false);
-                setTooltipPosition(null);
-                lastSeekValueRef.current = null;
-                if (seekTimeoutRef.current) {
-                    clearTimeout(seekTimeoutRef.current);
-                    seekTimeoutRef.current = null;
+        if (isPlayerBarHidden || !wavesurfer || !songDuration) {
+            return undefined;
+        }
+
+        const applyTimestamp = (timestamp: number) => {
+            if (isDraggingRef.current && lastSeekValueRef.current !== null) {
+                const timeDiff = Math.abs(timestamp - lastSeekValueRef.current);
+                if (timeDiff < 0.5) {
+                    setIsDragging(false);
+                    setTooltipPosition(null);
+                    lastSeekValueRef.current = null;
+                    if (seekTimeoutRef.current) {
+                        clearTimeout(seekTimeoutRef.current);
+                        seekTimeoutRef.current = null;
+                    }
                 }
+                return;
             }
-        }
-    }, [currentTime, isDragging]);
+            if (isDraggingRef.current) return;
 
-    // Update waveform progress based on player current time (only when not dragging)
-    useEffect(() => {
-        if (!wavesurfer || !songDuration || isDragging) return;
+            const duration = getFiniteDuration(wavesurfer);
+            if (duration > 0 && timestamp >= 0) {
+                wavesurfer.seekTo(timestamp / duration);
+            }
+        };
 
-        const duration = getFiniteDuration(wavesurfer);
-        if (duration > 0 && currentTime >= 0) {
-            const ratio = currentTime / duration;
-            wavesurfer.seekTo(ratio);
-        }
-    }, [wavesurfer, currentTime, songDuration, isDragging]);
+        applyTimestamp(useTimestampStoreBase.getState().timestamp);
+        return useTimestampStoreBase.subscribe((state, prev) => {
+            if (state.timestamp !== prev.timestamp) {
+                applyTimestamp(state.timestamp);
+            }
+        });
+    }, [isPlayerBarHidden, songDuration, wavesurfer]);
 
     // Show disabled slider when there's no current song
     if (!currentSong) {

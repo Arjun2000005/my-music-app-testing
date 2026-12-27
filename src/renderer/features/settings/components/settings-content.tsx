@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import styles from './settings-content.module.css';
 
 import { AboutSettingsCard } from '/@/renderer/features/settings/components/about-settings-card';
+import { AnalyticsSettings } from '/@/renderer/features/settings/components/advanced/analytics-settings';
 import { DisplaySettingsCard } from '/@/renderer/features/settings/components/display-settings-card';
 import { ThemeSettings } from '/@/renderer/features/settings/components/general/theme-settings';
 import { HotkeyManagerSettings } from '/@/renderer/features/settings/components/hotkeys/hotkey-manager-settings';
@@ -21,7 +22,11 @@ import { WindowSettings } from '/@/renderer/features/settings/components/window/
 import { useSettingSearchStore } from '/@/renderer/features/settings/store/search.store';
 import { openSystemMonitorModal } from '/@/renderer/features/system-monitor/components/system-monitor-modal';
 import { useLatestVersion } from '/@/renderer/store';
-import { useSettingsStore, useSettingsStoreActions } from '/@/renderer/store/settings.store';
+import {
+    useSettingsStore,
+    useSettingsStoreActions,
+    useVisualEffects,
+} from '/@/renderer/store/settings.store';
 import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 import { Icon } from '/@/shared/components/icon/icon';
 import { ConfirmModal } from '/@/shared/components/modal/modal';
@@ -137,6 +142,19 @@ function buildSearchIndex(): SearchIndexEntry[] {
         ...(desktop
             ? [
                   {
+                      description:
+                          'Choose Low (486p), Medium (768p), or High (1080p) for Apple Music and m8tec HLS animated covers.',
+                      keywords:
+                          'animated cover motion cover quality resolution low medium high 486 768 1080',
+                      tab: 'general' as const,
+                      tabLabel: 'General',
+                      title: 'Animated cover quality',
+                  },
+              ]
+            : []),
+        ...(desktop
+            ? [
+                  {
                       description: 'Choose headphones, speakers, or another output device.',
                       keywords: 'audio output device speaker headphone bluetooth sink sound',
                       tab: 'playback' as const,
@@ -247,6 +265,14 @@ function buildSearchIndex(): SearchIndexEntry[] {
         ...(desktop
             ? [
                   {
+                      description:
+                          'Choose whether to share anonymous app usage, version, OS, optional display name, and play/pause state.',
+                      keywords: 'analytics privacy telemetry usage opt out disable tracking',
+                      tab: 'system' as const,
+                      tabLabel: 'System',
+                      title: 'Analytics',
+                  },
+                  {
                       description: 'Open the app configuration and logs folder.',
                       keywords: 'open application directory folder logs files path',
                       tab: 'system' as const,
@@ -302,15 +328,17 @@ export const SettingsContent = ({ onClose }: SettingsContentProps) => {
     }, [setSearch, setSettings]);
 
     const searchIndex = useMemo(() => buildSearchIndex(), []);
+    const visualEffects = useVisualEffects();
     const searchResults = useMemo(() => {
         if (!query) return [];
         const terms = query.split(/\s+/).filter(Boolean);
         return searchIndex.filter((entry) => {
+            if (!visualEffects && entry.title === 'Animated cover quality') return false;
             const haystack =
                 `${entry.title} ${entry.description} ${entry.keywords} ${entry.tabLabel}`.toLocaleLowerCase();
             return terms.every((term) => haystack.includes(term));
         });
-    }, [query, searchIndex]);
+    }, [query, searchIndex, visualEffects]);
 
     const handleSelectSearchResult = (tab: SettingsCategoryId) => {
         setSettings({ tab });
@@ -527,6 +555,12 @@ export const SettingsContent = ({ onClose }: SettingsContentProps) => {
                                     {isElectron() && !window.api.utils?.disableAutoUpdates() && (
                                         <div className={styles.card}>
                                             <UpdateSettings />
+                                        </div>
+                                    )}
+
+                                    {isElectron() && (
+                                        <div className={styles.card}>
+                                            <AnalyticsSettings />
                                         </div>
                                     )}
 

@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { StreamController } from '../src/main/backend/controllers/stream.controller';
-import { cache } from '../src/main/backend/services/cache/cache.service';
+import { streamInfoCache } from '../src/main/backend/services/cache/cache.service';
 import { CLIENTS } from '../src/main/backend/services/innertube/clients';
 import { innertubeService } from '../src/main/backend/services/innertube/innertube.service';
 import { parsePlayerResponse } from '../src/main/backend/services/innertube/parsers/player.parser';
@@ -186,7 +186,7 @@ describe('StreamController video routing', () => {
     afterEach(() => {
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
-        cache.clear();
+        streamInfoCache.clear();
     });
 
     it('uses CLIENTS.ANDROID first when query.video=1 and preserves default VISIONOS order for audio', async () => {
@@ -224,7 +224,7 @@ describe('StreamController video routing', () => {
     });
 
     it('refreshes audio-only cache when proxyStream requests a video itag and fetches 1MB chunks as ANDROID', async () => {
-        cache.set(
+        streamInfoCache.set(
             'stream_info:vid-proxy-1',
             parsePlayerResponse(buildPlayerPayload('vid-proxy-1', false), 'vid-proxy-1'),
             3600,

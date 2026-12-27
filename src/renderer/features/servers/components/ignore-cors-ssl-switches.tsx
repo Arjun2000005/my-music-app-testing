@@ -22,12 +22,12 @@ export function IgnoreCorsSslSwitches() {
 
     const handleUpdateIgnoreCORS = (e: ChangeEvent<HTMLInputElement>) => {
         setIgnoreCORS(String(e.currentTarget.checked));
-        localSettings?.set('ignore_cors', e.currentTarget.checked);
+        void localSettings?.setIgnoreCors(e.currentTarget.checked);
     };
 
     const handleUpdateIgnoreSSL = (e: ChangeEvent<HTMLInputElement>) => {
         setIgnoreSSL(String(e.currentTarget.checked));
-        localSettings?.set('ignore_ssl', e.currentTarget.checked);
+        void localSettings?.setIgnoreSsl(e.currentTarget.checked);
     };
 
     if (!isElectron()) {

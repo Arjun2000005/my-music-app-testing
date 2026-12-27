@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -162,7 +163,19 @@ export function getDefaultLyricsDbPath(): string {
     if (process.env.FEISHIN_LYRICS_DB_PATH) {
         return process.env.FEISHIN_LYRICS_DB_PATH;
     }
-    return path.join(os.tmpdir(), 'feishin-lyrics-v2.sqlite');
+
+    let baseDir: string;
+    if (process.platform === 'win32') {
+        baseDir = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    } else if (process.platform === 'darwin') {
+        baseDir = path.join(os.homedir(), 'Library', 'Application Support');
+    } else {
+        baseDir = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+    }
+
+    const appDataDir = path.join(baseDir, 'ox-music');
+    fs.mkdirSync(appDataDir, { mode: 0o700, recursive: true });
+    return path.join(appDataDir, 'lyrics-v2.sqlite');
 }
 
 export function getSharedOrchestrator(): LyricsOrchestrator {

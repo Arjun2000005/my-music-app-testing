@@ -136,8 +136,10 @@ export async function submitFeedbackReport(params: {
     const timer = setTimeout(() => controller.abort(), FEEDBACK_REQUEST_TIMEOUT_MS);
 
     try {
+        const backendToken = isElectron() ? window.api?.utils?.getBackendToken?.() || '' : '';
         const res = await fetch(`${ECHO_API_BASE}/feedback`, {
             body: formData,
+            headers: backendToken ? { 'X-OX-Backend-Token': backendToken } : undefined,
             method: 'POST',
             signal: controller.signal,
         });

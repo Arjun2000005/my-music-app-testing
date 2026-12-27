@@ -3,11 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 
 export interface AnalyticsClientDeps {
+    allowInsecureHttp?: boolean;
     appVersion: string;
     baseUrl: string;
     fetchImpl?: typeof fetch;
     logDebug?: (message: string, meta?: Record<string, unknown>) => void;
     now?: () => number;
+    onAccessChange?: (state: { accessDisabled: boolean; publicHandle: null | string }) => void;
     onCredentialsChange?: (creds: AnalyticsUninstallCredentials | null) => void;
     osInfo?: () => { os: AnalyticsOs; osVersion: string };
     store: AnalyticsStoreAdapter;
@@ -29,11 +31,16 @@ export interface AnalyticsUninstallCredentials {
 }
 
 export const ANALYTICS_STORE_KEYS = {
+    accessDisabled: 'analytics_access_disabled',
     deviceToken: 'analytics_device_token',
     enabled: 'analytics_enabled',
     installId: 'analytics_install_id',
     nickname: 'analytics_nickname',
+    publicHandle: 'analytics_public_handle',
 } as const;
+
+const PUBLIC_HANDLE_REGEX = /^ox-[0-9a-f]{8}$/;
+const SAFE_TOKEN_REGEX = /^[A-Za-z0-9_-]{32,256}$/;
 
 const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // eslint-disable-next-line no-control-regex
@@ -52,11 +59,12 @@ const BACKOFF_STEPS_MS = [2 * 60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 let cachedLinuxVersion: null | string = null;
 
 export function createAnalyticsClient(deps: AnalyticsClientDeps) {
-    const baseUrl = normalizeBaseUrl(deps.baseUrl);
+    const baseUrl = normalizeBaseUrl(deps.baseUrl, Boolean(deps.allowInsecureHttp));
     const fetchFn = deps.fetchImpl ?? fetch;
     const getNow = deps.now ?? (() => Date.now());
     const getOsInfo = deps.osInfo ?? resolveAnalyticsOsInfo;
     const logDebug = deps.logDebug ?? (() => {});
+    const onAccessChange = deps.onAccessChange ?? (() => {});
     const onCredentialsChange = deps.onCredentialsChange ?? (() => {});
 
     const syncUninstallMarker = () => {
@@ -89,7 +97,8 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     } = null;
 
     const isConfigured = () => baseUrl.length > 0;
-    const isEnabled = () => isConfigured();
+    const isEnabled = () =>
+        isConfigured() && deps.store.get(ANALYTICS_STORE_KEYS.enabled) !== false;
 
     const getStoredInstallId = (): null | string => {
         const raw = deps.store.get(ANALYTICS_STORE_KEYS.installId);
@@ -98,11 +107,46 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
 
     const getStoredToken = (): null | string => {
         const raw = deps.store.get(ANALYTICS_STORE_KEYS.deviceToken);
-        return typeof raw === 'string' && raw.length >= 32 ? raw : null;
+        return typeof raw === 'string' && SAFE_TOKEN_REGEX.test(raw) ? raw : null;
     };
 
     const getStoredNickname = (): null | string =>
         sanitizeAnalyticsNickname(deps.store.get(ANALYTICS_STORE_KEYS.nickname));
+
+    const getStoredPublicHandle = (): null | string => {
+        const raw = deps.store.get(ANALYTICS_STORE_KEYS.publicHandle);
+        if (typeof raw !== 'string') return null;
+        const normalized = raw.trim().toLowerCase();
+        return PUBLIC_HANDLE_REGEX.test(normalized) ? normalized : null;
+    };
+
+    const getStoredAccessDisabled = (): boolean =>
+        deps.store.get(ANALYTICS_STORE_KEYS.accessDisabled) === true;
+
+    const getAccessState = () => ({
+        accessDisabled: getStoredAccessDisabled(),
+        publicHandle: getStoredPublicHandle(),
+    });
+
+    const emitAccessState = () => {
+        onAccessChange(getAccessState());
+    };
+
+    const setPublicHandle = (raw: unknown) => {
+        if (typeof raw !== 'string') return;
+        const normalized = raw.trim().toLowerCase();
+        if (!PUBLIC_HANDLE_REGEX.test(normalized)) return;
+        if (getStoredPublicHandle() === normalized) return;
+        deps.store.set(ANALYTICS_STORE_KEYS.publicHandle, normalized);
+        emitAccessState();
+    };
+
+    const setAccessDisabled = (disabled: boolean) => {
+        const next = Boolean(disabled);
+        if (getStoredAccessDisabled() === next) return;
+        deps.store.set(ANALYTICS_STORE_KEYS.accessDisabled, next);
+        emitAccessState();
+    };
 
     const clearTimers = () => {
         pendingSync = null;
@@ -221,12 +265,19 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
             const data = (await res.json()) as {
                 deviceToken?: string;
                 nextHeartbeatSec?: number;
+                publicHandle?: string;
             };
-            if (typeof data.deviceToken !== 'string' || data.deviceToken.length < 32) {
+            if (typeof data.deviceToken !== 'string' || !SAFE_TOKEN_REGEX.test(data.deviceToken)) {
                 recordFailure();
                 return false;
             }
+            if (!isEnabled()) {
+                return false;
+            }
             deps.store.set(ANALYTICS_STORE_KEYS.deviceToken, data.deviceToken);
+            if (data.publicHandle) {
+                setPublicHandle(data.publicHandle);
+            }
             syncUninstallMarker();
             const nextSec = clampHeartbeatSec(data.nextHeartbeatSec);
             if (nextSec !== null && nextSec !== heartbeatIntervalSec) {
@@ -348,6 +399,14 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
                 return;
             }
             if (res.ok) {
+                const remoteHandle = res.headers.get('x-public-handle');
+                if (remoteHandle) {
+                    setPublicHandle(remoteHandle);
+                }
+                const remoteDisabled = res.headers.get('x-access-disabled');
+                if (remoteDisabled === '1' || remoteDisabled === '0') {
+                    setAccessDisabled(remoteDisabled === '1');
+                }
                 const remoteInterval = clampHeartbeatSec(res.headers.get('x-heartbeat-interval'));
                 if (remoteInterval !== null && remoteInterval !== heartbeatIntervalSec) {
                     heartbeatIntervalSec = remoteInterval;
@@ -401,14 +460,37 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     };
 
     const setEnabled = async (nextEnabled: boolean): Promise<boolean> => {
-        void nextEnabled;
+        const normalized = Boolean(nextEnabled);
+        deps.store.set(ANALYTICS_STORE_KEYS.enabled, normalized);
+
+        if (!normalized) {
+            clearTimers();
+            const installId = getStoredInstallId();
+            const token = getStoredToken();
+            clearLocalCredentials();
+
+            if (isConfigured() && installId && token) {
+                await postJson(
+                    '/v1/opt-out',
+                    {},
+                    {
+                        authorization: `Bearer ${token}`,
+                        'x-install-id': installId,
+                    },
+                    NORMAL_TIMEOUT_MS,
+                );
+            }
+            return false;
+        }
+
         if (!isConfigured()) {
             return false;
         }
-        deps.store.set(ANALYTICS_STORE_KEYS.enabled, true);
         recordSuccess();
         syncHeartbeatTimer();
-        await sendPing(isPlaying ? 'playback' : 'launch', { force: true });
+        if (!isSuspended) {
+            await sendPing(isPlaying ? 'playback' : 'launch', { force: true });
+        }
         return true;
     };
 
@@ -479,13 +561,24 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
         }
     };
 
+    const checkAccess = async () => {
+        if (!isEnabled()) {
+            return getAccessState();
+        }
+        await sendPing(isPlaying ? 'heartbeat' : 'launch', { force: true });
+        return getAccessState();
+    };
+
     return {
+        checkAccess,
+        getAccessState,
         getStatus: () => ({
             configured: isConfigured(),
             enabled: isEnabled(),
         }),
         onResume,
         onSuspend,
+        setAccessDisabled,
         setEnabled,
         setNickname,
         setPlaying,
@@ -537,9 +630,15 @@ function clampHeartbeatSec(raw: unknown): null | number {
     return Math.min(MAX_HEARTBEAT_SEC, Math.max(MIN_HEARTBEAT_SEC, Math.round(parsed)));
 }
 
-function normalizeBaseUrl(raw: string): string {
+function normalizeBaseUrl(raw: string, allowInsecureHttp = false): string {
     const trimmed = raw.trim().replace(/\/+$/, '');
-    return /^https?:\/\/.+/i.test(trimmed) ? trimmed : '';
+    if (/^https:\/\/.+/i.test(trimmed)) {
+        return trimmed;
+    }
+    if (allowInsecureHttp && /^http:\/\/.+/i.test(trimmed)) {
+        return trimmed;
+    }
+    return '';
 }
 
 function readLinuxPrettyVersion(): string {

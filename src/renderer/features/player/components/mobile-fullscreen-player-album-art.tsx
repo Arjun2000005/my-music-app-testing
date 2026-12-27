@@ -86,8 +86,14 @@ const ImageWithPlaceholder = ({
             className={clsx(styles.albumImage, className)}
             onError={(e) => {
                 const target = e.currentTarget;
-                if (target.src.includes('maxresdefault.jpg') || target.src.includes('sddefault.jpg')) {
-                    target.src = target.src.replace(/maxresdefault\.jpg|sddefault\.jpg/, 'hqdefault.jpg');
+                if (
+                    target.src.includes('maxresdefault.jpg') ||
+                    target.src.includes('sddefault.jpg')
+                ) {
+                    target.src = target.src.replace(
+                        /maxresdefault\.jpg|sddefault\.jpg/,
+                        'hqdefault.jpg',
+                    );
                 } else {
                     setHasError(true);
                 }
@@ -106,7 +112,7 @@ export const MobileFullscreenPlayerAlbumArt = () => {
     const [mainImageDimensions, setMainImageDimensions] = useState({ idealSize: 1000 });
 
     const { fullScreenPlayer: albumArtRes } = useImageRes();
-    const { useImageAspectRatio } = useFullScreenPlayerStore();
+    const useImageAspectRatio = useFullScreenPlayerStore((state) => state.useImageAspectRatio);
     const isRadioActive = useIsRadioActive();
     const { currentStationArt: currentRadioStationArt } = useRadioPlayer();
     const currentSong = usePlayerSong();

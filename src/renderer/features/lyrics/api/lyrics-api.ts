@@ -811,7 +811,7 @@ export const lyricsQueries = {
     songLyrics: (args: QueryHookArgs<LyricsQuery>, song: QueueSong | undefined) => {
         const lyricsKey = queryKeys.songs.lyrics(args.serverId, args.query);
         return queryOptions({
-            gcTime: Infinity,
+            gcTime: 1000 * 60 * 30,
             queryFn: async ({ signal }): Promise<LyricsQueryResult> => {
                 if (!song) return emptyResult();
 

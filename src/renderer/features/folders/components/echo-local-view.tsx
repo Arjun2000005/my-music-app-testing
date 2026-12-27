@@ -261,7 +261,7 @@ export const EchoLocalView = () => {
                                 type="button"
                             >
                                 <Icon icon="folder" size={14} />
-                                <span>Scan My Music folder</span>
+                                <span>Add Music folder</span>
                             </button>
                             <button
                                 className={styles.secondaryPillBtn}
@@ -279,13 +279,13 @@ export const EchoLocalView = () => {
                                 type="button"
                             >
                                 <Icon icon="emptySongImage" size={14} />
-                                <span>Select audio files</span>
+                                <span>Add files</span>
                             </button>
                         </>
                     }
-                    description="Add a local folder or individual MP3, FLAC, WAV, M4A, AAC, OGG, or OPUS files. Echo keeps your files right where they are and extracts embedded cover art and track tags automatically."
+                    description="Add a folder or audio files from your device."
                     icon="folder"
-                    title="Your local music library is empty"
+                    title="No local music yet"
                 />
             ) : songs.length === 0 ? (
                 <EchoEmptyState
@@ -311,9 +311,9 @@ export const EchoLocalView = () => {
                             </button>
                         </>
                     }
-                    description="No supported audio files (.mp3, .flac, .m4a, .wav, .aac, .ogg, .opus, .alac) were found in your added folders yet."
+                    description="Try another folder or rescan your library."
                     icon="emptySongImage"
-                    title="No playable audio files found"
+                    title="No audio files found"
                 />
             ) : (
                 <div className={styles.songList}>

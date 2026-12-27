@@ -1035,6 +1035,7 @@ export const RightSidebarDetails = memo(
                                                 }
                                                 paused={!isActive}
                                                 settingsKey="compact"
+                                                suspended={!isActive}
                                             />
                                         </>
                                     )}

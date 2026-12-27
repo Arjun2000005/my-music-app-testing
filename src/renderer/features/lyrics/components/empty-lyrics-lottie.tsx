@@ -170,6 +170,9 @@ export const EmptyLyricsLottie = memo(({ className, paused = false }: EmptyLyric
     const containerRef = useRef<HTMLDivElement | null>(null);
     const animRef = useRef<AnimationItem | null>(null);
     const pausedRef = useRef(paused);
+    const isVisibleRef = useRef(true);
+    const syncPlaybackRef = useRef<(() => void) | null>(null);
+    pausedRef.current = paused;
 
     const rawCoverUrl = useItemImageUrl({
         id: (isRadioActive ? currentStationArt?.imageId : currentSong?.imageId) || undefined,
@@ -236,13 +239,15 @@ export const EmptyLyricsLottie = memo(({ className, paused = false }: EmptyLyric
         const container = containerRef.current;
         if (!container) return undefined;
 
-        const reduceMotion =
-            typeof window !== 'undefined' &&
-            window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const reduceMotionMedia =
+            typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+                ? window.matchMedia('(prefers-reduced-motion: reduce)')
+                : null;
+        const reduceMotion = reduceMotionMedia?.matches ?? false;
 
         const anim = lottie.loadAnimation({
             animationData: themedAnimationData,
-            autoplay: !pausedRef.current && !reduceMotion,
+            autoplay: false,
             container,
             loop: true,
             renderer: 'svg',
@@ -252,11 +257,43 @@ export const EmptyLyricsLottie = memo(({ className, paused = false }: EmptyLyric
         });
         animRef.current = anim;
 
+        const syncPlayback = () => {
+            const reduced = reduceMotionMedia?.matches ?? false;
+            if (reduced) {
+                anim.goToAndStop(15, true);
+                return;
+            }
+            if (pausedRef.current || document.hidden || !isVisibleRef.current) {
+                anim.pause();
+            } else {
+                anim.play();
+            }
+        };
+        syncPlaybackRef.current = syncPlayback;
+
+        let observer: IntersectionObserver | null = null;
+        if (typeof IntersectionObserver !== 'undefined') {
+            observer = new IntersectionObserver((entries) => {
+                isVisibleRef.current = entries.some((entry) => entry.isIntersecting);
+                syncPlayback();
+            });
+            observer.observe(container);
+        }
+
+        document.addEventListener('visibilitychange', syncPlayback);
+        reduceMotionMedia?.addEventListener('change', syncPlayback);
+
         if (reduceMotion) {
             anim.goToAndStop(15, true);
+        } else {
+            syncPlayback();
         }
 
         return () => {
+            syncPlaybackRef.current = null;
+            observer?.disconnect();
+            document.removeEventListener('visibilitychange', syncPlayback);
+            reduceMotionMedia?.removeEventListener('change', syncPlayback);
             anim.destroy();
             animRef.current = null;
         };
@@ -264,16 +301,7 @@ export const EmptyLyricsLottie = memo(({ className, paused = false }: EmptyLyric
 
     useEffect(() => {
         pausedRef.current = paused;
-        const anim = animRef.current;
-        if (!anim) return;
-        const reduceMotion =
-            typeof window !== 'undefined' &&
-            window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-        if (paused || reduceMotion) {
-            anim.pause();
-        } else {
-            anim.play();
-        }
+        syncPlaybackRef.current?.();
     }, [paused]);
 
     return <div aria-hidden="true" className={className} ref={containerRef} />;

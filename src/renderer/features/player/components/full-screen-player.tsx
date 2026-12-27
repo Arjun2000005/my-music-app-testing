@@ -568,7 +568,7 @@ export const FullScreenPlayer = ({ isExpanded = true, onExitComplete }: FullScre
                 <FullScreenPlayerQueue
                     isActive={isExpanded}
                     isPanelVisible={effectiveShowSidePanel}
-                    isPaused={!isExpanded || !isSlideSettled}
+                    isPaused={!isExpanded}
                     onLyricsAvailabilityChange={handleLyricsAvailabilityChange}
                 />
             </div>

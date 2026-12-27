@@ -141,6 +141,9 @@ const createConfig = (isDevelopment: boolean): UserConfig => {
                     localsConvention: 'camelCase',
                 },
             },
+            define: {
+                __OX_ANALYTICS_URL__: JSON.stringify(oxAnalyticsUrl),
+            },
             plugins: [
                 createReactPlugin(),
                 ...(isDevelopment ? [kuromojiDictionaryPlugin({ emitDictionary: false })] : []),

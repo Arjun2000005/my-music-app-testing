@@ -1097,6 +1097,8 @@ const DetailListColumnResizeHandle = ({
         document.addEventListener('mouseup', handleMouseUp);
 
         return () => {
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
             document.removeEventListener('mousemove', handleMouseMove);
             document.removeEventListener('mouseup', handleMouseUp);
         };

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import styles from './display-settings-card.module.css';
 
+import { setMotionCoversEnabled } from '/@/renderer/components/motion-cover/motion-cover';
 import {
     SettingOption,
     SettingsSection,
@@ -146,10 +147,14 @@ export const DisplaySettingsCard = memo(() => {
                     aria-label="Visual effects"
                     checked={settings.visualEffects ?? true}
                     onChange={(e) => {
+                        const nextEnabled = e.currentTarget.checked;
+                        if (!nextEnabled) {
+                            setMotionCoversEnabled(false);
+                        }
                         setSettings({
                             general: {
                                 ...settings,
-                                visualEffects: e.currentTarget.checked,
+                                visualEffects: nextEnabled,
                             },
                         });
                     }}
@@ -158,6 +163,49 @@ export const DisplaySettingsCard = memo(() => {
             description:
                 'Turn off the animated blob, blur overlays, dynamic backgrounds, sidebar backdrop, animated covers, and lyrics blur to reduce CPU and GPU usage.',
             title: 'Visual effects',
+        },
+        {
+            control: (
+                <div
+                    aria-label="Animated cover quality"
+                    className={styles.segmentGroup}
+                    role="group"
+                >
+                    {(
+                        [
+                            { label: 'Low', value: 'low' },
+                            { label: 'Medium', value: 'medium' },
+                            { label: 'High', value: 'high' },
+                        ] as const
+                    ).map((item) => {
+                        const isActive = (settings.motionCoverQuality ?? 'medium') === item.value;
+                        return (
+                            <button
+                                aria-pressed={isActive}
+                                className={clsx(styles.segmentBtn, {
+                                    [styles.segmentBtnActive]: isActive,
+                                })}
+                                key={item.value}
+                                onClick={() => {
+                                    setSettings({
+                                        general: {
+                                            ...settings,
+                                            motionCoverQuality: item.value,
+                                        },
+                                    });
+                                }}
+                                type="button"
+                            >
+                                {item.label}
+                            </button>
+                        );
+                    })}
+                </div>
+            ),
+            description:
+                'Choose Low (486p), Medium (768p), or High (1080p) for Apple Music and m8tec HLS animated covers. Tidal and community clips use their fixed file.',
+            isHidden: !isElectron() || !(settings.visualEffects ?? true),
+            title: 'Animated cover quality',
         },
     ];
 

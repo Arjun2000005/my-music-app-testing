@@ -79,11 +79,8 @@ export function shouldSkipMotionCover(scope: {
     album?: null | string;
     albumId?: null | string;
 }): boolean {
-    const id = scope.albumId?.trim() ?? '';
-    if (id.startsWith('album_')) {
-        return true;
-    }
-    return !isRealAlbumScope(scope.album);
+    void scope;
+    return false;
 }
 
 function getRealAlbumId(song?: MotionCoverSongScope | null): string {

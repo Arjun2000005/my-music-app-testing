@@ -19,14 +19,16 @@ export const startBackendServer = (port = config.port): Promise<Server> => {
             return;
         }
 
-        const host = process.env.ECHO_HOST || (process.windowsStore ? '127.0.0.1' : '0.0.0.0');
+        const host = process.env.ECHO_HOST || '127.0.0.1';
         const server = app.listen(port, host, () => {
             console.log(`[EchoBackend] Server running on http://${host}:${port}/api`);
             serverInstance = server;
             resolve(server);
         });
-        // Prevent Node's 5-minute default requestTimeout from killing paused audio stream sockets.
+        // Prevent Node's default requestTimeout from killing paused audio stream sockets.
+        // Non-stream routes are bounded by createNonStreamTimeoutMiddleware in app.ts.
         server.requestTimeout = 0;
+        server.headersTimeout = 30_000;
 
         server.on('error', (err: any) => {
             if (err.code === 'EADDRINUSE') {

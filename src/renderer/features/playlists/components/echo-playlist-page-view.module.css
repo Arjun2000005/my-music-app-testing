@@ -132,7 +132,6 @@
 
 .hero-cover-upload-btn:hover {
     background: rgb(0 0 0 / 84%);
-    transform: scale(1.06);
 }
 
 .hero-info {
@@ -277,15 +276,10 @@
 
 .play-pill-btn:hover:not(:disabled) {
     background: rgb(255 255 255 / 90%);
-    transform: scale(1.02);
 
     @mixin light {
         background: #222;
     }
-}
-
-.play-pill-btn:active:not(:disabled) {
-    transform: scale(0.98);
 }
 
 .play-pill-btn:disabled {
@@ -327,16 +321,11 @@
 .secondary-pill-btn:hover:not(:disabled) {
     background: rgb(255 255 255 / 18%);
     border-color: rgb(255 255 255 / 22%);
-    transform: scale(1.02);
 
     @mixin light {
         background: rgb(0 0 0 / 11%);
         border-color: rgb(0 0 0 / 18%);
     }
-}
-
-.secondary-pill-btn:active:not(:disabled) {
-    transform: scale(0.98);
 }
 
 .secondary-pill-btn:disabled {

@@ -1,4 +1,4 @@
-import { createRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import styles from './visualizer.module.css';
 
@@ -6,7 +6,7 @@ import { useWebAudio } from '/@/renderer/features/player/hooks/use-webaudio';
 import { getVisualizerAudioNodes } from '/@/renderer/features/player/utils/get-visualizer-audio-nodes';
 import { openVisualizerSettingsModal } from '/@/renderer/features/player/utils/open-visualizer-settings-modal';
 import { ComponentErrorBoundary } from '/@/renderer/features/shared/components/component-error-boundary';
-import { useAccent, usePlaybackType, useSettingsStore } from '/@/renderer/store';
+import { usePlaybackType, useSettingsStore } from '/@/renderer/store';
 import {
     useFullScreenPlayerStore,
     useFullScreenPlayerStoreActions,
@@ -18,15 +18,19 @@ import { PlayerStatus, PlayerType } from '/@/shared/types/types';
 
 const VisualizerInner = () => {
     const { webAudio } = useWebAudio();
-    const canvasRef = createRef<HTMLDivElement>();
-    const accent = useAccent();
+    const canvasRef = useRef<HTMLDivElement | null>(null);
     const visualizer = useSettingsStore((store) => store.visualizer);
     const playbackType = usePlaybackType();
     const opacity = useSettingsStore((store) => store.visualizer.audiomotionanalyzer.opacity);
+    const videoExpanded = useFullScreenPlayerStore((store) => store.videoExpanded);
     const [motion, setMotion] = useState<any>();
     const [libraryLoaded, setLibraryLoaded] = useState(false);
     const AudioMotionAnalyzerRef = useRef<any>(null);
+    const motionRef = useRef<any>(undefined);
     const pauseTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
+    const isVisibleRef = useRef(true);
+    const videoExpandedRef = useRef(videoExpanded);
+    videoExpandedRef.current = videoExpanded;
     const playerStatus = usePlayerStatus();
     const isPlaying = playerStatus === PlayerStatus.PLAYING;
 
@@ -220,6 +224,44 @@ const VisualizerInner = () => {
         [visualizer, transformGradientForVisualizer],
     );
 
+    const optionsRef = useRef(options);
+    optionsRef.current = options;
+    const visualizerRef = useRef(visualizer);
+    visualizerRef.current = visualizer;
+    const isCustomGradientRef = useRef(isCustomGradient);
+    isCustomGradientRef.current = isCustomGradient;
+    const registerCustomGradientsRef = useRef(registerCustomGradients);
+    registerCustomGradientsRef.current = registerCustomGradients;
+
+    const syncAnalyzerPlayback = useCallback(() => {
+        const current = motionRef.current;
+        if (!current) return;
+        const shouldPause = document.hidden || !isVisibleRef.current || videoExpandedRef.current;
+        if (shouldPause) {
+            if (current.isOn) {
+                current.stop();
+            }
+        } else if (!current.isOn) {
+            current.start();
+        }
+    }, []);
+
+    // Destroy analyzer instance on unmount or audio backend/type change
+    useEffect(() => {
+        return () => {
+            const current = motionRef.current;
+            if (current) {
+                try {
+                    current.destroy();
+                } catch {
+                    // ignore (e.g. already destroyed by idle timer)
+                }
+                motionRef.current = undefined;
+                setMotion(undefined);
+            }
+        };
+    }, [playbackType, webAudio]);
+
     useEffect(() => {
         const { context } = webAudio || {};
         const inputNodes = getVisualizerAudioNodes(webAudio, playbackType);
@@ -227,12 +269,11 @@ const VisualizerInner = () => {
         const shouldRunForMpvLoopback =
             playbackType === PlayerType.LOCAL && isPlaying && inputNodes.length > 0;
 
-        let audioMotion: any | undefined;
         if (
             inputNodes.length > 0 &&
             context &&
             canvasRef.current &&
-            !motion &&
+            !motionRef.current &&
             libraryLoaded &&
             (shouldRunForWebPlayback || shouldRunForMpvLoopback)
         ) {
@@ -243,57 +284,61 @@ const VisualizerInner = () => {
             setGradientsRegistered(false);
 
             // Create options without custom gradients on first init
-            const initOptions: any = { ...options };
+            const initOptions: any = { ...optionsRef.current };
+            const currentVisualizer = visualizerRef.current;
 
             // Replace custom gradients with default 'classic' for initial setup
-            if (visualizer.type === 'audiomotionanalyzer') {
-                const ama = visualizer.audiomotionanalyzer;
-                if (isCustomGradient(ama.gradient)) {
+            if (currentVisualizer.type === 'audiomotionanalyzer') {
+                const ama = currentVisualizer.audiomotionanalyzer;
+                if (isCustomGradientRef.current(ama.gradient)) {
                     initOptions.gradient = 'classic';
                 }
-                if (isCustomGradient(ama.gradientLeft)) {
+                if (isCustomGradientRef.current(ama.gradientLeft)) {
                     initOptions.gradientLeft = 'classic';
                 }
-                if (isCustomGradient(ama.gradientRight)) {
+                if (isCustomGradientRef.current(ama.gradientRight)) {
                     initOptions.gradientRight = 'classic';
                 }
             }
 
-            audioMotion = new AudioMotionAnalyzer(canvasRef.current, {
+            const audioMotion = new AudioMotionAnalyzer(canvasRef.current, {
                 ...initOptions,
                 audioCtx: context,
             });
 
+            motionRef.current = audioMotion;
+
             // Register custom gradients (this will set gradientsRegistered to true)
-            registerCustomGradients(audioMotion);
+            registerCustomGradientsRef.current(audioMotion);
 
             setMotion(audioMotion);
             for (const node of inputNodes) audioMotion.connectInput(node);
+            syncAnalyzerPlayback();
+        }
+    }, [playbackType, webAudio, libraryLoaded, isPlaying, syncAnalyzerPlayback]);
+
+    // Pause analyzer loop when window is hidden, offscreen, or covered by video overlay
+    useEffect(() => {
+        const container = canvasRef.current;
+        if (!container) return undefined;
+
+        let observer: IntersectionObserver | null = null;
+        if (typeof IntersectionObserver !== 'undefined') {
+            observer = new IntersectionObserver((entries) => {
+                isVisibleRef.current = entries.some((entry) => entry.isIntersecting);
+                syncAnalyzerPlayback();
+            });
+            observer.observe(container);
         }
 
+        document.addEventListener('visibilitychange', syncAnalyzerPlayback);
+        syncAnalyzerPlayback();
+
         return () => {
-            if (motion) {
-                try {
-                    motion.destroy();
-                } catch {
-                    // ignore (e.g. already destroyed by idle timer)
-                }
-                setMotion(undefined);
-            }
+            observer?.disconnect();
+            document.removeEventListener('visibilitychange', syncAnalyzerPlayback);
         };
-    }, [
-        accent,
-        canvasRef,
-        registerCustomGradients,
-        playbackType,
-        webAudio,
-        visualizer,
-        options,
-        isCustomGradient,
-        motion,
-        libraryLoaded,
-        isPlaying,
-    ]);
+    }, [syncAnalyzerPlayback, videoExpanded, motion]);
 
     // Kill visualizer after 5 seconds of pause
     useEffect(() => {
@@ -308,16 +353,16 @@ const VisualizerInner = () => {
         if (!motion) return;
 
         pauseTimerRef.current = setTimeout(() => {
-            setMotion((current) => {
-                if (current) {
-                    try {
-                        current.destroy();
-                    } catch {
-                        // ignore
-                    }
+            const current = motionRef.current;
+            if (current) {
+                try {
+                    current.destroy();
+                } catch {
+                    // ignore
                 }
-                return undefined;
-            });
+                motionRef.current = undefined;
+            }
+            setMotion(undefined);
             pauseTimerRef.current = undefined;
         }, 5000);
 
@@ -353,7 +398,11 @@ const VisualizerInner = () => {
 };
 
 export const Visualizer = () => {
-    const { expanded, visualizerExpanded, visualizerReturnToPlayer } = useFullScreenPlayerStore();
+    const expanded = useFullScreenPlayerStore((state) => state.expanded);
+    const visualizerExpanded = useFullScreenPlayerStore((state) => state.visualizerExpanded);
+    const visualizerReturnToPlayer = useFullScreenPlayerStore(
+        (state) => state.visualizerReturnToPlayer,
+    );
     const { setStore } = useFullScreenPlayerStoreActions();
 
     const handleToggleFullscreen = () => {

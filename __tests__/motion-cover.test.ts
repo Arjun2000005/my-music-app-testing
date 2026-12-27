@@ -300,6 +300,10 @@ describe('motion-cover Windows HLS & fallback support', () => {
         it('picks the smallest H.264 variant meeting target resolution', async () => {
             const chosen = await chooseHlsVariant(`${baseUrl}/master-multi-h264.m3u8`, 768);
             expect(chosen).toBe(`${baseUrl}/apple/fmp4-variant.m3u8`);
+            const low = await chooseHlsVariant(`${baseUrl}/master-multi-h264.m3u8`, 486);
+            expect(low).toBe(`${baseUrl}/variant-h264-486.m3u8`);
+            const high = await chooseHlsVariant(`${baseUrl}/master-multi-h264.m3u8`, 1080);
+            expect(high).toBe(`${baseUrl}/variant-h264-1080.m3u8`);
         });
     });
 
@@ -507,48 +511,182 @@ describe('motion-cover Windows HLS & fallback support', () => {
             expect(result?.tall).toBe(true);
         });
 
-        it('returns null immediately without calling providers for single releases', async () => {
-            const provider = vi.fn(async () => ({
-                kind: 'mp4' as const,
-                source: 'tidal',
-                tall: false,
-                url: `${baseUrl}/fallback.mp4`,
-            }));
+        it('keeps single and album animated covers strictly isolated in separate lanes', async () => {
+            stubMissingFfmpeg();
+            const jwtHeader = Buffer.from(JSON.stringify({ alg: 'ES256', typ: 'JWT' })).toString(
+                'base64url',
+            );
+            const jwtPayload = Buffer.from(
+                JSON.stringify({
+                    exp: Math.floor(Date.now() / 1000) + 3600,
+                    iss: 'WebPlay',
+                }),
+            ).toString('base64url');
+            const fakeJwt = `${jwtHeader}.${jwtPayload}.sig`;
 
+            const realFetch = globalThis.fetch;
+            vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+                const url = String(input);
+                if (url === 'https://music.apple.com/us/browse') {
+                    return new Response('<script src="/assets/index-test.js"></script>', {
+                        status: 200,
+                    });
+                }
+                if (url === 'https://music.apple.com/assets/index-test.js') {
+                    return new Response(`const t="${fakeJwt}";`, { status: 200 });
+                }
+                if (url.includes('/v1/catalog/us/search?')) {
+                    const term = decodeURIComponent(new URL(url).searchParams.get('term') || '');
+                    if (term.includes('One Right Now')) {
+                        return new Response(
+                            JSON.stringify({
+                                results: {
+                                    albums: {
+                                        data: [
+                                            {
+                                                attributes: {
+                                                    artistName: 'Post Malone',
+                                                    editorialVideo: {
+                                                        motionDetailSquare: {
+                                                            video: `${baseUrl}/master-multi-h264.m3u8`,
+                                                        },
+                                                    },
+                                                    isSingle: true,
+                                                    name: 'One Right Now - Single',
+                                                    trackCount: 1,
+                                                },
+                                            },
+                                        ],
+                                    },
+                                },
+                            }),
+                            { headers: { 'Content-Type': 'application/json' }, status: 200 },
+                        );
+                    }
+                    if (term.includes('Twelve Carat Toothache')) {
+                        return new Response(
+                            JSON.stringify({
+                                results: {
+                                    albums: {
+                                        data: [
+                                            {
+                                                attributes: {
+                                                    artistName: 'Post Malone',
+                                                    editorialVideo: {
+                                                        motionDetailSquare: {
+                                                            video: 'https://single.invalid/leak.m3u8',
+                                                        },
+                                                    },
+                                                    isSingle: true,
+                                                    name: 'One Right Now - Single',
+                                                    trackCount: 1,
+                                                },
+                                            },
+                                            {
+                                                attributes: {
+                                                    artistName: 'Post Malone',
+                                                    isSingle: false,
+                                                    name: 'Twelve Carat Toothache',
+                                                    trackCount: 14,
+                                                },
+                                            },
+                                        ],
+                                    },
+                                },
+                            }),
+                            { headers: { 'Content-Type': 'application/json' }, status: 200 },
+                        );
+                    }
+                    if (term.includes('Hurts Me')) {
+                        return new Response(
+                            JSON.stringify({
+                                results: {
+                                    albums: {
+                                        data: [
+                                            {
+                                                attributes: {
+                                                    artistName: 'Tory Lanez',
+                                                    editorialVideo: {
+                                                        motionDetailSquare: {
+                                                            video: 'https://album.invalid/leak.m3u8',
+                                                        },
+                                                    },
+                                                    isSingle: false,
+                                                    name: 'Alone at Prom (Deluxe)',
+                                                    trackCount: 21,
+                                                },
+                                            },
+                                        ],
+                                    },
+                                },
+                            }),
+                            { headers: { 'Content-Type': 'application/json' }, status: 200 },
+                        );
+                    }
+                    if (term.includes('LET THE WORLD BURN')) {
+                        return new Response(
+                            JSON.stringify({
+                                results: {
+                                    albums: {
+                                        data: [
+                                            {
+                                                attributes: {
+                                                    artistName: 'Chris Grey',
+                                                    editorialVideo: {
+                                                        motionDetailSquare: {
+                                                            video: 'https://remix.invalid/leak.m3u8',
+                                                        },
+                                                    },
+                                                    isSingle: false,
+                                                    name: 'LET THE WORLD BURN (Remix) - Single',
+                                                    trackCount: 2,
+                                                },
+                                            },
+                                        ],
+                                    },
+                                },
+                            }),
+                            { headers: { 'Content-Type': 'application/json' }, status: 200 },
+                        );
+                    }
+                }
+                if (url.includes('m8tec') || url.includes('tidal')) {
+                    return new Response(JSON.stringify({}), { status: 404 });
+                }
+                return realFetch(input, init);
+            });
+
+            // Single gets its own single animated cover
+            const singleHit = await resolveMotionCover({
+                album: 'One Right Now - Single',
+                artist: 'Post Malone',
+                title: 'One Right Now',
+            });
+            expect(singleHit?.source).toBe('apple');
+
+            // Album with no video does NOT receive the single's animated cover
+            const albumMiss = await resolveMotionCover({
+                album: 'Twelve Carat Toothache',
+                artist: 'Post Malone',
+                title: 'One Right Now',
+            });
+            expect(albumMiss).toBeNull();
+
+            // Single with no video does NOT receive the album's or remix single's animated cover
             expect(
-                await resolveMotionCover(
-                    { album: 'Timeless - Single', artist: 'The Weeknd', title: 'Timeless' },
-                    [provider],
-                ),
+                await resolveMotionCover({
+                    album: 'Hurts Me - Single',
+                    artist: 'Tory Lanez',
+                    title: 'Hurts Me',
+                }),
             ).toBeNull();
             expect(
-                await resolveMotionCover(
-                    { album: 'Wake Me Up (Single)', artist: 'The Weeknd', title: 'Wake Me Up' },
-                    [provider],
-                ),
+                await resolveMotionCover({
+                    album: 'LET THE WORLD BURN - Single',
+                    artist: 'Chris Grey',
+                    title: 'LET THE WORLD BURN',
+                }),
             ).toBeNull();
-            expect(
-                await resolveMotionCover(
-                    {
-                        album: 'Timeless - Single (feat. Playboi Carti)',
-                        artist: 'The Weeknd',
-                        title: 'Timeless',
-                    },
-                    [provider],
-                ),
-            ).toBeNull();
-            expect(
-                await resolveMotionCover({ album: '', artist: 'The Weeknd', title: 'Timeless' }, [
-                    provider,
-                ]),
-            ).toBeNull();
-            expect(
-                await resolveMotionCover(
-                    { album: 'Unknown Album', artist: 'The Weeknd', title: 'Timeless' },
-                    [provider],
-                ),
-            ).toBeNull();
-            expect(provider).not.toHaveBeenCalled();
         });
 
         it('invalidates legacy v1 cached hits and re-resolves via providers', async () => {
@@ -582,7 +720,7 @@ describe('motion-cover Windows HLS & fallback support', () => {
             expect(provider).toHaveBeenCalledTimes(1);
         });
 
-        it('rejects single and mismatched-album Apple song-level editorial videos and prefers album video', async () => {
+        it('uses album-only Apple search, skips m8tec when release is unverified, and caches per album', async () => {
             stubMissingFfmpeg();
 
             const jwtHeader = Buffer.from(JSON.stringify({ alg: 'ES256', typ: 'JWT' })).toString(
@@ -596,6 +734,9 @@ describe('motion-cover Windows HLS & fallback support', () => {
             ).toString('base64url');
             const fakeJwt = `${jwtHeader}.${jwtPayload}.sig`;
 
+            let appleSearchCalls = 0;
+            let communityCalls = 0;
+            let m8tecCalls = 0;
             const realFetch = globalThis.fetch;
             vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
                 const url = String(input);
@@ -608,61 +749,53 @@ describe('motion-cover Windows HLS & fallback support', () => {
                     return new Response(`const t="${fakeJwt}";`, { status: 200 });
                 }
                 if (url.includes('/v1/catalog/us/search?')) {
-                    const searchTerm = decodeURIComponent(
-                        new URL(url).searchParams.get('term') || '',
-                    );
+                    appleSearchCalls += 1;
+                    const parsedUrl = new URL(url);
+                    expect(parsedUrl.searchParams.get('types')).toBe('albums');
+                    const searchTerm = decodeURIComponent(parsedUrl.searchParams.get('term') || '');
                     if (searchTerm.includes('Hurry Up Tomorrow')) {
                         return new Response(
                             JSON.stringify({
-                                resources: {
-                                    albums: {
-                                        '999': {
-                                            attributes: {
-                                                editorialVideo: {
-                                                    motionDetailSquare: {
-                                                        video: `${baseUrl}/master-multi-h264.m3u8`,
-                                                    },
-                                                },
-                                                isSingle: false,
-                                                name: 'Hurry Up Tomorrow',
-                                                trackCount: 22,
-                                            },
-                                        },
-                                    },
-                                },
                                 results: {
-                                    songs: {
+                                    albums: {
                                         data: [
                                             {
                                                 attributes: {
-                                                    albumName: 'Timeless',
                                                     artistName: 'The Weeknd',
                                                     editorialVideo: {
                                                         motionDetailSquare: {
                                                             video: 'https://single.invalid/bad.m3u8',
                                                         },
                                                     },
-                                                    name: 'Timeless',
-                                                    url: 'https://music.apple.com/us/album/timeless/111?i=1',
-                                                },
-                                                relationships: {
-                                                    albums: { data: [{ id: '111' }] },
+                                                    isSingle: true,
+                                                    name: 'Hurry Up Tomorrow',
+                                                    trackCount: 2,
                                                 },
                                             },
                                             {
                                                 attributes: {
-                                                    albumName: 'Hurry Up Tomorrow',
                                                     artistName: 'The Weeknd',
                                                     editorialVideo: {
                                                         motionDetailSquare: {
-                                                            video: 'https://song.invalid/wrong.m3u8',
+                                                            video: 'https://mismatch.invalid/bad.m3u8',
                                                         },
                                                     },
-                                                    name: 'Timeless',
-                                                    url: 'https://music.apple.com/us/album/hurry-up-tomorrow/999?i=2',
+                                                    isSingle: false,
+                                                    name: 'After Hours',
+                                                    trackCount: 14,
                                                 },
-                                                relationships: {
-                                                    albums: { data: [{ id: '999' }] },
+                                            },
+                                            {
+                                                attributes: {
+                                                    artistName: 'The Weeknd',
+                                                    editorialVideo: {
+                                                        motionDetailSquare: {
+                                                            video: `${baseUrl}/master-multi-h264.m3u8`,
+                                                        },
+                                                    },
+                                                    isSingle: false,
+                                                    name: 'Hurry Up Tomorrow',
+                                                    trackCount: 22,
                                                 },
                                             },
                                         ],
@@ -672,26 +805,23 @@ describe('motion-cover Windows HLS & fallback support', () => {
                             { headers: { 'Content-Type': 'application/json' }, status: 200 },
                         );
                     }
-                    // Single with 2 tracks and no "- Single" suffix, missing inline resources.albums
+                    // No Apple album video: must NOT hit community canvas or unverified m8tec
                     return new Response(
                         JSON.stringify({
                             results: {
-                                songs: {
+                                albums: {
                                     data: [
                                         {
                                             attributes: {
-                                                albumName: 'Secret Single',
                                                 artistName: 'The Weeknd',
                                                 editorialVideo: {
                                                     motionDetailSquare: {
                                                         video: 'https://single.invalid/leak.m3u8',
                                                     },
                                                 },
+                                                isSingle: true,
                                                 name: 'Secret Single',
-                                                url: 'https://music.apple.com/us/album/secret-single/222?i=3',
-                                            },
-                                            relationships: {
-                                                albums: { data: [{ id: '222' }] },
+                                                trackCount: 2,
                                             },
                                         },
                                     ],
@@ -701,27 +831,15 @@ describe('motion-cover Windows HLS & fallback support', () => {
                         { headers: { 'Content-Type': 'application/json' }, status: 200 },
                     );
                 }
-                if (url.includes('/v1/catalog/us/albums/222?')) {
-                    return new Response(
-                        JSON.stringify({
-                            data: [
-                                {
-                                    attributes: {
-                                        isSingle: true,
-                                        name: 'Secret Single',
-                                        trackCount: 2,
-                                    },
-                                },
-                            ],
-                        }),
-                        { headers: { 'Content-Type': 'application/json' }, status: 200 },
-                    );
+                if (url.includes('vivimusicanvas')) {
+                    communityCalls += 1;
+                    return new Response(JSON.stringify({ items: [] }), { status: 200 });
                 }
-                if (
-                    url.includes('vivimusicanvas') ||
-                    url.includes('m8tec') ||
-                    url.includes('tidal')
-                ) {
+                if (url.includes('m8tec')) {
+                    m8tecCalls += 1;
+                    return new Response(JSON.stringify({}), { status: 404 });
+                }
+                if (url.includes('tidal')) {
                     return new Response(JSON.stringify({}), { status: 404 });
                 }
                 return realFetch(input, init);
@@ -733,44 +851,116 @@ describe('motion-cover Windows HLS & fallback support', () => {
                 title: 'Secret Single',
             });
             expect(singleRes).toBeNull();
+            expect(communityCalls).toBe(1);
+            expect(m8tecCalls).toBe(0);
 
-            const albumRes = await resolveMotionCover({
+            const trackOne = await resolveMotionCover({
                 album: 'Hurry Up Tomorrow',
                 artist: 'The Weeknd',
                 title: 'Timeless',
             });
-            expect(albumRes).not.toBeNull();
-            expect(albumRes?.source).toBe('apple');
+            const trackTwo = await resolveMotionCover({
+                album: 'Hurry Up Tomorrow',
+                artist: 'The Weeknd',
+                title: 'Cry For Me',
+            });
+            expect(trackOne?.source).toBe('apple');
+            expect(trackTwo?.url).toBe(trackOne?.url);
+            // Secret Single (1 call) + Hurry Up Tomorrow (1 call shared across both tracks)
+            expect(appleSearchCalls).toBe(2);
+            expect(communityCalls).toBe(1);
         });
 
-        it('blocks MPREb singles via YouTube Music releaseType even without "- Single" in title and evicts stale cache hits', async () => {
+        it('classifies community canvases by track count (>=3 for albums, ===1 for singles)', async () => {
+            stubMissingFfmpeg();
+            const realFetch = globalThis.fetch;
+            vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+                const url = String(input);
+                if (url === 'https://music.apple.com/us/browse') {
+                    return new Response('', { status: 500 });
+                }
+                if (url.includes('m8tec') || url.includes('tidal')) {
+                    return new Response(JSON.stringify({}), { status: 404 });
+                }
+                if (url.includes('vivimusicanvas')) {
+                    return new Response(
+                        JSON.stringify({
+                            items: [
+                                {
+                                    album: 'Starboy',
+                                    artist: 'The Weeknd',
+                                    song: 'Starboy',
+                                    url: `${baseUrl}/fallback.mp4`,
+                                },
+                                {
+                                    album: 'Starboy',
+                                    artist: 'The Weeknd',
+                                    song: 'Party Monster',
+                                    url: `${baseUrl}/fallback.mp4`,
+                                },
+                                {
+                                    album: 'Starboy',
+                                    artist: 'The Weeknd',
+                                    song: 'Die For You',
+                                    url: `${baseUrl}/fallback.mp4`,
+                                },
+                                {
+                                    album: 'Twelve Carat Toothache',
+                                    artist: 'Post Malone',
+                                    song: 'One Right Now',
+                                    url: `${baseUrl}/fallback.mp4`,
+                                },
+                            ],
+                        }),
+                        { headers: { 'Content-Type': 'application/json' }, status: 200 },
+                    );
+                }
+                return realFetch(input, init);
+            });
+
+            // Starboy (3+ tracks sharing album+URL) works in album lane, including Deluxe edition
+            const starboyAlbum = await resolveMotionCover({
+                album: 'Starboy (Deluxe)',
+                artist: 'The Weeknd',
+                title: 'Starboy',
+            });
+            expect(starboyAlbum?.source).toBe('community');
+
+            // One Right Now (1 track) does NOT leak into Twelve Carat Toothache album lane
+            const postAlbum = await resolveMotionCover({
+                album: 'Twelve Carat Toothache',
+                artist: 'Post Malone',
+                title: 'One Right Now',
+            });
+            expect(postAlbum).toBeNull();
+
+            // One Right Now (1 track) DOES work in the single lane
+            const postSingle = await resolveMotionCover({
+                album: 'One Right Now - Single',
+                artist: 'Post Malone',
+                title: 'One Right Now',
+            });
+            expect(postSingle?.source).toBe('community');
+
+            // Starboy's 3-track album canvas does NOT leak into a single query
+            const starboySingle = await resolveMotionCover({
+                album: 'Starboy - Single',
+                artist: 'The Weeknd',
+                title: 'Starboy',
+            });
+            expect(starboySingle).toBeNull();
+        });
+
+        it('separates MPREb single and album cache keys by YouTube Music releaseType', async () => {
             stubMissingFfmpeg();
             const singleId = 'MPREb_single_test_1';
             const albumId = 'MPREb_album_test_1';
-            cache.delete(`motion-single:${singleId}`);
-            cache.delete(`motion-single:${albumId}`);
+            cache.delete(`motion-release:${singleId}`);
+            cache.delete(`motion-release:${albumId}`);
             cache.delete(`album:${singleId}`);
             cache.delete(`album:${albumId}`);
             cache.delete(`album-summary-meta:${singleId}`);
             cache.delete(`album-summary-meta:${albumId}`);
-
-            const cacheDir = path.join(mockState.userDataDir, 'motion-covers');
-            await fsp.mkdir(cacheDir, { recursive: true });
-            await fsp.writeFile(
-                path.join(cacheDir, 'index.json'),
-                JSON.stringify({
-                    'dancing in the flames|the weeknd|dancing in the flames': {
-                        at: Date.now(),
-                        found: {
-                            kind: 'mp4',
-                            source: 'apple',
-                            tall: false,
-                            url: `${baseUrl}/fallback.mp4`,
-                        },
-                    },
-                }),
-                'utf8',
-            );
 
             vi.spyOn(innertubeService, 'browse').mockImplementation(async (browseId) => {
                 if (browseId === singleId) {
@@ -821,7 +1011,7 @@ describe('motion-cover Windows HLS & fallback support', () => {
 
             const provider = vi.fn(async () => ({
                 kind: 'mp4' as const,
-                source: 'tidal',
+                source: 'apple',
                 tall: false,
                 url: `${baseUrl}/fallback.mp4`,
             }));
@@ -835,9 +1025,6 @@ describe('motion-cover Windows HLS & fallback support', () => {
                 },
                 [provider],
             );
-            expect(singleRes).toBeNull();
-            expect(provider).not.toHaveBeenCalled();
-
             const albumRes = await resolveMotionCover(
                 {
                     album: 'Starboy',
@@ -847,8 +1034,20 @@ describe('motion-cover Windows HLS & fallback support', () => {
                 },
                 [provider],
             );
+            expect(singleRes).not.toBeNull();
             expect(albumRes).not.toBeNull();
-            expect(provider).toHaveBeenCalledTimes(1);
+            expect(provider).toHaveBeenCalledTimes(2);
+
+            const savedIndex = JSON.parse(
+                await fsp.readFile(
+                    path.join(mockState.userDataDir, 'motion-covers', 'index.json'),
+                    'utf8',
+                ),
+            ) as Record<string, unknown>;
+            expect(Object.keys(savedIndex).sort()).toEqual([
+                `album:${albumId}`,
+                `single:${singleId}`,
+            ]);
         });
     });
 });

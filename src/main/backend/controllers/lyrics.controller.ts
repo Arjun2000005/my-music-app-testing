@@ -62,7 +62,7 @@ export class LyricsController {
                       .filter(Boolean)
                 : undefined;
 
-            const orch = enabledSources?.length
+            const temporaryOrch = enabledSources?.length
                 ? new LyricsOrchestrator({
                       dbPath: getDefaultLyricsDbPath(),
                       registry: createDefaultRegistry({
@@ -71,13 +71,18 @@ export class LyricsController {
                           enabledProviders: enabledSources,
                       }),
                   })
-                : getSharedOrchestrator();
+                : null;
+            const orch = temporaryOrch ?? getSharedOrchestrator();
 
-            const state = await orch.getLyricsState(q, {
-                bypassCache,
-                preferredProvider,
-            });
-            res.status(200).json(formatLyricsStatePayload(state));
+            try {
+                const state = await orch.getLyricsState(q, {
+                    bypassCache,
+                    preferredProvider,
+                });
+                res.status(200).json(formatLyricsStatePayload(state));
+            } finally {
+                temporaryOrch?.close();
+            }
         } catch (err: unknown) {
             const message = err instanceof Error ? err.message : String(err);
             res.status(500).json({ error: 'Failed to retrieve lyrics', message });

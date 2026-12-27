@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import type { HealthPersistence } from './health';
 import type { Candidate, LyricsLogger, SyncLevel } from './types';
@@ -13,7 +14,29 @@ import {
 import { sortCandidates } from './scoring';
 
 export const LYRICS_CACHE_SCHEMA_VERSION = 5;
+export const LYRICS_DB_MIGRATION_VERSION = 1;
 export const L1_LRU_MAX_ENTRIES = 250;
+const MEM_PREFS_MAX_ENTRIES = 500;
+const GZIP_MAGIC_0 = 0x1f;
+const GZIP_MAGIC_1 = 0x8b;
+const DEFAULT_MIGRATION_BATCH_SIZE = 250;
+
+export function decodeCandidatePayload(raw: unknown): null | string {
+    if (typeof raw === 'string') {
+        return raw;
+    }
+    if (raw instanceof Uint8Array) {
+        if (raw.length >= 2 && raw[0] === GZIP_MAGIC_0 && raw[1] === GZIP_MAGIC_1) {
+            return gunzipSync(raw).toString('utf8');
+        }
+        return Buffer.from(raw).toString('utf8');
+    }
+    return null;
+}
+
+export function encodeCandidatePayload(json: string): Buffer {
+    return gzipSync(Buffer.from(json, 'utf8'), { level: 6 });
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_MS = 60 * 1000;
@@ -67,20 +90,35 @@ interface SqliteStatement {
 
 export class LyricsCache implements HealthPersistence {
     private db: null | SqliteDatabaseLike = null;
+    private dbVersion = 0;
     private l1 = new Map<string, CacheEntry>();
     private logger?: LyricsLogger;
     private memHealth = new Map<string, { consecutive_failures: number; open_until: number }>();
     private memPrefs = new Map<string, TrackPrefs>();
+    private readOnlyDueToNewerSchema = false;
+    private statements = new Map<string, SqliteStatement>();
 
     constructor(dbPath?: string, logger?: LyricsLogger) {
         this.logger = logger;
         if (dbPath) {
             this.db = openSqlite(dbPath, logger);
+            if (this.db) {
+                const verRow = this.db.prepare('PRAGMA user_version').get() as
+                    | undefined
+                    | { user_version?: number };
+                this.dbVersion = Number(verRow?.user_version) || 0;
+                if (this.dbVersion > LYRICS_DB_MIGRATION_VERSION) {
+                    this.readOnlyDueToNewerSchema = true;
+                    this.logger?.warn(
+                        `Lyrics SQLite user_version ${this.dbVersion} is newer than supported ${LYRICS_DB_MIGRATION_VERSION}; disabling writes to avoid corruption.`,
+                    );
+                }
+            }
         }
     }
 
     public checkpointWal(): void {
-        if (!this.db) return;
+        if (!this.db || this.readOnlyDueToNewerSchema) return;
         try {
             this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
         } catch (err) {
@@ -90,7 +128,7 @@ export class LyricsCache implements HealthPersistence {
 
     public clearAllCacheKeepingPrefs(): void {
         this.l1.clear();
-        if (this.db) {
+        if (this.db && !this.readOnlyDueToNewerSchema) {
             this.db.exec('DELETE FROM lyrics_cache; DELETE FROM lyrics_candidates;');
             this.checkpointWal();
         }
@@ -98,14 +136,15 @@ export class LyricsCache implements HealthPersistence {
 
     public clearTrack(trackKey: string): void {
         this.l1.delete(trackKey);
-        if (this.db) {
-            this.db.prepare('DELETE FROM lyrics_cache WHERE track_key = ?').run(trackKey);
-            this.db.prepare('DELETE FROM lyrics_candidates WHERE track_key = ?').run(trackKey);
+        if (this.db && !this.readOnlyDueToNewerSchema) {
+            this.stmt('DELETE FROM lyrics_cache WHERE track_key = ?').run(trackKey);
+            this.stmt('DELETE FROM lyrics_candidates WHERE track_key = ?').run(trackKey);
         }
     }
 
     public close(): void {
         this.checkpointWal();
+        this.statements.clear();
         try {
             this.db?.close?.();
         } catch {
@@ -114,34 +153,146 @@ export class LyricsCache implements HealthPersistence {
         this.db = null;
     }
 
+    public decompressAllPayloads(options?: { batchSize?: number; vacuum?: boolean }): {
+        decompressed: number;
+        skippedAlreadyText: number;
+    } {
+        if (!this.db || this.readOnlyDueToNewerSchema) {
+            return { decompressed: 0, skippedAlreadyText: 0 };
+        }
+        const batchSize = Math.max(1, options?.batchSize ?? DEFAULT_MIGRATION_BATCH_SIZE);
+        const alreadyTextRow = this.stmt(
+            "SELECT COUNT(*) AS cnt FROM lyrics_candidates WHERE typeof(payload) = 'text'",
+        ).get() as undefined | { cnt?: number };
+        const skippedAlreadyText = Number(alreadyTextRow?.cnt) || 0;
+        const selectBatch = this.stmt(
+            "SELECT track_key, provider, payload FROM lyrics_candidates WHERE typeof(payload) = 'blob' LIMIT ?",
+        );
+        const updateRow = this.stmt(
+            'UPDATE lyrics_candidates SET payload = ? WHERE track_key = ? AND provider = ?',
+        );
+
+        let decompressed = 0;
+        while (true) {
+            const rows = selectBatch.all(batchSize) as Array<{
+                payload: unknown;
+                provider: string;
+                track_key: string;
+            }>;
+            if (rows.length === 0) break;
+
+            this.db.exec('BEGIN');
+            try {
+                for (const row of rows) {
+                    const decoded = decodeCandidatePayload(row.payload);
+                    if (decoded === null) {
+                        throw new Error(
+                            `Failed to decode lyrics candidate payload for ${row.track_key}/${row.provider}`,
+                        );
+                    }
+                    updateRow.run(decoded, row.track_key, row.provider);
+                    decompressed += 1;
+                }
+                this.db.exec('COMMIT');
+            } catch (err) {
+                try {
+                    this.db.exec('ROLLBACK');
+                } catch {
+                    // ignore rollback failure
+                }
+                throw err;
+            }
+        }
+
+        this.db.exec('PRAGMA user_version = 0;');
+        this.dbVersion = 0;
+        if (options?.vacuum !== false) {
+            this.db.exec('VACUUM;');
+        }
+        return { decompressed, skippedAlreadyText };
+    }
+
+    public getDbVersion(): number {
+        return this.dbVersion;
+    }
+
+    public getFreshness(trackKey: string, now: number = Date.now()): 'fresh' | 'none' | 'stale' {
+        const l1Hit = this.l1.get(trackKey);
+        if (l1Hit) {
+            const freshness = this.classifyFreshness(l1Hit, now);
+            if (freshness !== 'none') {
+                return freshness;
+            }
+        }
+        if (!this.db) {
+            return 'none';
+        }
+        const row = this.stmt(
+            'SELECT state, expires_at, schema_version FROM lyrics_cache WHERE track_key = ?',
+        ).get(trackKey) as
+            | undefined
+            | {
+                  expires_at: number;
+                  schema_version: number;
+                  state: CachedStateKind;
+              };
+        if (!row) {
+            return 'none';
+        }
+        const schemaValid = row.schema_version === LYRICS_CACHE_SCHEMA_VERSION;
+        const unexpired = row.expires_at > now;
+        if (row.state === 'miss' || row.state === 'error') {
+            return schemaValid && unexpired ? 'fresh' : 'none';
+        }
+        if (row.state === 'found') {
+            const hasCand = this.stmt(
+                'SELECT 1 AS ok FROM lyrics_candidates WHERE track_key = ? LIMIT 1',
+            ).get(trackKey) as undefined | { ok?: number };
+            if (!hasCand) {
+                return 'none';
+            }
+        }
+        if (schemaValid && unexpired) {
+            return 'fresh';
+        }
+        return row.state === 'found' || row.state === 'instrumental' ? 'stale' : 'none';
+    }
+
     public getL1Size(): number {
         return this.l1.size;
     }
 
     public getPrefs(trackKey: string): TrackPrefs {
+        const cached = this.memPrefs.get(trackKey);
+        if (cached) {
+            this.touchMemPrefs(trackKey, cached);
+            return cached;
+        }
         if (this.db) {
-            const row = this.db
-                .prepare(
-                    'SELECT track_key, preferred_provider, offset_ms FROM track_prefs WHERE track_key = ?',
-                )
-                .get(trackKey) as
+            const row = this.stmt(
+                'SELECT track_key, preferred_provider, offset_ms FROM track_prefs WHERE track_key = ?',
+            ).get(trackKey) as
                 | undefined
                 | { offset_ms: number; preferred_provider: null | string; track_key: string };
             if (row) {
-                return {
+                const prefs: TrackPrefs = {
                     offsetMs: Number(row.offset_ms) || 0,
                     preferredProvider: row.preferred_provider ?? null,
                     trackKey: row.track_key,
                 };
+                this.touchMemPrefs(trackKey, prefs);
+                return prefs;
             }
         }
-        return (
-            this.memPrefs.get(trackKey) ?? {
-                offsetMs: 0,
-                preferredProvider: null,
-                trackKey,
-            }
-        );
+        const defaults: TrackPrefs = {
+            offsetMs: 0,
+            preferredProvider: null,
+            trackKey,
+        };
+        if (this.db) {
+            this.touchMemPrefs(trackKey, defaults);
+        }
+        return defaults;
     }
 
     public getStats(): {
@@ -156,13 +307,13 @@ export class LyricsCache implements HealthPersistence {
         let prefsCount = 0;
         if (this.db) {
             try {
-                const c1 = this.db.prepare('SELECT COUNT(*) as cnt FROM lyrics_cache').get() as
+                const c1 = this.stmt('SELECT COUNT(*) as cnt FROM lyrics_cache').get() as
                     | undefined
                     | { cnt?: number };
-                const c2 = this.db
-                    .prepare('SELECT COUNT(*) as cnt FROM lyrics_candidates')
-                    .get() as undefined | { cnt?: number };
-                const c3 = this.db.prepare('SELECT COUNT(*) as cnt FROM track_prefs').get() as
+                const c2 = this.stmt('SELECT COUNT(*) as cnt FROM lyrics_candidates').get() as
+                    | undefined
+                    | { cnt?: number };
+                const c3 = this.stmt('SELECT COUNT(*) as cnt FROM track_prefs').get() as
                     | undefined
                     | { cnt?: number };
                 tracksCount = Number(c1?.cnt) || 0;
@@ -187,9 +338,13 @@ export class LyricsCache implements HealthPersistence {
                 this.l1.delete(k);
             }
         }
-        if (this.db) {
+        if (this.db && !this.readOnlyDueToNewerSchema) {
             this.db.exec("DELETE FROM lyrics_cache WHERE state IN ('miss', 'error');");
         }
+    }
+
+    public isReadOnlyDueToNewerSchema(): boolean {
+        return this.readOnlyDueToNewerSchema;
     }
 
     public loadAllHealth(): Array<{
@@ -198,9 +353,9 @@ export class LyricsCache implements HealthPersistence {
         provider: string;
     }> {
         if (this.db) {
-            return this.db
-                .prepare('SELECT provider, consecutive_failures, open_until FROM provider_health')
-                .all() as Array<{
+            return this.stmt(
+                'SELECT provider, consecutive_failures, open_until FROM provider_health',
+            ).all() as Array<{
                 consecutive_failures: number;
                 open_until: number;
                 provider: string;
@@ -229,11 +384,9 @@ export class LyricsCache implements HealthPersistence {
             return { freshness: 'none', prefs };
         }
 
-        const cacheRow = this.db
-            .prepare(
-                'SELECT track_key, state, best_provider, fetched_at, expires_at, schema_version, attempts_json FROM lyrics_cache WHERE track_key = ?',
-            )
-            .get(trackKey) as
+        const cacheRow = this.stmt(
+            'SELECT track_key, state, best_provider, fetched_at, expires_at, schema_version, attempts_json FROM lyrics_cache WHERE track_key = ?',
+        ).get(trackKey) as
             | undefined
             | {
                   attempts_json?: null | string;
@@ -258,16 +411,16 @@ export class LyricsCache implements HealthPersistence {
             }
         }
 
-        const candRows = this.db
-            .prepare(
-                'SELECT payload FROM lyrics_candidates WHERE track_key = ? ORDER BY score DESC',
-            )
-            .all(trackKey) as Array<{ payload: string }>;
+        const candRows = this.stmt(
+            'SELECT payload FROM lyrics_candidates WHERE track_key = ? ORDER BY score DESC',
+        ).all(trackKey) as Array<{ payload: unknown }>;
 
         const candidates: Candidate[] = [];
         for (const r of candRows) {
             try {
-                const parsed = JSON.parse(r.payload) as Candidate;
+                const json = decodeCandidatePayload(r.payload);
+                if (!json) continue;
+                const parsed = JSON.parse(json) as Candidate;
                 if (parsed?.lyrics && parsed.provider) {
                     if (
                         (parsed.lyrics.syncLevel as string) === 'plain' ||
@@ -317,11 +470,72 @@ export class LyricsCache implements HealthPersistence {
         return { entry, freshness, layer: 'L2', prefs };
     }
 
+    public migrateCompressPayloads(options?: { batchSize?: number; vacuum?: boolean }): {
+        compressed: number;
+        compressedBytes: number;
+        rawBytes: number;
+        skippedAlreadyCompressed: number;
+    } {
+        if (!this.db || this.readOnlyDueToNewerSchema) {
+            return { compressed: 0, compressedBytes: 0, rawBytes: 0, skippedAlreadyCompressed: 0 };
+        }
+        const batchSize = Math.max(1, options?.batchSize ?? DEFAULT_MIGRATION_BATCH_SIZE);
+        const alreadyBlobRow = this.stmt(
+            "SELECT COUNT(*) AS cnt FROM lyrics_candidates WHERE typeof(payload) = 'blob'",
+        ).get() as undefined | { cnt?: number };
+        const skippedAlreadyCompressed = Number(alreadyBlobRow?.cnt) || 0;
+        const selectBatch = this.stmt(
+            "SELECT track_key, provider, payload FROM lyrics_candidates WHERE typeof(payload) = 'text' LIMIT ?",
+        );
+        const updateRow = this.stmt(
+            'UPDATE lyrics_candidates SET payload = ? WHERE track_key = ? AND provider = ?',
+        );
+
+        let compressed = 0;
+        let rawBytes = 0;
+        let compressedBytes = 0;
+        while (true) {
+            const rows = selectBatch.all(batchSize) as Array<{
+                payload: string;
+                provider: string;
+                track_key: string;
+            }>;
+            if (rows.length === 0) break;
+
+            this.db.exec('BEGIN');
+            try {
+                for (const row of rows) {
+                    const encoded = encodeCandidatePayload(row.payload);
+                    rawBytes += Buffer.byteLength(row.payload, 'utf8');
+                    compressedBytes += encoded.length;
+                    updateRow.run(encoded, row.track_key, row.provider);
+                    compressed += 1;
+                }
+                this.db.exec('COMMIT');
+            } catch (err) {
+                try {
+                    this.db.exec('ROLLBACK');
+                } catch {
+                    // ignore rollback failure
+                }
+                throw err;
+            }
+        }
+
+        this.db.exec(`PRAGMA user_version = ${LYRICS_DB_MIGRATION_VERSION};`);
+        this.dbVersion = LYRICS_DB_MIGRATION_VERSION;
+        if (options?.vacuum !== false) {
+            this.db.exec('VACUUM;');
+        }
+        return { compressed, compressedBytes, rawBytes, skippedAlreadyCompressed };
+    }
+
     public save(params: {
         attempts?: Record<string, string>;
         bestProvider: null | string;
         candidates: Candidate[];
         now?: number;
+        skipProviders?: ReadonlySet<string>;
         state: CachedStateKind;
         trackKey: string;
     }): void {
@@ -344,35 +558,34 @@ export class LyricsCache implements HealthPersistence {
 
         this.touchL1(params.trackKey, entry);
 
-        if (!this.db) return;
+        if (!this.db || this.readOnlyDueToNewerSchema) return;
 
         try {
             this.db.exec('BEGIN');
             const attemptsJson = params.attempts ? JSON.stringify(params.attempts) : null;
-            this.db
-                .prepare(
-                    `INSERT INTO lyrics_cache (track_key, state, best_provider, fetched_at, expires_at, schema_version, attempts_json)
-                     VALUES (?, ?, ?, ?, ?, ?, ?)
-                     ON CONFLICT(track_key) DO UPDATE SET
-                        state = excluded.state,
-                        best_provider = excluded.best_provider,
-                        fetched_at = excluded.fetched_at,
-                        expires_at = excluded.expires_at,
-                        schema_version = excluded.schema_version,
-                        attempts_json = excluded.attempts_json`,
-                )
-                .run(
-                    params.trackKey,
-                    params.state,
-                    bestProvider,
-                    now,
-                    now + ttl,
-                    LYRICS_CACHE_SCHEMA_VERSION,
-                    attemptsJson,
-                );
+            this.stmt(
+                `INSERT INTO lyrics_cache (track_key, state, best_provider, fetched_at, expires_at, schema_version, attempts_json)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(track_key) DO UPDATE SET
+                    state = excluded.state,
+                    best_provider = excluded.best_provider,
+                    fetched_at = excluded.fetched_at,
+                    expires_at = excluded.expires_at,
+                    schema_version = excluded.schema_version,
+                    attempts_json = excluded.attempts_json`,
+            ).run(
+                params.trackKey,
+                params.state,
+                bestProvider,
+                now,
+                now + ttl,
+                LYRICS_CACHE_SCHEMA_VERSION,
+                attemptsJson,
+            );
 
             if (sorted.length > 0) {
-                const upsertCand = this.db.prepare(
+                const writeCompressed = this.dbVersion >= LYRICS_DB_MIGRATION_VERSION;
+                const upsertCand = this.stmt(
                     `INSERT INTO lyrics_candidates (track_key, provider, sync_level, score, payload, fetched_at)
                      VALUES (?, ?, ?, ?, ?, ?)
                      ON CONFLICT(track_key, provider) DO UPDATE SET
@@ -382,12 +595,17 @@ export class LyricsCache implements HealthPersistence {
                         fetched_at = excluded.fetched_at`,
                 );
                 for (const c of sorted) {
+                    if (params.skipProviders?.has(c.provider)) {
+                        continue;
+                    }
+                    const json = JSON.stringify(c);
+                    const stored = writeCompressed ? encodeCandidatePayload(json) : json;
                     upsertCand.run(
                         params.trackKey,
                         c.provider,
                         c.lyrics.syncLevel,
                         c.score.total,
-                        JSON.stringify(c),
+                        stored,
                         now,
                     );
                 }
@@ -411,15 +629,13 @@ export class LyricsCache implements HealthPersistence {
             preferredProvider: cur.preferredProvider,
             trackKey,
         };
-        this.memPrefs.set(trackKey, updated);
-        if (this.db) {
-            this.db
-                .prepare(
-                    `INSERT INTO track_prefs (track_key, preferred_provider, offset_ms)
-                     VALUES (?, ?, ?)
-                     ON CONFLICT(track_key) DO UPDATE SET offset_ms = excluded.offset_ms`,
-                )
-                .run(trackKey, updated.preferredProvider, cleanOffset);
+        this.touchMemPrefs(trackKey, updated);
+        if (this.db && !this.readOnlyDueToNewerSchema) {
+            this.stmt(
+                `INSERT INTO track_prefs (track_key, preferred_provider, offset_ms)
+                 VALUES (?, ?, ?)
+                 ON CONFLICT(track_key) DO UPDATE SET offset_ms = excluded.offset_ms`,
+            ).run(trackKey, updated.preferredProvider, cleanOffset);
         }
     }
 
@@ -430,15 +646,13 @@ export class LyricsCache implements HealthPersistence {
             preferredProvider: provider,
             trackKey,
         };
-        this.memPrefs.set(trackKey, updated);
-        if (this.db) {
-            this.db
-                .prepare(
-                    `INSERT INTO track_prefs (track_key, preferred_provider, offset_ms)
-                     VALUES (?, ?, ?)
-                     ON CONFLICT(track_key) DO UPDATE SET preferred_provider = excluded.preferred_provider`,
-                )
-                .run(trackKey, provider, updated.offsetMs);
+        this.touchMemPrefs(trackKey, updated);
+        if (this.db && !this.readOnlyDueToNewerSchema) {
+            this.stmt(
+                `INSERT INTO track_prefs (track_key, preferred_provider, offset_ms)
+                 VALUES (?, ?, ?)
+                 ON CONFLICT(track_key) DO UPDATE SET preferred_provider = excluded.preferred_provider`,
+            ).run(trackKey, provider, updated.offsetMs);
         }
     }
 
@@ -447,16 +661,14 @@ export class LyricsCache implements HealthPersistence {
             consecutive_failures: consecutiveFailures,
             open_until: openUntil,
         });
-        if (this.db) {
-            this.db
-                .prepare(
-                    `INSERT INTO provider_health (provider, consecutive_failures, open_until)
-                     VALUES (?, ?, ?)
-                     ON CONFLICT(provider) DO UPDATE SET
-                        consecutive_failures = excluded.consecutive_failures,
-                        open_until = excluded.open_until`,
-                )
-                .run(provider, consecutiveFailures, openUntil);
+        if (this.db && !this.readOnlyDueToNewerSchema) {
+            this.stmt(
+                `INSERT INTO provider_health (provider, consecutive_failures, open_until)
+                 VALUES (?, ?, ?)
+                 ON CONFLICT(provider) DO UPDATE SET
+                    consecutive_failures = excluded.consecutive_failures,
+                    open_until = excluded.open_until`,
+            ).run(provider, consecutiveFailures, openUntil);
         }
     }
 
@@ -484,6 +696,15 @@ export class LyricsCache implements HealthPersistence {
         return entry.state === 'found' || entry.state === 'instrumental' ? 'stale' : 'none';
     }
 
+    private stmt(sql: string): SqliteStatement {
+        let prepared = this.statements.get(sql);
+        if (!prepared) {
+            prepared = this.db!.prepare(sql);
+            this.statements.set(sql, prepared);
+        }
+        return prepared;
+    }
+
     private touchL1(key: string, entry: CacheEntry): void {
         if (this.l1.has(key)) {
             this.l1.delete(key);
@@ -493,6 +714,19 @@ export class LyricsCache implements HealthPersistence {
             const oldestKey = this.l1.keys().next().value;
             if (oldestKey !== undefined) {
                 this.l1.delete(oldestKey);
+            }
+        }
+    }
+
+    private touchMemPrefs(key: string, prefs: TrackPrefs): void {
+        if (this.memPrefs.has(key)) {
+            this.memPrefs.delete(key);
+        }
+        this.memPrefs.set(key, prefs);
+        if (this.memPrefs.size > MEM_PREFS_MAX_ENTRIES) {
+            const oldestKey = this.memPrefs.keys().next().value;
+            if (oldestKey !== undefined) {
+                this.memPrefs.delete(oldestKey);
             }
         }
     }
@@ -523,6 +757,9 @@ function openSqlite(dbPath: string, logger?: LyricsLogger): null | SqliteDatabas
         const db = new mod.DatabaseSync(dbPath);
         db.exec('PRAGMA journal_mode = WAL;');
         db.exec('PRAGMA synchronous = NORMAL;');
+        db.exec('PRAGMA busy_timeout = 5000;');
+        db.exec('PRAGMA temp_store = MEMORY;');
+        db.exec('PRAGMA cache_size = -16000;');
         db.exec(`
             CREATE TABLE IF NOT EXISTS lyrics_cache (
                 track_key TEXT PRIMARY KEY,
@@ -552,6 +789,12 @@ function openSqlite(dbPath: string, logger?: LyricsLogger): null | SqliteDatabas
                 consecutive_failures INTEGER NOT NULL DEFAULT 0,
                 open_until INTEGER NOT NULL DEFAULT 0
             );
+            CREATE INDEX IF NOT EXISTS idx_lyrics_candidates_track_score
+                ON lyrics_candidates(track_key, score DESC);
+            CREATE INDEX IF NOT EXISTS idx_lyrics_cache_state_expires
+                ON lyrics_cache(state, expires_at);
+            CREATE INDEX IF NOT EXISTS idx_lyrics_cache_fetched_at
+                ON lyrics_cache(fetched_at DESC);
         `);
         try {
             db.exec('ALTER TABLE lyrics_cache ADD COLUMN attempts_json TEXT;');

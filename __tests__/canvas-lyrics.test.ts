@@ -7,6 +7,7 @@ import {
     synthesizeWordCuesForSyncedLyrics,
 } from '../src/renderer/features/lyrics/api/lyrics-utils';
 import { buildFeishinLines } from '../src/renderer/features/lyrics/canvas/build-lines';
+import { LyricsCanvasRenderer } from '../src/renderer/features/lyrics/canvas/draw-scene';
 import {
     createTextMeasure,
     layoutLines,
@@ -793,5 +794,269 @@ describe('resolveCanvasLyricsFontSize', () => {
             lyrics,
         });
         expect(defaultModel.lines[0].tokens.some((token) => token.background)).toBe(true);
+    });
+});
+
+function withRendererHarness(
+    run: (ctx: {
+        baseDrawImages: { dx: number; dy: number }[];
+        baseFillTexts: { text: string; y: number }[];
+        baseStyle: {
+            fontVariantNumeric?: string;
+            height: string;
+            transform: string;
+            visibility: string;
+        };
+        flushRaf: (now: number) => void;
+        hasRaf: () => boolean;
+        liveFillTexts: { text: string; y: number }[];
+        liveStyle: {
+            fontVariantNumeric?: string;
+            height: string;
+            transform: string;
+            visibility: string;
+        };
+        makeRenderer: (clock: {
+            playing: () => boolean;
+            timeMs: () => number;
+        }) => LyricsCanvasRenderer;
+    }) => void,
+) {
+    const origDocument = globalThis.document;
+    const origWindow = globalThis.window;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+
+    const baseDrawImages: { dx: number; dy: number }[] = [];
+    const baseFillTexts: { text: string; y: number }[] = [];
+    const liveFillTexts: { text: string; y: number }[] = [];
+    let rafCb: FrameRequestCallback | null = null;
+
+    const makeCtx = (label: string) => {
+        const ctx: Record<string, unknown> = {
+            clearRect: vi.fn(),
+            createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+            direction: 'ltr',
+            drawImage: vi.fn((_img, _sx, _sy, _sw, _sh, dx: number, dy: number) => {
+                if (label === 'base') baseDrawImages.push({ dx, dy });
+            }),
+            fillRect: vi.fn(),
+            fillStyle: '#fff',
+            fillText: vi.fn((text: string, _x: number, y: number) => {
+                if (label === 'base') baseFillTexts.push({ text, y });
+                if (label === 'live') liveFillTexts.push({ text, y });
+            }),
+            font: '600 32px Inter',
+            globalAlpha: 1,
+            globalCompositeOperation: 'source-over',
+            imageSmoothingEnabled: true,
+            measureText: vi.fn((text: string) => ({
+                actualBoundingBoxAscent: 24,
+                actualBoundingBoxDescent: 6,
+                actualBoundingBoxLeft: 0,
+                actualBoundingBoxRight: text.length * 14,
+                fontBoundingBoxAscent: 24,
+                fontBoundingBoxDescent: 6,
+                width: text.length * 14,
+            })),
+            restore: vi.fn(),
+            save: vi.fn(),
+            setTransform: vi.fn(),
+            textAlign: 'left',
+            textBaseline: 'alphabetic',
+        };
+        return ctx as unknown as CanvasRenderingContext2D;
+    };
+
+    const makeCanvas = (label: string, fontVariantNumeric = '') => {
+        const ctx = makeCtx(label);
+        return {
+            getContext: () => ctx,
+            height: 0,
+            style: { fontVariantNumeric, height: '', transform: '', visibility: '' },
+            width: 0,
+        } as unknown as HTMLCanvasElement;
+    };
+
+    vi.stubGlobal('document', {
+        addEventListener: vi.fn(),
+        createElement: () => makeCanvas('offscreen'),
+        fonts: {
+            addEventListener: vi.fn(),
+            check: vi.fn(() => true),
+            load: vi.fn().mockResolvedValue([]),
+            removeEventListener: vi.fn(),
+        },
+        removeEventListener: vi.fn(),
+        visibilityState: 'visible',
+    });
+    vi.stubGlobal('window', {
+        clearTimeout: vi.fn(),
+        setTimeout: vi.fn(() => 1),
+    });
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        rafCb = cb;
+        return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    const baseCanvas = makeCanvas('base', 'tabular-nums');
+    const liveCanvas = makeCanvas('live', 'tabular-nums');
+
+    try {
+        run({
+            baseDrawImages,
+            baseFillTexts,
+            baseStyle: baseCanvas.style,
+            flushRaf: (now: number) => rafCb!(now),
+            hasRaf: () => rafCb !== null,
+            liveFillTexts,
+            liveStyle: liveCanvas.style,
+            makeRenderer: (clock) =>
+                new LyricsCanvasRenderer(baseCanvas, liveCanvas, clock, () => {}),
+        });
+    } finally {
+        vi.restoreAllMocks();
+        vi.stubGlobal('requestAnimationFrame', origRaf);
+        vi.stubGlobal('cancelAnimationFrame', origCancelRaf);
+        if (origDocument === undefined) {
+            // @ts-expect-error restoring undefined global
+            delete globalThis.document;
+        } else {
+            vi.stubGlobal('document', origDocument);
+        }
+        if (origWindow === undefined) {
+            // @ts-expect-error restoring undefined global
+            delete globalThis.window;
+        } else {
+            vi.stubGlobal('window', origWindow);
+        }
+    }
+}
+
+describe('LyricsCanvasRenderer scroll smoothness', () => {
+    it('keeps moving live lines on the bitmap drawImage path and snaps boxLeft to device pixels', () => {
+        let fakeNow = 1000;
+        let currentTimeMs = 1000;
+        vi.spyOn(performance, 'now').mockImplementation(() => fakeNow);
+
+        withRendererHarness(
+            ({ baseDrawImages, baseFillTexts, flushRaf, hasRaf, liveFillTexts, makeRenderer }) => {
+                const renderer = makeRenderer({
+                    playing: () => true,
+                    timeMs: () => currentTimeMs,
+                });
+                renderer.resize(500, 600, 1.5, true);
+                renderer.setLyrics(
+                    {
+                        isRealWordSynced: false,
+                        lyrics: [
+                            { startMs: 1000, text: 'First lyric line' },
+                            { startMs: 2500, text: 'Second lyric line' },
+                            { startMs: 4000, text: 'Third lyric line' },
+                            { startMs: 5500, text: 'Fourth lyric line' },
+                            { startMs: 7000, text: 'Fifth lyric line' },
+                            { startMs: 8500, text: 'Sixth lyric line' },
+                            { startMs: 10000, text: 'Seventh lyric line' },
+                        ],
+                    },
+                    true,
+                );
+
+                // Trigger scroll glide onto line 4 (scrollTime = 5900 >= 5500; timeMs = 5515 activates line 4)
+                currentTimeMs = 5400;
+                fakeNow = 1400;
+                renderer.invalidate();
+                expect(hasRaf()).toBe(true);
+                flushRaf(fakeNow);
+
+                // Advance past the 280ms blur-in tween while the scroll glide (~750ms+) is still moving:
+                // line 4 is now live, unblurred, and moving (the exact window where direct fillText jerked).
+                currentTimeMs = 5405;
+                fakeNow = 1720;
+                baseDrawImages.length = 0;
+                baseFillTexts.length = 0;
+                liveFillTexts.length = 0;
+                flushRaf(fakeNow);
+
+                // While scrolling, baseCanvas composites all lines via drawImage (no direct fillText snapping)
+                expect(baseFillTexts).toHaveLength(0);
+                expect(baseDrawImages.length).toBeGreaterThan(0);
+                // Every bitmap boxLeft is aligned to integer device pixels at DPR 1.5
+                for (const call of baseDrawImages) {
+                    expect(Number.isInteger(call.dx * 1.5)).toBe(true);
+                }
+
+                // Once settled after the glide completes, stationary live line uses LiveLayer directly
+                currentTimeMs = 5420;
+                fakeNow = 4000;
+                baseFillTexts.length = 0;
+                liveFillTexts.length = 0;
+                flushRaf(fakeNow);
+
+                expect(baseFillTexts).toHaveLength(0);
+                expect(liveFillTexts.length).toBeGreaterThan(0);
+
+                renderer.dispose();
+            },
+        );
+    });
+
+    it('overrides inherited tabular-nums on DOM canvases so measurement matches offscreen bitmaps', () => {
+        withRendererHarness(({ baseStyle, liveStyle, makeRenderer }) => {
+            expect(baseStyle.fontVariantNumeric).toBe('tabular-nums');
+            expect(liveStyle.fontVariantNumeric).toBe('tabular-nums');
+
+            const renderer = makeRenderer({ playing: () => false, timeMs: () => 0 });
+            expect(baseStyle.fontVariantNumeric).toBe('normal');
+            expect(liveStyle.fontVariantNumeric).toBe('normal');
+
+            renderer.resize(500, 600, 1, true);
+            renderer.setLyrics(
+                { isRealWordSynced: false, lyrics: [{ startMs: 1000, text: 'Tell a rap ****' }] },
+                true,
+            );
+
+            expect(baseStyle.fontVariantNumeric).toBe('normal');
+            expect(liveStyle.fontVariantNumeric).toBe('normal');
+            renderer.dispose();
+        });
+    });
+
+    it('snaps back to the currently playing lyric after manual scroll when auto-follow is restored before syncStaticFrame', () => {
+        let fakeNow = 1000;
+        vi.spyOn(performance, 'now').mockImplementation(() => fakeNow);
+
+        withRendererHarness(({ flushRaf, makeRenderer }) => {
+            const renderer = makeRenderer({ playing: () => true, timeMs: () => 8500 });
+            renderer.resize(500, 600, 1, true);
+            const lyrics = Array.from({ length: 20 }, (_, idx) => ({
+                startMs: (idx + 1) * 2000,
+                text: `Lyric line number ${idx + 1}`,
+            }));
+            renderer.setLyrics({ isRealWordSynced: false, lyrics }, true);
+
+            const focusedStartAt = renderer.lineStartAt(220);
+            expect(focusedStartAt).toBe(8000);
+
+            renderer.wheel(600);
+            for (let i = 1; i <= 10; i += 1) {
+                fakeNow = 1000 + i * 50;
+                flushRaf(fakeNow);
+            }
+            const scrolledStartAt = renderer.lineStartAt(220);
+            expect(scrolledStartAt).toBeGreaterThan(focusedStartAt!);
+
+            // Without restoring auto-follow, syncStaticFrame leaves the view stuck at the manual offset
+            renderer.syncStaticFrame(true);
+            expect(renderer.lineStartAt(220)).toBe(scrolledStartAt);
+
+            // Restoring auto-follow on close/reopen refocuses the currently playing lyric
+            renderer.setAutoFollow(true);
+            renderer.syncStaticFrame(true);
+            expect(renderer.lineStartAt(220)).toBe(focusedStartAt);
+
+            renderer.dispose();
+        });
     });
 });

@@ -63,10 +63,17 @@ const compactPersistedClient = (client: PersistedClient): PersistedClient => {
     };
 };
 
+const isLyricsQueryKey = (queryKey: readonly unknown[]): boolean =>
+    queryKey.includes('song') && queryKey.includes('lyrics') && queryKey.includes('select');
+
 const buildQueriesFingerprint = (client: PersistedClient): string => {
-    return client.clientState.queries
-        .map((query) => `${query.queryHash}:${query.state.dataUpdatedAt}`)
-        .join('|');
+    const parts: string[] = [];
+    for (const query of client.clientState.queries) {
+        if (query.state.status === 'success' && isLyricsQueryKey(query.queryKey)) {
+            parts.push(`${query.queryHash}:${query.state.dataUpdatedAt}`);
+        }
+    }
+    return parts.join('|');
 };
 
 function createIDBPersister(idbValidKey: IDBValidKey = 'reactQuery') {
@@ -150,19 +157,13 @@ createRoot(document.getElementById('root')!).render(
             buster: LYRICS_QUERY_PERSIST_BUSTER,
             dehydrateOptions: {
                 shouldDehydrateQuery: (query) => {
-                    const isSuccess = query.state.status === 'success';
-                    const isLyricsQueryKey =
-                        query.queryKey.includes('song') &&
-                        query.queryKey.includes('lyrics') &&
-                        query.queryKey.includes('select');
-
-                    return isSuccess && isLyricsQueryKey;
+                    return query.state.status === 'success' && isLyricsQueryKey(query.queryKey);
                 },
             },
             hydrateOptions: {
                 defaultOptions: {
                     queries: {
-                        gcTime: Infinity,
+                        gcTime: 1000 * 60 * 30,
                     },
                 },
             },

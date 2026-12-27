@@ -1,5 +1,5 @@
 import debounce from 'lodash/debounce';
-import { ChangeEvent } from 'react';
+import { ChangeEvent, memo, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { generatePath, Link, useParams, useSearchParams } from 'react-router';
 
@@ -28,30 +28,47 @@ interface SearchHeaderProps {
     navigationId: string;
 }
 
-export const SearchHeader = ({ navigationId }: SearchHeaderProps) => {
+const LIST_CONFIG_MENU_PROPS = {
+    [LibraryItem.ALBUM]: {
+        listKey: ItemListKey.ALBUM,
+        tableColumnsData: ALBUM_TABLE_COLUMNS,
+    },
+    [LibraryItem.ALBUM_ARTIST]: {
+        listKey: ItemListKey.ALBUM_ARTIST,
+        tableColumnsData: ALBUM_ARTIST_TABLE_COLUMNS,
+    },
+    [LibraryItem.SONG]: {
+        displayTypes: SONG_DISPLAY_TYPES,
+        listKey: ItemListKey.SONG,
+        tableColumnsData: SONG_TABLE_COLUMNS,
+    },
+};
+
+export const SearchHeader = memo(({ navigationId }: SearchHeaderProps) => {
     const { t } = useTranslation();
     const { itemType } = useParams() as { itemType: LibraryItem };
     const [searchParams, setSearchParams] = useSearchParams();
+    const setSearchParamsRef = useRef(setSearchParams);
+    const navigationIdRef = useRef(navigationId);
+    setSearchParamsRef.current = setSearchParams;
+    navigationIdRef.current = navigationId;
 
-    const handleSearch = debounce((e: ChangeEvent<HTMLInputElement>) => {
-        setSearchParams({ query: e.target.value }, { replace: true, state: { navigationId } });
-    }, 200);
+    const handleSearch = useMemo(
+        () =>
+            debounce((e: ChangeEvent<HTMLInputElement>) => {
+                setSearchParamsRef.current(
+                    { query: e.target.value },
+                    { replace: true, state: { navigationId: navigationIdRef.current } },
+                );
+            }, 200),
+        [],
+    );
 
-    const listConfigMenuProps = {
-        [LibraryItem.ALBUM]: {
-            listKey: ItemListKey.ALBUM,
-            tableColumnsData: ALBUM_TABLE_COLUMNS,
-        },
-        [LibraryItem.ALBUM_ARTIST]: {
-            listKey: ItemListKey.ALBUM_ARTIST,
-            tableColumnsData: ALBUM_ARTIST_TABLE_COLUMNS,
-        },
-        [LibraryItem.SONG]: {
-            displayTypes: SONG_DISPLAY_TYPES,
-            listKey: ItemListKey.SONG,
-            tableColumnsData: SONG_TABLE_COLUMNS,
-        },
-    };
+    useEffect(() => {
+        return () => {
+            handleSearch.cancel();
+        };
+    }, [handleSearch]);
 
     return (
         <Stack gap={0}>
@@ -120,9 +137,11 @@ export const SearchHeader = ({ navigationId }: SearchHeaderProps) => {
                             {t('entity.artist', { count: 2 })}
                         </Button>
                     </ButtonGroup>
-                    <ListConfigMenu {...listConfigMenuProps[itemType]} />
+                    <ListConfigMenu {...LIST_CONFIG_MENU_PROPS[itemType]} />
                 </Flex>
             </FilterBar>
         </Stack>
     );
-};
+});
+
+SearchHeader.displayName = 'SearchHeader';

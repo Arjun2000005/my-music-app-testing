@@ -1,13 +1,16 @@
 import { app, ipcMain, powerMonitor } from 'electron';
-import { access, rm } from 'fs/promises';
+import { access, mkdir, rm } from 'fs/promises';
 import uniq from 'lodash/uniq';
 import MpvAPI from 'node-mpv';
+import os from 'node:os';
+import path from 'node:path';
 import { pid } from 'node:process';
 import process from 'process';
 
 import { getMainWindow, sendToastToRenderer } from '../../../index';
 import log from '../../../logger';
 import { store } from '../settings';
+import { isValidMpvBinaryPath, sanitizeMpvExtraParameters } from './mpv-security';
 
 import { isMacOS, isWindows } from '/@/main/env';
 import { PlayerData } from '/@/shared/types/domain-types';
@@ -28,7 +31,15 @@ let mpvInstance: MpvAPI | null = null;
 // alongside the one being started.
 let mpvCreatePromise: null | Promise<MpvAPI> = null;
 let currentPlayerData: null | PlayerData = null;
-const socketPath = isWindows() ? `\\\\.\\pipe\\mpvserver-${pid}` : `/tmp/node-mpv-${pid}.sock`;
+const mpvSocketDir = isWindows()
+    ? ''
+    : path.join(
+          os.tmpdir(),
+          `ox-mpv-${typeof process.getuid === 'function' ? process.getuid() : 'user'}`,
+      );
+const socketPath = isWindows()
+    ? `\\\\.\\pipe\\mpvserver-${pid}`
+    : path.join(mpvSocketDir, `node-mpv-${pid}.sock`);
 
 // While quitting/restarting mpv, playlist-pos goes to -1 and node-mpv emits stopped/paused/
 // resumed. Those look identical to a real track end and must not reach the renderer — otherwise
@@ -92,7 +103,6 @@ const mpvLog = (
     }
 };
 
-const MPV_BINARY_PATH = store.get('mpv_path') as string | undefined;
 const MACOS_MPV_BINARY_PATHS = ['/opt/homebrew/bin/mpv', '/usr/local/bin/mpv'];
 
 const prefetchPlaylistParams = [
@@ -124,13 +134,13 @@ const DEFAULT_MPV_PARAMETERS = (extraParameters?: string[]) => {
     return parameters;
 };
 
-const resolveMpvBinaryPath = async (binaryPath?: string) => {
-    if (binaryPath) {
-        return binaryPath;
-    }
-
-    if (MPV_BINARY_PATH) {
-        return MPV_BINARY_PATH;
+const resolveMpvBinaryPath = async () => {
+    const configuredPath = store.get('mpv_path') as string | undefined;
+    if (configuredPath) {
+        if (isValidMpvBinaryPath(configuredPath)) {
+            return configuredPath.trim();
+        }
+        log.warn('Ignoring invalid configured mpv_path');
     }
 
     if (!isMacOS()) {
@@ -150,19 +160,26 @@ const resolveMpvBinaryPath = async (binaryPath?: string) => {
 };
 
 const createMpv = async (data: {
-    binaryPath?: string;
     extraParameters?: string[];
     properties?: Record<string, any>;
 }): Promise<MpvAPI> => {
-    const { binaryPath, extraParameters, properties } = data;
-    const resolvedBinaryPath = await resolveMpvBinaryPath(binaryPath);
-    const normalizedExtraParameters = (extraParameters ?? [])
-        .map((param) => param.trim())
-        .filter((param) => param.length > 0);
+    const { extraParameters, properties } = data ?? {};
+    const resolvedBinaryPath = await resolveMpvBinaryPath();
+    const { dropped, params: normalizedExtraParameters } =
+        sanitizeMpvExtraParameters(extraParameters);
+    if (dropped.length > 0) {
+        log.warn('Dropped disallowed MPV parameters', { dropped });
+    }
+
+    if (!isWindows() && mpvSocketDir) {
+        await mkdir(mpvSocketDir, { mode: 0o700, recursive: true });
+    }
 
     const params = uniq([
         ...DEFAULT_MPV_PARAMETERS(normalizedExtraParameters),
         ...normalizedExtraParameters,
+        '--no-config',
+        '--load-scripts=no',
     ]);
 
     const mpv = new MpvAPI(
@@ -310,19 +327,23 @@ const setAudioPlayerFallback = (isError: boolean) => {
 };
 
 ipcMain.on('player-set-properties', async (_event, data: Record<string, any>) => {
-    mpvLog({ action: `Setting properties: ${JSON.stringify(data)}`, level: 'debug' });
-    if (data.length === 0) {
+    if (!data || typeof data !== 'object') {
         return;
     }
+    const keys = Object.keys(data);
+    if (keys.length === 0) {
+        return;
+    }
+    mpvLog({ action: `Setting properties: ${keys.join(', ')}`, level: 'debug' });
 
     try {
-        if (data.length === 1) {
-            getMpvInstance()?.setProperty(Object.keys(data)[0], Object.values(data)[0]);
+        if (keys.length === 1) {
+            getMpvInstance()?.setProperty(keys[0], data[keys[0]]);
         } else {
             getMpvInstance()?.setMultipleProperties(data);
         }
     } catch (err: any | NodeMpvError) {
-        mpvLog({ action: `Failed to set properties: ${JSON.stringify(data)}` }, err);
+        mpvLog({ action: `Failed to set properties: ${keys.join(', ')}` }, err);
     }
 });
 
@@ -331,22 +352,26 @@ ipcMain.handle(
     async (_event, data: { extraParameters?: string[]; properties?: Record<string, any> }) => {
         try {
             mpvLog({
-                action: `Attempting to initialize mpv with parameters: ${JSON.stringify(data)}`,
+                action: 'Attempting to restart mpv',
                 level: 'debug',
             });
 
-            // Clean up previous mpv instance
-            suppressRendererPlaybackEvents = true;
-            playbackEventGeneration += 1;
-            getMpvInstance()?.stop();
-            getMpvInstance()
-                ?.quit()
-                .catch((error) => {
-                    mpvLog({ action: 'Failed to quit existing MPV' }, error);
-                });
+            // Clean up previous mpv instance cleanly before spawning replacement
+            const previous = getMpvInstance();
             mpvInstance = null;
+            if (previous) {
+                try {
+                    await previous.stop().catch(() => undefined);
+                    await quit(previous);
+                } catch (error) {
+                    mpvLog({ action: 'Failed to quit existing MPV' }, error as NodeMpvError);
+                }
+            }
 
-            mpvCreatePromise = createMpv(data);
+            mpvCreatePromise = createMpv({
+                extraParameters: data?.extraParameters,
+                properties: data?.properties,
+            });
             try {
                 mpvInstance = await mpvCreatePromise;
             } finally {
@@ -366,10 +391,13 @@ ipcMain.handle(
     async (_event, data: { extraParameters?: string[]; properties?: Record<string, any> }) => {
         try {
             mpvLog({
-                action: `Attempting to initialize mpv with parameters: ${JSON.stringify(data)}`,
+                action: 'Attempting to initialize mpv',
                 level: 'debug',
             });
-            mpvCreatePromise = createMpv(data);
+            mpvCreatePromise = createMpv({
+                extraParameters: data?.extraParameters,
+                properties: data?.properties,
+            });
             try {
                 mpvInstance = await mpvCreatePromise;
             } finally {
@@ -566,7 +594,7 @@ ipcMain.on('player-auto-next', async (_event, url?: string) => {
 // Sets the volume to the given value (0-100)
 ipcMain.on('player-volume', async (_event, value: number) => {
     try {
-        if (!value || value < 0 || value > 100) {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) {
             return;
         }
 

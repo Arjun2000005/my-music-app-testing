@@ -44,7 +44,6 @@ export const createSpacePlayPauseHandler =
 
 export const usePlaybackHotkeys = () => {
     const { bindings } = useHotkeySettings();
-    const player = usePlayerStore();
     const commandPaletteOpened = useAppStore((state) => state.commandPalette.opened);
 
     const playPauseBinding = bindings.playPause;
@@ -58,20 +57,46 @@ export const usePlaybackHotkeys = () => {
             binding: (typeof bindings)[keyof typeof bindings];
             handler: () => void;
         }> = [
-            { binding: bindings.next, handler: () => player.mediaNext(false) },
-            { binding: bindings.nextAlbum, handler: () => player.mediaNext(true) },
-            { binding: bindings.pause, handler: () => player.mediaPause() },
-            { binding: bindings.play, handler: () => player.mediaPlay() },
+            { binding: bindings.next, handler: () => usePlayerStore.getState().mediaNext(false) },
+            {
+                binding: bindings.nextAlbum,
+                handler: () => usePlayerStore.getState().mediaNext(true),
+            },
+            { binding: bindings.pause, handler: () => usePlayerStore.getState().mediaPause() },
+            { binding: bindings.play, handler: () => usePlayerStore.getState().mediaPlay() },
             ...(isPlainSpacePlayPause
                 ? []
-                : [{ binding: bindings.playPause, handler: () => player.mediaTogglePlayPause() }]),
-            { binding: bindings.previous, handler: () => player.mediaPrevious(false) },
-            { binding: bindings.previousAlbum, handler: () => player.mediaPrevious(true) },
-            { binding: bindings.skipBackward, handler: () => player.mediaSkipBackward() },
-            { binding: bindings.skipForward, handler: () => player.mediaSkipForward() },
-            { binding: bindings.stop, handler: () => player.mediaStop() },
-            { binding: bindings.toggleRepeat, handler: () => player.toggleRepeat() },
-            { binding: bindings.toggleShuffle, handler: () => player.toggleShuffle() },
+                : [
+                      {
+                          binding: bindings.playPause,
+                          handler: () => usePlayerStore.getState().mediaTogglePlayPause(),
+                      },
+                  ]),
+            {
+                binding: bindings.previous,
+                handler: () => usePlayerStore.getState().mediaPrevious(false),
+            },
+            {
+                binding: bindings.previousAlbum,
+                handler: () => usePlayerStore.getState().mediaPrevious(true),
+            },
+            {
+                binding: bindings.skipBackward,
+                handler: () => usePlayerStore.getState().mediaSkipBackward(),
+            },
+            {
+                binding: bindings.skipForward,
+                handler: () => usePlayerStore.getState().mediaSkipForward(),
+            },
+            { binding: bindings.stop, handler: () => usePlayerStore.getState().mediaStop() },
+            {
+                binding: bindings.toggleRepeat,
+                handler: () => usePlayerStore.getState().toggleRepeat(),
+            },
+            {
+                binding: bindings.toggleShuffle,
+                handler: () => usePlayerStore.getState().toggleShuffle(),
+            },
         ];
 
         // Filter and map to hotkey items
@@ -82,7 +107,7 @@ export const usePlaybackHotkeys = () => {
         });
 
         return hotkeyItems;
-    }, [bindings, isPlainSpacePlayPause, player]);
+    }, [bindings, isPlainSpacePlayPause]);
 
     useHotkeys(playbackHotkeysItems);
 
@@ -92,7 +117,9 @@ export const usePlaybackHotkeys = () => {
             return undefined;
         }
 
-        const handleSpaceEvent = createSpacePlayPauseHandler(() => player.mediaTogglePlayPause());
+        const handleSpaceEvent = createSpacePlayPauseHandler(() =>
+            usePlayerStore.getState().mediaTogglePlayPause(),
+        );
 
         window.addEventListener('keydown', handleSpaceEvent, true);
         window.addEventListener('keyup', handleSpaceEvent, true);
@@ -100,7 +127,7 @@ export const usePlaybackHotkeys = () => {
             window.removeEventListener('keydown', handleSpaceEvent, true);
             window.removeEventListener('keyup', handleSpaceEvent, true);
         };
-    }, [commandPaletteOpened, isPlainSpacePlayPause, player]);
+    }, [commandPaletteOpened, isPlainSpacePlayPause]);
 };
 
 export const PlaybackHotkeysHook = () => {

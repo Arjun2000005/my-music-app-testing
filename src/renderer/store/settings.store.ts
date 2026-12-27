@@ -553,6 +553,7 @@ export const GeneralSettingsSchema = z.object({
     lastfmApiKey: z.string(),
     listenBrainz: z.boolean(),
     microtonalPitchControls: z.boolean(),
+    motionCoverQuality: z.enum(['high', 'low', 'medium']).default('medium'),
     musicBrainz: z.boolean(),
     nativeAspectRatio: z.boolean(),
     nativeSpotify: z.boolean(),
@@ -1404,6 +1405,7 @@ const initialState: SettingsState = {
         lastfmApiKey: '',
         listenBrainz: true,
         microtonalPitchControls: false,
+        motionCoverQuality: 'medium',
         musicBrainz: true,
         nativeAspectRatio: false,
         nativeSpotify: false,
@@ -3111,6 +3113,9 @@ export const useGeneralSettings = () => useSettingsStore((state) => state.genera
 
 export const useVisualEffects = () =>
     useSettingsStore((state) => state.general.visualEffects ?? true);
+
+export const useMotionCoverQuality = () =>
+    useSettingsStore((state) => state.general.motionCoverQuality ?? 'medium');
 
 export const usePlaybackType = () => useSettingsStore((state) => state.playback.type, shallow);
 

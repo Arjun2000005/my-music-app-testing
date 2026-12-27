@@ -116,6 +116,8 @@ interface LivePiece {
     index: number;
     key: string;
     layout: LineLayout;
+    live: boolean;
+    moving: boolean;
     sharpKey: string;
     subtitleAlpha: number;
     top: number;
@@ -145,6 +147,7 @@ interface SceneFrame {
 }
 
 interface TokenGlowSprite {
+    ascent: number;
     canvas: HTMLCanvasElement;
     cssHeight: number;
     cssWidth: number;
@@ -279,18 +282,23 @@ class LineBitmaps {
     private seen = new Set<number>();
 
     begin() {
-        this.seen = new Set();
+        this.seen.clear();
     }
 
     clear() {
+        for (const entry of this.bitmaps.values()) {
+            releaseBitmapEntry(entry);
+        }
         this.bitmaps.clear();
+        releaseCanvas(this.blendCanvas);
         this.blendCanvas = null;
         this.blendCtx = null;
     }
 
     end() {
-        for (const index of this.bitmaps.keys()) {
+        for (const [index, entry] of this.bitmaps) {
             if (!this.seen.has(index)) {
+                releaseBitmapEntry(entry);
                 this.bitmaps.delete(index);
             }
         }
@@ -330,6 +338,9 @@ class LineBitmaps {
         if (sizeChanged || entry.sharpKey !== sharpKey) {
             entry.width = pixelWidth;
             entry.height = pixelHeight;
+            for (const blurred of entry.blurred.values()) {
+                releaseCanvas(blurred);
+            }
             entry.blurred.clear();
             const sharp = this.ensureSharpBuffer(entry, pixelWidth, pixelHeight);
             if (!sharp || !entry.sharpCanvas) return null;
@@ -613,11 +624,17 @@ class LiveLayer {
         }
 
         const snap = (value: number, round: (v: number) => number) => round(value * dpr) / dpr;
-        const top = snap(Math.min(...pieces.map((p) => p.top - BITMAP_PAD)), Math.floor);
-        const bottom = snap(
-            Math.max(...pieces.map((p) => p.top + p.height + BITMAP_PAD)),
-            Math.ceil,
-        );
+        let minTop = Number.POSITIVE_INFINITY;
+        let maxBottom = Number.NEGATIVE_INFINITY;
+        for (let i = 0; i < pieces.length; i += 1) {
+            const p = pieces[i];
+            const pieceTop = p.top - BITMAP_PAD;
+            const pieceBottom = p.top + p.height + BITMAP_PAD;
+            if (pieceTop < minTop) minTop = pieceTop;
+            if (pieceBottom > maxBottom) maxBottom = pieceBottom;
+        }
+        const top = snap(minTop, Math.floor);
+        const bottom = snap(maxBottom, Math.ceil);
         const usedHeight = Math.max(1, bottom - top);
         const pixelWidth = Math.max(1, Math.round(width * dpr));
         const neededPixelHeight = Math.max(1, Math.round(usedHeight * dpr));
@@ -693,7 +710,7 @@ class LyricsScene {
         private readonly onFontsReady: () => void,
     ) {
         this.measure = createTextMeasure(ctx);
-        document.fonts?.addEventListener('loadingdone', this.remeasure);
+        document.fonts?.addEventListener('loadingdone', this.onFontsLoadingDone);
         void loadLyricsFonts(this.typography).then((loaded) => {
             if (!this.disposed && loaded) this.remeasure();
         });
@@ -701,7 +718,7 @@ class LyricsScene {
 
     dispose() {
         this.disposed = true;
-        document.fonts?.removeEventListener('loadingdone', this.remeasure);
+        document.fonts?.removeEventListener('loadingdone', this.onFontsLoadingDone);
     }
 
     lineAt(y: number, scroll: number): null | number {
@@ -768,14 +785,27 @@ class LyricsScene {
         });
     }
 
+    private readonly onFontsLoadingDone = (event: Event) => {
+        const fontfaces = (event as FontFaceSetLoadEvent).fontfaces;
+        if (!Array.isArray(fontfaces) || fontfaces.length === 0) {
+            return;
+        }
+        const family = this.typography.family.toLowerCase();
+        for (let i = 0; i < fontfaces.length; i += 1) {
+            const loadedFamily = fontfaces[i].family.replace(/^['"]|['"]$/g, '').toLowerCase();
+            if (loadedFamily && family.includes(loadedFamily)) {
+                this.remeasure();
+                return;
+            }
+        }
+    };
+
     private readonly remeasure = () => {
         this.measure = createTextMeasure(this.ctx);
         this.relayout();
         this.onFontsReady();
     };
 }
-
-// --- Offscreen per-line bitmap cache ---
 
 export class LyricsCanvasRenderer {
     private readonly bitmaps = new LineBitmaps();
@@ -786,6 +816,7 @@ export class LyricsCanvasRenderer {
     private readonly follower = new ScrollFollower();
     private following = true;
     private instantFocus = true;
+    private lastFading = false;
     private lastPaintedTimeMs: null | number = null;
     private readonly live: LiveLayer;
     private readonly loop: FrameLoop;
@@ -802,6 +833,11 @@ export class LyricsCanvasRenderer {
     ) {
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('2d canvas is not available');
+        // Detached offscreen canvases (line bitmaps, glow sprites) do not inherit global body
+        // `tabular-nums`, so keep DOM canvases in `normal` numeric/symbol shaping to prevent
+        // asterisks, hyphens, and punctuation from shifting across direct/bitmap paths.
+        canvas.style.fontVariantNumeric = 'normal';
+        liveCanvas.style.fontVariantNumeric = 'normal';
         this.ctx = ctx;
         this.live = new LiveLayer(liveCanvas);
         this.loop = new FrameLoop(this.tick);
@@ -810,6 +846,7 @@ export class LyricsCanvasRenderer {
 
     clear() {
         this.signature = '';
+        this.lastFading = false;
         this.lastPaintedTimeMs = null;
         this.ctx.setTransform(1, 0, 0, 1, 0, 0);
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -963,6 +1000,18 @@ export class LyricsCanvasRenderer {
         }
 
         const timeMs = this.lyricTimeMs();
+        if (
+            !this.clock.playing() &&
+            this.signature !== '' &&
+            this.lastPaintedTimeMs === timeMs &&
+            !this.instantFocus &&
+            !this.lastFading &&
+            !this.motion.isMoving() &&
+            !this.fog.isMoving(now) &&
+            !this.focus.isMoving()
+        ) {
+            return { animating: false, fading: false, signature: this.signature };
+        }
         const result = drawScene(
             {
                 bitmaps: this.bitmaps,
@@ -981,6 +1030,7 @@ export class LyricsCanvasRenderer {
             this.live,
         );
         this.signature = result.signature;
+        this.lastFading = result.fading;
         this.lastPaintedTimeMs = timeMs;
         this.instantFocus = false;
         return result;
@@ -1018,18 +1068,22 @@ export class LyricsCanvasRenderer {
 
 function canSplitLiveLayer(frame: SceneFrame, lines: VisibleLine[]): boolean {
     if (frame.fog.isMoving(frame.now)) return false;
-    if (lines.some((line) => line.moving)) return false;
+    for (let i = 0; i < lines.length; i += 1) {
+        if (lines[i].moving) return false;
+    }
     const { bottom, top } = frame.fog.insets(frame.scene.height, frame.now);
     const limit = frame.scene.height - bottom;
-    return lines
-        .filter((line) => line.live)
-        .every(
-            (line) =>
-                line.top - BITMAP_PAD >= top && line.top + line.layout.height + BITMAP_PAD <= limit,
-        );
+    for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        if (!line.live) continue;
+        if (line.top - BITMAP_PAD < top || line.top + line.layout.height + BITMAP_PAD > limit) {
+            return false;
+        }
+    }
+    return true;
 }
 
-// --- High-FPS overlay canvas layer for active line sweeps ---
+// --- Offscreen per-line bitmap cache ---
 
 function collectVisibleLines(frame: SceneFrame): VisibleLine[] {
     const { dpr, focus, instantFocus, motion, now, scene, timeMs } = frame;
@@ -1142,7 +1196,7 @@ function drawInstrumental(
     ctx.restore();
 }
 
-// --- Scene & layout owner ---
+// --- High-FPS overlay canvas layer for active line sweeps ---
 
 function drawLine(
     ctx: CanvasRenderingContext2D,
@@ -1185,7 +1239,7 @@ function drawLine(
     ctx.font = subtitleFont(type);
     ctx.fillStyle = white(subtitleAlpha);
     for (const item of layout.subtitle) {
-        const subY = Math.round((top + item.baseline) * dpr) / dpr;
+        const subY = top + Math.round(item.baseline * dpr) / dpr;
         if (item.scale && item.scale < 0.999) {
             ctx.save();
             ctx.translate(item.x, subY);
@@ -1198,14 +1252,31 @@ function drawLine(
     }
 }
 
-// --- Compositing pipeline ---
-
 function drawLineBitmap(
     ctx: CanvasRenderingContext2D,
     frame: SceneFrame,
     line: LivePiece,
     targetTop: number,
 ) {
+    // Paint unblurred stationary live lines directly to avoid per-frame sharpCanvas churn;
+    // moving lines keep the offscreen bitmap path so scroll glides stay subpixel-smooth.
+    if (line.live && !line.moving && line.blurFrom <= 0.05 && line.blurTo <= 0.05) {
+        ctx.save();
+        if (line.alpha < 0.999) {
+            ctx.globalAlpha = line.alpha;
+        }
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        paintLine(
+            frame,
+            line.layout,
+            line.baseAlpha,
+            line.subtitleAlpha,
+        )(ctx, targetTop + BITMAP_PAD);
+        ctx.restore();
+        return;
+    }
+
     const bitmap = frame.bitmaps.getBlended(
         line.index,
         line.sharpKey,
@@ -1251,6 +1322,8 @@ function drawLineBitmap(
     );
 }
 
+// --- Scene & layout owner ---
+
 function drawScene(
     frame: SceneFrame,
     previousSignature: string,
@@ -1267,8 +1340,8 @@ function drawScene(
         baseLines.map((line) => `${line.index}@${line.top.toFixed(2)}#${line.key}`).join('|');
 
     frame.bitmaps.begin();
-    for (const line of lines) {
-        frame.bitmaps.keep(line.index);
+    for (let i = 0; i < lines.length; i += 1) {
+        frame.bitmaps.keep(lines[i].index);
     }
 
     if (signature !== previousSignature || frame.fog.isMoving(frame.now)) {
@@ -1277,8 +1350,9 @@ function drawScene(
         ctx.clearRect(0, 0, scene.width, scene.height);
         ctx.imageSmoothingEnabled = true;
 
-        for (const line of baseLines) {
-            const box = lineContentBox(line.layout, scene.width);
+        for (let i = 0; i < baseLines.length; i += 1) {
+            const line = baseLines[i];
+            const box = lineContentBox(line.layout, scene.width, dpr);
             drawLineBitmap(
                 ctx,
                 frame,
@@ -1293,6 +1367,8 @@ function drawScene(
                     index: line.index,
                     key: line.key,
                     layout: line.layout,
+                    live: line.live,
+                    moving: line.moving,
                     sharpKey: line.sharpKey,
                     subtitleAlpha: line.subtitleAlpha,
                     top: line.top,
@@ -1307,8 +1383,10 @@ function drawScene(
 
     if (split) {
         const pieces: LivePiece[] = [];
-        for (const line of lines.filter((entry) => entry.live)) {
-            const box = lineContentBox(line.layout, frame.scene.width);
+        for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i];
+            if (!line.live) continue;
+            const box = lineContentBox(line.layout, frame.scene.width, frame.dpr);
             pieces.push({
                 alpha: line.drawAlpha,
                 baseAlpha: line.baseAlpha,
@@ -1320,6 +1398,8 @@ function drawScene(
                 index: line.index,
                 key: line.key,
                 layout: line.layout,
+                live: true,
+                moving: line.moving,
                 sharpKey: line.sharpKey,
                 subtitleAlpha: line.subtitleAlpha,
                 top: line.top,
@@ -1335,9 +1415,11 @@ function drawScene(
     return { animating, fading, signature };
 }
 
+// --- Compositing pipeline ---
+
 function drawToken(paint: TokenPaint, placed: PlacedToken, highlight: null | TokenHighlight) {
     const { ctx } = paint;
-    const y = Math.round((paint.top + placed.baseline) * paint.dpr) / paint.dpr;
+    const y = paint.top + Math.round(placed.baseline * paint.dpr) / paint.dpr;
     const scale = placed.scale && placed.scale < 0.999 ? placed.scale : 1;
 
     if (scale !== 1) {
@@ -1386,6 +1468,8 @@ function getTokenGlowSprite(
     const key = `${ctx.font}|${rtl ? 'r' : 'l'}|${dpr}|${text}`;
     const cached = tokenGlowCache.get(key);
     if (cached) {
+        tokenGlowCache.delete(key);
+        tokenGlowCache.set(key, cached);
         return cached;
     }
 
@@ -1420,10 +1504,13 @@ function getTokenGlowSprite(
     gctx.shadowBlur = GLOW_RADIUS_REM * remPx * dpr;
     gctx.fillText(text, pad, pad + ascent);
 
-    const sprite: TokenGlowSprite = { canvas, cssHeight, cssWidth, pad };
+    const sprite: TokenGlowSprite = { ascent, canvas, cssHeight, cssWidth, pad };
     if (tokenGlowCache.size >= TOKEN_GLOW_CACHE_MAX) {
         const oldest = tokenGlowCache.keys().next().value;
-        if (oldest !== undefined) tokenGlowCache.delete(oldest);
+        if (oldest !== undefined) {
+            releaseCanvas(tokenGlowCache.get(oldest)?.canvas ?? null);
+            tokenGlowCache.delete(oldest);
+        }
     }
     tokenGlowCache.set(key, sprite);
     return sprite;
@@ -1457,7 +1544,11 @@ function highlightStyle(
     return gradient;
 }
 
-function lineContentBox(layout: LineLayout, sceneWidth: number): { left: number; width: number } {
+function lineContentBox(
+    layout: LineLayout,
+    sceneWidth: number,
+    dpr: number,
+): { left: number; width: number } {
     if (
         layout.line.instrumental ||
         layout.subtitle.length > 0 ||
@@ -1476,15 +1567,20 @@ function lineContentBox(layout: LineLayout, sceneWidth: number): { left: number;
     if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {
         return { left: 0, width: sceneWidth };
     }
-    const left = Math.max(0, Math.floor(minX - LINE_BOX_PAD));
-    const right = Math.min(sceneWidth, Math.ceil(maxX + LINE_BOX_PAD));
+    const left = Math.max(0, Math.floor((minX - LINE_BOX_PAD) * dpr) / dpr);
+    const right = Math.min(sceneWidth, Math.ceil((maxX + LINE_BOX_PAD) * dpr) / dpr);
     return { left, width: Math.max(1, right - left) };
 }
 
 function litState(layout: LineLayout, timeMs: number, timed: boolean): string {
     if (!timed) return 'static';
     if (timeMs >= lineExitMs(layout.line)) return 'done';
-    return String(layout.tokens.filter((placed) => placed.token.startMs <= timeMs).length);
+    let count = 0;
+    const tokens = layout.tokens;
+    for (let i = 0; i < tokens.length; i += 1) {
+        if (tokens[i].token.startMs <= timeMs) count += 1;
+    }
+    return String(count);
 }
 
 function noteLeft(
@@ -1502,8 +1598,6 @@ function noteLeft(
     }
     return frame.left - size / 3 + inset;
 }
-
-// --- Frame scheduler & public renderer ---
 
 function paintLine(
     frame: SceneFrame,
@@ -1560,16 +1654,13 @@ function paintTokenGlyphs(
         if (highlight.solid >= 1) {
             const sprite = getTokenGlowSprite(ctx, text, paint.remPx, paint.dpr, paint.rtl);
             if (sprite) {
-                const metrics = ctx.measureText(text);
-                const ascent =
-                    metrics.fontBoundingBoxAscent || metrics.actualBoundingBoxAscent || 24;
                 ctx.save();
                 ctx.globalAlpha =
                     Math.min(1, highlight.glowRem / GLOW_RADIUS_REM) * highlight.opacity;
                 ctx.drawImage(
                     sprite.canvas,
                     placed.x - sprite.pad,
-                    y - ascent - sprite.pad,
+                    y - sprite.ascent - sprite.pad,
                     sprite.cssWidth,
                     sprite.cssHeight,
                 );
@@ -1589,6 +1680,24 @@ function paintTokenGlyphs(
     }
     ctx.fillStyle = highlightStyle(paint, placed, highlight);
     ctx.fillText(text, placed.x, y);
+}
+
+// --- Frame scheduler & public renderer ---
+
+function releaseBitmapEntry(entry: CachedBitmap) {
+    releaseCanvas(entry.sharpCanvas);
+    entry.sharpCanvas = null;
+    entry.sharpCtx = null;
+    for (const blurred of entry.blurred.values()) {
+        releaseCanvas(blurred);
+    }
+    entry.blurred.clear();
+}
+
+function releaseCanvas(canvas: HTMLCanvasElement | null) {
+    if (!canvas) return;
+    canvas.width = 0;
+    canvas.height = 0;
 }
 
 function sampleTween(tween: BlurTween, now: number): number {

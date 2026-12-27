@@ -137,7 +137,7 @@ describe('Motion cover default & album scope state', () => {
         expect(shouldKeepMotionCoverOnTrackChange(artistATrack, artistBTrack)).toBe(false);
     });
 
-    it('skips animated covers for singles and standalone tracks while allowing full albums and title tracks', () => {
+    it('allows singles and albums to look up their own isolated motion covers', () => {
         expect(isSingleReleaseAlbum('Single')).toBe(true);
         expect(isSingleReleaseAlbum('Timeless - Single')).toBe(true);
         expect(isSingleReleaseAlbum('Timeless - Single (feat. Playboi Carti)')).toBe(true);
@@ -146,10 +146,10 @@ describe('Motion cover default & album scope state', () => {
         expect(isSingleReleaseAlbum('Single Ladies')).toBe(false);
 
         expect(shouldSkipMotionCover({ album: 'Timeless - Single', albumId: 'MPREb_1' })).toBe(
-            true,
+            false,
         );
-        expect(shouldSkipMotionCover({ album: null, albumId: 'album_abc' })).toBe(true);
-        expect(shouldSkipMotionCover({ album: 'Starboy', albumId: 'album_abc' })).toBe(true);
+        expect(shouldSkipMotionCover({ album: null, albumId: 'album_abc' })).toBe(false);
+        expect(shouldSkipMotionCover({ album: 'Starboy', albumId: 'album_abc' })).toBe(false);
         expect(shouldSkipMotionCover({ album: 'Starboy', albumId: 'MPREb_starboy' })).toBe(false);
         expect(shouldSkipMotionCover({ album: 'After Hours', albumId: null })).toBe(false);
     });

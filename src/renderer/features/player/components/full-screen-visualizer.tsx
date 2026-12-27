@@ -82,7 +82,9 @@ VisualizerContainer.displayName = 'VisualizerContainer';
 
 export const FullScreenVisualizer = () => {
     const { setStore } = useFullScreenPlayerStoreActions();
-    const { visualizerReturnToPlayer } = useFullScreenPlayerStore();
+    const visualizerReturnToPlayer = useFullScreenPlayerStore(
+        (state) => state.visualizerReturnToPlayer,
+    );
     const { windowBarStyle } = useWindowSettings();
     const { webAudio } = usePlaybackSettings();
     const visualizerType = useSettingsStore((store) => store.visualizer.type);

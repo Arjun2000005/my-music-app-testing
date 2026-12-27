@@ -2,7 +2,6 @@ import isElectron from 'is-electron';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router';
 
-import { useAppTracker } from '/@/renderer/features/analytics/hooks/use-app-tracker';
 import { CommandPalette } from '/@/renderer/features/search/components/command-palette';
 import { useGarbageCollection } from '/@/renderer/hooks/use-garbage-collection';
 import { HotkeyItem, useHotkeys } from '/@/renderer/hooks/use-hotkeys';
@@ -43,8 +42,6 @@ const ResponsiveLayoutBase = ({ shell }: ResponsiveLayoutProps) => {
 };
 
 export const ResponsiveLayout = ({ shell }: ResponsiveLayoutProps) => {
-    useAppTracker();
-
     // Prevent mouse clicks on buttons/cards from leaving focus rings or Spacebar re-activation
     useEffect(() => {
         const handlePointerClick = (event: MouseEvent) => {

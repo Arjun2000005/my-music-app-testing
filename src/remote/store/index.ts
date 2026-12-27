@@ -123,17 +123,6 @@ export const useRemoteStore = createWithEqualityFn<SettingsSlice>()(
                             }
                         }
 
-                        let authHeader: string | undefined;
-
-                        try {
-                            logger.debug('Fetching credentials');
-                            const credentials = await fetch('/credentials');
-                            authHeader = await credentials.text();
-                            logger.debug('Credentials fetched', { hasAuthHeader: !!authHeader });
-                        } catch (error) {
-                            logger.error('Failed to get credentials', { error });
-                        }
-
                         set((state) => {
                             // Use location.origin, not location.href — HashRouter puts
                             // the current route in the URL fragment (e.g. "#/tracks"),
@@ -141,6 +130,7 @@ export const useRemoteStore = createWithEqualityFn<SettingsSlice>()(
                             // throws "SyntaxError: An invalid or illegal string was
                             // specified" if they do; other engines are lenient but it's
                             // not spec-legal either way).
+                            // Same-origin WebSocket upgrades carry HTTP Basic Auth automatically.
                             const wsUrl = location.origin.replace(/^http/, 'ws');
                             logger.info('Creating new WebSocket', { url: wsUrl });
                             const socket = new WebSocket(wsUrl) as StatefulWebSocket;
@@ -355,18 +345,8 @@ export const useRemoteStore = createWithEqualityFn<SettingsSlice>()(
 
                             socket.addEventListener('open', () => {
                                 logger.info('WebSocket opened', {
-                                    hasAuthHeader: !!authHeader,
                                     readyState: socket.readyState,
                                 });
-                                if (authHeader) {
-                                    logger.debug('Sending authentication');
-                                    socket.send(
-                                        JSON.stringify({
-                                            event: 'authenticate',
-                                            header: authHeader,
-                                        }),
-                                    );
-                                }
                                 set({ authFailed: false, connected: true });
                             });
 

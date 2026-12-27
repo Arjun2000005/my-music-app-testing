@@ -83,16 +83,15 @@ export function useGlobalImageFade(): void {
         };
 
         const scanNode = (node: Node) => {
-            if (node.nodeType !== Node.ELEMENT_NODE) {
+            if (!(node instanceof HTMLElement)) {
                 return;
             }
-            const el = node as Element;
-            if (el.tagName === 'IMG') {
-                prepareImg(el as HTMLImageElement);
+            if (node.tagName === 'IMG') {
+                prepareImg(node as HTMLImageElement);
                 return;
             }
-            if (el.childElementCount > 0) {
-                const imgs = el.getElementsByTagName('img');
+            if (node.childElementCount > 0) {
+                const imgs = node.getElementsByTagName('img');
                 for (let i = 0; i < imgs.length; i += 1) {
                     prepareImg(imgs[i]);
                 }
@@ -115,6 +114,7 @@ export function useGlobalImageFade(): void {
         scanNode(document.body);
 
         const observer = new MutationObserver((mutations) => {
+            const addedSubtrees: HTMLElement[] = [];
             for (let i = 0; i < mutations.length; i += 1) {
                 const mutation = mutations[i];
                 if (mutation.type === 'attributes') {
@@ -124,8 +124,29 @@ export function useGlobalImageFade(): void {
                 } else {
                     const added = mutation.addedNodes;
                     for (let j = 0; j < added.length; j += 1) {
-                        scanNode(added[j]);
+                        const node = added[j];
+                        if (!(node instanceof HTMLElement)) {
+                            continue;
+                        }
+                        if (node.tagName === 'IMG') {
+                            prepareImg(node as HTMLImageElement);
+                        } else if (node.childElementCount > 0) {
+                            addedSubtrees.push(node);
+                        }
                     }
+                }
+            }
+            for (let i = 0; i < addedSubtrees.length; i += 1) {
+                const candidate = addedSubtrees[i];
+                let covered = false;
+                for (let j = 0; j < addedSubtrees.length; j += 1) {
+                    if (i !== j && addedSubtrees[j].contains(candidate)) {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (!covered) {
+                    scanNode(candidate);
                 }
             }
         });

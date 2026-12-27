@@ -126,7 +126,10 @@ export const SynchronizedLyrics = ({
         stopRaf();
 
         const runTick = () => {
-            if (statusRef.current !== PlayerStatus.PLAYING) {
+            if (
+                statusRef.current !== PlayerStatus.PLAYING ||
+                document.visibilityState === 'hidden'
+            ) {
                 stopRaf();
                 return;
             }
@@ -144,6 +147,10 @@ export const SynchronizedLyrics = ({
 
             rafRef.current = requestAnimationFrame(runTick);
         };
+
+        if (document.visibilityState === 'hidden') {
+            return;
+        }
 
         rafRef.current = requestAnimationFrame(runTick);
     }, [delayMsRef, resumeAutoscroll, resumeEngineAutoscroll, stopRaf, syncAtTime]);
@@ -203,6 +210,22 @@ export const SynchronizedLyrics = ({
         });
 
         return unsubscribe;
+    }, [startRaf, stopRaf, syncFromCurrentTimestamp]);
+
+    useEffect(() => {
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'hidden') {
+                stopRaf();
+                return;
+            }
+            syncFromCurrentTimestamp();
+            if (statusRef.current === PlayerStatus.PLAYING) {
+                startRaf();
+            }
+        };
+
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
     }, [startRaf, stopRaf, syncFromCurrentTimestamp]);
 
     useEffect(() => {

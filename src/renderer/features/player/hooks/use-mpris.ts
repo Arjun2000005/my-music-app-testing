@@ -12,12 +12,10 @@ import { usePlayerSong, usePlayerStore } from '/@/renderer/store';
 import { LibraryItem, QueueSong } from '/@/shared/types/domain-types';
 import { PlayerShuffle, ServerType } from '/@/shared/types/types';
 
-const ipc = isElectron() ? window.api.ipc : null;
 const utils = isElectron() ? window.api.utils : null;
 const mpris = isElectron() && (utils?.isLinux() || utils?.isMacOS()) ? window.api.mpris : null;
 
 export const useMPRIS = () => {
-    const player = usePlayerStore();
     const currentSong = usePlayerSong();
     const isRadioActive = useIsRadioActive();
     const { metadata: radioMetadata, stationName } = useRadioPlayer();
@@ -133,34 +131,32 @@ export const useMPRIS = () => {
             return;
         }
 
-        mpris?.requestPosition((data: { position: number }) => {
-            player.mediaSeekToTimestamp(data.position);
-        });
-
-        mpris?.requestSeek((data: { offset: number }) => {
-            player.mediaSkipForward(data.offset);
-        });
-
-        mpris?.requestToggleRepeat(() => {
-            player.toggleRepeat();
-        });
-
-        mpris?.requestToggleShuffle(() => {
-            player.toggleShuffle();
-        });
-
-        mpris?.requestVolume((data: { volume: number }) => {
-            player.setVolume(data.volume);
-        });
+        const unsubscribes = [
+            mpris.requestPosition((data: { position: number }) => {
+                usePlayerStore.getState().mediaSeekToTimestamp(data.position);
+            }),
+            mpris.requestSeek((data: { offset: number }) => {
+                usePlayerStore.getState().mediaSkipForward(data.offset);
+            }),
+            mpris.requestToggleRepeat(() => {
+                usePlayerStore.getState().toggleRepeat();
+            }),
+            mpris.requestToggleShuffle(() => {
+                usePlayerStore.getState().toggleShuffle();
+            }),
+            mpris.requestVolume((data: { volume: number }) => {
+                usePlayerStore.getState().setVolume(data.volume);
+            }),
+        ];
 
         return () => {
-            ipc?.removeAllListeners('mpris-request-toggle-repeat');
-            ipc?.removeAllListeners('mpris-request-toggle-shuffle');
-            ipc?.removeAllListeners('request-position');
-            ipc?.removeAllListeners('request-seek');
-            ipc?.removeAllListeners('request-volume');
+            for (const unsub of unsubscribes) {
+                if (typeof unsub === 'function') {
+                    unsub();
+                }
+            }
         };
-    }, [player]);
+    }, []);
 
     // Update MPRIS when song, imageUrl, or radio metadata changes
     useEffect(() => {

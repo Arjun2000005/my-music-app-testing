@@ -54,6 +54,14 @@ vi.mock(
     '/@/renderer/features/lyrics/api/lyrics-utils',
     async () => import('../src/renderer/features/lyrics/api/lyrics-utils'),
 );
+vi.mock('/@/renderer/store/access.store', () => ({
+    isAccessDisabledNow: () => false,
+    useAccessDisabled: () => false,
+    useAccessStore: {
+        getState: () => ({ disabled: false, publicHandle: null, setAccessState: vi.fn() }),
+    },
+    useAnalyticsPublicHandle: () => null,
+}));
 vi.mock('/@/renderer/store/network.store', () => ({
     isLocalSongId: (id?: null | string) => Boolean(id?.startsWith('local_')),
     isOfflineNow: () => false,

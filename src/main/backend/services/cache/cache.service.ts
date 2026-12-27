@@ -30,6 +30,9 @@ export class CacheService {
             return null;
         }
 
+        // Promote hit to most-recently-used position.
+        this.cache.delete(key);
+        this.cache.set(key, entry);
         return entry.value as T;
     }
 
@@ -67,10 +70,19 @@ export class CacheService {
     }
 
     set<T>(key: string, value: T, ttlSeconds: number): void {
-        if (this.cache.size >= this.maxEntries) {
-            // Remove oldest entry
-            const oldestKey = this.cache.keys().next().value;
-            if (oldestKey) this.cache.delete(oldestKey);
+        if (this.cache.has(key)) {
+            this.cache.delete(key);
+        } else if (this.cache.size >= this.maxEntries) {
+            const now = Date.now();
+            for (const [entryKey, entry] of this.cache) {
+                if (now > entry.expiresAt) {
+                    this.cache.delete(entryKey);
+                }
+            }
+            if (this.cache.size >= this.maxEntries) {
+                const oldestKey = this.cache.keys().next().value;
+                if (oldestKey !== undefined) this.cache.delete(oldestKey);
+            }
         }
 
         this.cache.set(key, {
@@ -85,3 +97,4 @@ export class CacheService {
 }
 
 export const cache = new CacheService();
+export const streamInfoCache = new CacheService(200);

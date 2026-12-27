@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { AnimatePresence, motion, Variants } from 'motion/react';
-import { lazy, Suspense } from 'react';
+import { lazy, memo, Suspense } from 'react';
 
 import styles from './full-screen-player-queue.module.css';
 
@@ -59,92 +59,96 @@ interface FullScreenPlayerQueueProps {
     onLyricsAvailabilityChange?: (status: LyricsAvailabilityStatus) => void;
 }
 
-export const FullScreenPlayerQueue = ({
-    isActive = true,
-    isPanelVisible,
-    isPaused = false,
-    onLyricsAvailabilityChange,
-}: FullScreenPlayerQueueProps) => {
-    const activeTab = useFullScreenPlayerStore((state) => state.activeTab);
-    const { webAudio } = usePlaybackSettings();
-    const visualizerType = useSettingsStore((store) => store.visualizer.type);
-    const { table } = useListSettings(ItemListKey.FULL_SCREEN) || {};
-    const queueContainerClassName = clsx(styles.queueContainer, {
-        [styles.queueContainerFadeTopBottom]: !table?.enableHeader,
-    });
-    const isPanelOpen = isPanelVisible ?? isDesktopPanelOpen(activeTab, webAudio);
-    const isCollapsed = !isPanelOpen;
+export const FullScreenPlayerQueue = memo(
+    ({
+        isActive = true,
+        isPanelVisible,
+        isPaused = false,
+        onLyricsAvailabilityChange,
+    }: FullScreenPlayerQueueProps) => {
+        const activeTab = useFullScreenPlayerStore((state) => state.activeTab);
+        const { webAudio } = usePlaybackSettings();
+        const visualizerType = useSettingsStore((store) => store.visualizer.type);
+        const { table } = useListSettings(ItemListKey.FULL_SCREEN) || {};
+        const queueContainerClassName = clsx(styles.queueContainer, {
+            [styles.queueContainerFadeTopBottom]: !table?.enableHeader,
+        });
+        const isPanelOpen = isPanelVisible ?? isDesktopPanelOpen(activeTab, webAudio);
+        const isCollapsed = !isPanelOpen;
 
-    return (
-        <div
-            aria-hidden={isCollapsed}
-            className={clsx(styles.gridContainer, 'full-screen-player-queue-container', {
-                [styles.gridContainerCollapsed]: isCollapsed,
-            })}
-        >
-            <AnimatePresence initial={false} mode="wait">
-                {activeTab === 'queue' ? (
-                    <motion.div
-                        animate="animate"
-                        className={queueContainerClassName}
-                        exit="exit"
-                        initial="initial"
-                        key="queue"
-                        variants={moduleContentVariants}
-                    >
-                        <PlayQueue
-                            enableScrollShadow={false}
-                            listKey={ItemListKey.FULL_SCREEN}
-                            searchTerm={undefined}
-                        />
-                    </motion.div>
-                ) : activeTab === 'related' ? (
-                    <motion.div
-                        animate="animate"
-                        className={queueContainerClassName}
-                        exit="exit"
-                        initial="initial"
-                        key="related"
-                        variants={moduleContentVariants}
-                    >
-                        <FullScreenSimilarSongs />
-                    </motion.div>
-                ) : activeTab === 'lyrics' ? (
-                    <motion.div
-                        animate="animate"
-                        className={styles.moduleContent}
-                        exit="exit"
-                        initial="initial"
-                        key="lyrics"
-                        variants={moduleContentVariants}
-                    >
-                        <Lyrics
-                            fadeOutNoLyricsMessage={false}
-                            onAvailabilityChange={onLyricsAvailabilityChange}
-                            paused={isCollapsed || isPaused}
-                            showSettings={false}
-                            suspended={!isActive}
-                        />
-                    </motion.div>
-                ) : activeTab === 'visualizer' && webAudio ? (
-                    <motion.div
-                        animate="animate"
-                        className={styles.moduleContent}
-                        exit="exit"
-                        initial="initial"
-                        key="visualizer"
-                        variants={moduleContentVariants}
-                    >
-                        <Suspense fallback={<></>}>
-                            {visualizerType === 'butterchurn' ? (
-                                <ButterchurnVisualizer />
-                            ) : (
-                                <AudioMotionAnalyzerVisualizer />
-                            )}
-                        </Suspense>
-                    </motion.div>
-                ) : null}
-            </AnimatePresence>
-        </div>
-    );
-};
+        return (
+            <div
+                aria-hidden={isCollapsed}
+                className={clsx(styles.gridContainer, 'full-screen-player-queue-container', {
+                    [styles.gridContainerCollapsed]: isCollapsed,
+                })}
+            >
+                <AnimatePresence initial={false} mode="wait">
+                    {activeTab === 'queue' ? (
+                        <motion.div
+                            animate="animate"
+                            className={queueContainerClassName}
+                            exit="exit"
+                            initial="initial"
+                            key="queue"
+                            variants={moduleContentVariants}
+                        >
+                            <PlayQueue
+                                enableScrollShadow={false}
+                                listKey={ItemListKey.FULL_SCREEN}
+                                searchTerm={undefined}
+                            />
+                        </motion.div>
+                    ) : activeTab === 'related' ? (
+                        <motion.div
+                            animate="animate"
+                            className={queueContainerClassName}
+                            exit="exit"
+                            initial="initial"
+                            key="related"
+                            variants={moduleContentVariants}
+                        >
+                            <FullScreenSimilarSongs />
+                        </motion.div>
+                    ) : activeTab === 'lyrics' ? (
+                        <motion.div
+                            animate="animate"
+                            className={styles.moduleContent}
+                            exit="exit"
+                            initial="initial"
+                            key="lyrics"
+                            variants={moduleContentVariants}
+                        >
+                            <Lyrics
+                                fadeOutNoLyricsMessage={false}
+                                onAvailabilityChange={onLyricsAvailabilityChange}
+                                paused={isCollapsed || isPaused}
+                                showSettings={false}
+                                suspended={!isActive}
+                            />
+                        </motion.div>
+                    ) : activeTab === 'visualizer' && webAudio ? (
+                        <motion.div
+                            animate="animate"
+                            className={styles.moduleContent}
+                            exit="exit"
+                            initial="initial"
+                            key="visualizer"
+                            variants={moduleContentVariants}
+                        >
+                            <Suspense fallback={<></>}>
+                                {visualizerType === 'butterchurn' ? (
+                                    <ButterchurnVisualizer />
+                                ) : (
+                                    <AudioMotionAnalyzerVisualizer />
+                                )}
+                            </Suspense>
+                        </motion.div>
+                    ) : null}
+                </AnimatePresence>
+            </div>
+        );
+    },
+);
+
+FullScreenPlayerQueue.displayName = 'FullScreenPlayerQueue';

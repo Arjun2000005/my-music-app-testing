@@ -8,10 +8,16 @@ import { WebSocket, WebSocketServer, Server as WsServer } from 'ws';
 import { deflate, gzip } from 'zlib';
 
 import manifest from './manifest.json';
+import {
+    RemoteAuthLimiter,
+    validateRemoteProxyUrl,
+    verifyRemoteBasicAuth,
+} from './remote-security';
 
 import { isLinux } from '/@/main/env';
 import { getMainWindow } from '/@/main/index';
 import log from '/@/main/logger';
+import { isValidPlayerRepeat, isValidPlayerStatus } from '/@/main/utils/ipc-validators';
 import { QueueSong } from '/@/shared/types/domain-types';
 import {
     ClientEvent,
@@ -140,7 +146,8 @@ enum Encoding {
 }
 
 const GZIP_REGEX = /\bgzip\b/;
-const ZLIB_REGEX = /bdeflate\b/;
+const ZLIB_REGEX = /\bdeflate\b/;
+const remoteAuthLimiter = new RemoteAuthLimiter();
 
 const currentState: SongState = {};
 let currentQueueState: { currentUniqueId: null | string; items: RemoteQueueItem[] } = {
@@ -186,29 +193,39 @@ function sendInitialState(client: StatefulWebSocket): void {
 // until the matching `respond-*` IPC message arrives (or the timeout fires,
 // as a leak guard if the renderer never responds).
 const REQUEST_TIMEOUT_MS = 15000;
-const requestClientMap = new Map<string, StatefulWebSocket>();
+const MAX_PENDING_REQUESTS = 500;
+const requestClientMap = new Map<
+    string,
+    { client: StatefulWebSocket; timer: ReturnType<typeof setTimeout> }
+>();
 
 function rememberRequestClient(requestId: string, client: StatefulWebSocket): void {
-    requestClientMap.set(requestId, client);
-    setTimeout(() => {
-        // Map.delete() returns false if a respond-* handler already resolved
-        // (and removed) this request — only a genuinely unanswered request
-        // reaches here, so the client isn't left waiting with no feedback at
-        // all (e.g. the main window closed on macOS and silently dropped
-        // the webContents.send that would have produced a response).
+    if (typeof requestId !== 'string' || !requestId) return;
+    const existing = requestClientMap.get(requestId);
+    if (existing) {
+        clearTimeout(existing.timer);
+    } else if (requestClientMap.size >= MAX_PENDING_REQUESTS) {
+        const oldestKey = requestClientMap.keys().next().value;
+        if (oldestKey !== undefined) {
+            const oldest = requestClientMap.get(oldestKey);
+            if (oldest) clearTimeout(oldest.timer);
+            requestClientMap.delete(oldestKey);
+        }
+    }
+    const timer = setTimeout(() => {
         if (requestClientMap.delete(requestId)) {
             send({ client, data: 'Request timed out', event: 'error' });
         }
     }, REQUEST_TIMEOUT_MS);
+    requestClientMap.set(requestId, { client, timer });
 }
 
-// Shared by every respond-* IPC handler below — looks up and consumes the
-// client remembered for a request, so a bugfix here (or to the timeout in
-// rememberRequestClient) only has to happen in one place.
 function resolveRequestClient(requestId: string): StatefulWebSocket | undefined {
-    const client = requestClientMap.get(requestId);
+    const entry = requestClientMap.get(requestId);
+    if (!entry) return undefined;
+    clearTimeout(entry.timer);
     requestClientMap.delete(requestId);
-    return client;
+    return entry.client;
 }
 
 const getEncoding = (encoding: string | string[]): Encoding => {
@@ -228,17 +245,26 @@ const getEncoding = (encoding: string | string[]): Encoding => {
 
 const cache = new Map<string, Map<Encoding, [number, Buffer]>>();
 
-function authorize(req: IncomingMessage): boolean {
+function authorize(req: IncomingMessage): 'blocked' | 'ok' | 'unauthorized' {
     if (settings.username || settings.password) {
-        // https://stackoverflow.com/questions/23616371/basic-http-authentication-with-node-and-express-4
-
-        const authorization = req.headers.authorization?.split(' ')[1] || '';
-        const [login, password] = Buffer.from(authorization, 'base64').toString().split(':');
-
-        return login === settings.username && password === settings.password;
+        const ip = req.socket.remoteAddress || 'unknown';
+        if (remoteAuthLimiter.isBlocked(ip)) {
+            return 'blocked';
+        }
+        const ok = verifyRemoteBasicAuth(
+            req.headers.authorization,
+            settings.username,
+            settings.password,
+        );
+        if (ok) {
+            remoteAuthLimiter.reset(ip);
+            return 'ok';
+        }
+        remoteAuthLimiter.recordFailure(ip);
+        return 'unauthorized';
     }
 
-    return true;
+    return 'ok';
 }
 
 async function serveFile(
@@ -383,7 +409,13 @@ const enableServer = (config: RemoteConfig): Promise<void> => {
             shutdownServer(4002);
 
             server = createServer({}, async (req, res) => {
-                if (!authorize(req)) {
+                const authStatus = authorize(req);
+                if (authStatus === 'blocked') {
+                    res.statusCode = 429;
+                    res.end('Too many authentication attempts');
+                    return;
+                }
+                if (authStatus !== 'ok') {
                     res.statusCode = 401;
                     res.setHeader('WWW-Authenticate', 'Basic realm="401"');
                     res.end('Authorization required');
@@ -397,9 +429,10 @@ const enableServer = (config: RemoteConfig): Promise<void> => {
                             break;
                         }
                         case '/credentials': {
-                            res.statusCode = 200;
-                            res.setHeader('Content-Type', 'text/plain');
-                            res.end(req.headers.authorization);
+                            // Never echo raw Authorization headers back to the client.
+                            // WebSocket upgrades inherit same-origin Basic Auth automatically.
+                            res.statusCode = 204;
+                            res.end();
                             break;
                         }
                         case '/favicon.ico': {
@@ -469,13 +502,28 @@ const enableServer = (config: RemoteConfig): Promise<void> => {
             });
             wsServer = new WebSocketServer<typeof StatefulWebSocket>({ server });
 
-            wsServer!.on('connection', (ws: StatefulWebSocket) => {
-                let authFail: number | undefined;
+            wsServer!.on('connection', (ws: StatefulWebSocket, req: IncomingMessage) => {
+                const ip = req.socket.remoteAddress || 'unknown';
+                let authFail: ReturnType<typeof setTimeout> | undefined;
                 ws.alive = true;
                 log.info('Remote client connected', { clients: wsServer?.clients.size });
 
                 if (!settings.username && !settings.password) {
                     ws.auth = true;
+                    sendInitialState(ws);
+                } else if (remoteAuthLimiter.isBlocked(ip)) {
+                    ws.close(4004, 'Too many authentication attempts');
+                    return;
+                } else if (
+                    verifyRemoteBasicAuth(
+                        req.headers.authorization,
+                        settings.username,
+                        settings.password,
+                    )
+                ) {
+                    remoteAuthLimiter.reset(ip);
+                    ws.auth = true;
+                    log.info('Remote client authenticated via upgrade header');
                     sendInitialState(ws);
                 } else {
                     authFail = setTimeout(() => {
@@ -486,40 +534,56 @@ const enableServer = (config: RemoteConfig): Promise<void> => {
                             // automatically forever.
                             ws.close(4004, 'Authentication timed out');
                         }
-                    }, 10000) as unknown as number;
+                    }, 10000);
                 }
 
                 ws.on('error', log.error);
 
                 ws.on('close', () => {
+                    if (authFail) {
+                        clearTimeout(authFail);
+                        authFail = undefined;
+                    }
                     log.info('Remote client disconnected', { clients: wsServer?.clients.size });
                 });
 
                 ws.on('message', (data) => {
                     try {
-                        const json = JSON.parse(data.toString()) as ClientEvent;
+                        const parsed = JSON.parse(data.toString()) as unknown;
+                        if (!parsed || typeof parsed !== 'object') {
+                            return;
+                        }
+                        const json = parsed as ClientEvent;
                         const event = json.event;
 
                         if (!ws.auth) {
                             if (event === 'authenticate') {
-                                const auth = json.header.split(' ')[1];
-                                const [login, password] = Buffer.from(auth, 'base64')
-                                    .toString()
-                                    .split(':');
-
-                                if (login === settings.username && password === settings.password) {
+                                if (remoteAuthLimiter.isBlocked(ip)) {
+                                    ws.close(4004, 'Too many authentication attempts');
+                                    clearTimeout(authFail);
+                                    return;
+                                }
+                                if (
+                                    verifyRemoteBasicAuth(
+                                        json.header,
+                                        settings.username,
+                                        settings.password,
+                                    )
+                                ) {
+                                    remoteAuthLimiter.reset(ip);
                                     ws.auth = true;
                                     log.info('Remote client authenticated');
                                     sendInitialState(ws);
                                 } else {
+                                    remoteAuthLimiter.recordFailure(ip);
                                     log.warn('Remote client auth failed');
                                     ws.close(4004, 'Invalid credentials');
                                 }
 
                                 clearTimeout(authFail);
-                            } else {
                                 return;
                             }
+                            return;
                         }
 
                         switch (event) {
@@ -633,15 +697,21 @@ const enableServer = (config: RemoteConfig): Promise<void> => {
                                 break;
                             }
                             case 'proxy': {
-                                const toFetch = currentState.song?.imageUrl?.replaceAll(
-                                    /&(size|width|height)=\d+/g,
-                                    '',
+                                const toFetch = validateRemoteProxyUrl(
+                                    currentState.song?.imageUrl?.replaceAll(
+                                        /&(size|width|height)=\d+/g,
+                                        '',
+                                    ),
                                 );
 
                                 if (!toFetch) return;
 
                                 axios
-                                    .get(toFetch, { responseType: 'arraybuffer' })
+                                    .get(toFetch, {
+                                        maxContentLength: 5 * 1024 * 1024,
+                                        responseType: 'arraybuffer',
+                                        timeout: 8000,
+                                    })
                                     .then((resp) => {
                                         if (ws.readyState === WebSocket.OPEN) {
                                             send({
@@ -731,6 +801,9 @@ const enableServer = (config: RemoteConfig): Promise<void> => {
                             }
                             case 'volume': {
                                 let volume = Number(json.volume);
+                                if (!Number.isFinite(volume)) {
+                                    break;
+                                }
 
                                 if (volume > 100) {
                                     volume = 100;
@@ -882,16 +955,19 @@ ipcMain.on('update-rating', (_event, rating: number, serverId: string, ids: stri
 });
 
 ipcMain.on('update-repeat', (_event, repeat: PlayerRepeat) => {
+    if (!isValidPlayerRepeat(repeat)) return;
     currentState.repeat = repeat;
     broadcast({ data: repeat, event: 'repeat' });
 });
 
 ipcMain.on('update-shuffle', (_event, shuffle: boolean) => {
+    if (typeof shuffle !== 'boolean') return;
     currentState.shuffle = shuffle;
     broadcast({ data: shuffle, event: 'shuffle' });
 });
 
 ipcMain.on('update-playback', (_event, status: PlayerStatus) => {
+    if (!isValidPlayerStatus(status)) return;
     currentState.status = status;
     broadcast({ data: status, event: 'playback' });
 });

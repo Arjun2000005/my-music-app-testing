@@ -26,7 +26,14 @@ import {
     removeLocalTrack,
 } from '/@/main/backend/services/local-library.service';
 import { isLinux, isMacOS, isWindows } from '/@/main/env';
+import { isValidMpvBinaryPath } from '/@/main/features/core/player/mpv-security';
+import {
+    isReadableSettingsKey,
+    isSafeServerId,
+    validateWritableSetting,
+} from '/@/main/features/core/settings/settings-allowlist';
 import log, { setDiagnosticsSettingsGetter } from '/@/main/logger';
+import { grantDialogPaths } from '/@/main/utils/path-guard';
 import { type FeedbackClientMeta } from '/@/shared/types/feedback';
 import { Platform, type TitleTheme } from '/@/shared/types/types';
 
@@ -281,30 +288,76 @@ ipcMain.handle('get-feedback-client-meta', (): FeedbackClientMeta => {
 });
 
 ipcMain.handle('settings-get', (_event, data: { property: string }) => {
-    return store.get(`${data.property}`);
+    if (!isReadableSettingsKey(data?.property)) {
+        log.warn('Blocked settings-get for disallowed key', { property: data?.property });
+        return undefined;
+    }
+    return store.get(data.property);
 });
 
-ipcMain.on('settings-set', (__event, data: { property: string; value: any }) => {
-    if (data.value === undefined) {
-        store.delete(data.property);
-    } else {
-        store.set(data.property, data.value);
+const applyValidatedSetting = (property: unknown, value: unknown): boolean => {
+    const result = validateWritableSetting(property, value);
+    if (!result.ok) {
+        log.warn('Blocked settings write', { property, reason: result.reason });
+        return false;
     }
+    const key = property as string;
+    if (result.value === undefined) {
+        store.delete(key);
+        return true;
+    }
+    if (key === 'mpv_path' && typeof result.value === 'string' && result.value.trim()) {
+        if (!isValidMpvBinaryPath(result.value)) {
+            log.warn('Blocked invalid mpv_path setting write');
+            return false;
+        }
+    }
+    if (key === 'local_font_path' && typeof result.value === 'string' && result.value.trim()) {
+        const fontPath = result.value.trim();
+        const ext = path.extname(fontPath).toLowerCase();
+        if (
+            fontPath.includes('\0') ||
+            !['.otf', '.ttf', '.woff', '.woff2'].includes(ext) ||
+            !existsSync(fontPath)
+        ) {
+            log.warn('Blocked invalid local_font_path setting write');
+            return false;
+        }
+    }
+    store.set(key, result.value);
+    return true;
+};
+
+ipcMain.on('settings-set', (__event, data: { property: string; value: any }) => {
+    if (!data || typeof data !== 'object') return;
+    applyValidatedSetting(data.property, data.value);
 });
 
 ipcMain.handle('settings-set-sync', (__event, data: { property: string; value: any }) => {
-    if (data.value === null) {
-        store.delete(data.property);
-    } else {
-        store.set(data.property, data.value);
-    }
+    if (!data || typeof data !== 'object') return false;
+    return applyValidatedSetting(data.property, data.value);
+});
+
+ipcMain.handle('settings-set-ignore-cors', (_event, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') return false;
+    store.set('ignore_cors', enabled);
+    return true;
+});
+
+ipcMain.handle('settings-set-ignore-ssl', (_event, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') return false;
+    store.set('ignore_ssl', enabled);
+    return true;
 });
 
 ipcMain.handle('password-get', (_event, server: string): null | string => {
+    if (!isSafeServerId(server)) {
+        return null;
+    }
     if (safeStorage.isEncryptionAvailable()) {
         const servers = store.get('server') as Record<string, string> | undefined;
 
-        if (!servers) {
+        if (!servers || !Object.prototype.hasOwnProperty.call(servers, server)) {
             return null;
         }
 
@@ -320,8 +373,11 @@ ipcMain.handle('password-get', (_event, server: string): null | string => {
 });
 
 ipcMain.on('password-remove', (_event, server: string) => {
+    if (!isSafeServerId(server)) {
+        return;
+    }
     const passwords = store.get('server', {}) as Record<string, string>;
-    if (server in passwords) {
+    if (Object.prototype.hasOwnProperty.call(passwords, server)) {
         delete passwords[server];
     }
     store.set({ server: passwords });
@@ -329,6 +385,9 @@ ipcMain.on('password-remove', (_event, server: string) => {
 });
 
 ipcMain.handle('password-set', (_event, password: string, server: string) => {
+    if (!isSafeServerId(server) || typeof password !== 'string') {
+        return false;
+    }
     if (safeStorage.isEncryptionAvailable()) {
         const encrypted = safeStorage.encryptString(password);
         const passwords = store.get('server', {}) as Record<string, string>;
@@ -343,7 +402,12 @@ ipcMain.handle('password-set', (_event, password: string, server: string) => {
     return false;
 });
 
+const ALLOWED_THEMES = new Set<TitleTheme>(['dark', 'light', 'system']);
+
 ipcMain.on('theme-set', (_event, theme: TitleTheme) => {
+    if (!ALLOWED_THEMES.has(theme)) {
+        return;
+    }
     store.set('theme', theme);
     nativeTheme.themeSource = theme;
 });
@@ -353,6 +417,10 @@ ipcMain.handle('open-file-selector', async (_event, options: OpenDialogOptions) 
         ...options,
         properties: ['openFile'],
     });
+
+    if (!result.canceled && result.filePaths.length > 0) {
+        grantDialogPaths(result.filePaths);
+    }
 
     return result.filePaths[0] || null;
 });

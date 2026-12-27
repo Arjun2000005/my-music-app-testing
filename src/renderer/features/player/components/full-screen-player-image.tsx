@@ -555,122 +555,135 @@ const FullscreenCoverArt = memo(
 FullscreenCoverArt.displayName = 'FullscreenCoverArt';
 
 interface FullscreenTrackInfoProps {
+    hasAnimatedCover?: boolean;
     onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
 }
 
-const FullscreenTrackInfo = memo(({ onContextMenu }: FullscreenTrackInfoProps) => {
-    const { t } = useTranslation();
-    const currentSong = usePlayerSong();
-    const currentServerId = useCurrentServerId();
-    const isRadioActive = useIsRadioActive();
-    const { metadata: radioMetadata, stationName } = useRadioPlayer();
-    const showFavorites = useShowFavorites();
-    const { setStore } = useFullScreenPlayerStoreActions();
+const FullscreenTrackInfo = memo(
+    ({ hasAnimatedCover = false, onContextMenu }: FullscreenTrackInfoProps) => {
+        const { t } = useTranslation();
+        const currentSong = usePlayerSong();
+        const currentServerId = useCurrentServerId();
+        const isRadioActive = useIsRadioActive();
+        const { metadata: radioMetadata, stationName } = useRadioPlayer();
+        const showFavorites = useShowFavorites();
+        const { setStore } = useFullScreenPlayerStoreActions();
 
-    const addToFavoritesMutation = useCreateFavorite({});
-    const removeFromFavoritesMutation = useDeleteFavorite({});
+        const addToFavoritesMutation = useCreateFavorite({});
+        const removeFromFavoritesMutation = useDeleteFavorite({});
 
-    const isFavorite = Boolean(currentSong?.userFavorite);
-    const showLikeButton = !isRadioActive && showFavorites && Boolean(currentSong?.id);
+        const isFavorite = Boolean(currentSong?.userFavorite);
+        const showLikeButton = !isRadioActive && showFavorites && Boolean(currentSong?.id);
 
-    const displayTitle = useMemo(() => {
-        if (isRadioActive) {
-            return radioMetadata?.title || stationName || 'Radio';
-        }
-        if (!currentSong?.name) return '';
-        return currentSong.trackSubtitle
-            ? `${currentSong.name} (${currentSong.trackSubtitle})`
-            : currentSong.name;
-    }, [
-        currentSong?.name,
-        currentSong?.trackSubtitle,
-        isRadioActive,
-        radioMetadata?.title,
-        stationName,
-    ]);
-
-    const handleLikeToggle = useCallback(
-        (e: MouseEvent<HTMLButtonElement>) => {
-            e.stopPropagation();
-            if (!currentSong?.id) return;
-            const args = {
-                apiClientProps: { serverId: currentSong._serverId || currentServerId || '' },
-                query: { id: [currentSong.id], type: LibraryItem.SONG },
-            };
-            if (currentSong.userFavorite) {
-                removeFromFavoritesMutation.mutate(args);
-            } else {
-                addToFavoritesMutation.mutate(args);
+        const displayTitle = useMemo(() => {
+            if (isRadioActive) {
+                return radioMetadata?.title || stationName || 'Radio';
             }
-        },
-        [addToFavoritesMutation, currentServerId, currentSong, removeFromFavoritesMutation],
-    );
+            if (!currentSong?.name) return '';
+            return currentSong.trackSubtitle
+                ? `${currentSong.name} (${currentSong.trackSubtitle})`
+                : currentSong.name;
+        }, [
+            currentSong?.name,
+            currentSong?.trackSubtitle,
+            isRadioActive,
+            radioMetadata?.title,
+            stationName,
+        ]);
 
-    const handleArtistNavigate = useCallback(
-        (e: MouseEvent<HTMLSpanElement>) => {
-            if ((e.target as HTMLElement).closest('a')) {
-                setStore({
-                    expanded: false,
-                    visualizerExpanded: false,
-                    visualizerReturnToPlayer: false,
-                });
-            }
-        },
-        [setStore],
-    );
+        const handleLikeToggle = useCallback(
+            (e: MouseEvent<HTMLButtonElement>) => {
+                e.stopPropagation();
+                if (!currentSong?.id) return;
+                const args = {
+                    apiClientProps: { serverId: currentSong._serverId || currentServerId || '' },
+                    query: { id: [currentSong.id], type: LibraryItem.SONG },
+                };
+                if (currentSong.userFavorite) {
+                    removeFromFavoritesMutation.mutate(args);
+                } else {
+                    addToFavoritesMutation.mutate(args);
+                }
+            },
+            [addToFavoritesMutation, currentServerId, currentSong, removeFromFavoritesMutation],
+        );
 
-    const isExplicit = !isRadioActive && currentSong?.explicitStatus === ExplicitStatus.EXPLICIT;
+        const handleArtistNavigate = useCallback(
+            (e: MouseEvent<HTMLSpanElement>) => {
+                if ((e.target as HTMLElement).closest('a')) {
+                    setStore({
+                        expanded: false,
+                        visualizerExpanded: false,
+                        visualizerReturnToPlayer: false,
+                    });
+                }
+            },
+            [setStore],
+        );
 
-    return (
-        <div className={styles.infoSection} onContextMenu={onContextMenu}>
-            <div className={styles.infoText}>
-                <ScrollableText className={styles.trackTitle} text={displayTitle} />
-                <div className={styles.artistRow}>
-                    {isExplicit && <ExplicitBadge />}
-                    {isRadioActive ? (
-                        <span className={styles.artistText}>
-                            {radioMetadata?.artist || stationName || 'Radio'}
-                        </span>
-                    ) : (
-                        <span className={styles.artistText} onClick={handleArtistNavigate}>
-                            <JoinedArtists
-                                artistName={currentSong?.artistName || ''}
-                                artists={currentSong?.artists || []}
-                                linkProps={{
-                                    fw: 500,
-                                    isMuted: false,
-                                    size: 'sm',
-                                }}
-                                rootTextProps={{
-                                    fw: 500,
-                                    isMuted: false,
-                                    size: 'sm',
-                                }}
-                            />
-                        </span>
-                    )}
+        const isExplicit =
+            !isRadioActive && currentSong?.explicitStatus === ExplicitStatus.EXPLICIT;
+
+        return (
+            <div className={styles.infoSection} onContextMenu={onContextMenu}>
+                <div className={styles.infoText}>
+                    <ScrollableText className={styles.trackTitle} text={displayTitle} />
+                    <div className={styles.artistRow}>
+                        {isExplicit && <ExplicitBadge />}
+                        {isRadioActive ? (
+                            <span className={styles.artistText}>
+                                {radioMetadata?.artist || stationName || 'Radio'}
+                            </span>
+                        ) : (
+                            <span className={styles.artistText} onClick={handleArtistNavigate}>
+                                <JoinedArtists
+                                    artistName={currentSong?.artistName || ''}
+                                    artists={currentSong?.artists || []}
+                                    linkProps={{
+                                        fw: 500,
+                                        isMuted: false,
+                                        size: 'sm',
+                                    }}
+                                    rootTextProps={{
+                                        fw: 500,
+                                        isMuted: false,
+                                        size: 'sm',
+                                    }}
+                                />
+                            </span>
+                        )}
+                    </div>
                 </div>
-            </div>
 
-            {showLikeButton && (
-                <Tooltip
-                    label={isFavorite ? t('player.unfavorite') : t('player.favorite')}
-                    openDelay={300}
-                >
-                    <button
-                        aria-label={isFavorite ? t('player.unfavorite') : t('player.favorite')}
-                        aria-pressed={isFavorite}
-                        className={styles.likeButton}
-                        onClick={handleLikeToggle}
-                        type="button"
-                    >
-                        <LikeMorphIcon liked={isFavorite} />
-                    </button>
-                </Tooltip>
-            )}
-        </div>
-    );
-});
+                {(showLikeButton || (hasAnimatedCover && isElectron())) && (
+                    <div className={styles.infoActions}>
+                        {hasAnimatedCover && isElectron() && (
+                            <MotionCoverToggle stopPropagation variant="fullscreen" />
+                        )}
+                        {showLikeButton && (
+                            <Tooltip
+                                label={isFavorite ? t('player.unfavorite') : t('player.favorite')}
+                                openDelay={300}
+                            >
+                                <button
+                                    aria-label={
+                                        isFavorite ? t('player.unfavorite') : t('player.favorite')
+                                    }
+                                    aria-pressed={isFavorite}
+                                    className={styles.likeButton}
+                                    onClick={handleLikeToggle}
+                                    type="button"
+                                >
+                                    <LikeMorphIcon liked={isFavorite} />
+                                </button>
+                            </Tooltip>
+                        )}
+                    </div>
+                )}
+            </div>
+        );
+    },
+);
 
 FullscreenTrackInfo.displayName = 'FullscreenTrackInfo';
 
@@ -761,283 +774,278 @@ const FullscreenTimeline = memo(({ suspended = false }: { suspended?: boolean })
 
 FullscreenTimeline.displayName = 'FullscreenTimeline';
 
-interface FullscreenTransportControlsProps {
-    hasAnimatedCover?: boolean;
-}
+const FullscreenTransportControls = memo(() => {
+    const { t } = useTranslation();
+    const currentSong = usePlayerSong();
+    const status = usePlayerStatus();
+    const shuffle = usePlayerShuffle();
+    const repeat = usePlayerRepeat();
+    const isRadioActive = useIsRadioActive();
+    const isPlayingRadio = useIsPlayingRadio();
+    const { currentStreamUrl } = useRadioPlayer();
+    const { pause: pauseRadio, play: playRadio } = useRadioControls();
+    const { mediaNext, mediaPrevious, mediaTogglePlayPause, toggleRepeat, toggleShuffle } =
+        usePlayer();
 
-const FullscreenTransportControls = memo(
-    ({ hasAnimatedCover = false }: FullscreenTransportControlsProps) => {
-        const { t } = useTranslation();
-        const currentSong = usePlayerSong();
-        const status = usePlayerStatus();
-        const shuffle = usePlayerShuffle();
-        const repeat = usePlayerRepeat();
-        const isRadioActive = useIsRadioActive();
-        const isPlayingRadio = useIsPlayingRadio();
-        const { currentStreamUrl } = useRadioPlayer();
-        const { pause: pauseRadio, play: playRadio } = useRadioControls();
-        const { mediaNext, mediaPrevious, mediaTogglePlayPause, toggleRepeat, toggleShuffle } =
-            usePlayer();
+    const isShuffleActive = shuffle !== PlayerShuffle.NONE;
+    const isRepeatActive = repeat !== PlayerRepeat.NONE;
+    const isPlaying = isRadioActive ? isPlayingRadio : status === PlayerStatus.PLAYING;
+    const isPlayDisabled = isRadioActive ? !currentStreamUrl : currentSong?.id === undefined;
 
-        const isShuffleActive = shuffle !== PlayerShuffle.NONE;
-        const isRepeatActive = repeat !== PlayerRepeat.NONE;
-        const isPlaying = isRadioActive ? isPlayingRadio : status === PlayerStatus.PLAYING;
-        const isPlayDisabled = isRadioActive ? !currentStreamUrl : currentSong?.id === undefined;
-
-        const handlePlayPause = useCallback(
-            (e: MouseEvent<HTMLButtonElement>) => {
-                e.stopPropagation();
-                if (isRadioActive) {
-                    if (isPlayingRadio) {
-                        pauseRadio();
-                    } else if (currentStreamUrl) {
-                        playRadio();
-                    }
-                    return;
+    const handlePlayPause = useCallback(
+        (e: MouseEvent<HTMLButtonElement>) => {
+            e.stopPropagation();
+            if (isRadioActive) {
+                if (isPlayingRadio) {
+                    pauseRadio();
+                } else if (currentStreamUrl) {
+                    playRadio();
                 }
-                mediaTogglePlayPause();
+                return;
+            }
+            mediaTogglePlayPause();
+        },
+        [
+            currentStreamUrl,
+            isPlayingRadio,
+            isRadioActive,
+            mediaTogglePlayPause,
+            pauseRadio,
+            playRadio,
+        ],
+    );
+
+    const shuffleLabel = isShuffleActive
+        ? t('player.shuffle')
+        : t('player.shuffle', { context: 'off' });
+
+    const repeatLabel =
+        repeat === PlayerRepeat.NONE
+            ? t('player.repeat', { context: 'off' })
+            : repeat === PlayerRepeat.ALL
+              ? t('player.repeat', { context: 'all' })
+              : t('player.repeat', { context: 'one' });
+
+    return (
+        <div className={styles.transportSection}>
+            <Tooltip label={shuffleLabel} openDelay={300}>
+                <button
+                    aria-label={shuffleLabel}
+                    aria-pressed={isShuffleActive}
+                    className={clsx(
+                        styles.controlButton,
+                        styles.controlButtonSecondary,
+                        isShuffleActive && styles.controlButtonActive,
+                    )}
+                    disabled={isRadioActive}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        toggleShuffle();
+                    }}
+                    type="button"
+                >
+                    <Icon icon="mediaShuffle" size={30} />
+                </button>
+            </Tooltip>
+
+            <Tooltip label={t('player.previous')} openDelay={300}>
+                <button
+                    aria-label={t('player.previous')}
+                    className={styles.controlButton}
+                    disabled={isRadioActive}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        mediaPrevious(e.altKey);
+                    }}
+                    type="button"
+                >
+                    <Icon icon="linerPrevious" size={30} />
+                </button>
+            </Tooltip>
+
+            <Tooltip label={isPlaying ? t('player.pause') : t('player.play')} openDelay={300}>
+                <button
+                    aria-label={isPlaying ? t('player.pause') : t('player.play')}
+                    className={clsx(styles.controlButton, styles.controlButtonPlay)}
+                    disabled={isPlayDisabled}
+                    onClick={handlePlayPause}
+                    type="button"
+                >
+                    <span className={styles.playPauseFrame}>
+                        <PlayPauseMorphIcon playing={isPlaying} />
+                    </span>
+                </button>
+            </Tooltip>
+
+            <Tooltip label={t('player.next')} openDelay={300}>
+                <button
+                    aria-label={t('player.next')}
+                    className={styles.controlButton}
+                    disabled={isRadioActive}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        mediaNext(e.altKey);
+                    }}
+                    type="button"
+                >
+                    <Icon icon="linerNext" size={30} />
+                </button>
+            </Tooltip>
+
+            <Tooltip label={repeatLabel} openDelay={300}>
+                <button
+                    aria-label={repeatLabel}
+                    aria-pressed={isRepeatActive}
+                    className={clsx(
+                        styles.controlButton,
+                        styles.controlButtonSecondary,
+                        isRepeatActive && styles.controlButtonActive,
+                    )}
+                    disabled={isRadioActive}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        toggleRepeat();
+                    }}
+                    type="button"
+                >
+                    <Icon
+                        icon={repeat === PlayerRepeat.ONE ? 'mediaRepeatOne' : 'mediaRepeat'}
+                        size={31}
+                    />
+                </button>
+            </Tooltip>
+        </div>
+    );
+});
+
+FullscreenTransportControls.displayName = 'FullscreenTransportControls';
+
+export const FullScreenPlayerImage = memo(
+    ({
+        isActive = true,
+        isCoverFocused = false,
+        isSettled = true,
+        layout = 'vertical',
+        onToggleCoverFocus,
+    }: FullScreenPlayerImageProps) => {
+        const currentSong = usePlayerSong();
+        const isRadioActive = useIsRadioActive();
+        const { blurExplicitImages } = useGeneralSettings();
+        const visualEffects = useVisualEffects();
+        const shouldReduceMotion = useReducedMotion();
+        const horizontal = layout === 'horizontal' && !isCoverFocused;
+        const [availableMotionKey, setAvailableMotionKey] = useState('');
+
+        const explicitBlurred =
+            !isRadioActive &&
+            Boolean(blurExplicitImages && currentSong?.explicitStatus === ExplicitStatus.EXPLICIT);
+        const motionTrackKey =
+            visualEffects &&
+            !isRadioActive &&
+            !explicitBlurred &&
+            currentSong?.name &&
+            currentSong?.artistName
+                ? `${currentSong.name}|${currentSong.artistName}|${currentSong.album || ''}`
+                : '';
+        const hasAnimatedCover = Boolean(motionTrackKey && availableMotionKey === motionTrackKey);
+
+        const handleMotionAvailableChange = useCallback(
+            (available: boolean) => {
+                setAvailableMotionKey(available && motionTrackKey ? motionTrackKey : '');
             },
-            [
-                currentStreamUrl,
-                isPlayingRadio,
-                isRadioActive,
-                mediaTogglePlayPause,
-                pauseRadio,
-                playRadio,
-            ],
+            [motionTrackKey],
         );
 
-        const shuffleLabel = isShuffleActive
-            ? t('player.shuffle')
-            : t('player.shuffle', { context: 'off' });
+        const handleCoverClick = useCallback(
+            (e: MouseEvent<HTMLDivElement>) => {
+                if (!onToggleCoverFocus) return;
+                e.stopPropagation();
+                onToggleCoverFocus();
+            },
+            [onToggleCoverFocus],
+        );
 
-        const repeatLabel =
-            repeat === PlayerRepeat.NONE
-                ? t('player.repeat', { context: 'off' })
-                : repeat === PlayerRepeat.ALL
-                  ? t('player.repeat', { context: 'all' })
-                  : t('player.repeat', { context: 'one' });
-
-        const showMotionToggle = Boolean(hasAnimatedCover && isElectron());
+        const handleContextMenu = useCallback(
+            (e: MouseEvent<HTMLDivElement>) => {
+                if (!currentSong) return;
+                e.preventDefault();
+                e.stopPropagation();
+                ContextMenuController.call({
+                    cmd: { items: [currentSong], type: LibraryItem.SONG },
+                    event: e,
+                });
+            },
+            [currentSong],
+        );
 
         return (
-            <div className={styles.transportSection}>
-                <Tooltip label={shuffleLabel} openDelay={300}>
-                    <button
-                        aria-label={shuffleLabel}
-                        aria-pressed={isShuffleActive}
+            <div className={clsx(styles.playerContainer, 'full-screen-player-image-container')}>
+                <div
+                    className={clsx(
+                        styles.linerColumn,
+                        horizontal && styles.linerColumnHorizontal,
+                        isCoverFocused && styles.linerColumnCoverFocused,
+                    )}
+                >
+                    <div
                         className={clsx(
-                            styles.controlButton,
-                            styles.controlButtonSecondary,
-                            isShuffleActive && styles.controlButtonActive,
+                            styles.coverSlot,
+                            horizontal && styles.coverSlotHorizontal,
+                            onToggleCoverFocus && styles.coverSlotInteractive,
                         )}
-                        disabled={isRadioActive}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            toggleShuffle();
-                        }}
-                        type="button"
                     >
-                        <Icon icon="mediaShuffle" size={30} />
-                    </button>
-                </Tooltip>
-
-                <Tooltip label={t('player.previous')} openDelay={300}>
-                    <button
-                        aria-label={t('player.previous')}
-                        className={styles.controlButton}
-                        disabled={isRadioActive}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            mediaPrevious(e.altKey);
-                        }}
-                        type="button"
-                    >
-                        <Icon icon="linerPrevious" size={30} />
-                    </button>
-                </Tooltip>
-
-                <Tooltip label={isPlaying ? t('player.pause') : t('player.play')} openDelay={300}>
-                    <button
-                        aria-label={isPlaying ? t('player.pause') : t('player.play')}
-                        className={clsx(styles.controlButton, styles.controlButtonPlay)}
-                        disabled={isPlayDisabled}
-                        onClick={handlePlayPause}
-                        type="button"
-                    >
-                        <span className={styles.playPauseFrame}>
-                            <PlayPauseMorphIcon playing={isPlaying} />
-                        </span>
-                    </button>
-                </Tooltip>
-
-                <Tooltip label={t('player.next')} openDelay={300}>
-                    <button
-                        aria-label={t('player.next')}
-                        className={styles.controlButton}
-                        disabled={isRadioActive}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            mediaNext(e.altKey);
-                        }}
-                        type="button"
-                    >
-                        <Icon icon="linerNext" size={30} />
-                    </button>
-                </Tooltip>
-
-                <Tooltip label={repeatLabel} openDelay={300}>
-                    <button
-                        aria-label={repeatLabel}
-                        aria-pressed={isRepeatActive}
-                        className={clsx(
-                            styles.controlButton,
-                            styles.controlButtonSecondary,
-                            isRepeatActive && styles.controlButtonActive,
-                        )}
-                        disabled={isRadioActive}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            toggleRepeat();
-                        }}
-                        type="button"
-                    >
-                        <Icon
-                            icon={repeat === PlayerRepeat.ONE ? 'mediaRepeatOne' : 'mediaRepeat'}
-                            size={31}
+                        <FullscreenCoverArt
+                            isActive={isActive}
+                            isSettled={isSettled}
+                            onClick={onToggleCoverFocus ? handleCoverClick : undefined}
+                            onContextMenu={handleContextMenu}
+                            onMotionAvailableChange={handleMotionAvailableChange}
                         />
-                    </button>
-                </Tooltip>
-
-                {showMotionToggle && (
-                    <div className={styles.motionToggleSlot}>
-                        <MotionCoverToggle stopPropagation variant="fullscreen" />
                     </div>
-                )}
+
+                    <motion.div
+                        animate={
+                            isCoverFocused
+                                ? { height: 0, opacity: 0, overflow: 'hidden' }
+                                : {
+                                      height: 'auto',
+                                      opacity: 1,
+                                      overflow: 'hidden',
+                                      transitionEnd: { overflow: 'visible' },
+                                  }
+                        }
+                        aria-hidden={isCoverFocused}
+                        className={clsx(
+                            styles.controlsCollapse,
+                            isCoverFocused && styles.controlsCollapseHidden,
+                        )}
+                        initial={false}
+                        transition={
+                            shouldReduceMotion ? REDUCED_MOTION_TRANSITION : LAYOUT_TRANSITION
+                        }
+                    >
+                        <div
+                            className={clsx(
+                                styles.controlsSlot,
+                                horizontal && styles.controlsSlotHorizontal,
+                            )}
+                        >
+                            <FullscreenTrackInfo
+                                hasAnimatedCover={hasAnimatedCover}
+                                onContextMenu={handleContextMenu}
+                            />
+                            <FullscreenTimeline
+                                key={currentSong?._uniqueId || 'no-song'}
+                                suspended={!isActive}
+                            />
+                            <FullscreenTransportControls />
+                            <FullscreenVolumeControl />
+                        </div>
+                    </motion.div>
+                </div>
             </div>
         );
     },
 );
 
-FullscreenTransportControls.displayName = 'FullscreenTransportControls';
-
-export const FullScreenPlayerImage = ({
-    isActive = true,
-    isCoverFocused = false,
-    isSettled = true,
-    layout = 'vertical',
-    onToggleCoverFocus,
-}: FullScreenPlayerImageProps) => {
-    const currentSong = usePlayerSong();
-    const isRadioActive = useIsRadioActive();
-    const { blurExplicitImages } = useGeneralSettings();
-    const visualEffects = useVisualEffects();
-    const shouldReduceMotion = useReducedMotion();
-    const horizontal = layout === 'horizontal' && !isCoverFocused;
-    const [availableMotionKey, setAvailableMotionKey] = useState('');
-
-    const explicitBlurred =
-        !isRadioActive &&
-        Boolean(blurExplicitImages && currentSong?.explicitStatus === ExplicitStatus.EXPLICIT);
-    const motionTrackKey =
-        visualEffects &&
-        !isRadioActive &&
-        !explicitBlurred &&
-        currentSong?.name &&
-        currentSong?.artistName
-            ? `${currentSong.name}|${currentSong.artistName}|${currentSong.album || ''}`
-            : '';
-    const hasAnimatedCover = Boolean(motionTrackKey && availableMotionKey === motionTrackKey);
-
-    const handleMotionAvailableChange = useCallback(
-        (available: boolean) => {
-            setAvailableMotionKey(available && motionTrackKey ? motionTrackKey : '');
-        },
-        [motionTrackKey],
-    );
-
-    const handleCoverClick = useCallback(
-        (e: MouseEvent<HTMLDivElement>) => {
-            if (!onToggleCoverFocus) return;
-            e.stopPropagation();
-            onToggleCoverFocus();
-        },
-        [onToggleCoverFocus],
-    );
-
-    const handleContextMenu = useCallback(
-        (e: MouseEvent<HTMLDivElement>) => {
-            if (!currentSong) return;
-            e.preventDefault();
-            e.stopPropagation();
-            ContextMenuController.call({
-                cmd: { items: [currentSong], type: LibraryItem.SONG },
-                event: e,
-            });
-        },
-        [currentSong],
-    );
-
-    return (
-        <div className={clsx(styles.playerContainer, 'full-screen-player-image-container')}>
-            <div
-                className={clsx(
-                    styles.linerColumn,
-                    horizontal && styles.linerColumnHorizontal,
-                    isCoverFocused && styles.linerColumnCoverFocused,
-                )}
-            >
-                <div
-                    className={clsx(
-                        styles.coverSlot,
-                        horizontal && styles.coverSlotHorizontal,
-                        onToggleCoverFocus && styles.coverSlotInteractive,
-                    )}
-                >
-                    <FullscreenCoverArt
-                        isActive={isActive}
-                        isSettled={isSettled}
-                        onClick={onToggleCoverFocus ? handleCoverClick : undefined}
-                        onContextMenu={handleContextMenu}
-                        onMotionAvailableChange={handleMotionAvailableChange}
-                    />
-                </div>
-
-                <motion.div
-                    animate={
-                        isCoverFocused
-                            ? { height: 0, opacity: 0, overflow: 'hidden' }
-                            : {
-                                  height: 'auto',
-                                  opacity: 1,
-                                  overflow: 'hidden',
-                                  transitionEnd: { overflow: 'visible' },
-                              }
-                    }
-                    aria-hidden={isCoverFocused}
-                    className={clsx(
-                        styles.controlsCollapse,
-                        isCoverFocused && styles.controlsCollapseHidden,
-                    )}
-                    initial={false}
-                    transition={shouldReduceMotion ? REDUCED_MOTION_TRANSITION : LAYOUT_TRANSITION}
-                >
-                    <div
-                        className={clsx(
-                            styles.controlsSlot,
-                            horizontal && styles.controlsSlotHorizontal,
-                        )}
-                    >
-                        <FullscreenTrackInfo onContextMenu={handleContextMenu} />
-                        <FullscreenTimeline
-                            key={currentSong?._uniqueId || 'no-song'}
-                            suspended={!isActive}
-                        />
-                        <FullscreenTransportControls hasAnimatedCover={hasAnimatedCover} />
-                        <FullscreenVolumeControl />
-                    </div>
-                </motion.div>
-            </div>
-        </div>
-    );
-};
+FullScreenPlayerImage.displayName = 'FullScreenPlayerImage';

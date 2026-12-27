@@ -3,6 +3,8 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { isAllowedLocalPathSync, isPathInsideDir } from '../../utils/path-guard';
+
 export interface LocalFolderNode {
     fileCount: number;
     id: string;
@@ -186,14 +188,7 @@ export async function initializeLocalLibraryConfig(configFilePath: string): Prom
 }
 
 export function isAllowedLocalPath(candidatePath: string): boolean {
-    if (!candidatePath || typeof candidatePath !== 'string') return false;
-    const resolved = normalizeResolvedPath(candidatePath);
-    for (const root of allowedRoots) {
-        if (isSameOrInsideDir(resolved, root)) {
-            return true;
-        }
-    }
-    return false;
+    return isAllowedLocalPathSync(candidatePath, Array.from(allowedRoots)) !== null;
 }
 
 export function isSupportedAudioFile(filePath: string): boolean {
@@ -275,17 +270,13 @@ export async function removeLocalTrack(pathOrId: string): Promise<{ removed: boo
 
 export function resolveLocalFilePath(pathOrId: string): null | string {
     if (!pathOrId) return null;
+    const roots = Array.from(allowedRoots);
     if (pathOrId.startsWith('local_')) {
         const mapped = trackPathById.get(pathOrId);
-        if (mapped && isAllowedLocalPath(mapped)) {
-            return mapped;
-        }
-        return null;
+        return mapped ? isAllowedLocalPathSync(mapped, roots) : null;
     }
 
-    const resolved = normalizeResolvedPath(pathOrId);
-    if (!isAllowedLocalPath(resolved)) return null;
-    return resolved;
+    return isAllowedLocalPathSync(pathOrId, roots);
 }
 
 export function resolveLocalStreamInfo(
@@ -340,6 +331,7 @@ export async function scanLocalSources(rootsOverride?: string[]): Promise<LocalS
 
     const mm = await import('music-metadata');
     const songs: LocalScannedSong[] = [];
+    const seenTrackIds = rootsOverride ? null : new Set<string>();
     const concurrency = 8;
 
     for (let i = 0; i < allFiles.length; i += concurrency) {
@@ -356,6 +348,7 @@ export async function scanLocalSources(rootsOverride?: string[]): Promise<LocalS
                     const folderPath = path.dirname(filePath);
                     const folderName = path.basename(folderPath) || 'Local Music';
                     const id = hashId('local', filePath);
+                    seenTrackIds?.add(id);
 
                     let title = stemTitle;
                     let artistList: string[] = [];
@@ -480,6 +473,14 @@ export async function scanLocalSources(rootsOverride?: string[]): Promise<LocalS
 
         for (const item of parsedBatch) {
             if (item) songs.push(item);
+        }
+    }
+
+    if (seenTrackIds) {
+        for (const cachedId of trackPathById.keys()) {
+            if (!seenTrackIds.has(cachedId)) {
+                trackPathById.delete(cachedId);
+            }
         }
     }
 
@@ -611,7 +612,9 @@ async function findSidecarArtwork(
     dirPath: string,
 ): Promise<null | { buffer: Buffer; mimeType: string }> {
     try {
-        const entries = await fs.readdir(dirPath);
+        const realDir = await fs.realpath(dirPath);
+        if (!isAllowedLocalPath(realDir)) return null;
+        const entries = await fs.readdir(realDir);
         const lowerToActual = new Map<string, string>();
         for (const name of entries) {
             lowerToActual.set(name.toLowerCase(), name);
@@ -619,9 +622,13 @@ async function findSidecarArtwork(
         for (const candidate of SIDECAR_ARTWORK_NAMES) {
             const actual = lowerToActual.get(candidate);
             if (!actual) continue;
-            const fullPath = path.join(dirPath, actual);
-            const ext = path.extname(actual).toLowerCase();
-            const buffer = await fs.readFile(fullPath);
+            const fullPath = path.join(realDir, actual);
+            const realFull = await fs.realpath(fullPath);
+            if (!isPathInsideDir(realFull, realDir) || !isAllowedLocalPath(realFull)) {
+                continue;
+            }
+            const ext = path.extname(realFull).toLowerCase();
+            const buffer = await fs.readFile(realFull);
             return {
                 buffer,
                 mimeType: SIDECAR_MIME_BY_EXT[ext] || 'image/jpeg',

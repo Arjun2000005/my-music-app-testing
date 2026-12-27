@@ -148,7 +148,10 @@ export const MobileFullscreenPlayer = () => {
     const { t } = useTranslation();
     const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
-    const { activeTab, dynamicBackground, dynamicIsImage, opacity } = useFullScreenPlayerStore();
+    const activeTab = useFullScreenPlayerStore((state) => state.activeTab);
+    const dynamicBackground = useFullScreenPlayerStore((state) => state.dynamicBackground);
+    const dynamicIsImage = useFullScreenPlayerStore((state) => state.dynamicIsImage);
+    const opacity = useFullScreenPlayerStore((state) => state.opacity);
     const currentSong = usePlayerSong();
     const { currentSong: currentSongData } = usePlayerData();
     const isRadioActive = useIsRadioActive();

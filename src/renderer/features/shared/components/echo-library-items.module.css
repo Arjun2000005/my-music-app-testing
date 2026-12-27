@@ -949,45 +949,41 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     align-items: center;
     justify-content: center;
-    min-height: 240px;
-    padding: 36px 24px;
+    min-height: 280px;
+    padding: 52px 24px;
     text-align: center;
-    background: var(--theme-colors-surface, #17171d);
-    border: 1px dashed rgb(255 255 255 / 12%);
-    border-radius: 14px;
-
-    @mixin light {
-        background: #f5f5f8;
-        border-color: rgb(0 0 0 / 12%);
-    }
+    background: transparent;
+    border: none;
+    border-radius: 16px;
 }
 
 .empty-icon-wrap {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 48px;
-    margin-bottom: 4px;
-    color: var(--theme-colors-primary, #ff2957);
-    background: rgb(255 41 87 / 12%);
+    width: 52px;
+    height: 52px;
+    margin-bottom: 6px;
+    color: var(--theme-colors-primary, #ff003d);
+    background: color-mix(in srgb, var(--theme-colors-primary, #ff003d) 12%, transparent);
     border-radius: 50%;
 }
 
 .empty-title {
     margin: 0;
-    font-size: 1.05rem;
+    font-size: 1.15rem;
     font-weight: 700;
     color: var(--theme-colors-foreground, #f5f5f7);
+    letter-spacing: -0.015em;
 }
 
 .empty-description {
-    max-width: 440px;
+    max-width: 360px;
     margin: 0;
-    font-size: 0.86rem;
+    font-size: 0.88rem;
     line-height: 1.5;
     color: var(--theme-colors-foreground-muted, #9b9ba8);
 }
@@ -995,9 +991,9 @@
 .empty-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 12px;
     justify-content: center;
-    margin-top: 8px;
+    margin-top: 14px;
 }
 
 @media (hover: none) {
@@ -1242,15 +1238,10 @@
 
 .hero-play-pill-btn:hover:not(:disabled) {
     background: rgb(255 255 255 / 90%);
-    transform: scale(1.02);
 
     @mixin light {
         background: #222;
     }
-}
-
-.hero-play-pill-btn:active:not(:disabled) {
-    transform: scale(0.98);
 }
 
 .hero-play-pill-btn:disabled {
@@ -1292,16 +1283,11 @@
 .hero-secondary-pill-btn:hover:not(:disabled) {
     background: rgb(255 255 255 / 18%);
     border-color: rgb(255 255 255 / 22%);
-    transform: scale(1.02);
 
     @mixin light {
         background: rgb(0 0 0 / 11%);
         border-color: rgb(0 0 0 / 18%);
     }
-}
-
-.hero-secondary-pill-btn:active:not(:disabled) {
-    transform: scale(0.98);
 }
 
 .hero-secondary-pill-btn:disabled {

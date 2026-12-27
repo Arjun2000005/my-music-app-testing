@@ -188,4 +188,33 @@ describe('Local Library Backend Service', () => {
         expect(getSavedLocalRoots()).toEqual([]);
         expect(isAllowedLocalPath(path.join(musicDir, '01-intro.mp3'))).toBe(false);
     });
+
+    it('prunes deleted files from trackPathById on full rescan', async () => {
+        parseFileMock.mockResolvedValue({
+            common: { album: 'Test', artist: 'Echo', title: 'Track' },
+            format: { codec: 'MP3', container: 'MPEG', duration: 60 },
+        });
+        await addLocalRoots([musicDir]);
+
+        const first = await scanLocalSources();
+        expect(first.songs).toHaveLength(2);
+        const intro = first.songs.find((s) => s.fileName === '01-intro.mp3')!;
+        const flac = first.songs.find((s) => s.fileName === '02-deep-lake.flac')!;
+        expect(resolveLocalFilePath(intro.id)).toBe(intro.path);
+
+        await fs.unlink(intro.path);
+
+        // Partial rootsOverride scan should not prune unrelated tracked IDs
+        await scanLocalSources([subAlbumDir]);
+        await fs.writeFile(intro.path, Buffer.from('0123456789abcdef'));
+        expect(resolveLocalFilePath(intro.id)).toBe(intro.path);
+
+        // Full rescan removes deleted track IDs while keeping surviving files
+        await fs.unlink(intro.path);
+        const second = await scanLocalSources();
+        expect(second.songs).toHaveLength(1);
+        await fs.writeFile(intro.path, Buffer.from('0123456789abcdef'));
+        expect(resolveLocalFilePath(intro.id)).toBeNull();
+        expect(resolveLocalFilePath(flac.id)).toBe(flac.path);
+    });
 });

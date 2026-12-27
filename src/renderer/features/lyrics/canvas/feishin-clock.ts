@@ -13,6 +13,7 @@ import { PlayerStatus } from '/@/shared/types/types';
 const MAX_CARRY_MS = 850;
 const SEEK_JUMP_THRESHOLD_MS = 220;
 const JITTER_BACKWARD_TOLERANCE_MS = 35;
+const AUDIO_BACKWARD_TOLERANCE_MS = 120;
 
 export interface FeishinClockController {
     clock: LyricsClock;
@@ -38,6 +39,7 @@ export function createFeishinLyricsClock(options: {
     let anchorTimeMs = useTimestampStoreBase.getState().timestamp * 1000;
     let anchorPerfMs = performance.now();
     let lastDeliveredMs = anchorTimeMs;
+    let lastStoreMs = anchorTimeMs;
     let audioAnchor: AudioAnchor | null = null;
 
     const rawTimeMs = (): number => {
@@ -47,8 +49,14 @@ export function createFeishinLyricsClock(options: {
             const frameMs = performance.now();
             if (!audioAnchor || audioAnchor.mediaMs !== mediaMs) {
                 audioAnchor = { frameMs, mediaMs, rate: audio.playbackRate || 1 };
-                lastDeliveredMs = mediaMs;
-                return mediaMs;
+                // Hold lastDeliveredMs across small extrapolation overshoots while staying locked to mediaMs.
+                if (
+                    mediaMs >= lastDeliveredMs ||
+                    lastDeliveredMs - mediaMs > AUDIO_BACKWARD_TOLERANCE_MS
+                ) {
+                    lastDeliveredMs = mediaMs;
+                }
+                return lastDeliveredMs;
             }
             const carried = Math.min(Math.max(frameMs - audioAnchor.frameMs, 0), 100);
             const extrapolated = audioAnchor.mediaMs + carried * audioAnchor.rate;
@@ -73,11 +81,14 @@ export function createFeishinLyricsClock(options: {
         anchorTimeMs = timeMs;
         anchorPerfMs = performance.now();
         lastDeliveredMs = timeMs;
+        lastStoreMs = timeMs;
         audioAnchor = null;
+        lastAudioScanMs = 0;
     };
 
     const unsubscribeProgress = subscribePlayerProgress(({ timestamp }) => {
         const incomingMs = timestamp * 1000;
+        lastStoreMs = incomingMs;
         if (status !== PlayerStatus.PLAYING) {
             reanchor(incomingMs);
             onSeekOrStatusChange?.();
@@ -132,18 +143,46 @@ export function createFeishinLyricsClock(options: {
             onSeekOrStatusChange?.();
         },
         syncFromStore: () => {
+            const prevStatus = status;
             status = usePlayerStoreBase.getState().player.status;
             speed = usePlayerStoreBase.getState().player.speed || 1;
-            reanchor(useTimestampStoreBase.getState().timestamp * 1000);
+            const storeMs = useTimestampStoreBase.getState().timestamp * 1000;
+            // While continuously playing with an unchanged store poll, keep elapsed extrapolation so unsuspending never rewinds.
+            if (
+                prevStatus !== status ||
+                status !== PlayerStatus.PLAYING ||
+                storeMs !== lastStoreMs
+            ) {
+                reanchor(storeMs);
+            }
             onSeekOrStatusChange?.();
         },
     };
 }
 
+const AUDIO_SCAN_COOLDOWN_MS = 250;
 let cachedAudioEl: HTMLAudioElement | null = null;
+let lastAudioScanMs = 0;
+let audioPlayListenerAttached = false;
+
+function ensureAudioPlayListener() {
+    if (audioPlayListenerAttached || typeof document === 'undefined') return;
+    audioPlayListenerAttached = true;
+    document.addEventListener(
+        'play',
+        (event) => {
+            if (event.target instanceof HTMLAudioElement) {
+                cachedAudioEl = event.target;
+                lastAudioScanMs = 0;
+            }
+        },
+        true,
+    );
+}
 
 function findRunningAudio(): HTMLAudioElement | null {
     if (typeof document === 'undefined') return null;
+    ensureAudioPlayListener();
     if (
         cachedAudioEl &&
         cachedAudioEl.isConnected &&
@@ -154,6 +193,11 @@ function findRunningAudio(): HTMLAudioElement | null {
     ) {
         return cachedAudioEl;
     }
+    const now = performance.now();
+    if (lastAudioScanMs > 0 && now - lastAudioScanMs < AUDIO_SCAN_COOLDOWN_MS) {
+        return null;
+    }
+    lastAudioScanMs = now;
     const audios = document.querySelectorAll('audio');
     for (let i = 0; i < audios.length; i += 1) {
         const a = audios[i];

@@ -50,6 +50,16 @@ const NETWORK_RETRY_DELAYS_MS = [600, 1200, 2000, 3000, 4000];
 const NETWORK_RETRY_RESET_SEC = 10;
 const STALL_RECOVERY_TIMEOUT_MS = 6000;
 
+// react-player@2.16.1 reads disableDeferredLoading in Player.js (FilePlayer does not set
+// forceLoad), but omits it from propTypes so ReactPlayer forwards it to the DOM wrapper div.
+export const PlayerWrapper = ({
+    disableDeferredLoading: _ignored,
+    ...rest
+}: React.HTMLAttributes<HTMLDivElement> & { disableDeferredLoading?: boolean }) => {
+    void _ignored;
+    return <div {...rest} />;
+};
+
 const pendingReloadCleanups = new WeakMap<HTMLAudioElement, () => void>();
 
 const clearPendingReload = (audio: HTMLAudioElement | null | undefined) => {
@@ -960,6 +970,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 url={src1 || EMPTY_SOURCE}
                 volume={isTransitioning ? convertToLogVolume(rawVolume1Ref.current) : baseLogVolume}
                 width={0}
+                wrapper={PlayerWrapper}
             />
             <ReactPlayerComponent
                 config={config2}
@@ -981,6 +992,7 @@ export const WebPlayerEngine = (props: WebPlayerEngineProps) => {
                 url={src2 || EMPTY_SOURCE}
                 volume={isTransitioning ? convertToLogVolume(rawVolume2Ref.current) : baseLogVolume}
                 width={0}
+                wrapper={PlayerWrapper}
             />
         </div>
     );

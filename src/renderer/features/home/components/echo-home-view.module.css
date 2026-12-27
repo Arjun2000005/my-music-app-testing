@@ -61,36 +61,8 @@
     flex: none;
     align-items: center;
     justify-content: center;
+    min-height: clamp(156px, min(20cqi, 26dvh), 282px);
     padding-right: clamp(0px, 2.2cqi, 36px);
-}
-
-.dev-onboarding-reset-btn {
-    position: absolute;
-    top: 12px;
-    right: 0;
-    z-index: 2;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 30px;
-    height: 30px;
-    padding: 0;
-    color: var(--theme-colors-foreground-muted, #b4b4c0);
-    cursor: pointer;
-    background: color-mix(in srgb, var(--theme-colors-background, #111) 55%, transparent);
-    border: 1px solid color-mix(in srgb, var(--theme-colors-foreground) 14%, transparent);
-    border-radius: 9999px;
-    opacity: 0.72;
-    transition:
-        opacity 140ms ease,
-        color 140ms ease,
-        background-color 140ms ease;
-
-    &:hover {
-        color: var(--theme-colors-foreground, #fff);
-        background: color-mix(in srgb, var(--theme-colors-foreground) 12%, transparent);
-        opacity: 1;
-    }
 }
 
 .welcome-label {
@@ -105,14 +77,14 @@
 }
 
 .user-name {
-    padding-bottom: 0.08em;
-    margin: 0;
+    padding-bottom: 0.2em;
+    margin: 0 0 -0.16em;
     overflow: hidden;
     text-overflow: ellipsis;
     font-family: 'Bricolage Grotesque', var(--theme-content-font-family, system-ui), sans-serif;
     font-size: clamp(54px, 8.8cqi, 134px);
     font-weight: 800;
-    line-height: 0.92;
+    line-height: 1.08;
     letter-spacing: -0.04em;
     white-space: nowrap;
 }
@@ -991,6 +963,12 @@
 
     .user-name {
         font-size: clamp(42px, 12.5cqi, 58px);
+    }
+}
+
+@media (width <= 700px) {
+    .header-visual {
+        min-height: 196px;
     }
 }
 

@@ -125,23 +125,49 @@ const updateAccentColor = (color: { dark: string; light: string }) => {
 const requestFavorite = (
     cb: (data: { favorite: boolean; id: string; serverId: string }) => void,
 ) => {
-    ipcRenderer.on('request-favorite', (_, data) => cb(data));
+    const listener = (
+        _: Electron.IpcRendererEvent,
+        data: { favorite: boolean; id: string; serverId: string },
+    ) => cb(data);
+    ipcRenderer.on('request-favorite', listener);
+    return () => {
+        ipcRenderer.removeListener('request-favorite', listener);
+    };
 };
 
 const requestPosition = (cb: (data: { position: number }) => void) => {
-    ipcRenderer.on('request-position', (_, data) => cb(data));
+    const listener = (_: Electron.IpcRendererEvent, data: { position: number }) => cb(data);
+    ipcRenderer.on('request-position', listener);
+    return () => {
+        ipcRenderer.removeListener('request-position', listener);
+    };
 };
 
 const requestRating = (cb: (data: { id: string; rating: number; serverId: string }) => void) => {
-    ipcRenderer.on('request-rating', (_, data) => cb(data));
+    const listener = (
+        _: Electron.IpcRendererEvent,
+        data: { id: string; rating: number; serverId: string },
+    ) => cb(data);
+    ipcRenderer.on('request-rating', listener);
+    return () => {
+        ipcRenderer.removeListener('request-rating', listener);
+    };
 };
 
 const requestSeek = (cb: (data: { offset: number }) => void) => {
-    ipcRenderer.on('request-seek', (_, data) => cb(data));
+    const listener = (_: Electron.IpcRendererEvent, data: { offset: number }) => cb(data);
+    ipcRenderer.on('request-seek', listener);
+    return () => {
+        ipcRenderer.removeListener('request-seek', listener);
+    };
 };
 
 const requestVolume = (cb: (data: { volume: number }) => void) => {
-    ipcRenderer.on('request-volume', (_, data) => cb(data));
+    const listener = (_: Electron.IpcRendererEvent, data: { volume: number }) => cb(data);
+    ipcRenderer.on('request-volume', listener);
+    return () => {
+        ipcRenderer.removeListener('request-volume', listener);
+    };
 };
 
 const setRemoteEnabled = (enabled: boolean): Promise<null | string> => {

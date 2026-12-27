@@ -36,23 +36,43 @@ const updateSong = (song: QueueSong | undefined, imageUrl?: null | string) => {
 };
 
 const requestSeek = (cb: (data: { offset: number }) => void) => {
-    ipcRenderer.on('request-seek', (_, data) => cb(data));
+    const listener = (_: Electron.IpcRendererEvent, data: { offset: number }) => cb(data);
+    ipcRenderer.on('request-seek', listener);
+    return () => {
+        ipcRenderer.removeListener('request-seek', listener);
+    };
 };
 
 const requestPosition = (cb: (data: { position: number }) => void) => {
-    ipcRenderer.on('request-position', (_, data) => cb(data));
+    const listener = (_: Electron.IpcRendererEvent, data: { position: number }) => cb(data);
+    ipcRenderer.on('request-position', listener);
+    return () => {
+        ipcRenderer.removeListener('request-position', listener);
+    };
 };
 
 const requestToggleRepeat = (cb: (data: { repeat: PlayerRepeat }) => void) => {
-    ipcRenderer.on('mpris-request-toggle-repeat', (_, data) => cb(data));
+    const listener = (_: Electron.IpcRendererEvent, data: { repeat: PlayerRepeat }) => cb(data);
+    ipcRenderer.on('mpris-request-toggle-repeat', listener);
+    return () => {
+        ipcRenderer.removeListener('mpris-request-toggle-repeat', listener);
+    };
 };
 
 const requestToggleShuffle = (cb: (data: { shuffle: boolean }) => void) => {
-    ipcRenderer.on('mpris-request-toggle-shuffle', (_, data) => cb(data));
+    const listener = (_: Electron.IpcRendererEvent, data: { shuffle: boolean }) => cb(data);
+    ipcRenderer.on('mpris-request-toggle-shuffle', listener);
+    return () => {
+        ipcRenderer.removeListener('mpris-request-toggle-shuffle', listener);
+    };
 };
 
 const requestVolume = (cb: (data: { volume: number }) => void) => {
-    ipcRenderer.on('request-volume', (_, data) => cb(data));
+    const listener = (_: Electron.IpcRendererEvent, data: { volume: number }) => cb(data);
+    ipcRenderer.on('request-volume', listener);
+    return () => {
+        ipcRenderer.removeListener('request-volume', listener);
+    };
 };
 
 export const mpris = {

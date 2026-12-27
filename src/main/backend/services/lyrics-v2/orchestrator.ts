@@ -564,8 +564,7 @@ export class LyricsOrchestrator {
         const limited = tracks.slice(0, 2);
         for (const q of limited) {
             const nq = normalizeTrackQuery(q);
-            const lookup = this.cache.lookup(nq.trackKey);
-            if (lookup.freshness === 'fresh') continue;
+            if (this.cache.getFreshness(nq.trackKey) === 'fresh') continue;
             if (this.inFlight.has(`${nq.trackKey}:std`)) continue;
             if (this.prefetchQueue.some((item) => item.nq.trackKey === nq.trackKey)) continue;
             this.prefetchQueue.push({ nq, q });
@@ -825,16 +824,27 @@ export class LyricsOrchestrator {
             };
         };
 
+        const persistedCandidateRefs = new Map<string, Candidate>();
         const persistBest = (winner: Candidate, isFinal: boolean) => {
             const sorted = sortCandidates(passingCandidates);
+            const skipProviders = new Set<string>();
+            for (const c of sorted) {
+                if (persistedCandidateRefs.get(c.provider) === c) {
+                    skipProviders.add(c.provider);
+                }
+            }
             this.cache.save({
                 attempts: { ...attempts },
                 bestProvider: winner.provider,
                 candidates: sorted,
                 now: Date.now(),
+                skipProviders,
                 state: winner.lyrics.isInstrumental ? 'instrumental' : 'found',
                 trackKey: nq.trackKey,
             });
+            for (const c of sorted) {
+                persistedCandidateRefs.set(c.provider, c);
+            }
             if (isFinal) {
                 this.health.recordWin(winner.provider);
             }

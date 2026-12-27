@@ -158,6 +158,7 @@ export const FullScreenVideoPlayer = () => {
         scrubSec: 0,
     });
     const isScrubbingRef = useRef(false);
+    const scrubSecRef = useRef(0);
 
     const songId = currentSong?.id || '';
     const youtubeVideoId =
@@ -472,8 +473,10 @@ export const FullScreenVideoPlayer = () => {
                 video.pause();
             }
 
-            // Update buffered indicator bar
+            // Update buffered indicator bar only when HUD is visible
             if (
+                hudVisibleRef.current &&
+                !document.hidden &&
                 progressBufferedRef.current &&
                 video.buffered.length > 0 &&
                 songDurationSecRef.current > 0
@@ -488,7 +491,7 @@ export const FullScreenVideoPlayer = () => {
                     }
                 }
                 const pct = Math.max(0, Math.min(1, bufferedEnd / songDurationSecRef.current));
-                progressBufferedRef.current.style.width = `${pct * 100}%`;
+                progressBufferedRef.current.style.transform = `scaleX(${pct})`;
             }
         }, 250);
 
@@ -533,29 +536,57 @@ export const FullScreenVideoPlayer = () => {
     useEffect(() => {
         let rafId: null | number = null;
 
+        const stopRaf = () => {
+            if (rafId !== null) {
+                cancelAnimationFrame(rafId);
+                rafId = null;
+            }
+        };
+
         const updateProgressVisual = () => {
+            rafId = null;
             const total = songDurationSecRef.current;
-            const current = isScrubbingRef.current ? scrubState.scrubSec : getLiveAudioTime();
+            const current = isScrubbingRef.current ? scrubSecRef.current : getLiveAudioTime();
             const ratio = total > 0 ? Math.max(0, Math.min(1, current / total)) : 0;
 
             if (progressFillRef.current) {
                 progressFillRef.current.style.transform = `scaleX(${ratio})`;
             }
             if (progressThumbRef.current) {
-                progressThumbRef.current.style.left = `${ratio * 100}%`;
+                progressThumbRef.current.style.transform = `translate3d(${ratio * 100}%, 0, 0)`;
             }
 
-            if (playerStatus === PlayerStatus.PLAYING || isScrubbingRef.current) {
+            if (
+                hudVisibleRef.current &&
+                !document.hidden &&
+                (playerStatus === PlayerStatus.PLAYING || isScrubbingRef.current)
+            ) {
                 rafId = requestAnimationFrame(updateProgressVisual);
             }
         };
 
-        updateProgressVisual();
+        const syncVisibility = () => {
+            if (document.hidden || !hudVisibleRef.current) {
+                stopRaf();
+                return;
+            }
+            if (rafId === null) {
+                updateProgressVisual();
+            }
+        };
+
+        document.addEventListener('visibilitychange', syncVisibility);
+        if (!document.hidden && hudVisible) {
+            updateProgressVisual();
+        } else {
+            stopRaf();
+        }
 
         return () => {
-            if (rafId !== null) cancelAnimationFrame(rafId);
+            document.removeEventListener('visibilitychange', syncVisibility);
+            stopRaf();
         };
-    }, [getLiveAudioTime, playerStatus, scrubState.active, scrubState.scrubSec, songDurationSec]);
+    }, [getLiveAudioTime, hudVisible, playerStatus, scrubState.active, songDurationSec]);
 
     // Cleanup timers on unmount
     useEffect(() => {
@@ -596,6 +627,7 @@ export const FullScreenVideoPlayer = () => {
         e.currentTarget.setPointerCapture(e.pointerId);
         isScrubbingRef.current = true;
         const { pct, sec } = getSeekMetrics(e.clientX);
+        scrubSecRef.current = sec;
         setScrubState({
             active: true,
             hoverLeftPct: pct * 100,
@@ -607,6 +639,7 @@ export const FullScreenVideoPlayer = () => {
     const handleProgressPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
         const { pct, sec } = getSeekMetrics(e.clientX);
         if (isScrubbingRef.current) {
+            scrubSecRef.current = sec;
             setScrubState({
                 active: true,
                 hoverLeftPct: pct * 100,
@@ -843,7 +876,9 @@ export const FullScreenVideoPlayer = () => {
                         <div className={styles.progressTrack}>
                             <div className={styles.progressBuffered} ref={progressBufferedRef} />
                             <div className={styles.progressFill} ref={progressFillRef} />
-                            <div className={styles.progressThumb} ref={progressThumbRef} />
+                            <div className={styles.progressThumbPositioner} ref={progressThumbRef}>
+                                <div className={styles.progressThumb} />
+                            </div>
                         </div>
 
                         {scrubState.hoverLeftPct !== null && songDurationSec > 0 && (

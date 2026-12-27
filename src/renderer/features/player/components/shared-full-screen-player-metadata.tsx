@@ -34,7 +34,9 @@ export const SharedFullscreenPlayerMetadata = ({
     const isRadioActive = useIsRadioActive();
     const { metadata: radioMetadata, stationName } = useRadioPlayer();
 
-    const { playerItemAlignment, titleDisplayType, titleLineCount } = useFullScreenPlayerStore();
+    const playerItemAlignment = useFullScreenPlayerStore((state) => state.playerItemAlignment);
+    const titleDisplayType = useFullScreenPlayerStore((state) => state.titleDisplayType);
+    const titleLineCount = useFullScreenPlayerStore((state) => state.titleLineCount);
     const { playerItems } = useGeneralSettings();
 
     const isMobileView = useMediaQuery('(orientation: portrait)');

@@ -10,6 +10,7 @@ import { logger } from '/@/renderer/utils/logger';
 
 export const IS_BETA_BUILD = packageJson.version.includes('-beta');
 export const OPEN_UPDATE_DIALOG_EVENT = 'feishin:open-update-dialog';
+export const TEST_UPDATE_DIALOG_EVENT = 'feishin:test-update-dialog';
 
 const DEFAULT_UPDATE_STATE: AppUpdateState = {
     availableVersion: null,

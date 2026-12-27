@@ -9,7 +9,6 @@ import styles from './lyrics.module.css';
 
 import { queryKeys } from '/@/renderer/api/query-keys';
 import { eventEmitter } from '/@/renderer/events/event-emitter';
-import { PlayerLyricsFetchedEventPayload } from '/@/renderer/events/events';
 import { translateLyrics } from '/@/renderer/features/lyrics/api/lyric-translate';
 import {
     alternateToMetadata,
@@ -171,22 +170,15 @@ export const Lyrics = ({
     );
 
     useEffect(() => {
-        const handlePlayerLyricsFetched = (payload: PlayerLyricsFetchedEventPayload) => {
-            eventEmitter.emit('PLAYER_LYRICS_FETCHED', payload);
-        };
-
-        if (data && data.selected) {
-            handlePlayerLyricsFetched({
-                lyrics: data.selected,
-                offsetMs: data.selectedOffsetMs,
-                synced: data.selectedSynced,
-            });
+        if (suspended || !data?.selected) {
+            return;
         }
-
-        return () => {
-            eventEmitter.off('PLAYER_LYRICS_FETCHED', handlePlayerLyricsFetched);
-        };
-    }, [data]);
+        eventEmitter.emit('PLAYER_LYRICS_FETCHED', {
+            lyrics: data.selected,
+            offsetMs: data.selectedOffsetMs,
+            synced: data.selectedSynced,
+        });
+    }, [data, suspended]);
 
     const indexToUse = data?.selectedStructuredIndex ?? index;
     useEffect(() => {
@@ -708,7 +700,7 @@ export const Lyrics = ({
     }, []);
 
     useEffect(() => {
-        if (isLoading || isRefetching || !currentSong || isLyricsDisabled) return;
+        if (suspended || isLoading || isRefetching || !currentSong || isLyricsDisabled) return;
 
         const state = usePlayerStore.getState();
         const queue = state.getQueue?.();
@@ -720,7 +712,7 @@ export const Lyrics = ({
                 prefetchQueueLyrics(upcoming);
             }
         }
-    }, [currentSong, isLoading, isLyricsDisabled, isRefetching]);
+    }, [currentSong, isLoading, isLyricsDisabled, isRefetching, suspended]);
 
     useEffect(() => {
         if (displayLyrics && !translatedLyrics && enableAutoTranslation) {

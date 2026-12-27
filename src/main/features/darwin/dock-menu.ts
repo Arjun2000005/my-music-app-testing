@@ -1,6 +1,7 @@
 import { app, ipcMain, Menu } from 'electron';
 
 import { getMainWindow } from '/@/main/index';
+import { isValidPlayerStatus } from '/@/main/utils/ipc-validators';
 import { PlayerStatus } from '/@/shared/types/types';
 
 let currentStatus: PlayerStatus = PlayerStatus.PAUSED;
@@ -47,6 +48,7 @@ const updateDockMenu = () => {
 };
 
 ipcMain.on('update-playback', (_event, status: PlayerStatus) => {
+    if (!isValidPlayerStatus(status)) return;
     currentStatus = status;
     updateDockMenu();
 });

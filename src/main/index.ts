@@ -23,15 +23,20 @@ import {
 import electronLocalShortcut from 'electron-localshortcut';
 import { access, constants, createReadStream, existsSync } from 'fs';
 import { stat as fsStat } from 'fs/promises';
+import { randomBytes } from 'node:crypto';
 import dns from 'node:dns';
 import nodeNet from 'node:net';
 import os from 'node:os';
 import { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import path, { join } from 'path';
 
 import packageJson from '../../package.json';
 import { startBackendServer, stopBackendServer } from './backend/server';
-import { initializeLocalLibraryConfig } from './backend/services/local-library.service';
+import {
+    getSavedLocalRoots,
+    initializeLocalLibraryConfig,
+} from './backend/services/local-library.service';
 import { resetSharedOrchestrator } from './backend/services/lyrics-v2/shared-engine';
 import {
     initAnalytics,
@@ -48,6 +53,13 @@ import log from './logger';
 import MenuBuilder, { MenuPlaybackState } from './menu';
 import './features';
 import { hotkeyToElectronAccelerator } from './utils';
+import {
+    isValidPlayerRepeat,
+    isValidPlayerStatus,
+    validateGlobalShortcutsPayload,
+} from './utils/ipc-validators';
+import { assertAllowedLocalPath } from './utils/path-guard';
+import { isAllowedNavigationUrl, validateExternalUrl } from './utils/url-guard';
 
 import { isLinux, isMacOS, isWindows, isWindowsStore } from '/@/main/env';
 import { resolveRendererTarget } from '/@/main/utils/live-url';
@@ -117,6 +129,14 @@ const updaterController = createUpdaterController({
     },
 });
 
+const echoBackendToken =
+    process.env.ECHO_BACKEND_TOKEN?.trim() || randomBytes(32).toString('base64url');
+process.env.ECHO_BACKEND_TOKEN = echoBackendToken;
+
+ipcMain.on('get-backend-token', (event) => {
+    event.returnValue = echoBackendToken;
+});
+
 ipcMain.on('is-windows-store', (event) => {
     event.returnValue = isWindowsStore();
 });
@@ -130,10 +150,9 @@ if (!isWindowsStore() && typeof electronAutoUpdater?.on === 'function') {
 }
 
 protocol.registerSchemesAsPrivileged([
-    { privileges: { bypassCSP: true, corsEnabled: true }, scheme: 'feishin' },
+    { privileges: { corsEnabled: true }, scheme: 'feishin' },
     {
         privileges: {
-            bypassCSP: true,
             corsEnabled: true,
             secure: true,
             standard: true,
@@ -168,6 +187,7 @@ let currentShuffleEnabled = false;
 
 app.on('before-quit', () => {
     forceQuit = true;
+    resetSharedOrchestrator();
     stopAnalytics();
     stopBackendServer().catch(() => {});
     log.info('App quitting', { reason: exitFromTray ? 'tray' : 'before-quit' });
@@ -514,14 +534,7 @@ const createTray = () => {
     tray.setContextMenu(contextMenu);
 };
 
-const validateUrl = (url: string): boolean => {
-    // Minor security, really. Enforce only loading websites (http/https). file://
-    // URLs and the like should've already been blocked, but this is another check.
-    // Note that arbitrary web URLs are still allowed under this scheme, although
-    // that should really only be hit by Subsonic share url (or if artist homepage
-    // is allowed for ND extensions)
-    return url.startsWith('http://') || url.startsWith('https://');
-};
+const validateUrl = (url: string): boolean => validateExternalUrl(url);
 
 async function createWindow(first = true): Promise<void> {
     if (shouldInstallDevToolsExtensions) {
@@ -582,7 +595,7 @@ async function createWindow(first = true): Promise<void> {
             allowRunningInsecureContent: !!store.get('ignore_ssl'),
             backgroundThrottling: false,
             contextIsolation: true,
-            devTools: true,
+            devTools: is.dev || process.env.OX_ENABLE_DEVTOOLS === '1',
             nodeIntegration: false,
             preload: join(__dirname, '../preload/index.js'),
             sandbox: true,
@@ -1080,10 +1093,38 @@ async function createWindow(first = true): Promise<void> {
     // Open URLs in the user's browser
     mainWindow.webContents.setWindowOpenHandler((edata) => {
         if (validateUrl(edata.url)) {
-            shell.openExternal(edata.url);
+            void shell.openExternal(edata.url).catch((error) => {
+                log.warn('Failed to open external URL', { error });
+            });
         }
         return { action: 'deny' };
     });
+
+    const rendererTarget = resolveRendererTarget({
+        argv: process.argv,
+        envRendererUrl: process.env['ELECTRON_RENDERER_URL'],
+        isDev: is.dev,
+    });
+    const rendererFilePath = join(__dirname, '../renderer/index.html');
+    const navigationOptions = {
+        devRendererUrl: rendererTarget.kind === 'url' ? rendererTarget.url : undefined,
+        rendererFileUrl: pathToFileURL(rendererFilePath).href,
+    };
+
+    const guardNavigation = (event: Electron.Event, targetUrl: string) => {
+        if (isAllowedNavigationUrl(targetUrl, navigationOptions)) {
+            return;
+        }
+        event.preventDefault();
+        log.warn('Blocked off-origin renderer navigation', { targetUrl });
+        if (validateUrl(targetUrl)) {
+            void shell.openExternal(targetUrl).catch((error) => {
+                log.warn('Failed to open blocked navigation externally', { error });
+            });
+        }
+    };
+    mainWindow.webContents.on('will-navigate', guardNavigation);
+    mainWindow.webContents.on('will-redirect', guardNavigation);
 
     mainWindow.webContents.session.setDisplayMediaRequestHandler((_request, callback) => {
         if (!canHandleVisualizerDisplayMedia()) {
@@ -1121,11 +1162,6 @@ async function createWindow(first = true): Promise<void> {
 
     // HMR for renderer base on electron-vite cli, or opt-in --live-url for trusted LAN testing.
     // Normal launches always load the bundled renderer HTML file.
-    const rendererTarget = resolveRendererTarget({
-        argv: process.argv,
-        envRendererUrl: process.env['ELECTRON_RENDERER_URL'],
-        isDev: is.dev,
-    });
     if (rendererTarget.invalidLiveUrl !== undefined) {
         log.warn('Ignoring invalid --live-url argument; falling back to bundled renderer', {
             liveUrl: rendererTarget.invalidLiveUrl,
@@ -1137,7 +1173,7 @@ async function createWindow(first = true): Promise<void> {
         }
         mainWindow.loadURL(rendererTarget.url);
     } else {
-        mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+        mainWindow.loadFile(rendererFilePath);
     }
 }
 
@@ -1251,63 +1287,71 @@ const HOTKEY_ACTIONS: Record<BindingActions, () => void> = {
         getMainWindow()?.webContents.send('renderer-player-volume-up'),
 };
 
+const ALLOWED_BINDING_ACTIONS = new Set<string>(Object.values(BindingActions));
 let hasRegisteredGlobalShortcuts = false;
 
-ipcMain.on(
-    'set-global-shortcuts',
-    (
-        _event,
-        data: Record<BindingActions, { allowGlobal: boolean; hotkey: string; isGlobal: boolean }>,
-    ) => {
-        const globalEntries = Object.keys(data).filter((shortcut) => {
-            const entry = data[shortcut as BindingActions];
-            return Boolean(entry.isGlobal && entry.hotkey && entry.hotkey !== '');
-        });
+ipcMain.on('set-global-shortcuts', (_event, rawData: unknown) => {
+    const validated = validateGlobalShortcutsPayload(rawData, ALLOWED_BINDING_ACTIONS);
+    if (!validated) {
+        log.warn('Blocked invalid set-global-shortcuts payload');
+        return;
+    }
+    const data = validated as Record<
+        BindingActions,
+        { allowGlobal: boolean; hotkey: string; isGlobal: boolean }
+    >;
+    const globalEntries = Object.keys(data).filter((shortcut) => {
+        const entry = data[shortcut as BindingActions];
+        return Boolean(entry?.isGlobal && entry.hotkey && entry.hotkey !== '');
+    });
 
-        // Avoid touching X11/Wayland globalShortcut portal APIs on startup when no global shortcuts exist
-        if (hasRegisteredGlobalShortcuts) {
-            globalShortcut.unregisterAll();
-            hasRegisteredGlobalShortcuts = false;
+    // Avoid touching X11/Wayland globalShortcut portal APIs on startup when no global shortcuts exist
+    if (hasRegisteredGlobalShortcuts) {
+        globalShortcut.unregisterAll();
+        hasRegisteredGlobalShortcuts = false;
+    }
+
+    for (const shortcut of globalEntries) {
+        const accelerator = hotkeyToElectronAccelerator(data[shortcut as BindingActions].hotkey);
+        if (!accelerator) {
+            continue;
         }
 
-        for (const shortcut of globalEntries) {
-            const accelerator = hotkeyToElectronAccelerator(
-                data[shortcut as BindingActions].hotkey,
-            );
-
-            globalShortcut.register(accelerator, () => {
-                HOTKEY_ACTIONS[shortcut as BindingActions]();
-            });
-            hasRegisteredGlobalShortcuts = true;
+        const handler = HOTKEY_ACTIONS[shortcut as BindingActions];
+        if (!handler) {
+            continue;
         }
 
-        playbackMenuAccelerators = {
-            globalSearch: getMenuAccelerator(data, BindingActions.GLOBAL_SEARCH),
-            next: getMenuAccelerator(data, BindingActions.NEXT),
-            pause: getMenuAccelerator(data, BindingActions.PAUSE),
-            play: getMenuAccelerator(data, BindingActions.PLAY),
-            playPause: getMenuAccelerator(data, BindingActions.PLAY_PAUSE),
-            previous: getMenuAccelerator(data, BindingActions.PREVIOUS),
-            repeat: getMenuAccelerator(data, BindingActions.TOGGLE_REPEAT),
-            seekBackward: getMenuAccelerator(data, BindingActions.SKIP_BACKWARD),
-            seekForward: getMenuAccelerator(data, BindingActions.SKIP_FORWARD),
-            shuffle: getMenuAccelerator(data, BindingActions.SHUFFLE),
-            stop: getMenuAccelerator(data, BindingActions.STOP),
-            volumeDown: getMenuAccelerator(data, BindingActions.VOLUME_DOWN),
-            volumeUp: getMenuAccelerator(data, BindingActions.VOLUME_UP),
-        };
+        globalShortcut.register(accelerator, handler);
+        hasRegisteredGlobalShortcuts = true;
+    }
 
-        if (isMacOS()) {
-            rebuildMainMenu();
-        }
+    playbackMenuAccelerators = {
+        globalSearch: getMenuAccelerator(data, BindingActions.GLOBAL_SEARCH),
+        next: getMenuAccelerator(data, BindingActions.NEXT),
+        pause: getMenuAccelerator(data, BindingActions.PAUSE),
+        play: getMenuAccelerator(data, BindingActions.PLAY),
+        playPause: getMenuAccelerator(data, BindingActions.PLAY_PAUSE),
+        previous: getMenuAccelerator(data, BindingActions.PREVIOUS),
+        repeat: getMenuAccelerator(data, BindingActions.TOGGLE_REPEAT),
+        seekBackward: getMenuAccelerator(data, BindingActions.SKIP_BACKWARD),
+        seekForward: getMenuAccelerator(data, BindingActions.SKIP_FORWARD),
+        shuffle: getMenuAccelerator(data, BindingActions.SHUFFLE),
+        stop: getMenuAccelerator(data, BindingActions.STOP),
+        volumeDown: getMenuAccelerator(data, BindingActions.VOLUME_DOWN),
+        volumeUp: getMenuAccelerator(data, BindingActions.VOLUME_UP),
+    };
 
-        const globalMediaKeysEnabled = store.get('global_media_hotkeys', isMacOS()) as boolean;
+    if (isMacOS()) {
+        rebuildMainMenu();
+    }
 
-        if (globalMediaKeysEnabled && !isLinux()) {
-            enableMediaKeys(mainWindow);
-        }
-    },
-);
+    const globalMediaKeysEnabled = store.get('global_media_hotkeys', isMacOS()) as boolean;
+
+    if (globalMediaKeysEnabled && !isLinux()) {
+        enableMediaKeys(mainWindow);
+    }
+});
 
 ipcMain.handle('power-save-blocker-start', (_event, { full }: { full: boolean }) => {
     if (powerSaveBlockerId !== null) {
@@ -1580,6 +1624,9 @@ if (!singleInstance) {
                 }
             }
 
+            const scriptSrc = is.dev
+                ? "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'"
+                : "script-src 'self' 'wasm-unsafe-eval'";
             session.defaultSession.webRequest.onHeadersReceived(
                 { types: ['mainFrame', 'subFrame'], urls: ['<all_urls>'] },
                 (details, callback) => {
@@ -1587,7 +1634,7 @@ if (!singleInstance) {
                         responseHeaders: {
                             ...details.responseHeaders,
                             'Content-Security-Policy': [
-                                "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' https://umami.jeffvli.org; style-src 'self' 'unsafe-inline'; media-src 'self' feishin-media: http: https: data: blob:; img-src 'self' http: https: data: blob:; connect-src 'self' http: https: ws: wss:; default-src 'self';",
+                                `${scriptSrc}; style-src 'self' 'unsafe-inline'; font-src 'self' feishin: data:; media-src 'self' feishin-media: http: https: data: blob:; img-src 'self' feishin: feishin-media: http: https: data: blob:; connect-src 'self' feishin-media: http: https: ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; default-src 'self';`,
                             ],
                         },
                     });
@@ -1663,15 +1710,21 @@ if (!singleInstance) {
 
 // Register 'open-item' handler globally, ensuring it is only registered once
 if (!ipcMain.eventNames().includes('open-item')) {
-    ipcMain.handle('open-item', async (_event, path: string) => {
-        return new Promise<void>((resolve, reject) => {
-            access(path, constants.F_OK, (error) => {
+    ipcMain.handle('open-item', async (_event, targetPath: string) => {
+        const logDir = path.dirname(log.transports.file.getFile().path);
+        const safePath = await assertAllowedLocalPath(targetPath, {
+            extraAllowedDirs: [app.getPath('userData'), logDir],
+            requireFile: false,
+            roots: getSavedLocalRoots(),
+        });
+        await new Promise<void>((resolve, reject) => {
+            access(safePath, constants.F_OK, (error) => {
                 if (error) {
                     reject(error);
                     return;
                 }
 
-                shell.showItemInFolder(path);
+                shell.showItemInFolder(safePath);
                 resolve();
             });
         });
@@ -1686,8 +1739,9 @@ if (!ipcMain.eventNames().includes('open-application-directory')) {
     });
 }
 
-ipcMain.on('update-playback', (_event, status: PlayerStatus) => {
-    currentPlaybackStatus = status;
+ipcMain.on('update-playback', (_event, status: unknown) => {
+    if (!isValidPlayerStatus(status)) return;
+    currentPlaybackStatus = status as PlayerStatus;
     notifyAnalyticsPlayback(status === PlayerStatus.PLAYING);
 
     if (!isMacOS()) return;
@@ -1695,15 +1749,17 @@ ipcMain.on('update-playback', (_event, status: PlayerStatus) => {
     updateMainMenu();
 });
 
-ipcMain.on('update-repeat', (_event, repeat: PlayerRepeat) => {
-    currentRepeatMode = repeat;
+ipcMain.on('update-repeat', (_event, repeat: unknown) => {
+    if (!isValidPlayerRepeat(repeat)) return;
+    currentRepeatMode = repeat as PlayerRepeat;
 
     if (!isMacOS()) return;
 
     updateMainMenu();
 });
 
-ipcMain.on('update-shuffle', (_event, shuffle: boolean) => {
+ipcMain.on('update-shuffle', (_event, shuffle: unknown) => {
+    if (typeof shuffle !== 'boolean') return;
     currentShuffleEnabled = shuffle;
 
     if (!isMacOS()) return;
@@ -1711,7 +1767,8 @@ ipcMain.on('update-shuffle', (_event, shuffle: boolean) => {
     updateMainMenu();
 });
 
-ipcMain.on('update-private-mode', (_event, privateMode: boolean) => {
+ipcMain.on('update-private-mode', (_event, privateMode: unknown) => {
+    if (typeof privateMode !== 'boolean') return;
     currentPrivateMode = privateMode;
 
     if (!isMacOS()) return;
@@ -1719,7 +1776,8 @@ ipcMain.on('update-private-mode', (_event, privateMode: boolean) => {
     updateMainMenu();
 });
 
-ipcMain.on('update-sidebar-collapsed', (_event, collapsedSidebar: boolean) => {
+ipcMain.on('update-sidebar-collapsed', (_event, collapsedSidebar: unknown) => {
+    if (typeof collapsedSidebar !== 'boolean') return;
     currentSidebarCollapsed = collapsedSidebar;
 
     if (!isMacOS()) return;

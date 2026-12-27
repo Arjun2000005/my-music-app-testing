@@ -7,13 +7,13 @@ import styles from './motion-cover.module.css';
 
 import {
     getMotionCoversEnabled,
+    isSingleReleaseAlbum,
     setMotionCoversEnabledState,
     shouldKeepMotionCoverOnTrackChange,
-    shouldSkipMotionCover,
 } from '/@/renderer/components/motion-cover/motion-cover-state';
 import { useRadioStore } from '/@/renderer/features/radio/hooks/use-radio-player';
 import { subscribeCurrentTrack } from '/@/renderer/store/player.store';
-import { useVisualEffects } from '/@/renderer/store/settings.store';
+import { useMotionCoverQuality, useVisualEffects } from '/@/renderer/store/settings.store';
 import { logger } from '/@/renderer/utils/logger';
 import { Icon } from '/@/shared/components/icon/icon';
 import { Tooltip } from '/@/shared/components/tooltip/tooltip';
@@ -29,10 +29,13 @@ interface MotionCoverProps {
     title?: null | string;
 }
 
+type MotionCoverQuality = 'high' | 'low' | 'medium';
+
 interface MotionCoverQuery {
     album?: null | string;
     albumId?: null | string;
     artist?: null | string;
+    quality?: MotionCoverQuality;
     title?: null | string;
 }
 
@@ -70,7 +73,13 @@ export function useMotionCoverEnabled(): [boolean, () => void] {
 }
 
 function buildLookupKey(query: MotionCoverQuery): string {
-    return `${query.title || ''}|${query.artist || ''}|${query.album || ''}|${query.albumId || ''}`;
+    const albumId = query.albumId?.trim() || '';
+    const quality = query.quality ?? 'medium';
+    const isSingleScope =
+        !query.album?.trim() || albumId.startsWith('album_') || isSingleReleaseAlbum(query.album);
+    return isSingleScope
+        ? `single|${quality}|${albumId}|${query.title || ''}|${query.artist || ''}|${query.album || ''}`
+        : `release|${quality}|${albumId}|${query.title || ''}|${query.artist || ''}|${query.album || ''}`;
 }
 
 function ensureTrackChangeSync(): void {
@@ -111,6 +120,7 @@ function fetchMotionCover(query: MotionCoverQuery): Promise<MotionCoverResult | 
             album: query.album || undefined,
             albumId: query.albumId || undefined,
             artist: query.artist,
+            quality: query.quality,
             title: query.title,
         })
         .catch(() => null);
@@ -263,12 +273,13 @@ export const MotionCover = memo(
         title,
     }: MotionCoverProps) => {
         const prefersReducedMotion = usePrefersReducedMotion();
+        const visualEffects = useVisualEffects();
+        const quality = useMotionCoverQuality();
         const pausedRef = useRef(paused);
         pausedRef.current = paused;
-        const skipForSingle = shouldSkipMotionCover({ album, albumId });
         const lookupKey =
-            !skipForSingle && title && artist && isElectron()
-                ? buildLookupKey({ album, albumId, artist, title })
+            visualEffects && title && artist && isElectron()
+                ? buildLookupKey({ album, albumId, artist, quality, title })
                 : '';
 
         const [lookup, setLookup] = useState<{ key: string; result: MotionCoverResult | null }>({
@@ -284,7 +295,7 @@ export const MotionCover = memo(
         useEffect(() => {
             if (!lookupKey) return undefined;
             let cancelled = false;
-            fetchMotionCover({ album, albumId, artist, title }).then((result) => {
+            fetchMotionCover({ album, albumId, artist, quality, title }).then((result) => {
                 if (!cancelled) {
                     setLookup({ key: lookupKey, result });
                 }
@@ -292,10 +303,11 @@ export const MotionCover = memo(
             return () => {
                 cancelled = true;
             };
-        }, [album, albumId, artist, lookupKey, title]);
+        }, [album, albumId, artist, lookupKey, quality, title]);
 
-        const availableClip = lookupKey && lookup.key === lookupKey ? lookup.result : null;
-        const clip = enabled && !prefersReducedMotion ? availableClip : null;
+        const availableClip =
+            visualEffects && lookupKey && lookup.key === lookupKey ? lookup.result : null;
+        const clip = visualEffects && enabled && !prefersReducedMotion ? availableClip : null;
         const ready = Boolean(clip && readyUrl === clip.url);
 
         useEffect(() => {
@@ -415,8 +427,8 @@ export const MotionCoverToggle = memo(
         return (
             <Tooltip label={label} openDelay={300}>
                 <button
-                    aria-checked={motionCoversEnabled}
                     aria-label={t('player.animatedCovers', 'Animated covers')}
+                    aria-pressed={motionCoversEnabled}
                     className={clsx(
                         styles.motionToggle,
                         variant === 'fullscreen'
@@ -431,17 +443,9 @@ export const MotionCoverToggle = memo(
                         }
                         toggleMotionCovers();
                     }}
-                    role="switch"
                     type="button"
                 >
-                    <Icon
-                        className={styles.motionToggleIcon}
-                        icon="related"
-                        size={variant === 'fullscreen' ? 13 : 11}
-                    />
-                    <span className={styles.motionToggleTrack}>
-                        <span className={styles.motionToggleThumb} />
-                    </span>
+                    <Icon icon="related" size={variant === 'fullscreen' ? 18 : 14} />
                 </button>
             </Tooltip>
         );

@@ -1,9 +1,12 @@
 import { ipcRenderer } from 'electron';
 
+export type MotionCoverQuality = 'high' | 'low' | 'medium';
+
 export interface MotionCoverQuery {
     album?: null | string;
     albumId?: null | string;
     artist?: null | string;
+    quality?: MotionCoverQuality;
     title?: null | string;
 }
 

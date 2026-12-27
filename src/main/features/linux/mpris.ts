@@ -3,6 +3,7 @@ import Player from 'mpris-service';
 
 import { getMainWindow, showMainWindow } from '/@/main/index';
 import log from '/@/main/logger';
+import { isValidPlayerRepeat, isValidPlayerStatus } from '/@/main/utils/ipc-validators';
 import { QueueSong } from '/@/shared/types/domain-types';
 import { PlayerRepeat, PlayerStatus } from '/@/shared/types/types';
 
@@ -125,6 +126,7 @@ ipcMain.on('update-volume', (_event, volume) => {
 });
 
 ipcMain.on('update-playback', (_event, status: PlayerStatus) => {
+    if (!isValidPlayerStatus(status)) return;
     mprisPlayer.playbackStatus =
         status === PlayerStatus.PLAYING
             ? 'Playing'
@@ -140,10 +142,12 @@ const REPEAT_TO_MPRIS: Record<PlayerRepeat, string> = {
 };
 
 ipcMain.on('update-repeat', (_event, arg: PlayerRepeat) => {
+    if (!isValidPlayerRepeat(arg)) return;
     mprisPlayer.loopStatus = REPEAT_TO_MPRIS[arg];
 });
 
 ipcMain.on('update-shuffle', (_event, shuffle: boolean) => {
+    if (typeof shuffle !== 'boolean') return;
     mprisPlayer.shuffle = shuffle;
 });
 

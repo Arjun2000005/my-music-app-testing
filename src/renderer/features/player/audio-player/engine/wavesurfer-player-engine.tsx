@@ -151,10 +151,46 @@ export const WaveSurferPlayerEngine = (props: WaveSurferPlayerEngineProps) => {
             }
         };
 
-        const interval = setInterval(updateProgress, isTransitioning ? 10 : 250);
+        const isDeckActive =
+            playerStatus === PlayerStatus.PLAYING && (playerNum === 1 || isTransitioning);
+        if (!isDeckActive) {
+            if (playerNum === 1) {
+                updateProgress();
+            }
+            return;
+        }
 
-        return () => clearInterval(interval);
-    }, [wavesurfer1, src1, isTransitioning, onProgressPlayer1]);
+        let interval: null | ReturnType<typeof setInterval> = null;
+        const startPolling = () => {
+            if (interval !== null) return;
+            interval = setInterval(updateProgress, isTransitioning ? 10 : 250);
+        };
+        const stopPolling = () => {
+            if (interval !== null) {
+                clearInterval(interval);
+                interval = null;
+            }
+        };
+
+        const handleVisibilityChange = () => {
+            if (document.hidden && !isTransitioning) {
+                stopPolling();
+            } else {
+                updateProgress();
+                startPolling();
+            }
+        };
+
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        if (!document.hidden || isTransitioning) {
+            startPolling();
+        }
+
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            stopPolling();
+        };
+    }, [wavesurfer1, src1, isTransitioning, onProgressPlayer1, playerNum, playerStatus]);
 
     // Handle progress updates for player2
     useEffect(() => {
@@ -172,10 +208,46 @@ export const WaveSurferPlayerEngine = (props: WaveSurferPlayerEngineProps) => {
             }
         };
 
-        const interval = setInterval(updateProgress, isTransitioning ? 10 : 250);
+        const isDeckActive =
+            playerStatus === PlayerStatus.PLAYING && (playerNum === 2 || isTransitioning);
+        if (!isDeckActive) {
+            if (playerNum === 2) {
+                updateProgress();
+            }
+            return;
+        }
 
-        return () => clearInterval(interval);
-    }, [wavesurfer2, src2, isTransitioning, onProgressPlayer2]);
+        let interval: null | ReturnType<typeof setInterval> = null;
+        const startPolling = () => {
+            if (interval !== null) return;
+            interval = setInterval(updateProgress, isTransitioning ? 10 : 250);
+        };
+        const stopPolling = () => {
+            if (interval !== null) {
+                clearInterval(interval);
+                interval = null;
+            }
+        };
+
+        const handleVisibilityChange = () => {
+            if (document.hidden && !isTransitioning) {
+                stopPolling();
+            } else {
+                updateProgress();
+                startPolling();
+            }
+        };
+
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        if (!document.hidden || isTransitioning) {
+            startPolling();
+        }
+
+        return () => {
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            stopPolling();
+        };
+    }, [wavesurfer2, src2, isTransitioning, onProgressPlayer2, playerNum, playerStatus]);
 
     // Handle ended events
     useEffect(() => {

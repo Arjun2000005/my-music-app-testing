@@ -1,11 +1,14 @@
-import { ChildProcess, execSync, spawn } from 'child_process';
-import { createHash } from 'crypto';
+import { ChildProcess, execFile, spawn } from 'child_process';
+import { createHash, randomBytes } from 'crypto';
 import { ipcMain } from 'electron';
 import {
     createReadStream,
     existsSync,
     promises as fsPromises,
+    lstatSync,
+    mkdirSync,
     readdirSync,
+    realpathSync,
     statSync,
     unlinkSync,
 } from 'fs';
@@ -14,6 +17,7 @@ import os from 'os';
 import path from 'path';
 
 import { getMainWindow } from '../../../index';
+import { validateDlnaGroupMutePayload } from '../../../utils/ipc-validators';
 import {
     becomeCoordinatorOfStandaloneGroup,
     clearNextAVTransportURI,
@@ -131,6 +135,10 @@ let isPausedIntentionally = false;
 let currentFfmpegProcess: ChildProcess | null = null;
 let currentTranscodeFile = '';
 const servedTempFiles = new Set<string>();
+const dlnaRelayTargets = new Map<string, { expiresAt: number; url: string }>();
+const dlnaRelayTokenByUrl = new Map<string, string>();
+const DLNA_RELAY_TTL_MS = 12 * 60 * 60_000;
+const DLNA_MAX_RELAY_ENTRIES = 200;
 let lastKnownDuration = 0;
 let nearEndStallCount = 0;
 let resumeKickCount = 0;
@@ -143,10 +151,43 @@ let pendingTopologyRefreshTimeout: NodeJS.Timeout | null = null;
 
 cleanupTempFiles();
 
+let cachedFfmpegAvailable: boolean | null = null;
+
+export function isValidDlnaMediaUrl(rawUrl: unknown): rawUrl is string {
+    if (typeof rawUrl !== 'string' || !rawUrl || rawUrl.startsWith('-')) {
+        return false;
+    }
+    try {
+        const parsed = new URL(rawUrl);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+export function isValidDlnaSpeed(speed: unknown): speed is number {
+    return typeof speed === 'number' && Number.isFinite(speed) && speed >= 0.25 && speed <= 4;
+}
+
+function checkFfmpegAvailable(): Promise<boolean> {
+    if (cachedFfmpegAvailable === true) {
+        return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+        execFile('ffmpeg', ['-version'], { timeout: 3000 }, (err) => {
+            const ok = !err;
+            if (ok) {
+                cachedFfmpegAvailable = true;
+            }
+            resolve(ok);
+        });
+    });
+}
+
 function cleanupTempFiles() {
     servedTempFiles.clear();
     try {
-        const tmpDir = os.tmpdir();
+        const tmpDir = getDlnaTempDir();
         const files = readdirSync(tmpDir);
         for (const file of files) {
             if (file.startsWith('dlna-speed-') && file.endsWith('.mp3')) {
@@ -156,6 +197,19 @@ function cleanupTempFiles() {
     } catch (err) {
         dlnaLog('Failed to cleanup temp files', err);
     }
+}
+
+function getDlnaTempDir(): string {
+    const suffix = typeof process.getuid === 'function' ? `-${process.getuid()}` : '';
+    const dir = path.join(os.tmpdir(), `ox-dlna-cache${suffix}`);
+    if (!existsSync(dir)) {
+        mkdirSync(dir, { mode: 0o700, recursive: true });
+    }
+    const lst = lstatSync(dir);
+    if (!lst.isDirectory() || lst.isSymbolicLink()) {
+        throw new Error('Unsafe DLNA temp directory');
+    }
+    return realpathSync(dir);
 }
 
 function getLanIp(): null | string {
@@ -189,6 +243,74 @@ function getLanIpForDevice(deviceIp: string): null | string {
         // LAN IP may be malformed, etc
     }
     return getLanIp();
+}
+
+function isLoopbackBackendUrl(rawUrl: string): boolean {
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        const host = parsed.hostname;
+        const isLoopback =
+            host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+        if (!isLoopback) return false;
+        const backendPort = String(process.env.ECHO_PORT || process.env.PORT || '5000');
+        return parsed.port === backendPort;
+    } catch {
+        return false;
+    }
+}
+
+function registerDlnaRelayUrl(targetUrl: string, lanIp: string): string {
+    const now = Date.now();
+    const existingToken = dlnaRelayTokenByUrl.get(targetUrl);
+    if (existingToken) {
+        const existing = dlnaRelayTargets.get(existingToken);
+        if (existing && existing.expiresAt > now) {
+            return `http://${lanIp}:${eventServerPort}/relay/${existingToken}`;
+        }
+        dlnaRelayTargets.delete(existingToken);
+        dlnaRelayTokenByUrl.delete(targetUrl);
+    }
+
+    if (dlnaRelayTargets.size >= DLNA_MAX_RELAY_ENTRIES) {
+        const oldestToken = dlnaRelayTargets.keys().next().value;
+        if (oldestToken !== undefined) {
+            const oldest = dlnaRelayTargets.get(oldestToken);
+            if (oldest) dlnaRelayTokenByUrl.delete(oldest.url);
+            dlnaRelayTargets.delete(oldestToken);
+        }
+    }
+
+    const token = randomBytes(16).toString('hex');
+    dlnaRelayTargets.set(token, { expiresAt: now + DLNA_RELAY_TTL_MS, url: targetUrl });
+    dlnaRelayTokenByUrl.set(targetUrl, token);
+    return `http://${lanIp}:${eventServerPort}/relay/${token}`;
+}
+
+async function resolveDlnaCastUrl(rawUrl: string, deviceIp?: string): Promise<string> {
+    if (isLoopbackBackendUrl(rawUrl)) {
+        const lanIp = (deviceIp ? getLanIpForDevice(deviceIp) : null) || getLanIp();
+        if (lanIp) {
+            await ensureEventServer();
+            if (eventServerPort > 0) {
+                return registerDlnaRelayUrl(rawUrl, lanIp);
+            }
+        }
+    }
+    return rewriteUrlForLan(rawUrl);
+}
+
+function resolveDlnaSpeedFilePath(url: string, speed: number, preservePitch: boolean): string {
+    const tempDir = getDlnaTempDir();
+    const safeUrlId = createHash('md5').update(url).digest('hex').substring(0, 16);
+    const safeSpeed = speed.toFixed(3);
+    const pp = preservePitch ? '1' : '0';
+    const fileName = `dlna-speed-${safeUrlId}-s${safeSpeed}-p${pp}.mp3`;
+    const resolved = path.resolve(tempDir, fileName);
+    if (!resolved.startsWith(`${tempDir}${path.sep}`)) {
+        throw new Error('Invalid DLNA temp file path');
+    }
+    return resolved;
 }
 
 function rewriteUrlForLan(url: string): string {
@@ -422,6 +544,59 @@ async function enrichDevicesWithTopology(devices: DlnaDevice[]): Promise<DlnaDev
 async function ensureEventServer(): Promise<void> {
     if (eventServer) return;
     eventServer = http.createServer((req, res) => {
+        const isRelay = req.url?.startsWith('/relay/');
+        if (isRelay && (req.method === 'GET' || req.method === 'HEAD') && req.url != undefined) {
+            const token = req.url.slice('/relay/'.length).split('?')[0];
+            const entry = dlnaRelayTargets.get(token);
+            if (!entry || entry.expiresAt <= Date.now()) {
+                if (entry) {
+                    dlnaRelayTargets.delete(token);
+                    dlnaRelayTokenByUrl.delete(entry.url);
+                }
+                res.writeHead(404);
+                res.end();
+                return;
+            }
+            const headers: http.OutgoingHttpHeaders = {};
+            if (req.headers.range) {
+                headers.Range = req.headers.range;
+            }
+            const backendToken = (process.env.ECHO_BACKEND_TOKEN || '').trim();
+            if (backendToken) {
+                headers['X-OX-Backend-Token'] = backendToken;
+            }
+            const upstream = http.request(
+                entry.url,
+                { headers, method: req.method },
+                (upstreamRes) => {
+                    const responseHeaders: http.OutgoingHttpHeaders = {};
+                    for (const key of [
+                        'accept-ranges',
+                        'content-length',
+                        'content-range',
+                        'content-type',
+                    ]) {
+                        const value = upstreamRes.headers[key];
+                        if (value !== undefined) responseHeaders[key] = value;
+                    }
+                    res.writeHead(upstreamRes.statusCode || 502, responseHeaders);
+                    if (req.method === 'HEAD') {
+                        upstreamRes.resume();
+                        res.end();
+                        return;
+                    }
+                    upstreamRes.pipe(res);
+                },
+            );
+            upstream.on('error', (err) => {
+                dlnaLog('DLNA relay upstream error', err);
+                if (!res.headersSent) res.writeHead(502);
+                res.end();
+            });
+            req.on('close', () => upstream.destroy());
+            upstream.end();
+            return;
+        }
         const isFileServe = req.url?.startsWith('/serve-temp');
         if (
             isFileServe &&
@@ -431,8 +606,13 @@ async function ensureEventServer(): Promise<void> {
             try {
                 const qs = new URLSearchParams(req.url.split('?')[1] ?? '');
                 const filePath = qs.get('path');
+                const tempDir = getDlnaTempDir();
                 const resolvedPath = filePath ? path.resolve(filePath) : '';
-                if (!resolvedPath || !servedTempFiles.has(resolvedPath)) {
+                if (
+                    !resolvedPath ||
+                    !resolvedPath.startsWith(`${tempDir}${path.sep}`) ||
+                    !servedTempFiles.has(resolvedPath)
+                ) {
                     res.writeHead(403);
                     return res.end();
                 }
@@ -460,6 +640,16 @@ async function ensureEventServer(): Promise<void> {
                     const parts = range.replace(/bytes=/, '').split('-');
                     const start = parseInt(parts[0], 10);
                     const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+                    if (
+                        !Number.isFinite(start) ||
+                        !Number.isFinite(end) ||
+                        start < 0 ||
+                        end < start ||
+                        end >= fileSize
+                    ) {
+                        res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+                        return res.end();
+                    }
                     const chunksize = end - start + 1;
                     const file = createReadStream(resolvedPath, { end, start });
                     res.writeHead(206, {
@@ -1767,10 +1957,12 @@ ipcMain.on(
 ipcMain.on(
     'dlna-group-member-mute',
     async (_event, payload: { deviceId: string; muted: boolean }) => {
-        const device = groupMembers.find((m) => m.id === payload.deviceId);
+        const validated = validateDlnaGroupMutePayload(payload);
+        if (!validated) return;
+        const device = groupMembers.find((m) => m.id === validated.deviceId);
         if (!device) return;
         try {
-            await setMute(device, payload.muted);
+            await setMute(device, validated.muted);
         } catch (err) {
             dlnaLog(`Failed to set mute on ${device.name}`, err);
         }
@@ -1824,7 +2016,13 @@ ipcMain.on(
             lastAppSeekAt = Date.now();
             lastKnownDuration = 0;
             nearEndStallCount = 0;
-            const lanUrl = rewriteUrlForLan(data.url);
+            let deviceIp: string | undefined;
+            try {
+                deviceIp = new URL(device.controlUrl).hostname;
+            } catch {
+                deviceIp = undefined;
+            }
+            const lanUrl = await resolveDlnaCastUrl(data.url, deviceIp);
             lastPlayCommandAt = Date.now();
             if (lanUrl === lastCommandedUri && !data.seekTo && !isChunkedTranscodeUri(lanUrl)) {
                 if (lanUrl === lastAutoAdvancedUri && Date.now() - lastAutoAdvancedAt < 2000) {
@@ -1851,7 +2049,7 @@ ipcMain.on(
             positionOffsetSeconds = data.positionOffset ?? 0;
             lastQueuedNextUri = '';
             const lanArtUrl = data.metadata.albumArtUrl
-                ? rewriteUrlForLan(data.metadata.albumArtUrl)
+                ? await resolveDlnaCastUrl(data.metadata.albumArtUrl, deviceIp)
                 : undefined;
             const metadata = { ...data.metadata, albumArtUrl: lanArtUrl };
             const shouldMuteTrick = data.seekTo !== undefined && data.seekTo > 0;
@@ -1962,10 +2160,16 @@ ipcMain.on('dlna-set-next-url', async (_event, data: { metadata: TrackMetadata; 
             dlnaLog('Cleared next track');
             return;
         }
-        const lanUrl = rewriteUrlForLan(data.url);
+        let deviceIp: string | undefined;
+        try {
+            deviceIp = new URL(device.controlUrl).hostname;
+        } catch {
+            deviceIp = undefined;
+        }
+        const lanUrl = await resolveDlnaCastUrl(data.url, deviceIp);
         lastQueuedNextUri = lanUrl;
         const lanArtUrl = data.metadata?.albumArtUrl
-            ? rewriteUrlForLan(data.metadata.albumArtUrl)
+            ? await resolveDlnaCastUrl(data.metadata.albumArtUrl, deviceIp)
             : undefined;
         await withNextUriInFlight(() =>
             setNextAVTransportURI(device, lanUrl, {
@@ -2176,9 +2380,12 @@ ipcMain.handle(
         data: { offset: number; preservePitch: boolean; speed: number; url: string },
     ) => {
         stopCurrentTranscode();
-        try {
-            execSync('ffmpeg -version', { stdio: 'ignore' });
-        } catch {
+        if (!data || !isValidDlnaMediaUrl(data.url) || !isValidDlnaSpeed(data.speed)) {
+            dlnaLog('Rejected invalid DLNA speed transcode request');
+            return null;
+        }
+        const ffmpegOk = await checkFfmpegAvailable();
+        if (!ffmpegOk) {
             dlnaLog('FFmpeg not found on PATH');
             getMainWindow()?.webContents.send('renderer-dlna-toast', {
                 message:
@@ -2199,23 +2406,27 @@ ipcMain.handle(
         if (!lanIp) lanIp = getLanIp();
         if (!lanIp) return null;
         await ensureEventServer();
-        const safeUrlId = createHash('md5').update(data.url).digest('hex').substring(0, 16);
-        const pp = data.preservePitch ? '1' : '0';
-        const fileName = `dlna-speed-${safeUrlId}-s${data.speed}-p${pp}.mp3`;
-        const filePath = path.join(os.tmpdir(), fileName);
+        let filePath: string;
+        try {
+            filePath = resolveDlnaSpeedFilePath(data.url, data.speed, Boolean(data.preservePitch));
+        } catch (err) {
+            dlnaLog('Invalid DLNA temp directory or path', err);
+            return null;
+        }
         if (servedTempFiles.has(path.resolve(filePath)) && existsSync(filePath)) {
             return true;
         }
         currentTranscodeFile = filePath;
         try {
+            const safeSpeed = Number(data.speed.toFixed(3));
             let audioFilter = '';
-            if (data.speed !== 1) {
+            if (safeSpeed !== 1) {
                 if (!data.preservePitch) {
-                    const targetRate = Math.round(44100 * data.speed);
+                    const targetRate = Math.round(44100 * safeSpeed);
                     audioFilter = `aresample=44100,asetrate=${targetRate},aresample=44100`;
                 } else {
                     const parts: string[] = [];
-                    let remaining = data.speed;
+                    let remaining = safeSpeed;
                     while (remaining > 2) {
                         parts.push('atempo=2.0');
                         remaining /= 2;
@@ -2228,10 +2439,12 @@ ipcMain.handle(
                     audioFilter = parts.join(',');
                 }
             }
-            dlnaLog(`Transcode started for speed: ${data.speed}`);
+            dlnaLog(`Transcode started for speed: ${safeSpeed}`);
             const ffmpeg = spawn('ffmpeg', [
                 '-loglevel',
                 'error',
+                '-protocol_whitelist',
+                'http,https,tcp,tls',
                 '-i',
                 data.url,
                 '-vn',
@@ -2269,6 +2482,9 @@ ipcMain.handle(
 ipcMain.handle(
     'dlna-check-speed-file',
     async (_event, data: { preservePitch: boolean; speed: number; url: string }) => {
+        if (!data || !isValidDlnaMediaUrl(data.url) || !isValidDlnaSpeed(data.speed)) {
+            return null;
+        }
         let lanIp = getLanIp();
         if (connectedDevice) {
             try {
@@ -2277,10 +2493,12 @@ ipcMain.handle(
                 // Catch
             }
         }
-        const safeUrlId = createHash('md5').update(data.url).digest('hex').substring(0, 16);
-        const pp = data.preservePitch ? '1' : '0';
-        const fileName = `dlna-speed-${safeUrlId}-s${data.speed}-p${pp}.mp3`;
-        const filePath = path.join(os.tmpdir(), fileName);
+        let filePath: string;
+        try {
+            filePath = resolveDlnaSpeedFilePath(data.url, data.speed, Boolean(data.preservePitch));
+        } catch {
+            return null;
+        }
         try {
             await fsPromises.access(filePath);
             if (!servedTempFiles.has(path.resolve(filePath))) return null;

@@ -3,7 +3,7 @@ import isElectron from 'is-electron';
 
 import { toast } from '/@/shared/components/toast/toast';
 
-const ipc = isElectron() ? window.api.ipc : null;
+const localSettings = isElectron() ? window.api.localSettings : null;
 
 export const openRestartRequiredToast = (message?: string) => {
     return toast.warn({
@@ -11,7 +11,7 @@ export const openRestartRequiredToast = (message?: string) => {
         id: 'restart-toast',
         message: message || t('common.forceRestartRequired'),
         onClose: () => {
-            ipc?.send('app-restart');
+            localSettings?.restart();
         },
         title: t('common.restartRequired'),
     });

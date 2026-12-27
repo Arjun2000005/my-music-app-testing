@@ -1,5 +1,10 @@
 import * as https from 'https';
+import { promisify } from 'util';
 import * as zlib from 'zlib';
+
+const brotliDecompressAsync = promisify(zlib.brotliDecompress);
+const gunzipAsync = promisify(zlib.gunzip);
+const inflateAsync = promisify(zlib.inflate);
 
 import type { LyricsLine } from '../../types/music.types';
 
@@ -376,25 +381,27 @@ export class InnerTubeService {
                             chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
                         });
                         res.on('end', () => {
-                            try {
-                                const decoded = decodeBodyBuffer(
-                                    Buffer.concat(chunks),
-                                    res.headers['content-encoding'],
-                                );
-                                const text = decoded.toString('utf8');
-                                if (status < 200 || status >= 300) {
-                                    reject(
-                                        new InnerTubeHttpError(
-                                            `InnerTube request to ${endpoint} failed (${status}): ${text.slice(0, 200)}`,
-                                            status,
-                                        ),
+                            void (async () => {
+                                try {
+                                    const decoded = await decodeBodyBuffer(
+                                        Buffer.concat(chunks),
+                                        res.headers['content-encoding'],
                                     );
-                                    return;
+                                    const text = decoded.toString('utf8');
+                                    if (status < 200 || status >= 300) {
+                                        reject(
+                                            new InnerTubeHttpError(
+                                                `InnerTube request to ${endpoint} failed (${status}): ${text.slice(0, 200)}`,
+                                                status,
+                                            ),
+                                        );
+                                        return;
+                                    }
+                                    resolve(JSON.parse(text) as T);
+                                } catch (err) {
+                                    reject(err);
                                 }
-                                resolve(JSON.parse(text) as T);
-                            } catch (err) {
-                                reject(err);
-                            }
+                            })();
                         });
                         res.on('error', reject);
                     },
@@ -471,16 +478,16 @@ export class InnerTubeService {
     }
 }
 
-function decodeBodyBuffer(buffer: Buffer, contentEncoding?: string): Buffer {
+export async function decodeBodyBuffer(buffer: Buffer, contentEncoding?: string): Promise<Buffer> {
     const enc = (contentEncoding || '').toLowerCase();
     if (enc.includes('br')) {
-        return zlib.brotliDecompressSync(buffer);
+        return brotliDecompressAsync(buffer);
     }
     if (enc.includes('gzip')) {
-        return zlib.gunzipSync(buffer);
+        return gunzipAsync(buffer);
     }
     if (enc.includes('deflate')) {
-        return zlib.inflateSync(buffer);
+        return inflateAsync(buffer);
     }
     return buffer;
 }
@@ -520,26 +527,28 @@ function fetchVisitorDataViaWebRemix(
                     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
                 });
                 res.on('end', () => {
-                    try {
-                        if (status < 200 || status >= 300) {
-                            reject(
-                                new InnerTubeHttpError(
-                                    `WEB_REMIX player failed (${status})`,
-                                    status,
-                                ),
+                    void (async () => {
+                        try {
+                            if (status < 200 || status >= 300) {
+                                reject(
+                                    new InnerTubeHttpError(
+                                        `WEB_REMIX player failed (${status})`,
+                                        status,
+                                    ),
+                                );
+                                return;
+                            }
+                            const raw = await decodeBodyBuffer(
+                                Buffer.concat(chunks),
+                                res.headers['content-encoding'],
                             );
-                            return;
+                            const data = JSON.parse(raw.toString('utf8'));
+                            const vd = data?.responseContext?.visitorData;
+                            resolve(typeof vd === 'string' && vd.startsWith('Cg') ? vd : null);
+                        } catch (err) {
+                            reject(err);
                         }
-                        const raw = decodeBodyBuffer(
-                            Buffer.concat(chunks),
-                            res.headers['content-encoding'],
-                        );
-                        const data = JSON.parse(raw.toString('utf8'));
-                        const vd = data?.responseContext?.visitorData;
-                        resolve(typeof vd === 'string' && vd.startsWith('Cg') ? vd : null);
-                    } catch (err) {
-                        reject(err);
-                    }
+                    })();
                 });
                 res.on('error', reject);
             },
@@ -578,19 +587,23 @@ function httpsGetTextIpv4(url: string, timeoutMs: number): Promise<string> {
                     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
                 });
                 res.on('end', () => {
-                    try {
-                        if (status < 200 || status >= 300) {
-                            reject(new InnerTubeHttpError(`GET ${url} failed (${status})`, status));
-                            return;
+                    void (async () => {
+                        try {
+                            if (status < 200 || status >= 300) {
+                                reject(
+                                    new InnerTubeHttpError(`GET ${url} failed (${status})`, status),
+                                );
+                                return;
+                            }
+                            const raw = await decodeBodyBuffer(
+                                Buffer.concat(chunks),
+                                res.headers['content-encoding'],
+                            );
+                            resolve(raw.toString('utf8'));
+                        } catch (err) {
+                            reject(err);
                         }
-                        const raw = decodeBodyBuffer(
-                            Buffer.concat(chunks),
-                            res.headers['content-encoding'],
-                        );
-                        resolve(raw.toString('utf8'));
-                    } catch (err) {
-                        reject(err);
-                    }
+                    })();
                 });
                 res.on('error', reject);
             },

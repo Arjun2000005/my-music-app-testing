@@ -1,4 +1,4 @@
-import { createRef, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import styles from './visualizer.module.css';
 
@@ -28,7 +28,9 @@ const IGNORED_PRESETS = ['Flexi + Martin - astral projection'];
 
 type ButterchurnVisualizer = {
     connectAudio: (audioNode: AudioNode) => void;
+    gl?: null | WebGL2RenderingContext;
     loadPreset: (preset: any, blendTime: number) => void;
+    loseGLContext?: () => void;
     render: () => void;
     setRendererSize: (width: number, height: number) => void;
 };
@@ -67,14 +69,16 @@ export async function loadAllButterchurnPresets(): Promise<Record<string, any>> 
 
 const VisualizerInner = () => {
     const { webAudio } = useWebAudio();
-    const canvasRef = createRef<HTMLCanvasElement>();
-    const containerRef = createRef<HTMLDivElement>();
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const containerRef = useRef<HTMLDivElement | null>(null);
     const visualizerRef = useRef<ButterchurnVisualizer | undefined>(undefined);
     const isInitializedRef = useRef(false);
+    const isMountedRef = useRef(true);
     const [isVisualizerReady, setIsVisualizerReady] = useState(false);
     const [librariesLoaded, setLibrariesLoaded] = useState(false);
     const butterchurnRef = useRef<any>(null);
     const butterchurnPresetsRef = useRef<any>(null);
+    const initRafRef = useRef<number | undefined>(undefined);
     const animationFrameRef = useRef<number | undefined>(undefined);
     const resizeObserverRef = useRef<ResizeObserver | undefined>(undefined);
     const cycleTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
@@ -83,6 +87,10 @@ const VisualizerInner = () => {
     const initialPresetLoadedRef = useRef(false);
     const butterchurnSettings = useButterchurnSettings();
     const opacity = useSettingsStore((store) => store.visualizer.butterchurn.opacity);
+    const videoExpanded = useFullScreenPlayerStore((store) => store.videoExpanded);
+    const isVisibleRef = useRef(true);
+    const videoExpandedRef = useRef(videoExpanded);
+    videoExpandedRef.current = videoExpanded;
     const playbackType = usePlaybackType();
     const { setSettings } = useSettingsStoreActions();
     const playerStatus = usePlayerStatus();
@@ -91,6 +99,13 @@ const VisualizerInner = () => {
     const wasPlayingRef = useRef(false);
     const isFirstMountRef = useRef(true);
     const prevPlaybackTypeRef = useRef(playbackType);
+
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+        };
+    }, []);
 
     useEffect(() => {
         let isMounted = true;
@@ -140,8 +155,13 @@ const VisualizerInner = () => {
         prevPlaybackTypeRef.current = playbackType;
     }, [playbackType, isPlaying]);
 
-    const cleanupVisualizer = () => {
-        if (animationFrameRef.current) {
+    const cleanupVisualizer = useCallback(() => {
+        if (initRafRef.current !== undefined) {
+            cancelAnimationFrame(initRafRef.current);
+            initRafRef.current = undefined;
+        }
+
+        if (animationFrameRef.current !== undefined) {
             cancelAnimationFrame(animationFrameRef.current);
             animationFrameRef.current = undefined;
         }
@@ -161,11 +181,31 @@ const VisualizerInner = () => {
             resizeObserverRef.current = undefined;
         }
 
+        const currentVisualizer = visualizerRef.current;
+        if (currentVisualizer) {
+            try {
+                // Butterchurn owns its WebGL2 context on an internal offscreen canvas (this.gl),
+                // while canvasRef.current only holds a 2D output context.
+                if (
+                    typeof currentVisualizer.loseGLContext === 'function' &&
+                    !currentVisualizer.gl?.isContextLost?.()
+                ) {
+                    currentVisualizer.loseGLContext();
+                } else if (!currentVisualizer.gl?.isContextLost?.()) {
+                    currentVisualizer.gl?.getExtension('WEBGL_lose_context')?.loseContext();
+                }
+            } catch {
+                // Ignore context release errors
+            }
+        }
+
         visualizerRef.current = undefined;
         isInitializedRef.current = false;
         initialPresetLoadedRef.current = false;
-        setIsVisualizerReady(false);
-    };
+        if (isMountedRef.current) {
+            setIsVisualizerReady(false);
+        }
+    }, []);
 
     // Initialize butterchurn instance
     useEffect(() => {
@@ -203,7 +243,9 @@ const VisualizerInner = () => {
 
         // If dimensions are 0, wait for next frame
         if (dimensions.width === 0 || dimensions.height === 0) {
-            requestAnimationFrame(() => {
+            initRafRef.current = requestAnimationFrame(() => {
+                initRafRef.current = undefined;
+                if (!isMountedRef.current) return;
                 dimensions = getDimensions();
                 if (dimensions.width > 0 && dimensions.height > 0) {
                     initializeVisualizer(dimensions.width, dimensions.height);
@@ -246,9 +288,11 @@ const VisualizerInner = () => {
     }, [webAudio, playbackType, librariesLoaded, resumeInitGeneration]);
 
     useEffect(() => {
-        // Cleanup on unmount or when webAudio changes
-        cleanupVisualizer();
-    }, [webAudio, playbackType]);
+        // Cleanup on unmount or when webAudio/playbackType changes
+        return () => {
+            cleanupVisualizer();
+        };
+    }, [cleanupVisualizer, webAudio, playbackType]);
 
     // Kill visualizer after 5 seconds of pause
     useEffect(() => {
@@ -276,7 +320,7 @@ const VisualizerInner = () => {
                 pauseTimerRef.current = undefined;
             }
         };
-    }, [isPlaying, playbackType]);
+    }, [isPlaying, playbackType, cleanupVisualizer]);
 
     // Handle resize
     useEffect(() => {
@@ -309,7 +353,7 @@ const VisualizerInner = () => {
                 resizeObserverRef.current = undefined;
             }
         };
-    }, [isVisualizerReady, canvasRef, containerRef]);
+    }, [isVisualizerReady]);
 
     // Load initial preset when visualizer is ready
     useEffect(() => {
@@ -419,6 +463,9 @@ const VisualizerInner = () => {
         };
 
         cycleTimerRef.current = setInterval(() => {
+            if (document.hidden || !isVisibleRef.current || videoExpandedRef.current) {
+                return;
+            }
             if (cycleStartTimeRef.current === undefined) {
                 cycleStartTimeRef.current = Date.now();
                 return;
@@ -455,13 +502,22 @@ const VisualizerInner = () => {
         const maxFPS = butterchurnSettings.maxFPS;
         const minFrameInterval = maxFPS > 0 ? 1000 / maxFPS : 0;
 
+        const stopLoop = () => {
+            if (animationFrameRef.current !== undefined) {
+                cancelAnimationFrame(animationFrameRef.current);
+                animationFrameRef.current = undefined;
+            }
+        };
+
         const render = (currentTime: number) => {
             const currentVisualizer = visualizerRef.current;
-            if (!currentVisualizer) {
-                if (animationFrameRef.current) {
-                    cancelAnimationFrame(animationFrameRef.current);
-                    animationFrameRef.current = undefined;
-                }
+            if (
+                !currentVisualizer ||
+                document.hidden ||
+                !isVisibleRef.current ||
+                videoExpandedRef.current
+            ) {
+                stopLoop();
                 return;
             }
 
@@ -472,15 +528,39 @@ const VisualizerInner = () => {
             animationFrameRef.current = requestAnimationFrame(render);
         };
 
-        animationFrameRef.current = requestAnimationFrame(render);
-
-        return () => {
-            if (animationFrameRef.current) {
-                cancelAnimationFrame(animationFrameRef.current);
-                animationFrameRef.current = undefined;
+        const syncLoop = () => {
+            if (
+                !visualizerRef.current ||
+                document.hidden ||
+                !isVisibleRef.current ||
+                videoExpandedRef.current
+            ) {
+                stopLoop();
+                return;
+            }
+            if (animationFrameRef.current === undefined) {
+                animationFrameRef.current = requestAnimationFrame(render);
             }
         };
-    }, [isVisualizerReady, butterchurnSettings.maxFPS]);
+
+        let observer: IntersectionObserver | null = null;
+        if (containerRef.current && typeof IntersectionObserver !== 'undefined') {
+            observer = new IntersectionObserver((entries) => {
+                isVisibleRef.current = entries.some((entry) => entry.isIntersecting);
+                syncLoop();
+            });
+            observer.observe(containerRef.current);
+        }
+
+        document.addEventListener('visibilitychange', syncLoop);
+        syncLoop();
+
+        return () => {
+            observer?.disconnect();
+            document.removeEventListener('visibilitychange', syncLoop);
+            stopLoop();
+        };
+    }, [isVisualizerReady, butterchurnSettings.maxFPS, videoExpanded]);
 
     // Handle preset changes via subscriber
     useEffect(() => {
@@ -545,7 +625,11 @@ const CurrentPresetDisplay = () => {
 };
 
 export const Visualizer = () => {
-    const { expanded, visualizerExpanded, visualizerReturnToPlayer } = useFullScreenPlayerStore();
+    const expanded = useFullScreenPlayerStore((state) => state.expanded);
+    const visualizerExpanded = useFullScreenPlayerStore((state) => state.visualizerExpanded);
+    const visualizerReturnToPlayer = useFullScreenPlayerStore(
+        (state) => state.visualizerReturnToPlayer,
+    );
     const { setStore } = useFullScreenPlayerStoreActions();
     const { setSettings } = useSettingsStoreActions();
     const butterchurnSettings = useButterchurnSettings();

@@ -5,6 +5,8 @@ import { DEFAULT_DISPLAY_NAME, useProfileStore } from '/@/renderer/store/profile
 
 export const ONBOARDING_STORAGE_KEY = 'echo_onboarding_state';
 export const HOME_LANGUAGE_STORAGE_KEY = 'echo_home_languages';
+export const FIRST_PLAY_STORAGE_KEY = 'ox_has_played_first_song';
+export const TEST_FIRST_PLAY_REVEAL_EVENT = 'feishin:test-first-play-reveal';
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;

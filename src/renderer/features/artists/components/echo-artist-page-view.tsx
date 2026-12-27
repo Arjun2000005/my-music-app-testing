@@ -1,6 +1,15 @@
 /* eslint-disable react/prop-types */
 import { useQuery } from '@tanstack/react-query';
-import React, { FC, Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+    FC,
+    Fragment,
+    memo,
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 import { generatePath, useLocation, useNavigate } from 'react-router';
 
 import styles from './echo-artist-page-view.module.css';
@@ -1287,26 +1296,114 @@ interface SimilarArtistsCarouselProps {
 
 const SimilarArtistsCarousel: FC<SimilarArtistsCarouselProps> = memo(
     ({ items, onOpenMore, onSelectArtist, title }) => {
+        const carouselRef = useRef<HTMLDivElement | null>(null);
+        const [scrollState, setScrollState] = useState({
+            canScrollLeft: false,
+            canScrollRight: false,
+        });
+
+        useEffect(() => {
+            const el = carouselRef.current;
+            if (!el) return undefined;
+
+            const update = () => {
+                const maxScroll = el.scrollWidth - el.clientWidth;
+                const canScrollLeft = el.scrollLeft > 2;
+                const canScrollRight = maxScroll > 2 && el.scrollLeft < maxScroll - 2;
+                setScrollState((prev) =>
+                    prev.canScrollLeft === canScrollLeft && prev.canScrollRight === canScrollRight
+                        ? prev
+                        : { canScrollLeft, canScrollRight },
+                );
+            };
+
+            let rafId = 0;
+            const scheduleUpdate = () => {
+                if (!rafId) {
+                    rafId = requestAnimationFrame(() => {
+                        rafId = 0;
+                        update();
+                    });
+                }
+            };
+
+            update();
+            el.addEventListener('scroll', scheduleUpdate, { passive: true });
+
+            if (typeof ResizeObserver !== 'undefined') {
+                const observer = new ResizeObserver(scheduleUpdate);
+                observer.observe(el);
+                return () => {
+                    if (rafId) cancelAnimationFrame(rafId);
+                    el.removeEventListener('scroll', scheduleUpdate);
+                    observer.disconnect();
+                };
+            }
+
+            window.addEventListener('resize', scheduleUpdate, { passive: true });
+            return () => {
+                if (rafId) cancelAnimationFrame(rafId);
+                el.removeEventListener('scroll', scheduleUpdate);
+                window.removeEventListener('resize', scheduleUpdate);
+            };
+        }, [items.length]);
+
+        const handleScrollBy = useCallback((direction: -1 | 1) => {
+            const el = carouselRef.current;
+            if (!el) return;
+            const step = Math.max(240, Math.round(el.clientWidth * 0.78));
+            el.scrollBy({
+                behavior: 'smooth',
+                left: direction * step,
+            });
+        }, []);
+
+        const showControls = scrollState.canScrollLeft || scrollState.canScrollRight;
+
         return (
             <section className={styles.sectionBlock}>
                 <div className={styles.sectionHeader}>
                     <div className={styles.sectionTitleGroup} onClick={onOpenMore}>
                         <h2 className={styles.sectionTitle}>{title}</h2>
                     </div>
-                    {onOpenMore && (
+                    {(onOpenMore || showControls) && (
                         <div className={styles.sectionHeaderActions}>
-                            <button
-                                className={styles.showMoreBtn}
-                                onClick={onOpenMore}
-                                type="button"
-                            >
-                                Show more
-                            </button>
+                            {showControls && (
+                                <div className={styles.carouselControls}>
+                                    <button
+                                        aria-label={`Scroll ${title} left`}
+                                        className={styles.carouselControlButton}
+                                        disabled={!scrollState.canScrollLeft}
+                                        onClick={() => handleScrollBy(-1)}
+                                        type="button"
+                                    >
+                                        <Icon icon="arrowLeftS" size="sm" />
+                                    </button>
+                                    <button
+                                        aria-label={`Scroll ${title} right`}
+                                        className={styles.carouselControlButton}
+                                        disabled={!scrollState.canScrollRight}
+                                        onClick={() => handleScrollBy(1)}
+                                        type="button"
+                                    >
+                                        <Icon icon="arrowRightS" size="sm" />
+                                    </button>
+                                </div>
+                            )}
+                            {onOpenMore && (
+                                <button
+                                    className={styles.showMoreBtn}
+                                    onClick={onOpenMore}
+                                    type="button"
+                                >
+                                    Show more
+                                </button>
+                            )}
                         </div>
                     )}
                 </div>
 
-                <div className={styles.carouselContainer}>
+                <div className={styles.carouselContainer} ref={carouselRef}>
                     {items.map((art) => (
                         <SimilarArtistCard artist={art} key={art.id} onSelect={onSelectArtist} />
                     ))}

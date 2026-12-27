@@ -1,5 +1,4 @@
 import clsx from 'clsx';
-import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,11 +13,8 @@ import { ActionIcon } from '/@/shared/components/action-icon/action-icon';
 type RightSidebarTab = 'details' | 'lyrics';
 
 const RIGHT_SIDEBAR_TAB_STORAGE_KEY = 'feishin-right-sidebar-tab';
-
-const SIDEBAR_TRANSITION = {
-    duration: 0.28,
-    ease: [0.22, 1, 0.36, 1],
-} as const;
+const SIDEBAR_OPEN_MS = 350;
+const SIDEBAR_CLOSE_MS = 310;
 
 function readSavedTab(): RightSidebarTab {
     try {
@@ -30,17 +26,14 @@ function readSavedTab(): RightSidebarTab {
     }
 }
 
-export const RightSidebar = () => {
+export const RightSidebar = ({ visible = true }: { visible?: boolean }) => {
     const { t } = useTranslation();
     const rightExpanded = useSidebarRightExpanded();
+    const effectiveExpanded = visible && rightExpanded;
     const isFullscreenActive = useFullScreenPlayerStore(
-        (state) =>
-            state.expanded ||
-            state.fullScreenMounted ||
-            state.visualizerExpanded ||
-            state.videoExpanded,
+        (state) => state.expanded || state.visualizerExpanded || state.videoExpanded,
     );
-    const [shouldRender, setShouldRender] = useState(rightExpanded);
+    const [shouldRender, setShouldRender] = useState(effectiveExpanded);
     const isRadioActive = useIsRadioActive();
     const [activeTab, setActiveTab] = useState<RightSidebarTab>(readSavedTab);
     const [lyricsAvailability, setLyricsAvailability] =
@@ -62,40 +55,36 @@ export const RightSidebar = () => {
     }, [activeTab, handleSelectTab, isRadioActive, lyricsAvailability]);
 
     useEffect(() => {
-        if (!rightExpanded) {
-            setShouldRender(false);
+        if (effectiveExpanded === shouldRender) {
             return undefined;
         }
 
-        if (shouldRender) {
-            return undefined;
-        }
-
-        const timeoutId = setTimeout(() => {
-            setShouldRender(true);
-        }, 280);
+        const timeoutId = setTimeout(
+            () => {
+                setShouldRender(effectiveExpanded);
+            },
+            effectiveExpanded ? SIDEBAR_OPEN_MS : SIDEBAR_CLOSE_MS,
+        );
 
         return () => {
             clearTimeout(timeoutId);
         };
-    }, [rightExpanded, shouldRender]);
+    }, [effectiveExpanded, shouldRender]);
 
     return (
-        <AnimatePresence initial={false}>
-            {rightExpanded && (
-                <motion.aside
-                    animate={{ opacity: 1, x: 0 }}
-                    className={styles.rightSidebarContainer}
-                    exit={{ opacity: 0, x: '100%' }}
-                    id="sidebar-queue"
-                    initial={{ opacity: 0, x: '100%' }}
-                    key="queue-sidebar"
-                    transition={SIDEBAR_TRANSITION}
-                >
-                    <div className={styles.panelBody}>
+        <aside
+            aria-hidden={!effectiveExpanded}
+            className={clsx(styles.rightSidebarContainer, {
+                [styles.rightSidebarHidden]: !effectiveExpanded,
+            })}
+            id="sidebar-queue"
+        >
+            <div className={styles.panelBody}>
+                {shouldRender && (
+                    <>
                         <RightSidebarDetails
                             isActive={
-                                !isFullscreenActive && shouldRender && activeTab === 'details'
+                                !isFullscreenActive && effectiveExpanded && activeTab === 'details'
                             }
                             onExpandLyrics={() => handleSelectTab('lyrics')}
                             renderLyrics
@@ -121,15 +110,22 @@ export const RightSidebar = () => {
                                 fadeOutNoLyricsMessage={false}
                                 onAvailabilityChange={setLyricsAvailability}
                                 paused={
-                                    isFullscreenActive || !shouldRender || activeTab !== 'lyrics'
+                                    isFullscreenActive ||
+                                    !effectiveExpanded ||
+                                    activeTab !== 'lyrics'
                                 }
                                 settingsKey="sidebar"
                                 showSettings={false}
+                                suspended={
+                                    isFullscreenActive ||
+                                    !effectiveExpanded ||
+                                    activeTab !== 'lyrics'
+                                }
                             />
                         </div>
-                    </div>
-                </motion.aside>
-            )}
-        </AnimatePresence>
+                    </>
+                )}
+            </div>
+        </aside>
     );
 };

@@ -35,7 +35,7 @@ import { PlayerStatus } from '/@/shared/types/types';
 
 export const MobilePlayerbar = () => {
     const { t } = useTranslation();
-    const { expanded: isFullScreenPlayerExpanded } = useFullScreenPlayerStore();
+    const isFullScreenPlayerExpanded = useFullScreenPlayerStore((state) => state.expanded);
     const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
     const { setStore } = useFullScreenPlayerStoreActions();
     const currentSong = usePlayerSong();
@@ -141,12 +141,9 @@ export const MobilePlayerbar = () => {
                                             size="sm"
                                             to={
                                                 currentSong?.albumId
-                                                    ? generatePath(
-                                                          AppRoute.LIBRARY_ALBUMS_DETAIL,
-                                                          {
-                                                              albumId: currentSong.albumId,
-                                                          },
-                                                      )
+                                                    ? generatePath(AppRoute.LIBRARY_ALBUMS_DETAIL, {
+                                                          albumId: currentSong.albumId,
+                                                      })
                                                     : AppRoute.NOW_PLAYING
                                             }
                                             truncate

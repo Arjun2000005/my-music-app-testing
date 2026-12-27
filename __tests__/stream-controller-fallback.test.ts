@@ -7,7 +7,7 @@ import {
     resolveDownloadFilename,
     StreamController,
 } from '../src/main/backend/controllers/stream.controller';
-import { cache } from '../src/main/backend/services/cache/cache.service';
+import { streamInfoCache } from '../src/main/backend/services/cache/cache.service';
 import { CLIENTS } from '../src/main/backend/services/innertube/clients';
 import { innertubeService } from '../src/main/backend/services/innertube/innertube.service';
 import { parsePlayerResponse } from '../src/main/backend/services/innertube/parsers/player.parser';
@@ -45,15 +45,15 @@ function createMockRes() {
 describe('StreamController Innertube client fallback and playability errors', () => {
     afterEach(() => {
         vi.restoreAllMocks();
-        cache.delete('stream_info:vidFallback1');
-        cache.delete('stream_info:vidAndroidVr1');
-        cache.delete('stream_info:vidChunkRefresh1');
-        cache.delete('stream_info:vidSingleResume1');
-        cache.delete('stream_info:vidRotate403');
-        cache.delete('stream_info:vidAll403');
-        cache.delete('stream_info:vidDownload1');
-        cache.delete('stream_info:vidHead1');
-        cache.delete('stream_info:2h8M185Yoeo');
+        streamInfoCache.delete('stream_info:vidFallback1');
+        streamInfoCache.delete('stream_info:vidAndroidVr1');
+        streamInfoCache.delete('stream_info:vidChunkRefresh1');
+        streamInfoCache.delete('stream_info:vidSingleResume1');
+        streamInfoCache.delete('stream_info:vidRotate403');
+        streamInfoCache.delete('stream_info:vidAll403');
+        streamInfoCache.delete('stream_info:vidDownload1');
+        streamInfoCache.delete('stream_info:vidHead1');
+        streamInfoCache.delete('stream_info:2h8M185Yoeo');
     });
 
     it('extracts playabilityStatus and playabilityReason in parsePlayerResponse', () => {
@@ -321,7 +321,7 @@ describe('StreamController Innertube client fallback and playability errors', ()
     });
 
     it('retries once when initial upstream fetch fails transiently and succeeds cleanly', async () => {
-        cache.delete('stream_info:vidRetry1');
+        streamInfoCache.delete('stream_info:vidRetry1');
         vi.spyOn(innertubeService, 'player').mockResolvedValueOnce({
             playabilityStatus: { status: 'OK' },
             streamingData: {
@@ -723,6 +723,6 @@ describe('StreamController Innertube client fallback and playability errors', ()
 
         expect(playerSpy).toHaveBeenCalledTimes(3);
         expect(res.statusCodeSent).toBe(403);
-        expect(cache.get('stream_info:vidAll403')).toBeNull();
+        expect(streamInfoCache.get('stream_info:vidAll403')).toBeNull();
     });
 });

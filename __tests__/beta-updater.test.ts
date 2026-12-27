@@ -184,7 +184,7 @@ describe('GitHub beta auto-updater architecture', () => {
         expect(mockAutoUpdater.setFeedURL).toHaveBeenCalledWith(BETA_GITHUB_UPDATER_CONFIG);
         expect(mockAutoUpdater.channel).toBe('beta');
         expect(mockAutoUpdater.allowPrerelease).toBe(true);
-        expect(mockAutoUpdater.allowDowngrade).toBe(true);
+        expect(mockAutoUpdater.allowDowngrade).toBe(false);
         expect(mockAutoUpdater.disableDifferentialDownload).toBe(true);
         expect(mockAutoUpdater.autoDownload).toBe(false);
         expect(mockAutoUpdater.autoInstallOnAppQuit).toBe(false);
@@ -296,7 +296,7 @@ describe('GitHub beta auto-updater architecture', () => {
         expect(controller.getState().status).toBe('downloaded');
     });
 
-    it('preserves production jeffvli/feishin checkForUpdatesAndNotify on launch', () => {
+    it('preserves production checkForUpdatesAndNotify on launch', () => {
         mockStoreData.set('release_channel', 'latest');
         mockAutoUpdater.checkForUpdatesAndNotify.mockResolvedValue(null);
 

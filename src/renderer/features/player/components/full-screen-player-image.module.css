@@ -316,6 +316,13 @@
     }
 }
 
+.info-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 8px;
+    align-items: center;
+}
+
 .like-button {
     position: relative;
     display: inline-flex;
@@ -405,22 +412,6 @@
     @media screen and (height < 640px) {
         gap: 12px;
         margin-top: 10px;
-    }
-}
-
-.motion-toggle-slot {
-    position: absolute;
-    top: 50%;
-    left: min(calc(50% + 183px), calc(100% - 34px));
-    z-index: 2;
-    transform: translateY(-50%);
-
-    @media screen and (height <= 780px) {
-        left: min(calc(50% + 170px), calc(100% - 34px));
-    }
-
-    @media screen and (height < 640px) {
-        left: min(calc(50% + 158px), calc(100% - 34px));
     }
 }
 

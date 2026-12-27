@@ -28,7 +28,7 @@ export const useFullscreenAutoOpen = () => {
     const status = usePlayerStatus();
     const isRadioActive = useIsRadioActive();
     const { isPlaying: isRadioPlaying } = useRadioPlayer();
-    const { expanded } = useFullScreenPlayerStore();
+    const expanded = useFullScreenPlayerStore((state) => state.expanded);
     const setFullScreenPlayerStore = useSetFullScreenPlayerStore();
 
     const isPlaying = status === PlayerStatus.PLAYING || (isRadioActive && isRadioPlaying);

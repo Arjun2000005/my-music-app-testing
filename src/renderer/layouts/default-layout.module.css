@@ -13,6 +13,10 @@
     overflow: hidden;
 }
 
+.chrome-pending {
+    --floating-player-clearance: 24px;
+}
+
 .windows,
 .macos {
     grid-template-rows: 100vh;

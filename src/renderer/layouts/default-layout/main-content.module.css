@@ -112,3 +112,41 @@
     min-height: 0;
     overflow: auto;
 }
+
+.access-blocked {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    padding: 32px 24px;
+    text-align: center;
+}
+
+.access-blocked-badge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 56px;
+    height: 56px;
+    color: var(--theme-colors-primary);
+    background: color-mix(in srgb, var(--theme-colors-primary) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--theme-colors-primary) 28%, transparent);
+    border-radius: 16px;
+}
+
+.access-blocked-title {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--theme-colors-foreground);
+}
+
+.access-blocked-subtitle {
+    max-width: 380px;
+    margin: 0 0 6px;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: var(--theme-colors-foreground-muted);
+}

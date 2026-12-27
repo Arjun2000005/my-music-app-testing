@@ -76,7 +76,7 @@ npmRebuild: false
 afterAllArtifactBuild: scripts/after-all-artifact-build.mjs
 publish:
     provider: github
-    owner: jeffvli
-    repo: feishin
+    owner: Arjun2000005
+    repo: my-music-app-testing
     channel: latest
     releaseType: draft

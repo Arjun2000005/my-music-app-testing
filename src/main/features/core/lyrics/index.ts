@@ -21,25 +21,9 @@ import {
 } from '../../../backend/services/lyrics-v2';
 import log from '../../../logger';
 
+import { getSavedLocalRoots } from '/@/main/backend/services/local-library.service';
+import { ALLOWED_AUDIO_EXTENSIONS, assertAllowedLocalPath } from '/@/main/utils/path-guard';
 import { resolveSongVideoId } from '/@/shared/utils/youtube-video-id';
-
-export type {
-    InternetProviderLyricResponse,
-    InternetProviderLyricSearchResponse,
-    LyricGetQuery,
-    LyricSearchQuery,
-    Song,
-};
-export { LyricSource };
-import { store } from '../settings';
-import {
-    convertFurigana,
-    convertFuriganaFragment,
-    convertRomaji,
-    convertRomajiTokens,
-    parseLyricsTextTokens,
-} from './furigana';
-import { orderSearchResults } from './shared';
 
 function readLyricsSettingsFromStore(): LyricsEngineSettings {
     const rawOrder = store.get('lyrics');
@@ -67,6 +51,40 @@ function readLyricsSettingsFromStore(): LyricsEngineSettings {
     );
 }
 
+export type {
+    InternetProviderLyricResponse,
+    InternetProviderLyricSearchResponse,
+    LyricGetQuery,
+    LyricSearchQuery,
+    Song,
+};
+export { LyricSource };
+import { store } from '../settings';
+import {
+    convertFurigana,
+    convertFuriganaFragment,
+    convertRomaji,
+    convertRomajiTokens,
+    parseLyricsTextTokens,
+} from './furigana';
+import { orderSearchResults } from './shared';
+
+async function sanitizeTrackQueryFilePath<T extends TrackQuery>(query: T): Promise<T> {
+    if (!query || !query.filePath) {
+        return query;
+    }
+    try {
+        const safePath = await assertAllowedLocalPath(query.filePath, {
+            allowedExtensions: ALLOWED_AUDIO_EXTENSIONS,
+            requireFile: true,
+            roots: getSavedLocalRoots(),
+        });
+        return { ...query, filePath: safePath };
+    } catch {
+        return { ...query, filePath: undefined };
+    }
+}
+
 let upgradeSubscribed = false;
 
 export function getLyricsEngine(): LyricsOrchestrator {
@@ -88,8 +106,15 @@ export function getLyricsEngine(): LyricsOrchestrator {
             }
         });
 
+        let lastSettingsSignature = JSON.stringify(readLyricsSettingsFromStore());
         store.onDidAnyChange(() => {
-            orch.updateSettings(readLyricsSettingsFromStore());
+            const nextSettings = readLyricsSettingsFromStore();
+            const nextSignature = JSON.stringify(nextSettings);
+            if (nextSignature === lastSettingsSignature) {
+                return;
+            }
+            lastSettingsSignature = nextSignature;
+            orch.updateSettings(nextSettings);
         });
     }
 
@@ -168,7 +193,9 @@ function toLegacyMetadataResponse(
 const getRemoteLyrics = async (song: Song) => {
     try {
         const orch = getLyricsEngine();
-        const q = songToTrackQuery(song as Record<string, unknown> & Song);
+        const q = await sanitizeTrackQueryFilePath(
+            songToTrackQuery(song as Record<string, unknown> & Song),
+        );
         const state = await orch.getLyricsState(q);
         return toLegacyMetadataResponse(state, q);
     } catch (err) {
@@ -289,7 +316,8 @@ const getRemoteLyricsById = async (
         if (metaVideoId) baseQuery.videoId = metaVideoId;
 
         const orch = getLyricsEngine();
-        const candidate = await orch.getByProvider(baseQuery, remoteSource, {
+        const safeQuery = await sanitizeTrackQueryFilePath(baseQuery);
+        const candidate = await orch.getByProvider(safeQuery, remoteSource, {
             bypassCache: true,
             bypassGates: Boolean(meta.providerId || meta.name),
             persistToCache: !params.preview,
@@ -331,7 +359,8 @@ ipcMain.handle(
     async (_event, query: TrackQuery & { bypassCache?: boolean; preferredProvider?: string }) => {
         try {
             const orch = getLyricsEngine();
-            const state = await orch.getLyricsState(query, {
+            const safeQuery = await sanitizeTrackQueryFilePath(query);
+            const state = await orch.getLyricsState(safeQuery, {
                 bypassCache: query.bypassCache,
                 preferredProvider: query.preferredProvider,
             });
@@ -346,7 +375,8 @@ ipcMain.handle(
 ipcMain.handle('lyrics-v2:getAll', async (_event, query: TrackQuery) => {
     try {
         const orch = getLyricsEngine();
-        return await orch.getAllLyrics(query);
+        const safeQuery = await sanitizeTrackQueryFilePath(query);
+        return await orch.getAllLyrics(safeQuery);
     } catch (err) {
         log.error('Error in lyrics-v2:getAll:', err);
         return [];
@@ -358,15 +388,16 @@ ipcMain.handle(
     async (_event, query: TrackQuery & { providerName: string; saveAsPreference?: boolean }) => {
         try {
             const orch = getLyricsEngine();
-            const candidate = await orch.getByProvider(query, query.providerName, {
+            const safeQuery = await sanitizeTrackQueryFilePath(query);
+            const candidate = await orch.getByProvider(safeQuery, query.providerName, {
                 saveAsPreference: query.saveAsPreference ?? true,
             });
             if (!candidate) return null;
-            const cachedState = orch.getCachedState(query);
+            const cachedState = orch.getCachedState(safeQuery);
             if (cachedState) {
                 return formatLyricsStatePayload(cachedState);
             }
-            const prefs = orch.getPrefs(query);
+            const prefs = orch.getPrefs(safeQuery);
             return formatLyricsStatePayload(
                 candidate.lyrics.isInstrumental
                     ? {
@@ -400,8 +431,9 @@ ipcMain.handle(
     async (_event, params: { provider: null | string; query: TrackQuery }) => {
         try {
             const orch = getLyricsEngine();
-            orch.pickProvider(params.query, params.provider);
-            const state = await orch.getLyricsState(params.query, {
+            const safeQuery = await sanitizeTrackQueryFilePath(params.query);
+            orch.pickProvider(safeQuery, params.provider);
+            const state = await orch.getLyricsState(safeQuery, {
                 preferredProvider: params.provider ?? undefined,
             });
             return formatLyricsStatePayload(state);
@@ -443,7 +475,8 @@ ipcMain.handle(
     ) => {
         try {
             const orch = getLyricsEngine();
-            const state = await orch.getLyricsState(params.query);
+            const safeQuery = await sanitizeTrackQueryFilePath(params.query);
+            const state = await orch.getLyricsState(safeQuery);
             if (state.kind !== 'ready') return null;
             return orch.exportLyrics(state.lyrics, params.format, params.meta);
         } catch (err) {
@@ -456,7 +489,10 @@ ipcMain.handle(
 ipcMain.handle('lyrics-v2:prefetch', async (_event, tracks: TrackQuery[]) => {
     try {
         const orch = getLyricsEngine();
-        orch.prefetch(Array.isArray(tracks) ? tracks : []);
+        const safeTracks = Array.isArray(tracks)
+            ? await Promise.all(tracks.map((track) => sanitizeTrackQueryFilePath(track)))
+            : [];
+        orch.prefetch(safeTracks);
     } catch (err) {
         log.error('Error in lyrics-v2:prefetch:', err);
     }

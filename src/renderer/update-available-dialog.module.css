@@ -25,7 +25,34 @@
 }
 
 .body {
+    position: relative;
     padding: 28px 24px 22px;
+}
+
+.close-button {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    color: color-mix(in srgb, var(--theme-colors-foreground) 64%, transparent);
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    border-radius: 9999px;
+    transition:
+        color 140ms ease,
+        background-color 140ms ease;
+
+    &:hover {
+        color: var(--theme-colors-foreground);
+        background: color-mix(in srgb, var(--theme-colors-foreground) 10%, transparent);
+    }
 }
 
 .icon-badge {
@@ -74,4 +101,126 @@
     gap: 10px;
     width: 100%;
     margin-top: 4px;
+}
+
+.corner-widget {
+    position: fixed;
+    right: 18px;
+    bottom: 96px;
+    z-index: 400;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 280px;
+    padding: 12px 14px;
+    color: var(--theme-colors-foreground);
+    background: color-mix(
+        in srgb,
+        var(--theme-colors-foreground) 4%,
+        var(--theme-colors-background)
+    );
+    border: 1px solid color-mix(in srgb, var(--theme-colors-foreground) 12%, transparent);
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 38%);
+}
+
+.corner-header {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.corner-main-btn {
+    display: flex;
+    flex: 1 1 auto;
+    gap: 10px;
+    align-items: center;
+    min-width: 0;
+    padding: 0;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+}
+
+.corner-icon {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    color: var(--theme-colors-primary);
+    background: color-mix(in srgb, var(--theme-colors-primary) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--theme-colors-primary) 26%, transparent);
+    border-radius: 9px;
+}
+
+.corner-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.corner-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.84rem;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.corner-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.72rem;
+    color: color-mix(in srgb, var(--theme-colors-foreground) 64%, transparent);
+    white-space: nowrap;
+}
+
+.corner-dismiss-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    color: color-mix(in srgb, var(--theme-colors-foreground) 56%, transparent);
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    border-radius: 9999px;
+    transition:
+        color 140ms ease,
+        background-color 140ms ease;
+
+    &:hover {
+        color: var(--theme-colors-foreground);
+        background: color-mix(in srgb, var(--theme-colors-foreground) 10%, transparent);
+    }
+}
+
+.corner-progress-btn {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    padding: 0;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+}
+
+.corner-progress-text {
+    font-size: 0.72rem;
+    color: color-mix(in srgb, var(--theme-colors-foreground) 68%, transparent);
+}
+
+.corner-action-row {
+    width: 100%;
 }

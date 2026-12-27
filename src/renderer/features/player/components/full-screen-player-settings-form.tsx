@@ -24,7 +24,8 @@ const SIZE_MARKS = [
 
 export const FullScreenPlayerSettingsForm = () => {
     const { t } = useTranslation();
-    const { dynamicBackground, expanded } = useFullScreenPlayerStore();
+    const dynamicBackground = useFullScreenPlayerStore((state) => state.dynamicBackground);
+    const expanded = useFullScreenPlayerStore((state) => state.expanded);
     const visualEffects = useVisualEffects();
     const { setStore } = useFullScreenPlayerStoreActions();
     const displaySettings = useLyricsDisplaySettings('default');

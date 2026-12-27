@@ -11,10 +11,13 @@ import { parseAlbumPage } from '../../../backend/services/innertube/parsers/brow
 
 import log from '/@/main/logger';
 
+export type MotionCoverQuality = 'high' | 'low' | 'medium';
+
 export interface MotionCoverQuery {
     album?: null | string;
     albumId?: null | string;
     artist?: null | string;
+    quality?: MotionCoverQuality;
     title?: null | string;
 }
 
@@ -45,7 +48,7 @@ const M8TEC_URL = 'https://artwork.m8tec.top/api/v1/artwork/search';
 
 const HIT_TTL_MS = 30 * 24 * 3600 * 1000;
 const MISS_TTL_MS = 3 * 24 * 3600 * 1000;
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 5;
 const DEFAULT_MAX_CACHE_MB = 250;
 const MIN_CACHE_MB = 25;
 const MAX_CACHE_MB = 2048;
@@ -88,17 +91,29 @@ function stripAlbumEdition(value?: null | string): string {
     );
 }
 
+function stripSingleSuffix(value?: null | string): string {
+    return String(value || '')
+        .replace(/\s*-\s*single(?:\s*[([][^)\]]*[)\]])?\s*$/i, '')
+        .replace(/\s*(?:\(\s*single(?:\s+version)?\s*\)|\[\s*single(?:\s+version)?\s*\])/gi, '')
+        .replace(/\s*\((?:feat\.?|ft\.?|featuring)\s+[^)]+\)/gi, '')
+        .trim();
+}
+
 const SINGLE_RELEASE_TTL_SEC = 86_400;
 
-export async function isSingleReleaseByAlbumId(albumId?: null | string): Promise<boolean> {
-    const id = albumId?.trim() || '';
-    if (!id) return false;
-    if (id.startsWith('album_')) return true;
-    if (!id.startsWith('MPREb_')) return false;
+type AlbumReleaseStatus = 'album' | 'single' | 'unknown';
 
-    const flagKey = `motion-single:${id}`;
-    const cachedFlag = cache.get<boolean>(flagKey);
-    if (cachedFlag !== null) {
+export async function getAlbumReleaseStatusById(
+    albumId?: null | string,
+): Promise<AlbumReleaseStatus> {
+    const id = albumId?.trim() || '';
+    if (!id) return 'unknown';
+    if (id.startsWith('album_')) return 'single';
+    if (!id.startsWith('MPREb_')) return 'unknown';
+
+    const flagKey = `motion-release:${id}`;
+    const cachedFlag = cache.get<AlbumReleaseStatus>(flagKey);
+    if (cachedFlag === 'album' || cachedFlag === 'single') {
         return cachedFlag;
     }
 
@@ -107,8 +122,10 @@ export async function isSingleReleaseByAlbumId(albumId?: null | string): Promise
         songs?: unknown[];
     }>(`album:${id}`);
     if (cachedAlbum && (cachedAlbum.album?.releaseType || (cachedAlbum.songs?.length ?? 0) > 0)) {
-        const result = isSingleFromAlbumData(cachedAlbum);
-        cache.set(flagKey, result, SINGLE_RELEASE_TTL_SEC);
+        const result = classifyAlbumRelease(cachedAlbum);
+        if (result !== 'unknown') {
+            cache.set(flagKey, result, SINGLE_RELEASE_TTL_SEC);
+        }
         return result;
     }
 
@@ -117,8 +134,10 @@ export async function isSingleReleaseByAlbumId(albumId?: null | string): Promise
         songs?: unknown[];
     }>(`album-summary-meta:${id}`);
     if (cachedMeta && (cachedMeta.releaseType || (cachedMeta.songs?.length ?? 0) > 0)) {
-        const result = isSingleFromAlbumData(cachedMeta);
-        cache.set(flagKey, result, SINGLE_RELEASE_TTL_SEC);
+        const result = classifyAlbumRelease(cachedMeta);
+        if (result !== 'unknown') {
+            cache.set(flagKey, result, SINGLE_RELEASE_TTL_SEC);
+        }
         return result;
     }
 
@@ -126,27 +145,36 @@ export async function isSingleReleaseByAlbumId(albumId?: null | string): Promise
         const raw = await innertubeService.browse(id);
         const parsed = parseAlbumPage(raw, id);
         if (parsed.album.releaseType || parsed.songs.length > 0) {
-            const result = isSingleFromAlbumData(parsed);
-            cache.set(flagKey, result, SINGLE_RELEASE_TTL_SEC);
+            const result = classifyAlbumRelease(parsed);
+            if (result !== 'unknown') {
+                cache.set(flagKey, result, SINGLE_RELEASE_TTL_SEC);
+            }
             return result;
         }
     } catch {
-        // Fall through to provider-level single checks if YouTube browse is unreachable
+        // Fall through to self-verifying album-only providers if YouTube browse is unreachable
     }
 
-    return false;
+    return 'unknown';
 }
 
-function isSingleFromAlbumData(data: {
+export async function isSingleReleaseByAlbumId(albumId?: null | string): Promise<boolean> {
+    return (await getAlbumReleaseStatusById(albumId)) === 'single';
+}
+
+function classifyAlbumRelease(data: {
     album?: { releaseType?: null | string; songCount?: null | number };
     releaseType?: null | string;
     songCount?: null | number;
     songs?: unknown[];
-}): boolean {
+}): AlbumReleaseStatus {
     const releaseType = (data.album?.releaseType ?? data.releaseType)?.toLowerCase();
-    if (releaseType === 'single') return true;
+    if (releaseType === 'single') return 'single';
     const count = data.album?.songCount ?? data.songCount ?? data.songs?.length;
-    return count === 1;
+    if (count === 1) return 'single';
+    if (releaseType === 'album' || releaseType === 'ep') return 'album';
+    if (typeof count === 'number' && count > 1) return 'album';
+    return 'unknown';
 }
 
 const badAppleTokens = new Set<string>();
@@ -482,6 +510,34 @@ export async function setMotionCoverCacheLimitMb(limitMb: number): Promise<numbe
     return cleanMb;
 }
 
+function buildCommunityStats(items: any[]): {
+    groupSongs: Map<string, Set<string>>;
+    urlPrimaryAlbum: Map<string, { album: string; count: number }>;
+} {
+    const groupSongs = new Map<string, Set<string>>();
+    for (const item of items) {
+        if (typeof item?.url !== 'string' || !item.url || !item?.album || !item?.song) continue;
+        const key = `${norm(item.album)}||${item.url}`;
+        let songs = groupSongs.get(key);
+        if (!songs) {
+            songs = new Set<string>();
+            groupSongs.set(key, songs);
+        }
+        songs.add(norm(cleanTitle(item.song)));
+    }
+    const urlPrimaryAlbum = new Map<string, { album: string; count: number }>();
+    for (const [key, songs] of groupSongs) {
+        const sep = key.indexOf('||');
+        const alb = key.slice(0, sep);
+        const url = key.slice(sep + 2);
+        const prev = urlPrimaryAlbum.get(url);
+        if (!prev || songs.size > prev.count) {
+            urlPrimaryAlbum.set(url, { album: alb, count: songs.size });
+        }
+    }
+    return { groupSongs, urlPrimaryAlbum };
+}
+
 async function downloadFile(url: string, dest: string, timeoutMs = 60_000): Promise<void> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -503,10 +559,21 @@ async function downloadFile(url: string, dest: string, timeoutMs = 60_000): Prom
     }
 }
 
-async function ensureCachedClip(hit: MotionLookupHit): Promise<null | string> {
+const QUALITY_TARGET_PX: Record<MotionCoverQuality, number> = {
+    high: 1080,
+    low: 486,
+    medium: 768,
+};
+
+async function ensureCachedClip(
+    hit: MotionLookupHit,
+    quality: MotionCoverQuality = 'medium',
+): Promise<null | string> {
     const dir = motionCacheDir();
     await fsp.mkdir(dir, { recursive: true });
-    const hash = crypto.createHash('sha1').update(hit.url).digest('hex').slice(0, 20);
+    // Key HLS clips by URL + quality so switching tiers fetches the chosen resolution cleanly.
+    const cacheIdentity = hit.kind === 'hls' ? `${hit.url}|${quality}` : hit.url;
+    const hash = crypto.createHash('sha1').update(cacheIdentity).digest('hex').slice(0, 20);
     const filename = `${hash}.mp4`;
     const dest = path.join(dir, filename);
 
@@ -527,7 +594,7 @@ async function ensureCachedClip(hit: MotionLookupHit): Promise<null | string> {
         const temp = `${dest}.${process.pid}.part.mp4`;
         try {
             if (hit.kind === 'hls') {
-                const variantUrl = await chooseHlsVariant(hit.url);
+                const variantUrl = await chooseHlsVariant(hit.url, QUALITY_TARGET_PX[quality]);
                 const status = await downloadFmp4HlsVariant(variantUrl, temp);
                 if (status === 'not_fmp4') {
                     const ffmpeg = resolveFfmpegBinary();
@@ -753,115 +820,7 @@ function loadCacheIndex(): Map<string, CacheIndexEntry> {
     return map;
 }
 
-async function lookupApple({
-    album,
-    artist,
-    title,
-}: MotionCoverQuery): Promise<MotionLookupHit | null> {
-    const cleanedTitle = cleanTitle(title, artist);
-    const term = [firstArtist(artist) || artist, cleanedTitle, album].filter(Boolean).join(' ');
-    if (!term) return null;
-
-    const base = 'https://amp-api.music.apple.com/v1/catalog/us';
-    const res = await appleGet(
-        `${base}/search?term=${encodeURIComponent(term)}&types=songs&limit=10&extend=editorialVideo&include=albums`,
-    );
-    const songs: any[] = res?.results?.songs?.data || [];
-    const wantTitle = norm(cleanedTitle);
-    const wantAlbum = norm(album);
-    const matches: { score: number; song: any }[] = [];
-
-    for (const song of songs) {
-        const attrs = song?.attributes || {};
-        if (COMPILATION_RE.test(attrs.albumName || '') || isSingleAlbumName(attrs.albumName)) {
-            continue;
-        }
-        if (!artistsMatch(artist, attrs.artistName)) continue;
-
-        const gotTitle = norm(cleanTitle(attrs.name, attrs.artistName));
-        let score =
-            10 +
-            (gotTitle === wantTitle
-                ? 15
-                : gotTitle.includes(wantTitle) || wantTitle.includes(gotTitle)
-                  ? 7
-                  : -10);
-
-        const gotAlbum = norm(attrs.albumName);
-        if (wantAlbum) {
-            if (!albumsMatch(album, attrs.albumName)) continue;
-            score += gotAlbum === wantAlbum ? 20 : 10;
-        }
-        if (EDITION_RE.test(attrs.albumName || '')) {
-            score += EDITION_RE.test(album || '') ? 5 : -3;
-        }
-        if (score >= 12) {
-            matches.push({ score, song });
-        }
-    }
-
-    matches.sort((a, b) => b.score - a.score);
-    const seenAlbums = new Set<string>();
-
-    for (const { song } of matches.slice(0, 4)) {
-        const relAlbumId =
-            song?.relationships?.albums?.data?.[0]?.id ||
-            String(song?.attributes?.url || '').match(/\/album\/[^?]*?(\d+)(?:\?|$)/)?.[1];
-        if (!relAlbumId || String(relAlbumId).startsWith('pl.')) {
-            continue;
-        }
-
-        let albumAttrs = res?.resources?.albums?.[String(relAlbumId)]?.attributes;
-        if (
-            albumAttrs?.isSingle ||
-            albumAttrs?.trackCount === 1 ||
-            isSingleAlbumName(albumAttrs?.name) ||
-            (wantAlbum && albumAttrs?.name && !albumsMatch(album, albumAttrs.name))
-        ) {
-            continue;
-        }
-
-        const hasInlineAlbumMeta =
-            Boolean(albumAttrs) &&
-            (typeof albumAttrs.isSingle === 'boolean' || typeof albumAttrs.trackCount === 'number');
-        const songVideo = song?.attributes?.editorialVideo;
-        let albumVideo = albumAttrs?.editorialVideo;
-        // Fetch the album record whenever inline metadata is absent so singles cannot leak through song-level video.
-        if (
-            !hasInlineAlbumMeta ||
-            (!pickAppleRendition(albumVideo) && !pickAppleRendition(songVideo))
-        ) {
-            if (seenAlbums.has(String(relAlbumId))) {
-                continue;
-            }
-            seenAlbums.add(String(relAlbumId));
-            const albumRes = await appleGet(`${base}/albums/${relAlbumId}?extend=editorialVideo`);
-            albumAttrs = albumRes?.data?.[0]?.attributes;
-            if (
-                !albumAttrs ||
-                albumAttrs.isSingle ||
-                albumAttrs.trackCount === 1 ||
-                isSingleAlbumName(albumAttrs.name) ||
-                (wantAlbum && !albumsMatch(album, albumAttrs.name))
-            ) {
-                continue;
-            }
-            albumVideo = albumAttrs.editorialVideo;
-        }
-        const pick = pickAppleRendition(albumVideo) || pickAppleRendition(songVideo);
-        if (pick) {
-            return { kind: 'hls', source: 'apple', tall: pick.tall, url: pick.url };
-        }
-    }
-
-    return null;
-}
-
-async function lookupCommunity({
-    album,
-    artist,
-    title,
-}: MotionCoverQuery): Promise<MotionLookupHit | null> {
+async function loadCommunityItems(): Promise<any[]> {
     if (Date.now() - communityCache.at > 30 * 60_000) {
         try {
             const data = await fetchJson(COMMUNITY_URL, {}, 15_000);
@@ -873,34 +832,153 @@ async function lookupCommunity({
             communityCache.at = Date.now() - 25 * 60_000;
         }
     }
+    return communityCache.items;
+}
 
-    const wantTitle = norm(cleanTitle(title, artist));
+async function lookupApple({ album, artist }: MotionCoverQuery): Promise<MotionLookupHit | null> {
     const wantAlbum = norm(album);
-    for (const item of communityCache.items) {
-        const candidateTitle = norm(cleanTitle(item?.song));
+    const term = [firstArtist(artist) || artist, album].filter(Boolean).join(' ');
+    if (!term || !wantAlbum) return null;
+
+    const base = 'https://amp-api.music.apple.com/v1/catalog/us';
+    // Search albums directly so single releases and song-level editorial videos never enter album art.
+    const res = await appleGet(
+        `${base}/search?term=${encodeURIComponent(term)}&types=albums&limit=10&extend=editorialVideo`,
+    );
+    const albums: any[] = res?.results?.albums?.data || [];
+    const matches: { pick: { tall: boolean; url: string }; score: number }[] = [];
+
+    for (const entry of albums) {
+        const attrs = entry?.attributes || {};
         if (
-            !candidateTitle ||
-            !(
-                candidateTitle === wantTitle ||
-                candidateTitle.includes(wantTitle) ||
-                wantTitle.includes(candidateTitle)
-            )
+            !attrs.name ||
+            COMPILATION_RE.test(attrs.name) ||
+            attrs.isSingle === true ||
+            typeof attrs.trackCount !== 'number' ||
+            attrs.trackCount <= 1 ||
+            isSingleAlbumName(attrs.name)
         ) {
             continue;
         }
-        if (!artistsMatch(artist, item?.artist) && !artistsMatch(item?.artist, artist)) continue;
-        if (isSingleAlbumName(item?.album)) continue;
-        if (wantAlbum && !albumsMatch(album, item?.album)) continue;
-        if (typeof item?.url === 'string' && item.url) {
-            return {
-                kind: /\.m3u8(?:[?#]|$)/i.test(item.url) ? 'hls' : 'mp4',
-                source: 'community',
-                tall: false,
-                url: item.url,
-            };
+        if (!artistsMatch(artist, attrs.artistName)) continue;
+        if (!albumsMatch(album, attrs.name)) continue;
+
+        const pick = pickAppleRendition(attrs.editorialVideo);
+        if (!pick) continue;
+
+        const gotAlbum = norm(attrs.name);
+        let score = gotAlbum === wantAlbum ? 30 : 20;
+        if (EDITION_RE.test(attrs.name)) {
+            score += EDITION_RE.test(album || '') ? 5 : -3;
+        }
+        matches.push({ pick, score });
+    }
+
+    matches.sort((a, b) => b.score - a.score);
+    const best = matches[0]?.pick;
+    if (!best) return null;
+    return { kind: 'hls', source: 'apple', tall: best.tall, url: best.url };
+}
+
+async function lookupAppleSingle({
+    album,
+    artist,
+    title,
+}: MotionCoverQuery): Promise<MotionLookupHit | null> {
+    const cleanedTitle = cleanTitle(title, artist);
+    const wantSingle = norm(stripSingleSuffix(album || cleanedTitle));
+    const term = [firstArtist(artist) || artist, stripSingleSuffix(album || cleanedTitle), 'Single']
+        .filter(Boolean)
+        .join(' ');
+    if (!term || !wantSingle) return null;
+
+    const base = 'https://amp-api.music.apple.com/v1/catalog/us';
+    // Singles lane accepts ONLY verified single releases so album covers never leak onto singles.
+    const res = await appleGet(
+        `${base}/search?term=${encodeURIComponent(term)}&types=albums&limit=10&extend=editorialVideo`,
+    );
+    const entries: any[] = res?.results?.albums?.data || [];
+
+    for (const entry of entries) {
+        const attrs = entry?.attributes || {};
+        if (!attrs.name || COMPILATION_RE.test(attrs.name)) continue;
+        const isSingleRelease =
+            attrs.isSingle === true || attrs.trackCount === 1 || isSingleAlbumName(attrs.name);
+        if (!isSingleRelease) continue;
+        if (!artistsMatch(artist, attrs.artistName)) continue;
+        if (norm(stripSingleSuffix(attrs.name)) !== wantSingle) continue;
+
+        const pick = pickAppleRendition(attrs.editorialVideo);
+        if (pick) {
+            return { kind: 'hls', source: 'apple', tall: pick.tall, url: pick.url };
         }
     }
 
+    return null;
+}
+
+async function lookupCommunityAlbum({
+    album,
+    artist,
+}: MotionCoverQuery): Promise<MotionLookupHit | null> {
+    const wantAlbum = norm(album);
+    if (!wantAlbum) return null;
+    const items = await loadCommunityItems();
+    const { groupSongs, urlPrimaryAlbum } = buildCommunityStats(items);
+
+    for (const item of items) {
+        if (typeof item?.url !== 'string' || !item.url || !item?.album) continue;
+        if (isSingleAlbumName(item.album)) continue;
+        if (!artistsMatch(artist, item.artist) && !artistsMatch(item.artist, artist)) continue;
+        if (!albumsMatch(album, item.album)) continue;
+
+        const normAlbum = norm(item.album);
+        const count = groupSongs.get(`${normAlbum}||${item.url}`)?.size ?? 0;
+        const primary = urlPrimaryAlbum.get(item.url);
+        // Require >= 3 distinct tracks sharing the same album+URL so single canvases never leak into albums.
+        if (count < 3 || primary?.album !== normAlbum) continue;
+
+        return {
+            kind: /\.m3u8(?:[?#]|$)/i.test(item.url) ? 'hls' : 'mp4',
+            source: 'community',
+            tall: false,
+            url: item.url,
+        };
+    }
+    return null;
+}
+
+async function lookupCommunitySingle({
+    album,
+    artist,
+    title,
+}: MotionCoverQuery): Promise<MotionLookupHit | null> {
+    const cleanedTitle = cleanTitle(title, artist);
+    const wantTitle = norm(cleanedTitle);
+    const wantSingle = norm(stripSingleSuffix(album || cleanedTitle));
+    if (!wantTitle || !wantSingle) return null;
+    const items = await loadCommunityItems();
+    const { groupSongs } = buildCommunityStats(items);
+
+    for (const item of items) {
+        if (typeof item?.url !== 'string' || !item.url || !item?.album || !item?.song) continue;
+        const candidateTitle = norm(cleanTitle(item.song));
+        if (candidateTitle !== wantTitle) continue;
+        if (!artistsMatch(artist, item.artist) && !artistsMatch(item.artist, artist)) continue;
+
+        const count = groupSongs.get(`${norm(item.album)}||${item.url}`)?.size ?? 0;
+        if (count !== 1) continue;
+
+        const itemSingleName = norm(stripSingleSuffix(item.album));
+        if (itemSingleName !== wantSingle && candidateTitle !== wantSingle) continue;
+
+        return {
+            kind: /\.m3u8(?:[?#]|$)/i.test(item.url) ? 'hls' : 'mp4',
+            source: 'community',
+            tall: false,
+            url: item.url,
+        };
+    }
     return null;
 }
 
@@ -947,6 +1025,51 @@ async function lookupM8tec({
     };
 }
 
+async function lookupM8tecSingle({
+    album,
+    artist,
+    title,
+}: MotionCoverQuery): Promise<MotionLookupHit | null> {
+    const leadArtist = firstArtist(artist) || String(artist || '').trim();
+    const cleanedTitle = cleanTitle(title, artist);
+    const wantSingle = norm(stripSingleSuffix(album || cleanedTitle));
+    if (!leadArtist || !cleanedTitle || !wantSingle) return null;
+
+    const queryAlbum = album && isSingleAlbumName(album) ? album : `${cleanedTitle} - Single`;
+    const params = new URLSearchParams({
+        album: queryAlbum,
+        artist: leadArtist,
+        title: cleanedTitle,
+    });
+
+    let data: any;
+    try {
+        data = await fetchJson(`${M8TEC_URL}?${params.toString()}`, {}, 15_000);
+    } catch (error: any) {
+        if (error?.status === 404) return null;
+        const wrapped = error instanceof Error ? error : new Error(String(error));
+        (wrapped as Error & { transient?: boolean }).transient = true;
+        throw wrapped;
+    }
+
+    const url = data?.url || data?.url_tall;
+    if (typeof url !== 'string' || !url) return null;
+    if (data?.artist && !artistsMatch(artist, data.artist) && !artistsMatch(data.artist, artist)) {
+        return null;
+    }
+    const isSingleResult =
+        isSingleAlbumName(data?.album) || String(data?.type || '').toLowerCase() === 'single';
+    if (!isSingleResult) return null;
+    if (norm(stripSingleSuffix(data?.album)) !== wantSingle) return null;
+
+    return {
+        kind: /\.m3u8(?:[?#]|$)/i.test(url) ? 'hls' : 'mp4',
+        source: 'm8tec',
+        tall: !data?.url,
+        url,
+    };
+}
+
 async function lookupTidal({
     album,
     artist,
@@ -967,14 +1090,56 @@ async function lookupTidal({
         if (norm(cleanTitle(item.title)) !== wantTitle) continue;
         const tidalArtists = (item.artists || []).map((a: any) => a?.name).filter(Boolean);
         if (!artistsMatch(artist, tidalArtists)) continue;
+        const albumType = String(item.album?.type || '').toUpperCase();
         if (
             isSingleAlbumName(item.album?.title) ||
-            item.album?.type === 'SINGLE' ||
-            item.album?.numberOfTracks === 1
+            (albumType !== 'ALBUM' && albumType !== 'EP') ||
+            typeof item.album?.numberOfTracks !== 'number' ||
+            item.album.numberOfTracks <= 1
         ) {
             continue;
         }
         if (wantAlbum && !albumsMatch(album, item.album?.title)) continue;
+        const uuid = item.album?.videoCover;
+        if (typeof uuid !== 'string' || uuid.split('-').length !== 5) continue;
+        return {
+            kind: 'mp4',
+            source: 'tidal',
+            tall: false,
+            url: `https://resources.tidal.com/videos/${uuid.split('-').join('/')}/1280x1280.mp4`,
+        };
+    }
+
+    return null;
+}
+
+async function lookupTidalSingle({
+    album,
+    artist,
+    title,
+}: MotionCoverQuery): Promise<MotionLookupHit | null> {
+    const cleanedTitle = cleanTitle(title, artist);
+    const wantTitle = norm(cleanedTitle);
+    const wantSingle = norm(stripSingleSuffix(album || cleanedTitle));
+    const query = [firstArtist(artist) || artist, cleanedTitle].filter(Boolean).join(' ');
+    if (!query || !wantTitle || !wantSingle) return null;
+
+    const res = await fetchJson(
+        `https://api.tidal.com/v1/search?query=${encodeURIComponent(query)}&limit=10&types=TRACKS&countryCode=US`,
+        { 'X-Tidal-Token': TIDAL_TOKEN },
+    ).catch(() => null);
+
+    for (const item of res?.tracks?.items || []) {
+        if (norm(cleanTitle(item.title)) !== wantTitle) continue;
+        const tidalArtists = (item.artists || []).map((a: any) => a?.name).filter(Boolean);
+        if (!artistsMatch(artist, tidalArtists)) continue;
+        const albumType = String(item.album?.type || '').toUpperCase();
+        const isSingleRelease =
+            isSingleAlbumName(item.album?.title) ||
+            albumType === 'SINGLE' ||
+            item.album?.numberOfTracks === 1;
+        if (!isSingleRelease) continue;
+        if (norm(stripSingleSuffix(item.album?.title)) !== wantSingle) continue;
         const uuid = item.album?.videoCover;
         if (typeof uuid !== 'string' || uuid.split('-').length !== 5) continue;
         return {
@@ -1000,6 +1165,10 @@ function norm(value?: null | string): string {
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
         .replace(/\s+/g, ' ')
         .trim();
+}
+
+function normalizeMotionQuality(raw?: null | string): MotionCoverQuality {
+    return raw === 'low' || raw === 'high' ? raw : 'medium';
 }
 
 function pickAppleRendition(video: any): null | { tall: boolean; url: string } {
@@ -1109,7 +1278,13 @@ async function trimMotionCache(keepFile: string): Promise<void> {
     }
 }
 
-const PROVIDERS = [lookupApple, lookupTidal, lookupCommunity, lookupM8tec] as const;
+const ALBUM_PROVIDERS = [lookupApple, lookupTidal, lookupM8tec, lookupCommunityAlbum] as const;
+const SINGLE_PROVIDERS = [
+    lookupAppleSingle,
+    lookupTidalSingle,
+    lookupM8tecSingle,
+    lookupCommunitySingle,
+] as const;
 
 export type MotionCoverProvider = (query: MotionCoverQuery) => Promise<MotionLookupHit | null>;
 
@@ -1121,6 +1296,7 @@ export function getMotionCoverFilePath(filename: string): null | string {
 
 export function resetMotionCoverStateForTests(): void {
     cacheIndex = null;
+    communityCache = { at: 0, items: [] };
     inFlightDownloads.clear();
     inFlightLookups.clear();
     resolvedFfmpegPath = undefined;
@@ -1128,34 +1304,41 @@ export function resetMotionCoverStateForTests(): void {
 
 export async function resolveMotionCover(
     rawQuery: MotionCoverQuery,
-    providers: readonly MotionCoverProvider[] = PROVIDERS,
+    providers?: readonly MotionCoverProvider[],
 ): Promise<MotionCoverResult | null> {
     if (!rawQuery?.title || !rawQuery?.artist) return null;
-    if (
-        NO_ALBUM_RE.test(rawQuery.album || '') ||
-        isSingleAlbumName(rawQuery.album) ||
-        rawQuery.albumId?.trim().startsWith('album_')
-    ) {
-        return null;
-    }
+    const rawAlbum = NO_ALBUM_RE.test(rawQuery.album || '') ? '' : (rawQuery.album || '').trim();
+    const albumId = rawQuery.albumId?.trim() || '';
+    const quality = normalizeMotionQuality(rawQuery.quality);
+
     const query: MotionCoverQuery = {
-        album: rawQuery.album || '',
-        albumId: rawQuery.albumId || undefined,
+        album: rawAlbum,
+        albumId: albumId || undefined,
         artist: rawQuery.artist,
+        quality,
         title: rawQuery.title,
     };
 
-    const cacheKey = `${norm(cleanTitle(query.title, query.artist))}|${norm(firstArtist(query.artist) || query.artist)}|${norm(query.album)}`;
-    if (await isSingleReleaseByAlbumId(query.albumId)) {
-        const index = loadCacheIndex();
-        if (index.delete(cacheKey)) {
-            void saveCacheIndex(index);
-        }
-        return null;
-    }
+    const byIdStatus = await getAlbumReleaseStatusById(albumId);
+    const scope: AlbumReleaseStatus =
+        !rawAlbum || isSingleAlbumName(rawAlbum) || albumId.startsWith('album_')
+            ? 'single'
+            : byIdStatus;
 
-    const usingDefaultProviders = providers === PROVIDERS;
-    const inflight = usingDefaultProviders ? inFlightLookups.get(cacheKey) : undefined;
+    // Strictly isolate single and album cache keys so neither release type can overwrite the other.
+    const cacheKey =
+        scope === 'single'
+            ? albumId.startsWith('MPREb_')
+                ? `single:${albumId}`
+                : `single:${norm(cleanTitle(query.title, query.artist))}|${norm(firstArtist(query.artist) || query.artist)}|${norm(stripSingleSuffix(rawAlbum))}`
+            : albumId.startsWith('MPREb_')
+              ? `album:${albumId}`
+              : `album:${norm(firstArtist(query.artist) || query.artist)}|${norm(rawAlbum)}`;
+
+    const inflightKey = `${cacheKey}|${quality}`;
+    const usingDefaultProviders = !providers;
+    const activeProviders = providers ?? (scope === 'single' ? SINGLE_PROVIDERS : ALBUM_PROVIDERS);
+    const inflight = usingDefaultProviders ? inFlightLookups.get(inflightKey) : undefined;
     if (inflight) return inflight;
 
     const job = (async (): Promise<MotionCoverResult | null> => {
@@ -1164,10 +1347,10 @@ export async function resolveMotionCover(
 
         if (cached) {
             const ttl = cached.found ? HIT_TTL_MS : MISS_TTL_MS;
-            const versionOk = !cached.found || cached.v === CACHE_VERSION;
+            const versionOk = cached.v === CACHE_VERSION;
             if (versionOk && Date.now() - cached.at < ttl) {
                 if (!cached.found) return null;
-                const cachedFile = await ensureCachedClip(cached.found);
+                const cachedFile = await ensureCachedClip(cached.found, quality);
                 if (cachedFile) {
                     return {
                         source: cached.found.source,
@@ -1176,7 +1359,7 @@ export async function resolveMotionCover(
                     };
                 }
                 index.delete(cacheKey);
-                void saveCacheIndex(index);
+                await saveCacheIndex(index);
             }
         }
 
@@ -1185,7 +1368,11 @@ export async function resolveMotionCover(
         let transientFailure = false;
         let hadDownloadFailure = false;
 
-        for (const provider of providers) {
+        for (const provider of activeProviders) {
+            // In album/unknown scope, m8tec lacks isSingle/trackCount so only run it for confirmed albums.
+            if (provider === lookupM8tec && scope !== 'album') {
+                continue;
+            }
             let candidate: MotionLookupHit | null = null;
             try {
                 candidate = await provider(query);
@@ -1194,7 +1381,7 @@ export async function resolveMotionCover(
             }
             if (!candidate) continue;
 
-            const cachedFile = await ensureCachedClip(candidate);
+            const cachedFile = await ensureCachedClip(candidate, quality);
             if (cachedFile) {
                 hit = candidate;
                 filename = cachedFile;
@@ -1206,7 +1393,7 @@ export async function resolveMotionCover(
         if (hit || (!transientFailure && !hadDownloadFailure)) {
             index.delete(cacheKey);
             index.set(cacheKey, { at: Date.now(), found: hit, v: CACHE_VERSION });
-            void saveCacheIndex(index);
+            await saveCacheIndex(index);
         }
 
         if (!hit || !filename) return null;
@@ -1218,12 +1405,12 @@ export async function resolveMotionCover(
         };
     })().finally(() => {
         if (usingDefaultProviders) {
-            inFlightLookups.delete(cacheKey);
+            inFlightLookups.delete(inflightKey);
         }
     });
 
     if (usingDefaultProviders) {
-        inFlightLookups.set(cacheKey, job);
+        inFlightLookups.set(inflightKey, job);
     }
     return job;
 }

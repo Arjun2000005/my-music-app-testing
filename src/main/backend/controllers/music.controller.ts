@@ -868,10 +868,9 @@ export class MusicController {
     private static async resolveAlbumIdForSong(videoId: string): Promise<string> {
         try {
             const nextRaw = await innertubeService.next(videoId);
-            const str = JSON.stringify(nextRaw);
-            const mpreMatch = str.match(/MPREb_[a-zA-Z0-9_-]+/);
-            if (mpreMatch?.[0]) {
-                return mpreMatch[0];
+            const mpreId = findMpreBrowseId(nextRaw);
+            if (mpreId) {
+                return mpreId;
             }
             const panel =
                 nextRaw?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer
@@ -904,10 +903,9 @@ export class MusicController {
             if (title) {
                 const query = `${title} ${author}`.trim();
                 const searchRaw = await innertubeService.search(query);
-                const str = JSON.stringify(searchRaw);
-                const mpreMatch = str.match(/MPREb_[a-zA-Z0-9_-]+/);
-                if (mpreMatch?.[0]) {
-                    return mpreMatch[0];
+                const mpreId = findMpreBrowseId(searchRaw);
+                if (mpreId) {
+                    return mpreId;
                 }
                 const searchParsed = parseSearchResult(searchRaw);
                 const match = searchParsed.items?.find(
@@ -1282,4 +1280,44 @@ function withPromotedWeekndAlbums(items: YTItem[]): YTItem[] {
     const next = [...items];
     next.splice(insertAt, 0, WEEKND_MY_DEAR_MELANCHOLY);
     return next;
+}
+
+const MPRE_BROWSE_ID_RE = /MPREb_[a-zA-Z0-9_-]+/;
+
+export function findMpreBrowseId(root: unknown): null | string {
+    if (!root || typeof root !== 'object') {
+        return null;
+    }
+    const seen = new WeakSet<object>();
+    const stack: unknown[] = [root];
+    while (stack.length > 0) {
+        const current = stack.pop();
+        if (typeof current === 'string') {
+            if (current.includes('MPREb_')) {
+                const match = MPRE_BROWSE_ID_RE.exec(current);
+                if (match?.[0]) {
+                    return match[0];
+                }
+            }
+            continue;
+        }
+        if (!current || typeof current !== 'object') {
+            continue;
+        }
+        if (seen.has(current)) {
+            continue;
+        }
+        seen.add(current);
+        if (Array.isArray(current)) {
+            for (let i = current.length - 1; i >= 0; i -= 1) {
+                stack.push(current[i]);
+            }
+        } else {
+            const values = Object.values(current as Record<string, unknown>);
+            for (let i = values.length - 1; i >= 0; i -= 1) {
+                stack.push(values[i]);
+            }
+        }
+    }
+    return null;
 }

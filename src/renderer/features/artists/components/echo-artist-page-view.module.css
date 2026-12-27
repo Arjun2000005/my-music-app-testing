@@ -237,8 +237,58 @@
 
 .sectionHeaderActions {
     display: flex;
-    gap: 16px;
+    gap: 12px;
     align-items: center;
+}
+
+.carouselControls {
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 6px;
+    align-items: center;
+}
+
+.carouselControlButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    color: var(--theme-colors-foreground-muted, #9b9ba8);
+    cursor: pointer;
+    background: var(--theme-colors-surface, #202028);
+    border: 1px solid rgb(255 255 255 / 7%);
+    border-radius: 99px;
+    transition:
+        color 140ms ease,
+        background-color 140ms ease,
+        border-color 140ms ease,
+        opacity 140ms ease;
+
+    @mixin light {
+        background: #ebebf0;
+        border-color: rgb(0 0 0 / 7%);
+    }
+
+    &:hover:not(:disabled) {
+        color: var(--theme-colors-foreground, #f4f4f6);
+        background: rgb(255 255 255 / 12%);
+
+        @mixin light {
+            background: #dedee6;
+        }
+    }
+
+    &:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 2px var(--theme-colors-primary, #ff2957);
+    }
+
+    &:disabled {
+        cursor: default;
+        opacity: 0.32;
+    }
 }
 
 .showMoreBtn {

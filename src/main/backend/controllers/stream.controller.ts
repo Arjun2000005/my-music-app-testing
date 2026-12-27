@@ -7,7 +7,7 @@ import type {
     VideoStreamFormat,
 } from '../types/music.types';
 
-import { cache } from '../services/cache/cache.service';
+import { streamInfoCache } from '../services/cache/cache.service';
 import { CLIENTS } from '../services/innertube/clients';
 import { innertubeService } from '../services/innertube/innertube.service';
 import { parsePlayerResponse } from '../services/innertube/parsers/player.parser';
@@ -260,7 +260,7 @@ export class StreamController {
             if (!upstreamRes.ok && upstreamRes.status !== 206) {
                 void upstreamRes.body?.cancel();
                 if (upstreamRes.status === 403 || upstreamRes.status === 410) {
-                    cache.delete(`stream_info:${id}`);
+                    streamInfoCache.delete(`stream_info:${id}`);
                 }
                 console.error(
                     `[StreamProxy] Upstream rejected request with status ${upstreamRes.status} for track ${id}`,
@@ -407,7 +407,7 @@ export class StreamController {
                                     selectedFormat = refreshed.format;
                                     continue;
                                 }
-                                cache.delete(`stream_info:${id}`);
+                                streamInfoCache.delete(`stream_info:${id}`);
                                 break;
                             }
                             const isValidChunkStatus =
@@ -416,7 +416,7 @@ export class StreamController {
                                     : chunkRes.ok || chunkRes.status === 206;
                             if (!isValidChunkStatus) {
                                 if (chunkRes.status === 403 || chunkRes.status === 410) {
-                                    cache.delete(`stream_info:${id}`);
+                                    streamInfoCache.delete(`stream_info:${id}`);
                                 }
                                 void chunkRes.body?.cancel();
                                 break;
@@ -564,7 +564,7 @@ export class StreamController {
                             maxClients: maxClientRotations,
                         });
                         if (!refreshed?.format.url) {
-                            cache.delete(`stream_info:${id}`);
+                            streamInfoCache.delete(`stream_info:${id}`);
                             break;
                         }
                         selectedFormat = refreshed.format;
@@ -578,7 +578,7 @@ export class StreamController {
                         );
                     }
                     if (resumeRes && (resumeRes.status === 403 || resumeRes.status === 410)) {
-                        cache.delete(`stream_info:${id}`);
+                        streamInfoCache.delete(`stream_info:${id}`);
                     }
                 } catch {
                     resumeRes = null;
@@ -647,7 +647,7 @@ export function getFormatExtension(format: AudioStreamFormat | VideoStreamFormat
 }
 
 export function prefetchStreamDetails(id: string): void {
-    if (!id || cache.get<SongDetailsResult>(`stream_info:${id}`)) {
+    if (!id || streamInfoCache.get<SongDetailsResult>(`stream_info:${id}`)) {
         return;
     }
     void resolveStreamDetails(id).catch(() => {});
@@ -695,14 +695,14 @@ export async function resolveStreamDetails(
     const isClientFiltered = Boolean(excludedClients && excludedClients.size > 0);
     const inflightKey = preferVideo ? `${id}:video` : id;
     if (forceFresh) {
-        cache.delete(cacheKey);
+        streamInfoCache.delete(cacheKey);
         if (!isClientFiltered) {
             inflightResolutions.delete(id);
             inflightResolutions.delete(`${id}:video`);
         }
     }
 
-    const cached = isClientFiltered ? undefined : cache.get<SongDetailsResult>(cacheKey);
+    const cached = isClientFiltered ? undefined : streamInfoCache.get<SongDetailsResult>(cacheKey);
     if (cached && (!preferVideo || cached.videoFormats?.some((f) => f.hasDirectUrl))) {
         return cached;
     }
@@ -773,7 +773,7 @@ export async function resolveStreamDetails(
         ) {
             ttlSec = 300;
         }
-        cache.set(cacheKey, parsed, ttlSec);
+        streamInfoCache.set(cacheKey, parsed, ttlSec);
 
         return parsed;
     })();
@@ -926,23 +926,28 @@ async function pipeReadableStream(
 
     let timedOut = false;
     let nextReadTimeoutMs = STREAM_CHUNK_IDLE_TIMEOUT_MS;
+    let timeoutId: null | ReturnType<typeof setTimeout> = null;
+    let onStall: ((err: Error) => void) | null = null;
+    const stallPromise = new Promise<never>((_, reject) => {
+        onStall = reject;
+    });
+    // Prevent unhandled rejection if stall fires right after reader.read resolves.
+    stallPromise.catch(() => {});
 
     try {
         while (!isAborted()) {
             const readTimeoutMs = nextReadTimeoutMs;
             nextReadTimeoutMs = STREAM_CHUNK_IDLE_TIMEOUT_MS;
-            let timeoutId: null | ReturnType<typeof setTimeout> = null;
-            const { done, value } = await Promise.race([
-                reader.read(),
-                new Promise<never>((_, reject) => {
-                    timeoutId = setTimeout(() => {
-                        timedOut = true;
-                        reject(new Error(`Upstream chunk stalled for ${readTimeoutMs}ms`));
-                    }, readTimeoutMs);
-                }),
-            ]).finally(() => {
-                if (timeoutId !== null) clearTimeout(timeoutId);
-            });
+            if (timeoutId !== null) {
+                clearTimeout(timeoutId);
+            }
+            timeoutId = setTimeout(() => {
+                timedOut = true;
+                onStall?.(new Error(`Upstream chunk stalled for ${readTimeoutMs}ms`));
+            }, readTimeoutMs);
+            const { done, value } = await Promise.race([reader.read(), stallPromise]);
+            clearTimeout(timeoutId);
+            timeoutId = null;
             if (done) {
                 break;
             }
@@ -969,6 +974,11 @@ async function pipeReadableStream(
             }
         }
     } finally {
+        if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+            timeoutId = null;
+        }
+        onStall = null;
         if (isAborted() || timedOut) {
             reader.cancel().catch(() => {});
         }

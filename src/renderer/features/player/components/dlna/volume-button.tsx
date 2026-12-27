@@ -25,7 +25,6 @@ import { useThrottledValue } from '/@/shared/hooks/use-throttled-value';
 
 const dlnaPlayer = isElectron() ? window.api.dlnaPlayer : null;
 const dlnaPlayerListener = isElectron() ? window.api.dlnaPlayerListener : null;
-const ipc = isElectron() ? window.api.ipc : null;
 
 interface DlnaGroupMember {
     device: { id: string; isPair?: boolean; name: string };
@@ -202,7 +201,7 @@ export const DlnaVolumeButton = () => {
 
     const handleMuteToggle = useCallback((deviceId: string, nextMuted: boolean) => {
         setMemberMutes((current) => ({ ...current, [deviceId]: nextMuted }));
-        ipc?.send('dlna-group-member-mute', { deviceId, muted: nextMuted });
+        dlnaPlayer?.setGroupMemberMute(deviceId, nextMuted);
     }, []);
 
     const handleMemberVolume = useCallback((deviceId: string, nextVolume: number) => {
@@ -296,10 +295,7 @@ export const DlnaVolumeButton = () => {
                             if (showGroupVolumePanel && !isShiftDown) {
                                 const nextMutes = Object.fromEntries(
                                     nonCoordinators.map((member) => {
-                                        ipc?.send('dlna-group-member-mute', {
-                                            deviceId: member.device.id,
-                                            muted: nextMuted,
-                                        });
+                                        dlnaPlayer?.setGroupMemberMute(member.device.id, nextMuted);
                                         return [member.device.id, nextMuted];
                                     }),
                                 );

@@ -153,3 +153,21 @@ jobs:
                     --draft=false \
                     --title "OX Music ${TAG}" \
                     --notes "$NOTES"
+
+            - name: Notify open apps of new beta release
+              shell: bash
+              env:
+                  BETA_VERSION: ${{ needs.prepare.outputs.version }}
+                  UPDATE_PUSH_SECRET: ${{ secrets.UPDATE_PUSH_SECRET }}
+                  OX_ANALYTICS_URL: https://ox-music-analytics.ox-music.workers.dev
+              run: |
+                  set -euo pipefail
+                  if [ -z "${UPDATE_PUSH_SECRET:-}" ]; then
+                    echo "::warning::UPDATE_PUSH_SECRET secret is not set; skipping instant update push."
+                    exit 0
+                  fi
+                  sleep 3
+                  curl -fsS -X POST "${OX_ANALYTICS_URL}/v1/updates/notify" \
+                    -H "Authorization: Bearer ${UPDATE_PUSH_SECRET}" \
+                    -H "Content-Type: application/json" \
+                    -d "{\"channel\":\"beta\",\"version\":\"${BETA_VERSION}\"}"

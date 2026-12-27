@@ -22,6 +22,20 @@ import {
     isWindows,
 } from '../main/env';
 
+let cachedBackendToken: null | string = null;
+
+const getBackendToken = (): string => {
+    if (cachedBackendToken !== null) {
+        return cachedBackendToken;
+    }
+    try {
+        cachedBackendToken = String(ipcRenderer.sendSync('get-backend-token') || '');
+    } catch {
+        cachedBackendToken = '';
+    }
+    return cachedBackendToken;
+};
+
 let cachedWindowsStore: boolean | null = null;
 
 const isWindowsStore = (): boolean => {
@@ -201,6 +215,33 @@ const getAnalyticsStatus = (): Promise<{ configured: boolean; enabled: boolean }
     return ipcRenderer.invoke('analytics-get-status');
 };
 
+export interface AnalyticsAccessState {
+    disabled: boolean;
+    publicHandle: null | string;
+}
+
+const getAnalyticsAccess = (): Promise<AnalyticsAccessState> => {
+    return ipcRenderer.invoke('analytics-get-access');
+};
+
+const checkAnalyticsAccess = (): Promise<AnalyticsAccessState> => {
+    return ipcRenderer.invoke('analytics-check-access');
+};
+
+const setAnalyticsAccessFromPush = (disabled: boolean): void => {
+    ipcRenderer.send('analytics-set-access-from-push', disabled);
+};
+
+const onAnalyticsAccessChange = (cb: (state: AnalyticsAccessState) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, state: AnalyticsAccessState) => {
+        cb(state);
+    };
+    ipcRenderer.on('analytics-access-changed', handler);
+    return () => {
+        ipcRenderer.removeListener('analytics-access-changed', handler);
+    };
+};
+
 const setAnalyticsEnabled = (
     enabled: boolean,
 ): Promise<{ configured: boolean; enabled: boolean }> => {
@@ -291,6 +332,7 @@ const rendererUpdateAvailable = (cb: (version: string) => void) => {
 
 export const utils = {
     cancelReadSongMetadata,
+    checkAnalyticsAccess,
     checkForUpdates,
     customCssUpdatedListener,
     disableAutoUpdates,
@@ -298,7 +340,9 @@ export const utils = {
     downloadUpdate,
     exportDiagnostics,
     forceGarbageCollection,
+    getAnalyticsAccess,
     getAnalyticsStatus,
+    getBackendToken,
     getCustomCss,
     getFeedbackClientMeta,
     getSystemUsername,
@@ -317,6 +361,7 @@ export const utils = {
     localSelectFolders,
     mainMessageListener,
     offBatchProgress,
+    onAnalyticsAccessChange,
     onBatchProgress,
     onUpdateStateChange,
     openApplicationDirectory,
@@ -336,6 +381,7 @@ export const utils = {
     rendererUpdateAvailable,
     saveCustomCss,
     separator: isWindows() ? '\\' : '/',
+    setAnalyticsAccessFromPush,
     setAnalyticsEnabled,
     setAnalyticsNickname,
     setInputFocused,
