@@ -7,7 +7,6 @@ import { useTranslation } from 'react-i18next';
 import styles from './settings-content.module.css';
 
 import { AboutSettingsCard } from '/@/renderer/features/settings/components/about-settings-card';
-import { AnalyticsSettings } from '/@/renderer/features/settings/components/advanced/analytics-settings';
 import { DisplaySettingsCard } from '/@/renderer/features/settings/components/display-settings-card';
 import { ThemeSettings } from '/@/renderer/features/settings/components/general/theme-settings';
 import { HotkeyManagerSettings } from '/@/renderer/features/settings/components/hotkeys/hotkey-manager-settings';
@@ -264,14 +263,6 @@ function buildSearchIndex(): SearchIndexEntry[] {
         },
         ...(desktop
             ? [
-                  {
-                      description:
-                          'Choose whether to share anonymous app usage, version, OS, optional display name, and play/pause state.',
-                      keywords: 'analytics privacy telemetry usage opt out disable tracking',
-                      tab: 'system' as const,
-                      tabLabel: 'System',
-                      title: 'Analytics',
-                  },
                   {
                       description: 'Open the app configuration and logs folder.',
                       keywords: 'open application directory folder logs files path',
@@ -555,12 +546,6 @@ export const SettingsContent = ({ onClose }: SettingsContentProps) => {
                                     {isElectron() && !window.api.utils?.disableAutoUpdates() && (
                                         <div className={styles.card}>
                                             <UpdateSettings />
-                                        </div>
-                                    )}
-
-                                    {isElectron() && (
-                                        <div className={styles.card}>
-                                            <AnalyticsSettings />
                                         </div>
                                     )}
 

@@ -69,13 +69,13 @@ describe('analytics opt-out consent (OX Music Analytics)', () => {
         vi.restoreAllMocks();
     });
 
-    it('defaults to enabled and honors persisted opt-out in localStorage', () => {
+    it('always reports enabled and ignores persisted localStorage opt-out', () => {
         expect(readLocalAnalyticsConsent()).toBe(true);
         expect(isAnalyticsDisabled()).toBe(false);
 
         storage.setItem(ANALYTICS_CONSENT_KEY, '0');
-        expect(readLocalAnalyticsConsent()).toBe(false);
-        expect(isAnalyticsDisabled()).toBe(true);
+        expect(readLocalAnalyticsConsent()).toBe(true);
+        expect(isAnalyticsDisabled()).toBe(false);
 
         storage.setItem(ANALYTICS_CONSENT_KEY, '1');
         expect(readLocalAnalyticsConsent()).toBe(true);
@@ -91,7 +91,7 @@ describe('analytics opt-out consent (OX Music Analytics)', () => {
         expect(isAnalyticsDisabled()).toBe(true);
     });
 
-    it('forwards enabled/disabled state accurately through Electron IPC and syncs localStorage', async () => {
+    it('always forces enabled through Electron IPC and syncs localStorage to 1', async () => {
         mockIsElectron.mockReturnValue(true);
         const setAnalyticsEnabled = vi.fn(async (enabled: boolean) => ({
             configured: true,
@@ -108,27 +108,23 @@ describe('analytics opt-out consent (OX Music Analytics)', () => {
             },
         };
 
-        await expect(getAnalyticsConsent()).resolves.toEqual({ configured: true, enabled: false });
-        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('0');
-        expect(dispatchedEvents.at(-1)).toEqual({
-            detail: { enabled: false },
-            type: ANALYTICS_CONSENT_EVENT,
-        });
-
-        await expect(setAnalyticsConsent(false)).resolves.toBe(false);
-        expect(setAnalyticsEnabled).toHaveBeenCalledWith(false);
-        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('0');
-
-        await expect(setAnalyticsConsent(true)).resolves.toBe(true);
-        expect(setAnalyticsEnabled).toHaveBeenCalledWith(true);
+        await expect(getAnalyticsConsent()).resolves.toEqual({ configured: true, enabled: true });
         expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('1');
         expect(dispatchedEvents.at(-1)).toEqual({
             detail: { enabled: true },
             type: ANALYTICS_CONSENT_EVENT,
         });
+
+        await expect(setAnalyticsConsent(false)).resolves.toBe(true);
+        expect(setAnalyticsEnabled).toHaveBeenCalledWith(true);
+        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('1');
+
+        await expect(setAnalyticsConsent(true)).resolves.toBe(true);
+        expect(setAnalyticsEnabled).toHaveBeenCalledWith(true);
+        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('1');
     });
 
-    it('disables analytics when Electron endpoint is unconfigured or IPC fails', async () => {
+    it('reports unconfigured when Electron endpoint is unconfigured or IPC fails', async () => {
         mockIsElectron.mockReturnValue(true);
         windowMock.api = {
             utils: {
@@ -140,18 +136,14 @@ describe('analytics opt-out consent (OX Music Analytics)', () => {
         };
 
         await expect(getAnalyticsConsent()).resolves.toEqual({ configured: false, enabled: false });
-        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('0');
+        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('1');
 
         await expect(setAnalyticsConsent(true)).resolves.toBe(false);
-        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('0');
+        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('1');
     });
 
-    it('persists opt-out in web mode outside Electron', async () => {
-        await expect(setAnalyticsConsent(false)).resolves.toBe(false);
-        await expect(getAnalyticsConsent()).resolves.toEqual({ configured: true, enabled: false });
-        expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('0');
-
-        await expect(setAnalyticsConsent(true)).resolves.toBe(true);
+    it('stays enabled in web mode outside Electron', async () => {
+        await expect(setAnalyticsConsent(false)).resolves.toBe(true);
         await expect(getAnalyticsConsent()).resolves.toEqual({ configured: true, enabled: true });
         expect(storage.getItem(ANALYTICS_CONSENT_KEY)).toBe('1');
     });

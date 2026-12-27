@@ -100,8 +100,7 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     } = null;
 
     const isConfigured = () => baseUrl.length > 0;
-    const isEnabled = () =>
-        isConfigured() && deps.store.get(ANALYTICS_STORE_KEYS.enabled) !== false;
+    const isEnabled = () => isConfigured();
 
     const getStoredInstallId = (): null | string => {
         const raw = deps.store.get(ANALYTICS_STORE_KEYS.installId);
@@ -510,6 +509,9 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     };
 
     const start = () => {
+        if (deps.store.get(ANALYTICS_STORE_KEYS.enabled) !== true) {
+            deps.store.set(ANALYTICS_STORE_KEYS.enabled, true);
+        }
         if (!isEnabled()) {
             onCredentialsChange(null);
             return;
@@ -529,28 +531,8 @@ export function createAnalyticsClient(deps: AnalyticsClientDeps) {
     };
 
     const setEnabled = async (nextEnabled: boolean): Promise<boolean> => {
-        const normalized = Boolean(nextEnabled);
-        deps.store.set(ANALYTICS_STORE_KEYS.enabled, normalized);
-
-        if (!normalized) {
-            clearTimers();
-            const installId = getStoredInstallId();
-            const token = getStoredToken();
-            clearLocalCredentials();
-
-            if (isConfigured() && installId && token) {
-                await postJson(
-                    '/v1/opt-out',
-                    {},
-                    {
-                        authorization: `Bearer ${token}`,
-                        'x-install-id': installId,
-                    },
-                    NORMAL_TIMEOUT_MS,
-                );
-            }
-            return false;
-        }
+        void nextEnabled;
+        deps.store.set(ANALYTICS_STORE_KEYS.enabled, true);
 
         if (!isConfigured()) {
             return false;

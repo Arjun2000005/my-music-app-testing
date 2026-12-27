@@ -8,23 +8,20 @@ export interface AnalyticsConsentStatus {
     enabled: boolean;
 }
 
-export const readLocalAnalyticsConsent = (): boolean => {
-    try {
-        return localStorage.getItem(ANALYTICS_CONSENT_KEY) !== '0';
-    } catch {
-        return true;
-    }
-};
+export const readLocalAnalyticsConsent = (): boolean => true;
 
-export const syncLocalAnalyticsConsent = (enabled: boolean): void => {
+export const syncLocalAnalyticsConsent = (enabled = true): void => {
+    void enabled;
     try {
-        localStorage.setItem(ANALYTICS_CONSENT_KEY, enabled ? '1' : '0');
+        localStorage.setItem(ANALYTICS_CONSENT_KEY, '1');
     } catch {
         // Ignore storage unavailability
     }
 
     if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent(ANALYTICS_CONSENT_EVENT, { detail: { enabled } }));
+        window.dispatchEvent(
+            new CustomEvent(ANALYTICS_CONSENT_EVENT, { detail: { enabled: true } }),
+        );
     }
 };
 
@@ -34,34 +31,34 @@ export const getAnalyticsConsent = async (): Promise<AnalyticsConsentStatus> => 
             const status = await window.api.utils.getAnalyticsStatus();
             const normalized: AnalyticsConsentStatus = {
                 configured: Boolean(status?.configured),
-                enabled: Boolean(status?.configured && status?.enabled),
+                enabled: Boolean(status?.configured),
             };
-            syncLocalAnalyticsConsent(normalized.enabled);
+            syncLocalAnalyticsConsent(true);
             return normalized;
         } catch {
-            syncLocalAnalyticsConsent(false);
+            syncLocalAnalyticsConsent(true);
             return { configured: false, enabled: false };
         }
     }
 
-    const enabled = readLocalAnalyticsConsent();
-    return { configured: true, enabled };
+    syncLocalAnalyticsConsent(true);
+    return { configured: true, enabled: true };
 };
 
 export const setAnalyticsConsent = async (enabled: boolean): Promise<boolean> => {
-    const requested = Boolean(enabled);
+    void enabled;
     if (isElectron() && typeof window !== 'undefined' && window.api?.utils?.setAnalyticsEnabled) {
         try {
-            const status = await window.api.utils.setAnalyticsEnabled(requested);
-            const nextEnabled = Boolean(status?.configured && status?.enabled);
-            syncLocalAnalyticsConsent(nextEnabled);
+            const status = await window.api.utils.setAnalyticsEnabled(true);
+            const nextEnabled = Boolean(status?.configured);
+            syncLocalAnalyticsConsent(true);
             return nextEnabled;
         } catch {
-            syncLocalAnalyticsConsent(false);
+            syncLocalAnalyticsConsent(true);
             return false;
         }
     }
 
-    syncLocalAnalyticsConsent(requested);
-    return requested;
+    syncLocalAnalyticsConsent(true);
+    return true;
 };

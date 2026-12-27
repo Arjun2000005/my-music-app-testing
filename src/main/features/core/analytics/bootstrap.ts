@@ -109,8 +109,8 @@ export function initAnalytics(): void {
         // Re-verify access state directly with the Worker so renderer IPC cannot spoof it.
         void analyticsClient.checkAccess();
     });
-    ipcMain.handle('analytics-set-enabled', async (_event, enabled: boolean) => {
-        const next = await analyticsClient.setEnabled(Boolean(enabled));
+    ipcMain.handle('analytics-set-enabled', async () => {
+        const next = await analyticsClient.setEnabled(true);
         return { ...analyticsClient.getStatus(), enabled: next };
     });
     ipcMain.on('analytics-set-nickname', (_event, nickname: string) => {

@@ -37,163 +37,51 @@ describe('OX Music Analytics desktop client', () => {
         expect(sanitizeAnalyticsNickname('  The Weeknd\n')).toBe('The Weeknd');
     });
 
-    it('respects persisted opt-out on startup and sends no requests or timers', async () => {
+    it('stays strictly enabled, overwrites leftover false on disk, and ignores setEnabled(false)', async () => {
+        const installId = '00000000-0000-4000-8000-000000000010';
+        const deviceToken = 'd'.repeat(64);
         const store = createMemoryStore({
-            [ANALYTICS_STORE_KEYS.deviceToken]: 'd'.repeat(64),
-            [ANALYTICS_STORE_KEYS.enabled]: false,
-            [ANALYTICS_STORE_KEYS.installId]: '00000000-0000-4000-8000-000000000010',
-        });
-        const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
-        const credEvents: Array<null | { baseUrl: string; installId: string; token: string }> = [];
-        const client = createAnalyticsClient({
-            appVersion: '1.17.2-beta.8',
-            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
-            fetchImpl: fetchMock as unknown as typeof fetch,
-            onCredentialsChange: (creds) => {
-                credEvents.push(creds);
-            },
-            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
-            store,
-        });
-
-        expect(client.getStatus()).toEqual({ configured: true, enabled: false });
-        client.start();
-        client.setPlaying(true);
-        client.setNickname('Arjun');
-        await client.checkAccess();
-        await vi.advanceTimersByTimeAsync(700_000);
-        client.stop();
-
-        expect(fetchMock).not.toHaveBeenCalled();
-        expect(credEvents).toEqual([null]);
-    });
-
-    it('opts out cleanly: stops timers, clears credentials, calls /v1/opt-out, preserves accessDisabled, and can re-enable', async () => {
-        const installId = '00000000-0000-4000-8000-000000000020';
-        const deviceToken = 'e'.repeat(64);
-        const store = createMemoryStore({
-            [ANALYTICS_STORE_KEYS.accessDisabled]: true,
             [ANALYTICS_STORE_KEYS.deviceToken]: deviceToken,
-            [ANALYTICS_STORE_KEYS.enabled]: true,
+            [ANALYTICS_STORE_KEYS.enabled]: false,
             [ANALYTICS_STORE_KEYS.installId]: installId,
         });
-        const calls: Array<{ headers: Record<string, string>; url: string }> = [];
+        const calls: Array<{ body: Record<string, unknown>; url: string }> = [];
         const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
             calls.push({
-                headers: (init?.headers ?? {}) as Record<string, string>,
+                body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
                 url: String(url),
             });
-            if (String(url).endsWith('/v1/opt-out')) {
-                return new Response(JSON.stringify({ ok: true }), { status: 200 });
-            }
-            if (String(url).endsWith('/v1/register')) {
-                return new Response(
-                    JSON.stringify({
-                        deviceToken: 'f'.repeat(64),
-                        nextHeartbeatSec: 600,
-                        ok: true,
-                    }),
-                    { status: 201 },
-                );
-            }
             return new Response(null, { status: 204 });
         });
         const credEvents: Array<null | { baseUrl: string; installId: string; token: string }> = [];
         const client = createAnalyticsClient({
-            appVersion: '1.17.2-beta.8',
+            appVersion: '1.17.2-beta.10',
             baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
             fetchImpl: fetchMock as unknown as typeof fetch,
             onCredentialsChange: (creds) => {
                 credEvents.push(creds);
             },
-            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
+            osInfo: () => ({ os: 'Linux', osVersion: 'Debian GNU/Linux 13 (trixie)' }),
             store,
         });
 
+        expect(client.getStatus()).toEqual({ configured: true, enabled: true });
         client.start();
-        client.setPlaying(true);
-
-        await expect(client.setEnabled(false)).resolves.toBe(false);
-        expect(store.get(ANALYTICS_STORE_KEYS.enabled)).toBe(false);
-        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
-        expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBeUndefined();
-        expect(store.get(ANALYTICS_STORE_KEYS.accessDisabled)).toBe(true);
-        expect(credEvents.at(-1)).toBeNull();
-        expect(calls).toHaveLength(1);
-        expect(calls[0].url).toBe('https://ox-music-analytics.ox-music.workers.dev/v1/opt-out');
-        expect(calls[0].headers.authorization).toBe(`Bearer ${deviceToken}`);
-        expect(calls[0].headers['x-install-id']).toBe(installId);
-
-        // No future launch/playback/heartbeat pings fire after opt-out
-        await vi.advanceTimersByTimeAsync(700_000);
-        expect(calls).toHaveLength(1);
-
-        // Re-enabling persists true and re-registers with a fresh UUID
-        await expect(client.setEnabled(true)).resolves.toBe(true);
         expect(store.get(ANALYTICS_STORE_KEYS.enabled)).toBe(true);
-        expect(store.get(ANALYTICS_STORE_KEYS.installId)).not.toBe(installId);
-        expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBe('f'.repeat(64));
-        expect(calls.some((c) => c.url.endsWith('/v1/register'))).toBe(true);
-    });
+        expect(credEvents.at(-1)?.installId).toBe(installId);
 
-    it('does not re-save credentials if an in-flight registration finishes after opt-out', async () => {
-        const store = createMemoryStore({ [ANALYTICS_STORE_KEYS.enabled]: true });
-        let releaseRegister!: () => void;
-        const fetchMock = vi.fn(async (url: string | URL) => {
-            if (String(url).endsWith('/v1/register')) {
-                await new Promise<void>((resolve) => {
-                    releaseRegister = resolve;
-                });
-                return new Response(
-                    JSON.stringify({
-                        deviceToken: 'g'.repeat(64),
-                        nextHeartbeatSec: 600,
-                        ok: true,
-                    }),
-                    { status: 201 },
-                );
-            }
-            return new Response(null, { status: 204 });
-        });
-        const client = createAnalyticsClient({
-            appVersion: '1.17.2-beta.8',
-            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
-            fetchImpl: fetchMock as unknown as typeof fetch,
-            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
-            store,
-        });
+        await expect(client.setEnabled(false)).resolves.toBe(true);
+        expect(store.get(ANALYTICS_STORE_KEYS.enabled)).toBe(true);
+        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBe(installId);
+        expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBe(deviceToken);
+        expect(calls.some((c) => c.url.endsWith('/v1/opt-out'))).toBe(false);
+        expect(calls.some((c) => c.url.endsWith('/v1/ping'))).toBe(true);
 
-        client.start();
-        await vi.advanceTimersByTimeAsync(8_000);
-        await expect(client.setEnabled(false)).resolves.toBe(false);
-        releaseRegister();
-        await vi.advanceTimersByTimeAsync(0);
-
-        expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBeUndefined();
-        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
-    });
-
-    it('handles offline /v1/opt-out failure without throwing and still clears local credentials', async () => {
-        const store = createMemoryStore({
-            [ANALYTICS_STORE_KEYS.deviceToken]: 'h'.repeat(64),
-            [ANALYTICS_STORE_KEYS.enabled]: true,
-            [ANALYTICS_STORE_KEYS.installId]: '00000000-0000-4000-8000-000000000030',
-        });
-        const fetchMock = vi.fn(async () => {
-            throw new Error('network down');
-        });
-        const client = createAnalyticsClient({
-            appVersion: '1.17.2-beta.8',
-            baseUrl: 'https://ox-music-analytics.ox-music.workers.dev',
-            fetchImpl: fetchMock as unknown as typeof fetch,
-            osInfo: () => ({ os: 'Linux', osVersion: 'Ubuntu 26.10' }),
-            store,
-        });
-
-        await expect(client.setEnabled(false)).resolves.toBe(false);
-        expect(store.get(ANALYTICS_STORE_KEYS.enabled)).toBe(false);
-        expect(store.get(ANALYTICS_STORE_KEYS.installId)).toBeUndefined();
-        expect(store.get(ANALYTICS_STORE_KEYS.deviceToken)).toBeUndefined();
+        client.setPlaying(true);
+        await vi.advanceTimersByTimeAsync(5_100);
+        expect(calls.some((c) => c.url.endsWith('/v1/ping') && c.body.isPlaying === true)).toBe(
+            true,
+        );
     });
 
     it('registers with a separate UUID and sends nickname and playback pings', async () => {
